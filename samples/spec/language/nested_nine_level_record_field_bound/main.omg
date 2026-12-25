@@ -42,9 +42,9 @@ machine check_bound(
     root: RootRec
 ) -> u64
     requires root.l1.l2.l3.l4.l5.l6.l7.l8.val >= 40 && root.l1.l2.l3.l4.l5.l6.l7.l8.val <= 80 {
-    let res: u64 = root.l1.l2.l3.l4.l5.l6.l7.l8.val;
-    let headroom: u64 = 80u64 - res;
-    let margin: u64 = res - 40u64;
+    let outcome: u64 = root.l1.l2.l3.l4.l5.l6.l7.l8.val;
+    let headroom: u64 = 80u64 - outcome;
+    let margin: u64 = outcome - 40u64;
     headroom + margin
 }
 

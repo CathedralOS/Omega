@@ -153,18 +153,18 @@ public machine test_decide_witness_retry_action_into_exceed_legacy_cap()
     require_true(short_outcome.action == |judge_mod|::WITNESS_ACTION_CAPACITY_EXCEEDED && short_outcome.retry_witness_count == 0u64);
 
     machine fill_witnesses(
-        dst: @mutable [u64],
-        idx: u64
+        destination: @mutable [u64],
+        index: u64
     )
         reaches none
-        requires idx <= dst.length
-        requires dst.length <= 24u64
-        terminates by dst.length - idx {
-        match idx == dst.length {
+        requires index <= destination.length
+        requires destination.length <= 24u64
+        terminates by destination.length - index {
+        match index == destination.length {
             true -> {},
             false -> {
-                dst[idx] = 100u64 + idx;
-                fill_witnesses(dst, idx + 1u64)
+                destination[index] = 100u64 + index;
+                fill_witnesses(destination, index + 1u64)
             }
         }
     }

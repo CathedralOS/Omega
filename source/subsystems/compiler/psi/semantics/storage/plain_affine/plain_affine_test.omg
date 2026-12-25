@@ -548,7 +548,7 @@ machine init_liveness_chain(
     succ_offsets: @mutable [u64],
     succ_targets: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 1u64
         && count <= 1000u64
@@ -556,29 +556,29 @@ machine init_liveness_chain(
         && count <= def_masks.length
         && count + 1u64 <= succ_offsets.length
         && count <= succ_targets.length
-        && idx <= count
-    terminates by count - idx {
-    transition idx == count {
+        && index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {
             succ_offsets[count] = count - 1u64;
         },
         false -> {
-            uses_masks[idx] = match idx + 1u64 == count {
+            uses_masks[index] = match index + 1u64 == count {
                 true -> 5u64,
                 false -> 0u64
             };
-            def_masks[idx] = match idx == 40u64 {
+            def_masks[index] = match index == 40u64 {
                 true -> 1u64,
                 false -> 0u64
             };
-            succ_offsets[idx] = idx;
-            match idx + 1u64 < count {
+            succ_offsets[index] = index;
+            match index + 1u64 < count {
                 true -> {
-                    succ_targets[idx] = idx + 1u64;
+                    succ_targets[index] = index + 1u64;
                 },
                 false -> {}
             };
-            init_liveness_chain(uses_masks, def_masks, succ_offsets, succ_targets, count, idx + 1u64)
+            init_liveness_chain(uses_masks, def_masks, succ_offsets, succ_targets, count, index + 1u64)
         }
     }
 }
@@ -587,19 +587,19 @@ machine init_wide_perm_catalog(
     types: @mutable [|pm|::TypePermDesc],
     children: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count >= 1u64 && count <= 80u64 && count <= types.length && 320u64 <= children.length && idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires count >= 1u64 && count <= 80u64 && count <= types.length && 320u64 <= children.length && index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            let is_leaf: bool8 = idx + 1u64 == count;
-            let child_start: u64 = idx * 4u64;
+            let is_leaf: bool8 = index + 1u64 == count;
+            let child_start: u64 = index * 4u64;
             match is_leaf {
                 true -> {
-                    types[idx] = |pm|::TypePermDesc {
-                        id: idx + 1u64,
+                    types[index] = |pm|::TypePermDesc {
+                        id: index + 1u64,
                         shape: |pm|::SHAPE_OTHER,
                         multiplicity: |pm|::MULT_AFFINE,
                         is_copyable: false,
@@ -616,13 +616,13 @@ machine init_wide_perm_catalog(
                     };
                 },
                 false -> {
-                    let next_id: u64 = idx + 2u64;
+                    let next_id: u64 = index + 2u64;
                     children[child_start] = next_id;
                     children[child_start + 1u64] = next_id;
                     children[child_start + 2u64] = next_id;
                     children[child_start + 3u64] = next_id;
-                    types[idx] = |pm|::TypePermDesc {
-                        id: idx + 1u64,
+                    types[index] = |pm|::TypePermDesc {
+                        id: index + 1u64,
                         shape: |pm|::SHAPE_RECORD_SUM_MIXED,
                         multiplicity: |pm|::MULT_AFFINE,
                         is_copyable: false,
@@ -639,7 +639,7 @@ machine init_wide_perm_catalog(
                     };
                 }
             };
-            init_wide_perm_catalog(types, children, count, idx + 1u64)
+            init_wide_perm_catalog(types, children, count, index + 1u64)
         }
     }
 }

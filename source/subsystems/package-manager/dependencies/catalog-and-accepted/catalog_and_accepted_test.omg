@@ -1217,36 +1217,36 @@ machine fill_forty_locked_pkgs_and_edges(
     pkgs: @mutable [|asa|::LockedPackageRow],
     edges: @mutable [|asa|::LockedEdgeRow],
     cats: @mutable [|asa|::LockedCatalogRow],
-    idx: u64
+    index: u64
 )
-    requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cats.length && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx == 40u64 {
+    requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cats.length && index <= 40u64
+    terminates by 40u64 - index {
+    transition index == 40u64 {
         true -> {},
         false -> {
-            let k: u64 = (idx + 1u64) * 10u64;
-            pkgs[idx] = |asa|::LockedPackageRow {
-                key_id: k,
-                lineage: 1000u64 + idx,
-                resolution_id: 2000u64 + idx,
-                nav_id: idx,
-                projection_hash: 3000u64 + idx
+            let key: u64 = (index + 1u64) * 10u64;
+            pkgs[index] = |asa|::LockedPackageRow {
+                key_id: key,
+                lineage: 1000u64 + index,
+                resolution_id: 2000u64 + index,
+                nav_id: index,
+                projection_hash: 3000u64 + index
             };
-            edges[idx] = |asa|::LockedEdgeRow {
-                requester_key: k,
+            edges[index] = |asa|::LockedEdgeRow {
+                requester_key: key,
                 purpose: |asa|::PURPOSE_PRODUCT,
                 ordinal: 0u64,
-                request_hash: 4000u64 + idx
+                request_hash: 4000u64 + index
             };
-            cats[idx] = |asa|::LockedCatalogRow {
-                observer_lineage: 9000u64 + idx,
-                observer_nav: idx,
-                observer_resolution: 8000u64 + idx,
+            cats[index] = |asa|::LockedCatalogRow {
+                observer_lineage: 9000u64 + index,
+                observer_nav: index,
+                observer_resolution: 8000u64 + index,
                 purpose: |asa|::PURPOSE_BUILD,
                 ordinal: 0u64,
-                request_hash: 7000u64 + idx
+                request_hash: 7000u64 + index
             };
-            fill_forty_locked_pkgs_and_edges(pkgs, edges, cats, idx + 1u64)
+            fill_forty_locked_pkgs_and_edges(pkgs, edges, cats, index + 1u64)
         }
     }
 }
@@ -1254,14 +1254,14 @@ machine fill_forty_locked_pkgs_and_edges(
 machine fill_forty_catalog_deps_and_reverse_sources(
     deps: @mutable [|cv|::CatalogDepRow],
     sources: @mutable [|cv|::SourceCustodyEntry],
-    idx: u64
+    index: u64
 )
-    requires 40u64 <= deps.length && 40u64 <= sources.length && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx == 40u64 {
+    requires 40u64 <= deps.length && 40u64 <= sources.length && index <= 40u64
+    terminates by 40u64 - index {
+    transition index == 40u64 {
         true -> {},
         false -> {
-            deps[idx] = |cv|::CatalogDepRow {
+            deps[index] = |cv|::CatalogDepRow {
                 observer_kind: |cv|::OBS_WORKSPACE,
                 observer_id: 1u64,
                 observer_lineage: 500u64,
@@ -1271,7 +1271,7 @@ machine fill_forty_catalog_deps_and_reverse_sources(
                 prep_ordinal: 0u64,
                 prep_successor: 0u64,
                 purpose: 1u64,
-                ordinal: idx,
+                ordinal: index,
                 provider_has_nested_catalog: false,
                 provider_target: 7u64,
                 provider_root_role: |cv|::ROLE_PACKAGE,
@@ -1281,41 +1281,41 @@ machine fill_forty_catalog_deps_and_reverse_sources(
             };
             // Reverse key_id order (40..1) so heapsort must run on all 40 entries;
             // slot 39 (key_id 1) anchors workspace lineage 500 / resolution 900.
-            let rev_key: u64 = 40u64 - idx;
-            sources[idx] = |cv|::SourceCustodyEntry {
+            let rev_key: u64 = 40u64 - index;
+            sources[index] = |cv|::SourceCustodyEntry {
                 key_id: rev_key,
-                lineage: match idx == 39u64 {
+                lineage: match index == 39u64 {
                     true -> 500u64,
                     false -> 1000u64 + rev_key
                 },
-                resolution_id: match idx == 39u64 {
+                resolution_id: match index == 39u64 {
                     true -> 900u64,
                     false -> 2000u64 + rev_key
                 },
-                is_member_nav: idx == 39u64,
-                nav_id: idx
+                is_member_nav: index == 39u64,
+                nav_id: index
             };
-            fill_forty_catalog_deps_and_reverse_sources(deps, sources, idx + 1u64)
+            fill_forty_catalog_deps_and_reverse_sources(deps, sources, index + 1u64)
         }
     }
 }
 
 machine fill_reverse_observations(
     obs: @mutable [|cv|::ProjectedCatalogDependency],
-    idx: u64
+    index: u64
 )
-    requires 40u64 <= obs.length && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx == 40u64 {
+    requires 40u64 <= obs.length && index <= 40u64
+    terminates by 40u64 - index {
+    transition index == 40u64 {
         true -> {},
         false -> {
             // 30 distinct coordinates inserted in reverse order (30..1), followed by
             // 10 agreeing duplicate observations for coordinates 1..10.
-            let coord: u64 = match idx < 30u64 {
-                true -> 30u64 - idx,
-                false -> idx - 29u64
+            let coord: u64 = match index < 30u64 {
+                true -> 30u64 - index,
+                false -> index - 29u64
             };
-            obs[idx] = |cv|::ProjectedCatalogDependency {
+            obs[index] = |cv|::ProjectedCatalogDependency {
                 observer_id: coord,
                 has_preparation: false,
                 preparation_ordinal: 0u64,
@@ -1323,23 +1323,23 @@ machine fill_reverse_observations(
                 ordinal: 0u64,
                 custody_digest: 5000u64 + coord
             };
-            fill_reverse_observations(obs, idx + 1u64)
+            fill_reverse_observations(obs, index + 1u64)
         }
     }
 }
 
 machine verify_projected_thirty(
     projected: @[|cv|::ProjectedCatalogDependency],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires 30u64 <= projected.length && idx <= 30u64
-    terminates by 30u64 - idx {
-    transition idx == 30u64 {
+    requires 30u64 <= projected.length && index <= 30u64
+    terminates by 30u64 - index {
+    transition index == 30u64 {
         true -> true,
         false -> {
-            let expected: u64 = idx + 1u64;
-            match projected[idx].observer_id == expected && projected[idx].custody_digest == 5000u64 + expected {
-                true -> verify_projected_thirty(projected, idx + 1u64),
+            let expected: u64 = index + 1u64;
+            match projected[index].observer_id == expected && projected[index].custody_digest == 5000u64 + expected {
+                true -> verify_projected_thirty(projected, index + 1u64),
                 false -> false
             }
         }

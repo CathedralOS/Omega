@@ -46,9 +46,9 @@ public machine test_stage02_resolve_closure_phases()
     // Phase 1 negative twin: invalid asm block exit refuses blocks/calls admission.
     mutable p1_spec: |stage02|::Stage02ResolveSpec = base;
     p1_spec.asm_block_exit = 99u8;
-    let p1: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(p1_spec);
-    require_ok(p1.status == |stage02|::STAGE02_ERR_BLOCKS_AND_CALLS);
-    require_ok(p1.checked_subpackages == 1u64);
+    let second_param: |stage02|::Stage02ResolveEnvelopeResult = |stage02|::admit_stage02_resolve_closure(p1_spec);
+    require_ok(second_param.status == |stage02|::STAGE02_ERR_BLOCKS_AND_CALLS);
+    require_ok(second_param.checked_subpackages == 1u64);
 
     // Phase 2 negative twin: invalid scalar landing refuses constants/targets admission.
     mutable p2_spec: |stage02|::Stage02ResolveSpec = base;

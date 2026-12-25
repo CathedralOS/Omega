@@ -28,7 +28,7 @@ machine assert_true(
 public machine test_static_interrupts_and_installation_calls()
     satisfies StaticInterruptsAndForeignAbiTests::run
     crashes? Trap {
-    let ctx: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
+    let context: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
         |sifa|::StaticInterruptOpKind::Context,
         true,
         false,
@@ -39,7 +39,7 @@ public machine test_static_interrupts_and_installation_calls()
         8u64,
         8u64
     );
-    assert_true(ctx.valid && ctx.word_checks == 5u64 && !ctx.clears_debt_and_frame);
+    assert_true(context.valid && context.word_checks == 5u64 && !context.clears_debt_and_frame);
 
     let fin: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
         |sifa|::StaticInterruptOpKind::FinishCompletion,

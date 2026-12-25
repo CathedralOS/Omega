@@ -1684,12 +1684,12 @@ public machine test_packed_field_keeps_its_pointer_and_value_out_of_the_byte_scr
             @mutable bufs.bf_arg_rows[..]
         );
         require_ok(status == |bound_ir|::ALLOC_OK);
-        let regs: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
+        let registers: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
         let store: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
         let load: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1];
         require_ok(load.memory_width_bytes == 7 && store.memory_width_bytes == 7 && store.memory_offset == 3);
         require_ok(store.source_left_preg == load.source_left_preg && load.source_left_preg != load.destination_preg);
-        require_ok(store.source_left_preg != regs.right && store.source_right_preg != regs.right && load.destination_preg != regs.right);
+        require_ok(store.source_left_preg != registers.right && store.source_right_preg != registers.right && load.destination_preg != registers.right);
     }
 }
 

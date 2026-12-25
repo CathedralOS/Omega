@@ -221,16 +221,16 @@ public machine test_range_check_combine_and_fallthrough_forest(
 }
 
 machine zero_u32_buf(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     elem_index: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = 0u32;
-            zero_u32_buf(buf, elem_index + 1u64)
+            buffer[elem_index] = 0u32;
+            zero_u32_buf(buffer, elem_index + 1u64)
         }
     }
 }
@@ -273,7 +273,7 @@ public machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
 
     bufs.settlements[0u64] = 6u64;
 
-    let res: |rs|::FuseResult = |rs|::fuse_block_shifted_alu_and_ubfx(
+    let outcome: |rs|::FuseResult = |rs|::fuse_block_shifted_alu_and_ubfx(
         @mutable bufs.insts[..],
         8u64,
         @mutable bufs.deleted[..],
@@ -286,9 +286,9 @@ public machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
         63u8
     );
 
-    require_true(res.changed);
-    require_true(res.fused_count == 3u64);
-    require_true(res.new_len == 5u64);
+    require_true(outcome.changed);
+    require_true(outcome.fused_count == 3u64);
+    require_true(outcome.new_len == 5u64);
 
     // [0] ExtractBitsU64(v1 -> v3, shift=8, width=8)
     require_true(bufs.insts[0u64].kind == |rs|::IK_EXTRACT_BITS_U64);
@@ -444,14 +444,14 @@ public machine test_modular_inverse_divisibility(
     let shared: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(3u64, 2u32, true));
     let nonzero: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(3u64, 1u32, false));
     require_true(!power.folded && !shared.folded && !nonzero.folded);
-    let regs: |div|::DivisibilityRegisters = |div|::DivisibilityRegisters {
+    let registers: |div|::DivisibilityRegisters = |div|::DivisibilityRegisters {
         dividend: 1u32,
         remainder: 2u32,
         inverse: 3u32,
         rotated: 4u32,
         limit: 5u32
     };
-    let odd_rows: |div|::DivisibilityRewrite = |div|::lower_divisibility(divisibility_input(3u64, 1u32, true), regs);
+    let odd_rows: |div|::DivisibilityRewrite = |div|::lower_divisibility(divisibility_input(3u64, 1u32, true), registers);
     require_true(odd_rows.length == 4u8 && odd_rows.condition == |rs|::COND_ULE);
     require_true(odd_rows.steps[0u64].kind == |div|::DIV_MATERIALIZE && odd_rows.steps[0u64].immediate == odd.inverse);
     require_true(odd_rows.steps[1u64].kind == |div|::DIV_MULTIPLY && odd_rows.steps[1u64].dst == 2u32);
@@ -459,11 +459,11 @@ public machine test_modular_inverse_divisibility(
     mutable inverted: |div|::DivisibilityInput = divisibility_input(6u64, 1u32, true);
     inverted.compare_limit_first = true;
     inverted.condition = |rs|::COND_NE;
-    let even_rows: |div|::DivisibilityRewrite = |div|::lower_divisibility(inverted, regs);
+    let even_rows: |div|::DivisibilityRewrite = |div|::lower_divisibility(inverted, registers);
     require_true(even_rows.length == 5u8 && even_rows.condition == |rs|::COND_ULT);
     require_true(even_rows.steps[2u64].kind == |div|::DIV_ROTATE_RIGHT && even_rows.steps[2u64].immediate == 1u64);
     require_true(even_rows.steps[4u64].kind == |div|::DIV_COMPARE && even_rows.steps[4u64].lhs == 5u32 && even_rows.steps[4u64].rhs == 4u32);
-    let unfused: |div|::DivisibilityRewrite = |div|::lower_divisibility(divisibility_input(3u64, 2u32, true), regs);
+    let unfused: |div|::DivisibilityRewrite = |div|::lower_divisibility(divisibility_input(3u64, 2u32, true), registers);
     require_true(unfused.length == 0u8);
 }
 
@@ -535,12 +535,12 @@ public machine test_shifted_add_cmp_tst_and_word_alu(
 }
 
 machine mk_compare_zero(
-    src: u32,
+    source: u32,
     flags: u8
 ) -> |rs|::FuseInst {
     |rs|::FuseInst {
         kind: |rs|::IK_CMP_ZERO,
-        op0: src,
+        op0: source,
         op1: 0u32,
         op2: 0u32,
         op_count: 1u8,
@@ -911,71 +911,16 @@ public machine test_word_folder_alu_compare_test_and_move_guards(
         }
     ];
     let deleted: [bool8; 11] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false
     ];
     let defs: [u32; 16] = [
-        0u32,
-        0u32,
-        1u32,
-        1u32,
-        1u32,
-        0u32,
-        1u32,
-        1u32,
-        1u32,
-        1u32,
-        1u32,
-        1u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 1u32, 1u32, 1u32, 0u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 0u32, 0u32, 0u32, 0u32
     ];
     let uses: [u32; 16] = [
-        0u32,
-        2u32,
-        2u32,
-        1u32,
-        1u32,
-        3u32,
-        0u32,
-        1u32,
-        1u32,
-        1u32,
-        1u32,
-        1u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 2u32, 2u32, 1u32, 1u32, 3u32, 0u32, 1u32, 1u32, 1u32, 1u32, 1u32, 0u32, 0u32, 0u32, 0u32
     ];
     let pinned: [bool8; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     ];
 
     let alu_fold: |swf|::WordFoldResult = |swf|::match_word_alu_fold(@insts[..], @deleted[..], @defs[..], @uses[..], @pinned[..], 3u64);
@@ -1808,8 +1753,8 @@ public machine test_wired_all_strength_reduce_entrypoints(
     require_true(|sre|::sr_wrap_add_u64(18446744073709551615u64, 1u64) == 0u64);
 
     // 4. range_and_shift.omg
-    let b: |rs|::Bound = |sre|::sr_empty_bound();
-    require_true(b.kind == |rs|::BOUND_NONE);
+    let right: |rs|::Bound = |sre|::sr_empty_bound();
+    require_true(right.kind == |rs|::BOUND_NONE);
 
     // 5. shifted_word_and_flags.omg
     let wf: |swf|::WordFoldResult = |sre|::sr_empty_word_fold();
@@ -1817,17 +1762,17 @@ public machine test_wired_all_strength_reduce_entrypoints(
 }
 
 machine build_128_flag_blocks_loop(
-    idx: u64,
+    index: u64,
     blocks: @mutable [|swf|::FlagBlockSummary]
 )
-    requires idx <= 128u64 && 128u64 <=
+    requires index <= 128u64 && 128u64 <=
     blocks.length
-    terminates by 128u64 - idx {
-    transition idx < 128u64 {
+    terminates by 128u64 - index {
+    transition index < 128u64 {
         false -> {},
         true -> {
-            let id_u32: u32 = idx as u32;
-            blocks[idx] = match idx == 32u64 {
+            let id_u32: u32 = index as u32;
+            blocks[index] = match index == 32u64 {
                 true ->
                     // Block 32 overwrites flags: blocks 0..=32 must not see downstream readers.
                     |swf|::FlagBlockSummary {
@@ -1839,7 +1784,7 @@ machine build_128_flag_blocks_loop(
                         successor_1: 0u32
                     },
                 false ->
-                    match idx == 64u64 {
+                    match index == 64u64 {
                         true ->
                             // Diamond fork: reaches both block 65 (chain -> 127 SIGNED) and block 126 (UNSIGNED).
                             |swf|::FlagBlockSummary {
@@ -1851,7 +1796,7 @@ machine build_128_flag_blocks_loop(
                                 successor_1: 126u32
                             },
                         false ->
-                            match idx == 126u64 {
+                            match index == 126u64 {
                                 true ->
                                     |swf|::FlagBlockSummary {
                                         block_id: id_u32,
@@ -1862,7 +1807,7 @@ machine build_128_flag_blocks_loop(
                                         successor_1: 0u32
                                     },
                                 false ->
-                                    match idx == 127u64 {
+                                    match index == 127u64 {
                                         true ->
                                             |swf|::FlagBlockSummary {
                                                 block_id: id_u32,
@@ -1873,7 +1818,7 @@ machine build_128_flag_blocks_loop(
                                                 successor_1: 0u32
                                             },
                                         false ->
-                                            match idx == 125u64 {
+                                            match index == 125u64 {
                                                 true ->
                                                     |swf|::FlagBlockSummary {
                                                         block_id: id_u32,
@@ -1889,7 +1834,7 @@ machine build_128_flag_blocks_loop(
                                                         local_readers: 0u8,
                                                         passes_through: true,
                                                         successor_count: 1u8,
-                                                        successor_0: (idx + 1u64) as u32,
+                                                        successor_0: (index + 1u64) as u32,
                                                         successor_1: 0u32
                                                     }
                                             }
@@ -1897,36 +1842,36 @@ machine build_128_flag_blocks_loop(
                             }
                     }
             };
-            build_128_flag_blocks_loop(idx + 1u64, blocks)
+            build_128_flag_blocks_loop(index + 1u64, blocks)
         }
     }
 }
 
 machine verify_128_flag_entries_loop(
-    idx: u64,
+    index: u64,
     worklist_entries: @[u8],
     reference_entries: @[u8]
 ) -> bool8
-    requires idx <= 128u64 && 128u64 <= worklist_entries.length && 128u64 <= reference_entries.length
-    terminates by 128u64 - idx {
-    transition idx < 128u64 {
+    requires index <= 128u64 && 128u64 <= worklist_entries.length && 128u64 <= reference_entries.length
+    terminates by 128u64 - index {
+    transition index < 128u64 {
         false -> true,
         true -> {
-            let expected: u8 = match idx <= 32u64 {
+            let expected: u8 = match index <= 32u64 {
                 true -> 0u8,
                 false ->
-                    match idx <= 64u64 {
+                    match index <= 64u64 {
                         true -> |swf|::FLAG_READ_SIGNED | |swf|::FLAG_READ_UNSIGNED,
                         false ->
-                            match idx == 126u64 {
+                            match index == 126u64 {
                                 true -> |swf|::FLAG_READ_UNSIGNED,
                                 false -> |swf|::FLAG_READ_SIGNED
                             }
                     }
             };
-            match worklist_entries[idx] == expected && reference_entries[idx] == expected {
+            match worklist_entries[index] == expected && reference_entries[index] == expected {
                 false -> false,
-                true -> verify_128_flag_entries_loop(idx + 1u64, worklist_entries, reference_entries)
+                true -> verify_128_flag_entries_loop(index + 1u64, worklist_entries, reference_entries)
             }
         }
     }

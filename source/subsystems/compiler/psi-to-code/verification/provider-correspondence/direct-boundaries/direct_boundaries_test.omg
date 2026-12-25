@@ -75,12 +75,12 @@ public machine test_scoped_selection_nominees_and_receipt_custody(
     let bad3: [u64; 3] = [1u64, 1u64, 3u64];
     let bad4: [u64; 2] = [3u64, 1u64];
     let bad5: [u64; 3] = [1u64, 3u64, 4u64];
-    let r1: u8 = |sc|::check_nominees(@bad1[..], @matches[..]);
+    let second_value: u8 = |sc|::check_nominees(@bad1[..], @matches[..]);
     let r2: u8 = |sc|::check_nominees(@bad2[..], @matches[..]);
     let r3: u8 = |sc|::check_nominees(@bad3[..], @matches[..]);
     let r4: u8 = |sc|::check_nominees(@bad4[..], @matches[..]);
     let r5: u8 = |sc|::check_nominees(@bad5[..], @matches[..]);
-    require_true(r1 == |sc|::SCOPED_ERR_NOMINEES_DIFFER);
+    require_true(second_value == |sc|::SCOPED_ERR_NOMINEES_DIFFER);
     require_true(r2 == |sc|::SCOPED_ERR_NOMINEES_DIFFER);
     require_true(r3 == |sc|::SCOPED_ERR_NOMINEES_DIFFER);
     require_true(r4 == |sc|::SCOPED_ERR_NOMINEES_DIFFER);
@@ -828,17 +828,17 @@ public machine test_wired_all_direct_boundaries_entrypoints(
 machine fill_even_odd_ordinals_48(
     operands: @mutable [u64],
     cb_formals: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires operands.length == 24u64 && cb_formals.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    requires operands.length == 24u64 && cb_formals.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
             // Reversed order to ensure order independence of bitmask coverage.
-            let rev: u64 = 23u64 - i;
-            operands[i] = rev + rev;
-            cb_formals[i] = rev + rev + 1u64;
-            fill_even_odd_ordinals_48(operands, cb_formals, i + 1u64)
+            let rev: u64 = 23u64 - index;
+            operands[index] = rev + rev;
+            cb_formals[index] = rev + rev + 1u64;
+            fill_even_odd_ordinals_48(operands, cb_formals, index + 1u64)
         },
         _ -> {}
     }
@@ -847,66 +847,66 @@ machine fill_even_odd_ordinals_48(
 machine fill_services_32_and_ceilings_64(
     services: @mutable [|sch|::ServiceDeclInput],
     ceilings: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires services.length == 32u64 && ceilings.length == 64u64 && i <= 32u64
-    terminates by 32u64 - i {
-    transition i < 32u64 {
+    requires services.length == 32u64 && ceilings.length == 64u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
-            let sid: u64 = i + 1u64;
-            let rev_ident: u64 = 1000u64 + (32u64 - i);
-            services[i] = |sch|::ServiceDeclInput { id: sid, identity_id: rev_ident, parents_len: 0u64 };
+            let sid: u64 = index + 1u64;
+            let rev_ident: u64 = 1000u64 + (32u64 - index);
+            services[index] = |sch|::ServiceDeclInput { id: sid, identity_id: rev_ident, parents_len: 0u64 };
             // 64 raw reversed+duplicated entries into 32-entry scratch exercises full-buffer compaction.
-            ceilings[i] = sid;
-            ceilings[i + 32u64] = sid;
-            fill_services_32_and_ceilings_64(services, ceilings, i + 1u64)
+            ceilings[index] = sid;
+            ceilings[index + 32u64] = sid;
+            fill_services_32_and_ceilings_64(services, ceilings, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine verify_sorted_reach_32(
-    arr: @[u64],
-    i: u64
+    array: @[u64],
+    index: u64
 )
-    requires arr.length >= 32u64 && i <= 32u64
-    terminates by 32u64 - i
+    requires array.length >= 32u64 && index <= 32u64
+    terminates by 32u64 - index
     crashes? Trap {
-    transition i < 32u64 {
+    transition index < 32u64 {
         true -> {
-            require_true(arr[i] == 1001u64 + i);
-            verify_sorted_reach_32(arr, i + 1u64)
+            require_true(array[index] == 1001u64 + index);
+            verify_sorted_reach_32(array, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_rev_dup_u64_48(
-    arr: @mutable [u64],
-    i: u64
+    array: @mutable [u64],
+    index: u64
 )
-    requires arr.length == 48u64 && i <= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires array.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            arr[i] = 24u64 - (i % 24u64);
-            fill_rev_dup_u64_48(arr, i + 1u64)
+            array[index] = 24u64 - (index % 24u64);
+            fill_rev_dup_u64_48(array, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine verify_sorted_u64_24(
-    arr: @[u64],
-    i: u64
+    array: @[u64],
+    index: u64
 )
-    requires arr.length >= 24u64 && i <= 24u64
-    terminates by 24u64 - i
+    requires array.length >= 24u64 && index <= 24u64
+    terminates by 24u64 - index
     crashes? Trap {
-    transition i < 24u64 {
+    transition index < 24u64 {
         true -> {
-            require_true(arr[i] == i + 1u64);
-            verify_sorted_u64_24(arr, i + 1u64)
+            require_true(array[index] == index + 1u64);
+            verify_sorted_u64_24(array, index + 1u64)
         },
         _ -> {}
     }

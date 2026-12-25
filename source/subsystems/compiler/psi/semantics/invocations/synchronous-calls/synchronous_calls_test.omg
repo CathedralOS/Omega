@@ -306,8 +306,8 @@ public machine test_installed_bounds_and_condition_demand()
     ];
     mutable visited: [bool8; 4] = [false, false, false, false];
     // Declaration 4 with address_model_only=true visits only condition 1 (app mask 16), not condition 2 (64)
-    let a1: u64 = |sc|::include_condition_subject(@rows[..], |sc|::SUBJ_DECLARATION, 4u64, true, @mutable visited[..]);
-    require_true(a1 == 16u64);
+    let second_arg: u64 = |sc|::include_condition_subject(@rows[..], |sc|::SUBJ_DECLARATION, 4u64, true, @mutable visited[..]);
+    require_true(second_arg == 16u64);
     // Re-querying Declaration 4 with address_model_only=false visits only unvisited condition 2 (64), NOT condition 1 again
     let a2: u64 = |sc|::include_condition_subject(@rows[..], |sc|::SUBJ_DECLARATION, 4u64, false, @mutable visited[..]);
     require_true(a2 == 64u64);

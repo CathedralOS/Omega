@@ -121,11 +121,11 @@ machine visit(
     )
         requires occupied < 9
         crashes? Trap {
-        let k: u64 in |numeric_policy|::Trapping = occupied as + |numeric_policy|::Trapping;
+        let key: u64 in |numeric_policy|::Trapping = occupied as + |numeric_policy|::Trapping;
         lattice.configurations = lattice.configurations + 1;
         lattice.partition = lattice.partition + weight;
-        lattice.first = lattice.first + weight * k;
-        lattice.second = lattice.second + weight * k * k;
+        lattice.first = lattice.first + weight * key;
+        lattice.second = lattice.second + weight * key * key;
         lattice.histogram[occupied] = lattice.histogram[occupied] + weight;
     }
 

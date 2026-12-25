@@ -133,8 +133,8 @@ public machine test_catalog_rejections_and_fixed_activation_dedup()
     let has_fixed: [bool8; 5] = [true, false, true, true, true];
     let binding_ids: [u64; 5] = [40u64, 99u64, 20u64, 40u64, 30u64];
     mutable deduped: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let n: u64 = |ib|::dedup_fixed_activation_bindings(@has_fixed[..], @binding_ids[..], @mutable deduped[..]);
-    assert_true(n == 3u64);
+    let count: u64 = |ib|::dedup_fixed_activation_bindings(@has_fixed[..], @binding_ids[..], @mutable deduped[..]);
+    assert_true(count == 3u64);
     assert_true(deduped[0u64] == 40u64 && deduped[1u64] == 20u64 && deduped[2u64] == 30u64);
 
     // Mismatched lengths and insufficient capacity fail closed without mutating out_bindings.
@@ -424,32 +424,32 @@ public machine test_large_retained_handler_catalog()
     verify_sorted_rows(@out_fast[..], 0u64);
 
     machine fill_rev_rows(
-        dst: @mutable [|ib|::HandlerRow],
-        idx: u64
+        destination: @mutable [|ib|::HandlerRow],
+        index: u64
     )
-        requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             true -> {
-                let rev: u64 = 47u64 - idx;
-                dst[idx] = mk_row(rev + 1u64, 10u64, rev, false, 128u64, 16u64);
-                fill_rev_rows(dst, idx + 1u64)
+                let rev: u64 = 47u64 - index;
+                destination[index] = mk_row(rev + 1u64, 10u64, rev, false, 128u64, 16u64);
+                fill_rev_rows(destination, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine verify_sorted_rows(
-        src: @[|ib|::HandlerRow],
-        idx: u64
+        source: @[|ib|::HandlerRow],
+        index: u64
     )
-        requires src.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires source.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             true -> {
-                assert_true(src[idx].installation_machine == idx + 1u64 && src[idx].placement_index == idx);
-                verify_sorted_rows(src, idx + 1u64)
+                assert_true(source[index].installation_machine == index + 1u64 && source[index].placement_index == index);
+                verify_sorted_rows(source, index + 1u64)
             },
             false -> {}
         }

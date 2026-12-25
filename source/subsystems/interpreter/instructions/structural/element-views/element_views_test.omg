@@ -28,7 +28,7 @@ machine assert_true(
 public machine test_immutable_sequence_and_typed_selection()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap {
-    let v0: |im|::StructuralValueSummary = |im|::StructuralValueSummary {
+    let first_value: |im|::StructuralValueSummary = |im|::StructuralValueSummary {
         opaque_identity: 10u64,
         structural_type: 1u64,
         path_len: 0u64,
@@ -46,8 +46,8 @@ public machine test_immutable_sequence_and_typed_selection()
         qual_count: 0u64,
         projected_qual_count: 0u64
     };
-    let good_vals: [|im|::StructuralValueSummary; 2] = [v0, v0];
-    let bad_vals: [|im|::StructuralValueSummary; 2] = [v0, v_bad];
+    let good_vals: [|im|::StructuralValueSummary; 2] = [first_value, first_value];
+    let bad_vals: [|im|::StructuralValueSummary; 2] = [first_value, v_bad];
     mutable seq_out: [|im|::StructuralValueSummary; 2];
 
     let ok_seq: |im|::ImmutableSequenceSliceOutcome = |im|::build_immutable_sequence_slice(2u64, 2u64, 64u64, 256u64, @good_vals[..], @mutable seq_out[..]);
@@ -73,10 +73,28 @@ public machine test_immutable_sequence_and_typed_selection()
         min_value: 1u64,
         max_value: 10u64
     };
-    let el: |tv|::TypedLeaf = |tv|::empty_typed_leaf();
-    let srcs: [|tv|::TypedLeaf; 8] = [s0, el, el, el, el, el, el, el];
-    let tgts: [|tv|::TypedLeaf; 8] = [t0, el, el, el, el, el, el, el];
-    let dup_tgts: [|tv|::TypedLeaf; 8] = [t0, t0, el, el, el, el, el, el];
+    let element: |tv|::TypedLeaf = |tv|::empty_typed_leaf();
+    let srcs: [|tv|::TypedLeaf; 8] = [
+        s0,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element
+    ];
+    let tgts: [|tv|::TypedLeaf; 8] = [
+        t0,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element
+    ];
+    let dup_tgts: [|tv|::TypedLeaf; 8] = [t0, t0, element, element, element, element, element, element];
 
     let sel_ok: |tv|::TypedSelectionResult = |tv|::select_typed_element_slices(@srcs[..], @tgts[..], 1u64, 3u64, 7u64, 2u64, 200u64, 16u64);
     let sel_oob: |tv|::TypedSelectionResult = |tv|::select_typed_element_slices(@srcs[..], @tgts[..], 1u64, 3u64, 7u64, 4u64, 200u64, 16u64);
@@ -118,8 +136,19 @@ public machine test_representation_views_windows_and_leaves()
     let win: |rv|::ProviderByteWindow = |rv|::provider_byte_window_header(rep, 1u64, 4u64);
     assert_true(win.ok && win.has_window && win.allocation_id == 9u64 && win.byte_offset == 21u64 && win.byte_len == 15u64);
 
-    let pos: |rv|::ScalarPositionResult = |rv|::rep_scalar_position_slice(rep, @leaves[..], 1u64, 4u64, 2u64, 2u64, 8u64, |rv|::CLOSED_SCALAR_INT, 8u64, false);
-    assert_true(pos.ok && pos.byte_position == 19u64 && pos.width == 1u64 && pos.leaf_idx == 1u64);
+    let position: |rv|::ScalarPositionResult = |rv|::rep_scalar_position_slice(
+        rep,
+        @leaves[..],
+        1u64,
+        4u64,
+        2u64,
+        2u64,
+        8u64,
+        |rv|::CLOSED_SCALAR_INT,
+        8u64,
+        false
+    );
+    assert_true(position.ok && position.byte_position == 19u64 && position.width == 1u64 && position.leaf_idx == 1u64);
 
     assert_true(|rv|::find_leaf_at_offset_slice(@leaves[..], 2u64, 2u64) == 0u64);
     assert_true(|rv|::find_leaf_at_offset_slice(@leaves[..], 2u64, 4u64) == 1u64);
@@ -204,7 +233,7 @@ public machine test_provider_window_scales_only_element_indices()
     mutable rep: |rv|::RepresentationViewHeader = |rv|::of_provider_bytes_header(9u64, 20u64, 24u64, 4u64, 1u64);
     rep.start = 2u64;
     rep.length = 3u64;
-    let pos: |rv|::ScalarPositionResult = |rv|::rep_scalar_position_slice(
+    let position: |rv|::ScalarPositionResult = |rv|::rep_scalar_position_slice(
         rep,
         @leaves[..],
         1u64,
@@ -216,10 +245,10 @@ public machine test_provider_window_scales_only_element_indices()
         32u64,
         false
     );
-    assert_true(pos.ok && pos.byte_position == 6u64);
+    assert_true(position.ok && position.byte_position == 6u64);
     let win: |rv|::ProviderByteWindow = |rv|::provider_byte_window_header(rep, 1u64, 3u64);
     assert_true(win.ok && win.has_window && win.allocation_id == 9u64 && win.byte_offset == 26u64 && win.byte_len == 8u64);
-    assert_true(pos.byte_position == 6u64 && win.byte_offset == 20u64 + pos.byte_position);
+    assert_true(position.byte_position == 6u64 && win.byte_offset == 20u64 + position.byte_position);
     let end: |rv|::ProviderByteWindow = |rv|::provider_byte_window_header(rep, 3u64, 3u64);
     assert_true(end.ok && end.byte_offset == 34u64 && end.byte_len == 0u64);
     assert_true(!|rv|::provider_byte_window_header(rep, 0u64, 4u64).ok);
@@ -440,8 +469,8 @@ public machine test_unified_element_views_entrypoints()
     assert_true(!|entry|::access_admits_referent(|ev|::ACCESS_MUTABLE_BORROW, |ev|::ACCESS_SHARED_BORROW));
 
     // immutable_sequence: build sequence within budget vs fail-closed length mismatch.
-    let s: |im|::StructuralValueSummary = |entry|::empty_structural_summary();
-    let vals: [|im|::StructuralValueSummary; 2] = [s, s];
+    let text: |im|::StructuralValueSummary = |entry|::empty_structural_summary();
+    let vals: [|im|::StructuralValueSummary; 2] = [text, text];
     mutable seq_out: [|im|::StructuralValueSummary; 2];
     let ok_seq: |im|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(2u64, 2u64, 8u64, 64u64, @vals[..], @mutable seq_out[..]);
     let bad_seq: |im|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(2u64, 1u64, 8u64, 64u64, @vals[..], @mutable seq_out[..]);

@@ -3854,19 +3854,19 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
     test_buffers.dominator_masks[0u64] = 0u64;
 
     machine fill_idoms(
-        buf: @mutable [u64],
-        i: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires buf.length == 24u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires buffer.length == 24u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> {},
             true -> {
-                buf[i] = match i == 0u64 {
+                buffer[index] = match index == 0u64 {
                     true -> 0u64,
-                    false -> i - 1u64
+                    false -> index - 1u64
                 };
-                fill_idoms(buf, i + 1u64)
+                fill_idoms(buffer, index + 1u64)
             }
         }
     }
@@ -3989,38 +3989,38 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
     test_buffers.dominator_masks[0u64] = 80u64;
 
     machine fill_chain_edges(
-        buf: @mutable [|source_publication|::MachineCallEdge],
-        idx: u64
+        buffer: @mutable [|source_publication|::MachineCallEdge],
+        index: u64
     )
-        requires buf.length == 73u64 && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx < 70u64 {
+        requires buffer.length == 73u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                buf[idx] = |source_publication|::MachineCallEdge {
-                    caller_index: idx,
-                    callee_index: idx + 1u64,
+                buffer[index] = |source_publication|::MachineCallEdge {
+                    caller_index: index,
+                    callee_index: index + 1u64,
                     is_invoke_no_normal: false
                 };
-                fill_chain_edges(buf, idx + 1u64)
+                fill_chain_edges(buffer, index + 1u64)
             }
         }
     }
 
     machine check_bool_range(
-        buf: @[bool8],
-        idx: u64,
+        buffer: @[bool8],
+        index: u64,
         end: u64,
         expected: bool8
     ) -> bool8
-        requires idx <= end && end <= buf.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= buffer.length
+        terminates by end - index {
+        transition index < end {
             false -> true,
             true ->
-                match buf[idx] == expected {
+                match buffer[index] == expected {
                     false -> false,
-                    true -> check_bool_range(buf, idx + 1u64, end, expected)
+                    true -> check_bool_range(buffer, index + 1u64, end, expected)
                 }
         }
     }
@@ -4220,40 +4220,40 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     machine fill_kahn_chain(
         edges: @mutable [|source_publication|::AggregateDependencyEdge],
         elig: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires edges.length == 299u64 && elig.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx < 300u64 {
+        requires edges.length == 299u64 && elig.length == 300u64 && index <= 300u64
+        terminates by 300u64 - index {
+        transition index < 300u64 {
             false -> {},
             true -> {
-                elig[idx] = true;
-                match idx < 299u64 {
+                elig[index] = true;
+                match index < 299u64 {
                     true -> {
-                        edges[idx] = |source_publication|::AggregateDependencyEdge { producer_candidate: idx, waiter_candidate: idx + 1u64 };
+                        edges[index] = |source_publication|::AggregateDependencyEdge { producer_candidate: index, waiter_candidate: index + 1u64 };
                     },
                     false -> {}
                 };
-                fill_kahn_chain(edges, elig, idx + 1u64)
+                fill_kahn_chain(edges, elig, index + 1u64)
             }
         }
     }
 
     machine fill_alias_chain(
-        buf: @mutable [|source_publication|::PlaceUseEvent],
-        idx: u64
+        buffer: @mutable [|source_publication|::PlaceUseEvent],
+        index: u64
     )
-        requires buf.length == 280u64 && idx <= 279u64
-        terminates by 279u64 - idx {
-        transition idx < 279u64 {
+        requires buffer.length == 280u64 && index <= 279u64
+        terminates by 279u64 - index {
+        transition index < 279u64 {
             false -> {},
             true -> {
-                buf[idx] = |source_publication|::PlaceUseEvent {
+                buffer[index] = |source_publication|::PlaceUseEvent {
                     event_kind: 1u8,
-                    operation_index: 10u64 + idx,
-                    place_identifier: idx as u32,
+                    operation_index: 10u64 + index,
+                    place_identifier: index as u32,
                     has_target_place: true,
-                    target_place: (idx + 1u64) as u32,
+                    target_place: (index + 1u64) as u32,
                     access_is_shared: true,
                     access_is_mutable_borrow: false,
                     target_is_shared_borrow: true,
@@ -4262,7 +4262,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
                     callee_is_known_machine: false,
                     callee_index: 0u64
                 };
-                fill_alias_chain(buf, idx + 1u64)
+                fill_alias_chain(buffer, index + 1u64)
             }
         }
     }

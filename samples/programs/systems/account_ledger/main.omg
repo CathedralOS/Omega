@@ -61,13 +61,13 @@ data Main {
 
 machine do_deposit(
     main: @mutable Main,
-    idx: i32 in |numeric_policy|::Wrapping,
+    index: i32 in |numeric_policy|::Wrapping,
     amount: i32 in |numeric_policy|::Wrapping
 )
     terminates? {
-    transition idx == 0 {
+    transition index == 0 {
         true -> dep0(main, amount),
-        _ -> dep_try1(main, idx, amount)
+        _ -> dep_try1(main, index, amount)
     }
 
     machine dep0(
@@ -80,13 +80,13 @@ machine do_deposit(
 
     machine dep_try1(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping,
+        index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition idx == 1 {
+        transition index == 1 {
             true -> dep1(main, amount),
-            _ -> dep_try2(main, idx, amount)
+            _ -> dep_try2(main, index, amount)
         }
     }
 
@@ -100,11 +100,11 @@ machine do_deposit(
 
     machine dep_try2(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping,
+        index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition idx == 2 {
+        transition index == 2 {
             true -> dep2(main, amount),
             _ -> dep3(main, amount)
         }
@@ -129,13 +129,13 @@ machine do_deposit(
 
 machine do_withdraw(
     main: @mutable Main,
-    idx: i32 in |numeric_policy|::Wrapping,
+    index: i32 in |numeric_policy|::Wrapping,
     amount: i32 in |numeric_policy|::Wrapping
 )
     terminates? {
-    transition idx == 0 {
+    transition index == 0 {
         true -> wd0(main, amount),
-        _ -> wd_try1(main, idx, amount)
+        _ -> wd_try1(main, index, amount)
     }
 
     machine wd0(
@@ -148,13 +148,13 @@ machine do_withdraw(
 
     machine wd_try1(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping,
+        index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition idx == 1 {
+        transition index == 1 {
             true -> wd1(main, amount),
-            _ -> wd_try2(main, idx, amount)
+            _ -> wd_try2(main, index, amount)
         }
     }
 
@@ -168,11 +168,11 @@ machine do_withdraw(
 
     machine wd_try2(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping,
+        index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition idx == 2 {
+        transition index == 2 {
             true -> wd2(main, amount),
             _ -> wd3(main, amount)
         }
@@ -197,12 +197,12 @@ machine do_withdraw(
 
 machine do_freeze(
     main: @mutable Main,
-    idx: i32 in |numeric_policy|::Wrapping
+    index: i32 in |numeric_policy|::Wrapping
 )
     terminates? {
-    transition idx == 0 {
+    transition index == 0 {
         true -> fr0(main),
-        _ -> fr_try1(main, idx)
+        _ -> fr_try1(main, index)
     }
 
     machine fr0(
@@ -214,12 +214,12 @@ machine do_freeze(
 
     machine fr_try1(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition idx == 1 {
+        transition index == 1 {
             true -> fr1(main),
-            _ -> fr_try2(main, idx)
+            _ -> fr_try2(main, index)
         }
     }
 
@@ -232,10 +232,10 @@ machine do_freeze(
 
     machine fr_try2(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition idx == 2 {
+        transition index == 2 {
             true -> fr2(main),
             _ -> fr3(main)
         }
@@ -258,12 +258,12 @@ machine do_freeze(
 
 machine do_unfreeze(
     main: @mutable Main,
-    idx: i32 in |numeric_policy|::Wrapping
+    index: i32 in |numeric_policy|::Wrapping
 )
     terminates? {
-    transition idx == 0 {
+    transition index == 0 {
         true -> uf0(main),
-        _ -> uf_try1(main, idx)
+        _ -> uf_try1(main, index)
     }
 
     machine uf0(
@@ -275,12 +275,12 @@ machine do_unfreeze(
 
     machine uf_try1(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition idx == 1 {
+        transition index == 1 {
             true -> uf1(main),
-            _ -> uf_try2(main, idx)
+            _ -> uf_try2(main, index)
         }
     }
 
@@ -293,10 +293,10 @@ machine do_unfreeze(
 
     machine uf_try2(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition idx == 2 {
+        transition index == 2 {
             true -> uf2(main),
             _ -> uf3(main)
         }
@@ -320,31 +320,31 @@ machine do_unfreeze(
 // Read frozen flag (value-returning).
 machine is_frozen(
     main: @mutable Main,
-    idx: i32 in |numeric_policy|::Wrapping
+    index: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping
     terminates? {
-    transition idx == 0 {
+    transition index == 0 {
         true -> (main.accounts[0].frozen),
-        _ -> try_f1(main, idx)
+        _ -> try_f1(main, index)
     }
 
     machine try_f1(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
         terminates? {
-        transition idx == 1 {
+        transition index == 1 {
             true -> (main.accounts[1].frozen),
-            _ -> try_f2(main, idx)
+            _ -> try_f2(main, index)
         }
     }
 
     machine try_f2(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
         terminates? {
-        transition idx == 2 {
+        transition index == 2 {
             true -> (main.accounts[2].frozen),
             _ -> (main.accounts[3].frozen)
         }
@@ -354,33 +354,33 @@ machine is_frozen(
 // ── value-returning: balance_of (counts each query, then reads account balance) ──
 machine balance_of(
     main: @mutable Main,
-    idx: i32 in |numeric_policy|::Wrapping
+    index: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping
     terminates? {
     main.query_count = main.query_count + 1;
-    transition idx == 0 {
+    transition index == 0 {
         true -> read0(main),
-        _ -> try1(main, idx)
+        _ -> try1(main, index)
     }
 
     machine read0(
         main: @mutable Main
     ) -> i32 in |numeric_policy|::Wrapping
         terminates? {
-        let b: i32 in |numeric_policy|::Wrapping = main.accounts[0].balance;
+        let right: i32 in |numeric_policy|::Wrapping = main.accounts[0].balance;
         transition {
-            _ -> (b)
+            _ -> (right)
         }
     }
 
     machine try1(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
         terminates? {
-        transition idx == 1 {
+        transition index == 1 {
             true -> read1(main),
-            _ -> try2(main, idx)
+            _ -> try2(main, index)
         }
     }
 
@@ -388,18 +388,18 @@ machine balance_of(
         main: @mutable Main
     ) -> i32 in |numeric_policy|::Wrapping
         terminates? {
-        let b: i32 in |numeric_policy|::Wrapping = main.accounts[1].balance;
+        let right: i32 in |numeric_policy|::Wrapping = main.accounts[1].balance;
         transition {
-            _ -> (b)
+            _ -> (right)
         }
     }
 
     machine try2(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
         terminates? {
-        transition idx == 2 {
+        transition index == 2 {
             true -> read2(main),
             _ -> read3(main)
         }
@@ -409,9 +409,9 @@ machine balance_of(
         main: @mutable Main
     ) -> i32 in |numeric_policy|::Wrapping
         terminates? {
-        let b: i32 in |numeric_policy|::Wrapping = main.accounts[2].balance;
+        let right: i32 in |numeric_policy|::Wrapping = main.accounts[2].balance;
         transition {
-            _ -> (b)
+            _ -> (right)
         }
     }
 
@@ -419,9 +419,9 @@ machine balance_of(
         main: @mutable Main
     ) -> i32 in |numeric_policy|::Wrapping
         terminates? {
-        let b: i32 in |numeric_policy|::Wrapping = main.accounts[3].balance;
+        let right: i32 in |numeric_policy|::Wrapping = main.accounts[3].balance;
         transition {
-            _ -> (b)
+            _ -> (right)
         }
     }
 }
@@ -431,98 +431,98 @@ machine total(
     main: @mutable Main
 ) -> i32 in |numeric_policy|::Wrapping
     terminates? {
-    let t: i32 in |numeric_policy|::Wrapping = main.accounts[0].balance + main.accounts[1].balance + main.accounts[2].balance + main.accounts[3].balance;
+    let target: i32 in |numeric_policy|::Wrapping = main.accounts[0].balance + main.accounts[1].balance + main.accounts[2].balance + main.accounts[3].balance;
     transition {
-        _ -> (t)
+        _ -> (target)
     }
 }
 
 // ── case dispatcher: apply a transaction to an account index ──────────────────
 machine apply(
     main: @mutable Main,
-    idx: i32 in |numeric_policy|::Wrapping,
+    index: i32 in |numeric_policy|::Wrapping,
     tx: Transaction
 )
     terminates? {
     transition tx {
-        Transaction::Deposit { amount } -> check_frozen_dep(main, idx, amount),
-        Transaction::Withdraw { amount } -> check_frozen_wd(main, idx, amount),
-        Transaction::Transfer { to, amount } -> xfer(main, idx, to, amount),
-        Transaction::Freeze -> do_freeze_now(main, idx),
-        Transaction::Unfreeze -> do_unfreeze_now(main, idx),
+        Transaction::Deposit { amount } -> check_frozen_dep(main, index, amount),
+        Transaction::Withdraw { amount } -> check_frozen_wd(main, index, amount),
+        Transaction::Transfer { to, amount } -> xfer(main, index, to, amount),
+        Transaction::Freeze -> do_freeze_now(main, index),
+        Transaction::Unfreeze -> do_unfreeze_now(main, index),
         Transaction::Query -> do_query(main),
         _ -> done(main)
     }
 
     machine check_frozen_dep(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping,
+        index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let frozen: i32 in |numeric_policy|::Wrapping = is_frozen(main, idx);
+        let frozen: i32 in |numeric_policy|::Wrapping = is_frozen(main, index);
         transition frozen == 0 {
-            true -> exec_dep(main, idx, amount),
+            true -> exec_dep(main, index, amount),
             _ -> done(main)
         }
     }
 
     machine exec_dep(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping,
+        index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        do_deposit(main, idx, amount);
+        do_deposit(main, index, amount);
     }
 
     machine check_frozen_wd(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping,
+        index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let frozen: i32 in |numeric_policy|::Wrapping = is_frozen(main, idx);
+        let frozen: i32 in |numeric_policy|::Wrapping = is_frozen(main, index);
         transition frozen == 0 {
-            true -> exec_wd(main, idx, amount),
+            true -> exec_wd(main, index, amount),
             _ -> done(main)
         }
     }
 
     machine exec_wd(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping,
+        index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        do_withdraw(main, idx, amount);
+        do_withdraw(main, index, amount);
     }
 
     machine xfer(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping,
+        index: i32 in |numeric_policy|::Wrapping,
         to: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        do_withdraw(main, idx, amount);
+        do_withdraw(main, index, amount);
         do_deposit(main, to, amount);
     }
 
     machine do_freeze_now(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        do_freeze(main, idx);
+        do_freeze(main, index);
     }
 
     machine do_unfreeze_now(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Wrapping
+        index: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        do_unfreeze(main, idx);
+        do_unfreeze(main, index);
     }
 
     machine do_query(
@@ -722,8 +722,8 @@ machine main(
     )
         terminates?
         blocks? {
-        let t: i32 in |numeric_policy|::Wrapping = total(main);
-        transition t == 230 {
+        let target: i32 in |numeric_policy|::Wrapping = total(main);
+        transition target == 230 {
             true -> blocks? good(main),
             _ -> blocks? bad_total(main)
         }

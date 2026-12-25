@@ -130,11 +130,11 @@ public machine test_unique_installed_machine_soa()
     let dense: [u64; 4] = [1u64, 2u64, 3u64, 10u64];
     let sorted: bool8 = |ist|::installed_machines_sorted(@dense[..]);
     assert_true(sorted);
-    let r1: |ist|::MachineLookupResult = |ist|::find_unique_installed_machine_soa(@dense[..], 1u64, sorted);
+    let second_value: |ist|::MachineLookupResult = |ist|::find_unique_installed_machine_soa(@dense[..], 1u64, sorted);
     let r3: |ist|::MachineLookupResult = |ist|::find_unique_installed_machine_soa(@dense[..], 3u64, sorted);
     let r10: |ist|::MachineLookupResult = |ist|::find_unique_installed_machine_soa(@dense[..], 10u64, sorted);
     let r_miss: |ist|::MachineLookupResult = |ist|::find_unique_installed_machine_soa(@dense[..], 7u64, sorted);
-    assert_true(r1.status == |ist|::MACHINE_LOOKUP_UNIQUE && r1.index == 0u64);
+    assert_true(second_value.status == |ist|::MACHINE_LOOKUP_UNIQUE && second_value.index == 0u64);
     assert_true(r3.status == |ist|::MACHINE_LOOKUP_UNIQUE && r3.index == 2u64);
     assert_true(r10.status == |ist|::MACHINE_LOOKUP_UNIQUE && r10.index == 3u64);
     assert_true(r_miss.status == |ist|::MACHINE_LOOKUP_MISSING);

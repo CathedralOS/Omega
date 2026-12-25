@@ -39,17 +39,17 @@ machine require_true(
 }
 
 machine copy_bytes_at(
-    dst: @mutable [u8; 96],
-    off: u64,
-    src: @[u8],
-    idx: u64
+    destination: @mutable [u8; 96],
+    offset: u64,
+    source: @[u8],
+    index: u64
 )
-    requires off <= 96u64, src.length <= 96u64 - off, idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires offset <= 96u64, source.length <= 96u64 - offset, index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            dst[off + idx] = src[idx];
-            copy_bytes_at(dst, off, src, idx + 1u64)
+            destination[offset + index] = source[index];
+            copy_bytes_at(destination, offset, source, index + 1u64)
         },
         false -> {}
     }
@@ -261,18 +261,18 @@ machine bytes_eq(
 }
 
 machine write_slice_at(
-    dst: @mutable [u8],
-    off: u64,
-    src: @[u8],
-    idx: u64
+    destination: @mutable [u8],
+    offset: u64,
+    source: @[u8],
+    index: u64
 )
-    requires off <= dst.length, src.length <= dst.length - off, idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires offset <= destination.length, source.length <= destination.length - offset, index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            dst[off + idx] = src[idx];
-            write_slice_at(dst, off, src, idx + 1u64)
+            destination[offset + index] = source[index];
+            write_slice_at(destination, offset, source, index + 1u64)
         }
     }
 }
@@ -388,10 +388,10 @@ public machine test_review_document_render_and_decisions_round_trip(
 machine make_key32(
     tag: u8
 ) -> [u8; 32] {
-    mutable k: [u8; 32];
-    k[0u64] = tag;
-    k[31u64] = tag;
-    k
+    mutable key: [u8; 32];
+    key[0u64] = tag;
+    key[31u64] = tag;
+    key
 }
 
 machine upsert_descending_evens(
@@ -407,10 +407,10 @@ machine upsert_descending_evens(
         true -> {
             // Insert descending even keys: 48, 46, ..., 2 -> exercises binary search + shift on every step.
             let tag: u8 = ((count - step) * 2u64) as u8;
-            let res: |rbg|::UpsertResult = |rbg|::upsert_request_slice(rows, cur_len, make_key32(tag), 1000u64 + (tag as u64));
-            transition res.err == |rbg|::GRANT_OK && res.new_len <= count {
-                true -> upsert_descending_evens(rows, res.new_len, step + 1u64, count),
-                false -> res
+            let outcome: |rbg|::UpsertResult = |rbg|::upsert_request_slice(rows, cur_len, make_key32(tag), 1000u64 + (tag as u64));
+            transition outcome.err == |rbg|::GRANT_OK && outcome.new_len <= count {
+                true -> upsert_descending_evens(rows, outcome.new_len, step + 1u64, count),
+                false -> outcome
             }
         }
     }
@@ -418,39 +418,39 @@ machine upsert_descending_evens(
 
 machine fill_incoming_rows(
     rows: @mutable [|rbg|::RequestRow],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= rows.length && count <= 100u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= rows.length && count <= 100u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
             // Strictly ascending keys 1, 2, ..., 24 (overlaps 12 even keys 2..24 with incoming-wins hash 9000 + tag).
-            let tag: u8 = (idx + 1u64) as u8;
-            rows[idx] = |rbg|::RequestRow { key: make_key32(tag), text_hash: 9000u64 + (tag as u64) };
-            fill_incoming_rows(rows, idx + 1u64, count)
+            let tag: u8 = (index + 1u64) as u8;
+            rows[index] = |rbg|::RequestRow { key: make_key32(tag), text_hash: 9000u64 + (tag as u64) };
+            fill_incoming_rows(rows, index + 1u64, count)
         }
     }
 }
 
 machine fill_sections(
     sections: @mutable [|rbg|::SectionOriginMatch],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= sections.length && count <= 64u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= sections.length && count <= 64u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            sections[idx] = |rbg|::SectionOriginMatch {
+            sections[index] = |rbg|::SectionOriginMatch {
                 match_count: 1u64,
                 package_name_id: 77u64,
                 has_occurrence: true,
                 accepted_row_mask: 3u64
             };
-            fill_sections(sections, idx + 1u64, count)
+            fill_sections(sections, index + 1u64, count)
         }
     }
 }

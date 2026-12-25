@@ -367,32 +367,32 @@ public machine test_signature_families_and_functions_entrypoints_wiring()
 }
 
 machine fill_u64_dirty_fn(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         true -> {
-            buf[idx] = val;
-            fill_u64_dirty_fn(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u64_dirty_fn(buffer, value, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine fill_bool_dirty_fn(
-    buf: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    buffer: @mutable [bool8],
+    value: bool8,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         true -> {
-            buf[idx] = val;
-            fill_bool_dirty_fn(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_bool_dirty_fn(buffer, value, index + 1u64)
         },
         false -> {}
     }
@@ -400,25 +400,25 @@ machine fill_bool_dirty_fn(
 
 machine build_mutual_cycle_machines(
     machines: @mutable [|fns|::MachineFunctionSpec],
-    idx: u64
+    index: u64
 )
     requires machines.length >= 21u64
-    requires idx <= 20u64
-    terminates by 20u64 - idx {
-    match idx < 20u64 {
+    requires index <= 20u64
+    terminates by 20u64 - index {
+    match index < 20u64 {
         false -> {},
         true -> {
-            let mid: u64 = 100u64 + idx;
-            let next_mid: u64 = match idx == 19u64 {
+            let mid: u64 = 100u64 + index;
+            let next_mid: u64 = match index == 19u64 {
                 true -> 100u64,
-                false -> 101u64 + idx
+                false -> 101u64 + index
             };
             mutable spec: |fns|::MachineFunctionSpec = make_base_machine(mid);
-            match idx < 12u64 {
+            match index < 12u64 {
                 true -> {
                     spec.formal_count = 1u64;
                     spec.dispatch_subject_slot = 0u64;
-                    spec.formals[0] = |fns|::MachineParamRecord { is_self_containing_record: true, data_entry: 500u64 + idx };
+                    spec.formals[0] = |fns|::MachineParamRecord { is_self_containing_record: true, data_entry: 500u64 + index };
                     spec.callee_count = 1u64;
                     spec.callees[0] = next_mid;
                 },
@@ -430,8 +430,8 @@ machine build_mutual_cycle_machines(
                     spec.callees[0] = next_mid;
                 }
             };
-            machines[idx] = spec;
-            build_mutual_cycle_machines(machines, idx + 1u64)
+            machines[index] = spec;
+            build_mutual_cycle_machines(machines, index + 1u64)
         }
     }
 }
@@ -598,28 +598,28 @@ public machine test_unbounded_mutual_group_and_laws_slices()
 machine init_deep_family_term_tree_step(
     terms: @mutable [|ifam|::FamilyTermNode],
     depth: u64,
-    idx: u64
+    index: u64
 )
     requires depth <= 20u64
     requires terms.length >= 41u64
-    requires idx <= depth
-    terminates by depth - idx {
-    match idx == depth {
+    requires index <= depth
+    terminates by depth - index {
+    match index == depth {
         true -> {
             terms[depth + depth] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_index(), arg0: 0u64, arg1: 0u64 };
         },
         false -> {
-            let next_bin: u64 = match idx + 1u64 == depth {
+            let next_bin: u64 = match index + 1u64 == depth {
                 true -> depth + depth,
-                false -> idx + 1u64
+                false -> index + 1u64
             };
-            terms[idx] = |ifam|::FamilyTermNode {
+            terms[index] = |ifam|::FamilyTermNode {
                 kind: |ifam|::term_kind_binary(),
-                arg0: depth + idx,
+                arg0: depth + index,
                 arg1: next_bin
             };
-            terms[depth + idx] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_payload(), arg0: 0u64, arg1: 0u64 };
-            init_deep_family_term_tree_step(terms, depth, idx + 1u64)
+            terms[depth + index] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_payload(), arg0: 0u64, arg1: 0u64 };
+            init_deep_family_term_tree_step(terms, depth, index + 1u64)
         }
     }
 }

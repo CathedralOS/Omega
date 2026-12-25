@@ -263,20 +263,20 @@ public machine test_membership_inputs_unbounded_slices()
 
     machine fill_chain(
         edges: @mutable [|mi|::DomainEdge],
-        idx: u64
+        index: u64
     )
         requires edges.length >= 80u64
-        requires idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                edges[idx] = |mi|::DomainEdge {
+                edges[index] = |mi|::DomainEdge {
                     domain_kind: |mi|::DOM_SCALAR,
-                    from_id: 1000u64 + idx,
-                    req_id: 1001u64 + idx
+                    from_id: 1000u64 + index,
+                    req_id: 1001u64 + index
                 };
-                fill_chain(edges, idx + 1u64)
+                fill_chain(edges, index + 1u64)
             }
         }
     }

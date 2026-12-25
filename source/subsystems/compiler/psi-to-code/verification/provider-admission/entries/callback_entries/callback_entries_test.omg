@@ -104,23 +104,23 @@ public machine test_project_native_callback_arguments()
 machine init_formals_and_params_24(
     formals: @mutable [u64],
     params: @mutable [|ce|::EntryParameterSpec],
-    idx: u64
+    index: u64
 )
-    requires 48u64 <= formals.length && 24u64 <= params.length && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires 48u64 <= formals.length && 24u64 <= params.length && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            formals[idx] = idx;
-            formals[24u64 + idx] = 23u64 - idx;
-            params[idx] = |ce|::EntryParameterSpec {
+            formals[index] = index;
+            formals[24u64 + index] = 23u64 - index;
+            params[index] = |ce|::EntryParameterSpec {
                 is_semantic_formal: true,
-                formal_ordinal: idx,
-                parameter_identity: 1000u64 + idx,
-                native_ordinal: 100u64 + idx,
-                placement_id: 2000u64 + idx,
+                formal_ordinal: index,
+                parameter_identity: 1000u64 + index,
+                native_ordinal: 100u64 + index,
+                placement_id: 2000u64 + index,
                 shape_id: 1u64
             };
-            init_formals_and_params_24(formals, params, idx + 1u64)
+            init_formals_and_params_24(formals, params, index + 1u64)
         },
         false -> {}
     }
@@ -133,7 +133,7 @@ machine init_tables(
     occs: @mutable [|ce|::CallbackOccurrence],
     calling: @mutable [|ce|::InstalledCalling],
     boundary_abis: @mutable [|ce|::BoundaryAbiBinding],
-    idx: u64
+    index: u64
 )
     requires 80u64 <= machines.length
         && 80u64 <= apps.length
@@ -141,47 +141,47 @@ machine init_tables(
         && 80u64 <= occs.length
         && 80u64 <= calling.length
         && 80u64 <= boundary_abis.length
-        && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+        && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         true -> {
-            let rev: u64 = 79u64 - idx;
+            let rev: u64 = 79u64 - index;
             let f_start: u64 = match rev == 0u64 {
                 true -> 24u64,
                 false -> 0u64
             };
-            machines[idx] = |ce|::CanonicalBody {
+            machines[index] = |ce|::CanonicalBody {
                 machine_id: 1000u64 + rev,
                 declaration_id: 5000u64 + rev,
                 formal_start: f_start,
                 formal_count: 24u64,
                 has_declaration: true
             };
-            apps[idx] = |ce|::CallbackApplication {
+            apps[index] = |ce|::CallbackApplication {
                 entry_admitted: true,
-                application_index: idx,
-                registrar_operation: 7000u64 + idx,
-                registrar_machine: 3000u64 + idx,
-                body_declaration_id: 5000u64 + idx,
-                static_machine_ordinal: 6000u64 + idx,
-                requirement: 7000u64 + idx,
-                body_contract: 8000u64 + idx,
+                application_index: index,
+                registrar_operation: 7000u64 + index,
+                registrar_machine: 3000u64 + index,
+                body_declaration_id: 5000u64 + index,
+                static_machine_ordinal: 6000u64 + index,
+                requirement: 7000u64 + index,
+                body_contract: 8000u64 + index,
                 has_boundary: true,
-                boundary_id: 100u64 + idx,
-                calling_owner_id: 900u64 + idx
+                boundary_id: 100u64 + index,
+                calling_owner_id: 900u64 + index
             };
-            placements[idx] = |ce|::CallbackPlacement {
+            placements[index] = |ce|::CallbackPlacement {
                 has_materialization: true,
                 registrar_invokes_callback: true,
-                destination_id: 4000u64 + idx,
-                registrar_application_commitment: 6000u64 + idx,
-                binder_id: 8000u64 + idx
+                destination_id: 4000u64 + index,
+                registrar_application_commitment: 6000u64 + index,
+                binder_id: 8000u64 + index
             };
             let occ_f_start: u64 = match rev == 0u64 {
                 true -> 24u64,
                 false -> 0u64
             };
-            occs[idx] = |ce|::CallbackOccurrence {
+            occs[index] = |ce|::CallbackOccurrence {
                 placement_index: rev,
                 application_index: rev,
                 terminal_operation: 7000u64 + rev,
@@ -197,7 +197,7 @@ machine init_tables(
                 entry_param_start: 0u64,
                 entry_param_count: 24u64
             };
-            calling[idx] = |ce|::InstalledCalling {
+            calling[index] = |ce|::InstalledCalling {
                 abi_id: 200u64 + rev,
                 owner_id: 900u64 + rev,
                 target_id: 1u64,
@@ -209,8 +209,8 @@ machine init_tables(
                 has_owner: true,
                 has_dispatch_only_formal: false
             };
-            boundary_abis[idx] = |ce|::BoundaryAbiBinding { boundary_id: 100u64 + idx, abi_id: 200u64 + idx };
-            init_tables(machines, apps, placements, occs, calling, boundary_abis, idx + 1u64)
+            boundary_abis[index] = |ce|::BoundaryAbiBinding { boundary_id: 100u64 + index, abi_id: 200u64 + index };
+            init_tables(machines, apps, placements, occs, calling, boundary_abis, index + 1u64)
         },
         false -> {}
     }
@@ -324,7 +324,7 @@ data Fixture {
 }
 
 machine review(
-    f: @Fixture,
+    field_value: @Fixture,
     capacity: u64,
     expected: u8
 )
@@ -341,16 +341,16 @@ machine review(
         777,
         1,
         false,
-        @f.machines[..2],
-        @f.formals[..],
-        @f.apps[..],
-        @f.occs[..2],
-        @f.formals[..],
-        @f.params[..],
-        @f.calling[..2],
-        @f.params[..],
-        @f.boundary_abis[78..],
-        @f.proposals[..],
+        @field_value.machines[..2],
+        @field_value.formals[..],
+        @field_value.apps[..],
+        @field_value.occs[..2],
+        @field_value.formals[..],
+        @field_value.params[..],
+        @field_value.calling[..2],
+        @field_value.params[..],
+        @field_value.boundary_abis[78..],
+        @field_value.proposals[..],
         @mutable bodies[..],
         @mutable retained[..],
         @mutable bindings[..],
@@ -383,7 +383,7 @@ public machine test_exact_callback_entry_and_calling_owner()
     mutable seen: [u8; 80];
     mutable proposals: [|ce|::EntryRequest; 2];
     require_true(|ce|::project_native_callback_arguments(@apps[..], @placements[..], @occs[..2], @mutable seen[..], @mutable proposals[..]).status == |ce|::STATUS_OK);
-    mutable f: Fixture = Fixture {
+    mutable field_value: Fixture = Fixture {
         machines: machines,
         apps: apps,
         occs: occs,
@@ -393,41 +393,41 @@ public machine test_exact_callback_entry_and_calling_owner()
         params: params,
         proposals: proposals
     };
-    review(@f, 24, |ce|::STATUS_OK);
-    review(@f, 23, |ce|::STATUS_CAPACITY_EXCEEDED);
-    f.calling[0].recomputed_commitment = 0;
-    review(@f, 24, |ce|::STATUS_CALLING_COMMITMENT_DRIFT);
-    f.calling[0] = calling[0];
-    f.machines[0].machine_id = f.machines[1].machine_id;
-    review(@f, 24, |ce|::STATUS_DUPLICATE_BODY_ID);
-    f.machines[0] = machines[0];
-    f.occs[0].application_index = f.occs[1].application_index;
-    review(@f, 24, |ce|::STATUS_DUPLICATE_APPLICATION);
-    f.occs[0] = occs[0];
-    f.occs[0].placement_index = f.occs[1].placement_index;
-    review(@f, 24, |ce|::STATUS_DUPLICATE_PLACEMENT);
-    f.occs[0] = occs[0];
-    f.occs[0].thunk_formal_start = 48;
-    review(@f, 24, |ce|::STATUS_CAPACITY_EXCEEDED);
-    f.occs[0] = occs[0];
-    f.params[23].formal_ordinal = 0;
-    review(@f, 24, |ce|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
-    f.params[23] = params[23];
-    f.formals[23] = f.formals[0];
-    review(@f, 24, |ce|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
-    f.formals[23] = formals[23];
-    f.proposals[1] = proposals[0];
-    review(@f, 24, |ce|::STATUS_DUPLICATE_PLACEMENT);
-    f.proposals[1] = proposals[1];
-    f.boundary_abis[78].boundary_id = f.boundary_abis[79].boundary_id;
-    review(@f, 24, |ce|::STATUS_MISSING_CALLING);
-    f.boundary_abis[78] = abis[78];
-    f.apps[79].calling_owner_id = 0;
-    f.calling[0].owner_id = 0;
-    review(@f, 24, |ce|::STATUS_OK);
-    f.calling[0].has_owner = false;
-    review(@f, 24, |ce|::STATUS_MISSING_CALLING);
-    f.calling[1].has_owner = false;
-    f.calling[1].abi_id = f.calling[0].abi_id;
-    review(@f, 24, |ce|::STATUS_DUPLICATE_CALLING);
+    review(@field_value, 24, |ce|::STATUS_OK);
+    review(@field_value, 23, |ce|::STATUS_CAPACITY_EXCEEDED);
+    field_value.calling[0].recomputed_commitment = 0;
+    review(@field_value, 24, |ce|::STATUS_CALLING_COMMITMENT_DRIFT);
+    field_value.calling[0] = calling[0];
+    field_value.machines[0].machine_id = field_value.machines[1].machine_id;
+    review(@field_value, 24, |ce|::STATUS_DUPLICATE_BODY_ID);
+    field_value.machines[0] = machines[0];
+    field_value.occs[0].application_index = field_value.occs[1].application_index;
+    review(@field_value, 24, |ce|::STATUS_DUPLICATE_APPLICATION);
+    field_value.occs[0] = occs[0];
+    field_value.occs[0].placement_index = field_value.occs[1].placement_index;
+    review(@field_value, 24, |ce|::STATUS_DUPLICATE_PLACEMENT);
+    field_value.occs[0] = occs[0];
+    field_value.occs[0].thunk_formal_start = 48;
+    review(@field_value, 24, |ce|::STATUS_CAPACITY_EXCEEDED);
+    field_value.occs[0] = occs[0];
+    field_value.params[23].formal_ordinal = 0;
+    review(@field_value, 24, |ce|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
+    field_value.params[23] = params[23];
+    field_value.formals[23] = field_value.formals[0];
+    review(@field_value, 24, |ce|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
+    field_value.formals[23] = formals[23];
+    field_value.proposals[1] = proposals[0];
+    review(@field_value, 24, |ce|::STATUS_DUPLICATE_PLACEMENT);
+    field_value.proposals[1] = proposals[1];
+    field_value.boundary_abis[78].boundary_id = field_value.boundary_abis[79].boundary_id;
+    review(@field_value, 24, |ce|::STATUS_MISSING_CALLING);
+    field_value.boundary_abis[78] = abis[78];
+    field_value.apps[79].calling_owner_id = 0;
+    field_value.calling[0].owner_id = 0;
+    review(@field_value, 24, |ce|::STATUS_OK);
+    field_value.calling[0].has_owner = false;
+    review(@field_value, 24, |ce|::STATUS_MISSING_CALLING);
+    field_value.calling[1].has_owner = false;
+    field_value.calling[1].abi_id = field_value.calling[0].abi_id;
+    review(@field_value, 24, |ce|::STATUS_DUPLICATE_CALLING);
 }

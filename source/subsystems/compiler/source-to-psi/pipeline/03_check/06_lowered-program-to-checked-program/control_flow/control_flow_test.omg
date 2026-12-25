@@ -917,24 +917,24 @@ machine fill_reverse_arrivals_step(
     arrivals: @mutable [|a|::ArrivalRow],
     obls: @mutable [|a|::ObligationRow],
     edge_dests: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= 24u64
+    requires index <= 24u64
     requires incoming.length == 24u64
     requires arrivals.length == 24u64
     requires obls.length == 24u64
     requires edge_dests.length == 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> {},
         true -> {
-            let edge_asc: u64 = idx + 1u64;
-            let edge_rev: u64 = 24u64 - idx;
-            incoming[idx] = edge_asc;
-            arrivals[idx] = |a|::ArrivalRow { edge_id: edge_rev, obligation_id: edge_rev };
-            obls[idx] = |a|::ObligationRow { kind: |a|::OBLIGATION_ARRIVAL_INVARIANT, edge_id: edge_asc };
-            edge_dests[idx] = 2u64;
-            fill_reverse_arrivals_step(incoming, arrivals, obls, edge_dests, idx + 1u64)
+            let edge_asc: u64 = index + 1u64;
+            let edge_rev: u64 = 24u64 - index;
+            incoming[index] = edge_asc;
+            arrivals[index] = |a|::ArrivalRow { edge_id: edge_rev, obligation_id: edge_rev };
+            obls[index] = |a|::ObligationRow { kind: |a|::OBLIGATION_ARRIVAL_INVARIANT, edge_id: edge_asc };
+            edge_dests[index] = 2u64;
+            fill_reverse_arrivals_step(incoming, arrivals, obls, edge_dests, index + 1u64)
         }
     }
 }

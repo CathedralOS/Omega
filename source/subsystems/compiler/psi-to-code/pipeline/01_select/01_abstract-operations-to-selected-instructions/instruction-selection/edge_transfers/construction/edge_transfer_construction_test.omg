@@ -604,16 +604,16 @@ public machine test_compute_block_heat_300_blocks_exit_chain_and_nested_loops()
     require_true(header_dec.should_invert);
 
     machine init_none_u32(
-        arr: @mutable [u32],
+        array: @mutable [u32],
         index: u64
     )
-        requires index <= arr.length
-        terminates by arr.length - index {
-        transition index < arr.length {
+        requires index <= array.length
+        terminates by array.length - index {
+        transition index < array.length {
             false -> {},
             true -> {
-                arr[index] = |etc|::NONE_BLOCK;
-                init_none_u32(arr, index + 1u64)
+                array[index] = |etc|::NONE_BLOCK;
+                init_none_u32(array, index + 1u64)
             }
         }
     }

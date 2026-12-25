@@ -7,19 +7,19 @@ machine inspect_bytes(
     crashes? Trap
     requires bytes.length >= 5u64 && bytes.length <= 5u64
     ensures result == 0u64 {
-    let b: u8 = bytes[4u64];
+    let byte: u8 = bytes[4u64];
     let diff: u64 = bytes.length - 5u64;
-    transition b == 97u8 {
+    transition byte == 97u8 {
         true -> ok(diff),
         _ -> bad()
     }
 
     machine ok(
-        d: u64
+        depth: u64
     ) -> u64
-        requires d == 0u64
+        requires depth == 0u64
         ensures result == 0u64 {
-        d
+        depth
     }
 
     machine bad(

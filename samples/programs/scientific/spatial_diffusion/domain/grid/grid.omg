@@ -224,14 +224,14 @@ public machine assemble(
         terminates? {
         let horizontal: u64 in |numeric_policy|::Saturating = index % grid.n;
         let vertical: u64 in |numeric_policy|::Saturating = index / grid.n;
-        let x: f64 = (|float_operations|::F64::from_u64(horizontal as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
-        let y: f64 = (|float_operations|::F64::from_u64(vertical as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
+        let first_value: f64 = (|float_operations|::F64::from_u64(horizontal as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
+        let second_value: f64 = (|float_operations|::F64::from_u64(vertical as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
         grid.offsets[(index % 145) as - |numeric_policy|::Saturating] = grid.nonzeros as - |numeric_policy|::Saturating;
-        grid.right[(index % 144) as - |numeric_policy|::Saturating] = grid.reaction * exact(grid.linear, x, y);
+        grid.right[(index % 144) as - |numeric_policy|::Saturating] = grid.reaction * exact(grid.linear, first_value, second_value);
         let reaction: f64 = grid.reaction;
         transition grid.linear {
-            true -> west(grid, index, horizontal, vertical, x, y, reaction),
-            false -> forcing(grid, index, horizontal, vertical, x, y)
+            true -> west(grid, index, horizontal, vertical, first_value, second_value, reaction),
+            false -> forcing(grid, index, horizontal, vertical, first_value, second_value)
         }
     }
 
@@ -240,14 +240,14 @@ public machine assemble(
         index: u64 in |numeric_policy|::Saturating,
         horizontal: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64
+        first_value: f64,
+        second_value: f64
     )
         terminates? {
         grid.right[(index % 144) as - |numeric_policy|::Saturating] = grid.right[(index % 144) as - |numeric_policy|::Saturating] - 4.0 * grid.diffusion;
         let reaction: f64 = grid.reaction;
         transition {
-            _ -> west(grid, index, horizontal, vertical, x, y, reaction)
+            _ -> west(grid, index, horizontal, vertical, first_value, second_value, reaction)
         }
     }
 
@@ -256,15 +256,15 @@ public machine assemble(
         index: u64 in |numeric_policy|::Saturating,
         horizontal: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64
     )
         terminates? {
         let coefficient: f64 = grid.diffusion * |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating) * |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
         transition horizontal > 0 {
-            true -> west_inside(grid, index, horizontal, vertical, x, y, diagonal, coefficient),
-            false -> west_face(grid, index, horizontal, vertical, x, y, diagonal, coefficient)
+            true -> west_inside(grid, index, horizontal, vertical, first_value, second_value, diagonal, coefficient),
+            false -> west_face(grid, index, horizontal, vertical, first_value, second_value, diagonal, coefficient)
         }
     }
 
@@ -273,15 +273,15 @@ public machine assemble(
         index: u64 in |numeric_policy|::Saturating,
         horizontal: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64,
         coefficient: f64
     )
         terminates? {
         append(grid, (index - 1) as - |numeric_policy|::Saturating, 0.0 - coefficient);
         transition {
-            _ -> east(grid, index, horizontal, vertical, x, y, diagonal + coefficient, coefficient)
+            _ -> east(grid, index, horizontal, vertical, first_value, second_value, diagonal + coefficient, coefficient)
         }
     }
 
@@ -290,15 +290,15 @@ public machine assemble(
         index: u64 in |numeric_policy|::Saturating,
         horizontal: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64,
         coefficient: f64
     )
         terminates? {
-        let addition: f64 = boundary(grid, index as - |numeric_policy|::Saturating, 0, 0.0, y, coefficient);
+        let addition: f64 = boundary(grid, index as - |numeric_policy|::Saturating, 0, 0.0, second_value, coefficient);
         transition {
-            _ -> east(grid, index, horizontal, vertical, x, y, diagonal + addition, coefficient)
+            _ -> east(grid, index, horizontal, vertical, first_value, second_value, diagonal + addition, coefficient)
         }
     }
 
@@ -307,15 +307,15 @@ public machine assemble(
         index: u64 in |numeric_policy|::Saturating,
         horizontal: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64,
         coefficient: f64
     )
         terminates? {
         transition horizontal + 1 < grid.n {
-            true -> east_inside(grid, index, vertical, x, y, diagonal, coefficient),
-            false -> east_face(grid, index, vertical, x, y, diagonal, coefficient)
+            true -> east_inside(grid, index, vertical, first_value, second_value, diagonal, coefficient),
+            false -> east_face(grid, index, vertical, first_value, second_value, diagonal, coefficient)
         }
     }
 
@@ -323,15 +323,15 @@ public machine assemble(
         grid: @mutable Grid,
         index: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64,
         coefficient: f64
     )
         terminates? {
         append(grid, (index + 1) as - |numeric_policy|::Saturating, 0.0 - coefficient);
         transition {
-            _ -> south(grid, index, vertical, x, y, diagonal + coefficient, coefficient)
+            _ -> south(grid, index, vertical, first_value, second_value, diagonal + coefficient, coefficient)
         }
     }
 
@@ -339,15 +339,15 @@ public machine assemble(
         grid: @mutable Grid,
         index: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64,
         coefficient: f64
     )
         terminates? {
-        let addition: f64 = boundary(grid, index as - |numeric_policy|::Saturating, 1, 1.0, y, coefficient);
+        let addition: f64 = boundary(grid, index as - |numeric_policy|::Saturating, 1, 1.0, second_value, coefficient);
         transition {
-            _ -> south(grid, index, vertical, x, y, diagonal + addition, coefficient)
+            _ -> south(grid, index, vertical, first_value, second_value, diagonal + addition, coefficient)
         }
     }
 
@@ -355,15 +355,15 @@ public machine assemble(
         grid: @mutable Grid,
         index: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64,
         coefficient: f64
     )
         terminates? {
         transition vertical > 0 {
-            true -> south_inside(grid, index, vertical, x, y, diagonal, coefficient),
-            false -> south_face(grid, index, vertical, x, y, diagonal, coefficient)
+            true -> south_inside(grid, index, vertical, first_value, second_value, diagonal, coefficient),
+            false -> south_face(grid, index, vertical, first_value, second_value, diagonal, coefficient)
         }
     }
 
@@ -371,8 +371,8 @@ public machine assemble(
         grid: @mutable Grid,
         index: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64,
         coefficient: f64
     )
@@ -380,7 +380,7 @@ public machine assemble(
         let column: u64 = (index - grid.n) as - |numeric_policy|::Saturating;
         append(grid, column, 0.0 - coefficient);
         transition {
-            _ -> north(grid, index, vertical, x, y, diagonal + coefficient, coefficient)
+            _ -> north(grid, index, vertical, first_value, second_value, diagonal + coefficient, coefficient)
         }
     }
 
@@ -388,15 +388,15 @@ public machine assemble(
         grid: @mutable Grid,
         index: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64,
         coefficient: f64
     )
         terminates? {
-        let addition: f64 = boundary(grid, index as - |numeric_policy|::Saturating, 2, x, 0.0, coefficient);
+        let addition: f64 = boundary(grid, index as - |numeric_policy|::Saturating, 2, first_value, 0.0, coefficient);
         transition {
-            _ -> north(grid, index, vertical, x, y, diagonal + addition, coefficient)
+            _ -> north(grid, index, vertical, first_value, second_value, diagonal + addition, coefficient)
         }
     }
 
@@ -404,15 +404,15 @@ public machine assemble(
         grid: @mutable Grid,
         index: u64 in |numeric_policy|::Saturating,
         vertical: u64 in |numeric_policy|::Saturating,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         diagonal: f64,
         coefficient: f64
     )
         terminates? {
         transition vertical + 1 < grid.n {
             true -> north_inside(grid, index, diagonal, coefficient),
-            false -> north_face(grid, index, x, diagonal, coefficient)
+            false -> north_face(grid, index, first_value, diagonal, coefficient)
         }
     }
 
@@ -433,12 +433,12 @@ public machine assemble(
     machine north_face(
         grid: @mutable Grid,
         index: u64 in |numeric_policy|::Saturating,
-        x: f64,
+        first_value: f64,
         diagonal: f64,
         coefficient: f64
     )
         terminates? {
-        let addition: f64 = boundary(grid, index as - |numeric_policy|::Saturating, 3, x, 1.0, coefficient);
+        let addition: f64 = boundary(grid, index as - |numeric_policy|::Saturating, 3, first_value, 1.0, coefficient);
         transition {
             _ -> diagonal_entry(grid, index, diagonal + addition)
         }

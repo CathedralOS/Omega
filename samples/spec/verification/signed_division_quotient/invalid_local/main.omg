@@ -4,8 +4,8 @@
 
 machine divide_local(
 ) -> i32 {
-    let q: i64 = (-297i64) / (-3i64);
-    let quotient: i64 = q;
+    let query: i64 = (-297i64) / (-3i64);
+    let quotient: i64 = query;
     let verified: u64 = quotient as u64;
     let diff: u64 = verified - 100u64;
     diff as i32

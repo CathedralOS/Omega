@@ -34,71 +34,71 @@ data FsmState [copy] {
 }
 
 machine wrap_add(
-    x: u64,
-    y: u64
+    first_value: u64,
+    second_value: u64
 ) -> u64
     terminates? {
-    let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) + (y as + |numeric_policy|::Wrapping);
-    r as - |numeric_policy|::Wrapping
+    let range_value: u64 in |numeric_policy|::Wrapping = (first_value as + |numeric_policy|::Wrapping) + (second_value as + |numeric_policy|::Wrapping);
+    range_value as - |numeric_policy|::Wrapping
 }
 
 machine wrap_sub(
-    x: u64,
-    y: u64
+    first_value: u64,
+    second_value: u64
 ) -> u64
     terminates? {
-    let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) - (y as + |numeric_policy|::Wrapping);
-    r as - |numeric_policy|::Wrapping
+    let range_value: u64 in |numeric_policy|::Wrapping = (first_value as + |numeric_policy|::Wrapping) - (second_value as + |numeric_policy|::Wrapping);
+    range_value as - |numeric_policy|::Wrapping
 }
 
 machine wrap_mul(
-    x: u64,
-    y: u64
+    first_value: u64,
+    second_value: u64
 ) -> u64
     terminates? {
-    let r: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) * (y as + |numeric_policy|::Wrapping);
-    r as - |numeric_policy|::Wrapping
+    let range_value: u64 in |numeric_policy|::Wrapping = (first_value as + |numeric_policy|::Wrapping) * (second_value as + |numeric_policy|::Wrapping);
+    range_value as - |numeric_policy|::Wrapping
 }
 
 machine rotl13(
-    v: u64
+    value: u64
 ) -> u64
     terminates? {
-    (v <<% 13) | (v >> 51)
+    (value <<% 13) | (value >> 51)
 }
 
 machine rotr17(
-    v: u64
+    value: u64
 ) -> u64
     terminates? {
-    (v >> 17) | (v <<% 47)
+    (value >> 17) | (value <<% 47)
 }
 
 machine mix_lo(
-    x: u64,
-    k: u64
+    first_value: u64,
+    key: u64
 ) -> u64
     terminates? {
-    let t: u64 = wrap_add(x ^ k, 11400714819323198485);
-    rotl13(t) ^ (t >> 29)
+    let target: u64 = wrap_add(first_value ^ key, 11400714819323198485);
+    rotl13(target) ^ (target >> 29)
 }
 
 machine mix_hi(
-    x: u64,
-    k: u64
+    first_value: u64,
+    key: u64
 ) -> u64
     terminates? {
-    let t: u64 = wrap_mul(x ^ 14029467366897019727, k | 1);
-    rotr17(t) ^ (t >> 31)
+    let target: u64 = wrap_mul(first_value ^ 14029467366897019727, key | 1);
+    rotr17(target) ^ (target >> 31)
 }
 
 machine combine_pair(
-    p: Pair,
+    position: Pair,
     salt: u64
 ) -> Pair
     terminates? {
-    let nl: u64 = mix_lo(p.lo, p.hi ^ salt);
-    let nh: u64 = mix_hi(p.hi, nl ^ salt);
+    let nl: u64 = mix_lo(position.lo, position.hi ^ salt);
+    let nh: u64 = mix_hi(position.hi, nl ^ salt);
     Pair { lo: wrap_add(nl, nh >> 7), hi: wrap_sub(nh, nl >> 11) }
 }
 
@@ -107,11 +107,11 @@ machine eval_lane_a(
     step_id: u64
 )
     terminates? {
-    let p: Pair = combine_pair(Pair { lo: st.a, hi: st.b }, step_id);
-    st.a = p.lo;
-    st.b = p.hi;
-    st.c = wrap_add(st.c, p.lo ^ p.hi);
-    st.mode = (p.lo & 3);
+    let position: Pair = combine_pair(Pair { lo: st.a, hi: st.b }, step_id);
+    st.a = position.lo;
+    st.b = position.hi;
+    st.c = wrap_add(st.c, position.lo ^ position.hi);
+    st.mode = (position.lo & 3);
 }
 
 machine eval_lane_b(
@@ -119,11 +119,11 @@ machine eval_lane_b(
     step_id: u64
 )
     terminates? {
-    let p: Pair = combine_pair(Pair { lo: st.b, hi: st.c }, step_id ^ 165);
-    st.b = p.lo;
-    st.c = p.hi;
-    st.d = wrap_sub(st.d, p.lo ^ p.hi);
-    st.mode = ((p.hi >> 2) & 3);
+    let position: Pair = combine_pair(Pair { lo: st.b, hi: st.c }, step_id ^ 165);
+    st.b = position.lo;
+    st.c = position.hi;
+    st.d = wrap_sub(st.d, position.lo ^ position.hi);
+    st.mode = ((position.hi >> 2) & 3);
 }
 
 machine eval_lane_c(
@@ -131,11 +131,11 @@ machine eval_lane_c(
     step_id: u64
 )
     terminates? {
-    let p: Pair = combine_pair(Pair { lo: st.c, hi: st.d }, step_id ^ 90);
-    st.c = p.lo;
-    st.d = p.hi;
-    st.a = st.a ^ wrap_add(p.lo, p.hi);
-    st.mode = ((p.lo >> 4) & 3);
+    let position: Pair = combine_pair(Pair { lo: st.c, hi: st.d }, step_id ^ 90);
+    st.c = position.lo;
+    st.d = position.hi;
+    st.a = st.a ^ wrap_add(position.lo, position.hi);
+    st.mode = ((position.lo >> 4) & 3);
 }
 
 machine eval_lane_d(
@@ -143,11 +143,11 @@ machine eval_lane_d(
     step_id: u64
 )
     terminates? {
-    let p: Pair = combine_pair(Pair { lo: st.d, hi: st.a }, step_id ^ 60);
-    st.d = p.lo;
-    st.a = p.hi;
-    st.b = st.b ^ wrap_sub(p.hi, p.lo);
-    st.mode = ((p.hi >> 6) & 3);
+    let position: Pair = combine_pair(Pair { lo: st.d, hi: st.a }, step_id ^ 60);
+    st.d = position.lo;
+    st.a = position.hi;
+    st.b = st.b ^ wrap_sub(position.hi, position.lo);
+    st.mode = ((position.hi >> 6) & 3);
 }
 
 machine dispatch_step(
@@ -176,9 +176,9 @@ machine run_call_heavy(
         d: rotl13(seed ^ 1609587929392839161)
     };
     outer(@mutable st, 0, iters);
-    let p1: Pair = combine_pair(Pair { lo: st.a, hi: st.b }, st.mode);
-    let p2: Pair = combine_pair(Pair { lo: st.c, hi: st.d }, p1.lo ^ p1.hi);
-    p1.lo ^ p1.hi ^ p2.lo ^ p2.hi
+    let second_param: Pair = combine_pair(Pair { lo: st.a, hi: st.b }, st.mode);
+    let p2: Pair = combine_pair(Pair { lo: st.c, hi: st.d }, second_param.lo ^ second_param.hi);
+    second_param.lo ^ second_param.hi ^ p2.lo ^ p2.hi
 
     machine outer(
         st: @mutable FsmState,
@@ -196,14 +196,14 @@ machine run_call_heavy(
         st: @mutable FsmState,
         iter: u64,
         iters: u64,
-        k: u64
+        key: u64
     )
         requires iter < iters
         terminates? {
-        transition k < DISPATCHES_PER_ITER {
+        transition key < DISPATCHES_PER_ITER {
             true -> {
-                dispatch_step(st, (iter <<% 7) ^ k);
-                inner(st, iter, iters, k + 1)
+                dispatch_step(st, (iter <<% 7) ^ key);
+                inner(st, iter, iters, key + 1)
             },
             false -> outer(st, iter + 1, iters)
         }

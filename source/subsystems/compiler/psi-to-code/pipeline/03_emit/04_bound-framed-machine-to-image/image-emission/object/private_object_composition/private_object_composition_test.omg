@@ -136,15 +136,15 @@ public machine test_transitive_demand_closure_and_custody_checks()
 
     machine poison_demands(
         demands: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= demands.length
-        terminates by demands.length - idx {
-        transition idx < demands.length {
+        requires index <= demands.length
+        terminates by demands.length - index {
+        transition index < demands.length {
             false -> {},
             true -> {
-                demands[idx] = 999u64;
-                poison_demands(demands, idx + 1u64)
+                demands[index] = 999u64;
+                poison_demands(demands, index + 1u64)
             }
         }
     }
@@ -152,24 +152,24 @@ public machine test_transitive_demand_closure_and_custody_checks()
     machine fill_chain(
         objs: @mutable [|poc|::PrivateObjectHeaderCsr],
         demands_out: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= objs.length && objs.length > 0u64 && objs.length - 1u64 <= demands_out.length
-        terminates by objs.length - idx {
-        transition idx < objs.length {
+        requires index <= objs.length && objs.length > 0u64 && objs.length - 1u64 <= demands_out.length
+        terminates by objs.length - index {
+        transition index < objs.length {
             false -> {},
             true -> {
-                let id: u64 = idx + 1u64;
-                let has_next: bool8 = idx + 1u64 < objs.length;
+                let id: u64 = index + 1u64;
+                let has_next: bool8 = index + 1u64 < objs.length;
                 transition has_next {
                     true -> {
-                        demands_out[idx] = id + 1u64;
-                        objs[idx] = make_private_csr(id, idx, 1u64);
-                        fill_chain(objs, demands_out, idx + 1u64)
+                        demands_out[index] = id + 1u64;
+                        objs[index] = make_private_csr(id, index, 1u64);
+                        fill_chain(objs, demands_out, index + 1u64)
                     },
                     false -> {
-                        objs[idx] = make_private_csr(id, 0u64, 0u64);
-                        fill_chain(objs, demands_out, idx + 1u64)
+                        objs[index] = make_private_csr(id, 0u64, 0u64);
+                        fill_chain(objs, demands_out, index + 1u64)
                     }
                 }
             }
@@ -302,19 +302,19 @@ machine make_priv_csr(
 }
 
 machine fill_u64_range(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     dst_start: u64,
     first_val: u64,
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && dst_start <= buf.length && count <= buf.length - dst_start && first_val <= 100000u64 && count <= 100000u64
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && dst_start <= buffer.length && count <= buffer.length - dst_start && first_val <= 100000u64 && count <= 100000u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[dst_start + i] = first_val + i;
-            fill_u64_range(buf, dst_start, first_val, i + 1u64, count)
+            buffer[dst_start + index] = first_val + index;
+            fill_u64_range(buffer, dst_start, first_val, index + 1u64, count)
         }
     }
 }
@@ -322,17 +322,17 @@ machine fill_u64_range(
 machine fill_leaf_privs_csr(
     objs: @mutable [|poc|::PrivateObjectHeaderCsr],
     start_idx: u64,
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && start_idx <= objs.length && count <= objs.length - start_idx && count <= 1000u64
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && start_idx <= objs.length && count <= objs.length - start_idx && count <= 1000u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let idx: u64 = start_idx + i;
-            objs[idx] = make_priv_csr(idx + 1u64, 0u64, 0u64, false, 0u64);
-            fill_leaf_privs_csr(objs, start_idx, i + 1u64, count)
+            let entry_index: u64 = start_idx + index;
+            objs[entry_index] = make_priv_csr(entry_index + 1u64, 0u64, 0u64, false, 0u64);
+            fill_leaf_privs_csr(objs, start_idx, index + 1u64, count)
         }
     }
 }

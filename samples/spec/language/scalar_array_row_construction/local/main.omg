@@ -2,11 +2,11 @@
 // Place: local. Both rows are state locals before the construction reads them.
 // Expected exit: 0
 machine pair(
-    a: [u64; 2],
-    b: [u64; 2]
+    left_slice: [u64; 2],
+    bytes: [u64; 2]
 ) -> [[u64; 2]; 2] {
-    let first: [u64; 2] = a;
-    let second: [u64; 2] = b;
+    let first: [u64; 2] = left_slice;
+    let second: [u64; 2] = bytes;
     [first, second]
 }
 

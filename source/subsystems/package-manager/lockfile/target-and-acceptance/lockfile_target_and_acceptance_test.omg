@@ -465,8 +465,8 @@ public machine test_package_lock_multi_target_validation_and_lookup()
     assert_true(|ltv|::validate_package_lock_in_slice(@over_reqs[..], 1u64, max_limits).status == |oa|::ERR_COUNT_LIMIT_EXCEEDED);
 
     // Acceptance projection > slice length fails closed with ERR_COUNT_LIMIT_EXCEEDED.
-    let r0: |oa|::AcceptanceRow = |oa|::AcceptanceRow { kind: 0u64, key_id: 0u64, text_hash: 0u64 };
-    mutable rows: [|oa|::AcceptanceRow; 4] = [r0, r0, r0, r0];
+    let first_value: |oa|::AcceptanceRow = |oa|::AcceptanceRow { kind: 0u64, key_id: 0u64, text_hash: 0u64 };
+    mutable rows: [|oa|::AcceptanceRow; 4] = [first_value, first_value, first_value, first_value];
     let over_proj: |oa|::AcceptanceProjectSummary = |oa|::project_acceptance_rows_in_slice(@mutable rows[..], 5u64);
     assert_true(over_proj.status == |oa|::ERR_COUNT_LIMIT_EXCEEDED && over_proj.row_count == 0u64);
 
@@ -554,17 +554,17 @@ public machine test_wired_target_and_acceptance_entrypoints()
 machine fill_unsorted_rows_loop(
     rows: @mutable [|oa|::AcceptanceRow],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= 100u64 && count <= rows.length && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= 100u64 && count <= rows.length && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            let kind: u64 = (count - 1u64 - idx) % 4u64;
-            let key_id: u64 = (count - idx) * 10u64;
-            rows[idx] = |oa|::AcceptanceRow { kind: kind, key_id: key_id, text_hash: idx + 1u64 };
-            fill_unsorted_rows_loop(rows, count, idx + 1u64)
+            let kind: u64 = (count - 1u64 - index) % 4u64;
+            let key_id: u64 = (count - index) * 10u64;
+            rows[index] = |oa|::AcceptanceRow { kind: kind, key_id: key_id, text_hash: index + 1u64 };
+            fill_unsorted_rows_loop(rows, count, index + 1u64)
         }
     }
 }
@@ -572,21 +572,21 @@ machine fill_unsorted_rows_loop(
 machine verify_rows_sorted_loop(
     rows: @[|oa|::AcceptanceRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= rows.length && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> true,
         false -> {
-            transition (idx == 0u64) {
+            transition (index == 0u64) {
                 true -> verify_rows_sorted_loop(rows, count, 1u64),
                 false -> {
-                    let prev: |oa|::AcceptanceRow = rows[idx - 1u64];
-                    let cur: |oa|::AcceptanceRow = rows[idx];
-                    let ok: bool8 = prev.kind < cur.kind || (prev.kind == cur.kind && prev.key_id <= cur.key_id);
+                    let prev: |oa|::AcceptanceRow = rows[index - 1u64];
+                    let current: |oa|::AcceptanceRow = rows[index];
+                    let ok: bool8 = prev.kind < current.kind || (prev.kind == current.kind && prev.key_id <= current.key_id);
                     transition (ok) {
-                        true -> verify_rows_sorted_loop(rows, count, idx + 1u64),
+                        true -> verify_rows_sorted_loop(rows, count, index + 1u64),
                         false -> false
                     }
                 }
@@ -598,19 +598,19 @@ machine verify_rows_sorted_loop(
 machine fill_native_bindings_loop(
     nbs: @mutable [|oa|::NativeBindingRow],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= nbs.length && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= nbs.length && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            nbs[idx] = |oa|::NativeBindingRow {
+            nbs[index] = |oa|::NativeBindingRow {
                 target_name_id: 7u64,
                 supplier_package_id: 100u64,
                 eval_valid: 1u64
             };
-            fill_native_bindings_loop(nbs, count, idx + 1u64)
+            fill_native_bindings_loop(nbs, count, index + 1u64)
         }
     }
 }
@@ -654,7 +654,7 @@ machine fill_lock_target_40_loop(
     sbs: @mutable [u64],
     pkgs: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= 100u64
         && count <= cats.length
@@ -662,16 +662,16 @@ machine fill_lock_target_40_loop(
         && count <= occs.length
         && count <= sbs.length
         && count <= pkgs.length
-        && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+        && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            let pkg_id: u64 = 1000u64 + idx;
-            let rev_pkg_id: u64 = 1000u64 + (count - 1u64 - idx);
-            cats[idx] = |ltv|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 };
-            roster[idx] = |ltv|::RosterSlot { package_identity: pkg_id, purpose: |oa|::PURPOSE_PRODUCT };
-            occs[idx] = |oa|::PolicyOccurrenceInfo {
+            let pkg_id: u64 = 1000u64 + index;
+            let rev_pkg_id: u64 = 1000u64 + (count - 1u64 - index);
+            cats[index] = |ltv|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 };
+            roster[index] = |ltv|::RosterSlot { package_identity: pkg_id, purpose: |oa|::PURPOSE_PRODUCT };
+            occs[index] = |oa|::PolicyOccurrenceInfo {
                 acceptance_package_id: pkg_id,
                 acceptance_target_id: 42u64,
                 context_purpose: |oa|::PURPOSE_PRODUCT,
@@ -680,13 +680,13 @@ machine fill_lock_target_40_loop(
                 build_exec_profile_id: 0u64,
                 native_binding_offset: 0u64,
                 native_binding_count: 0u64,
-                semantic_binding_offset: idx,
+                semantic_binding_offset: index,
                 semantic_binding_count: 1u64
             };
-            sbs[idx] = pkg_id;
+            sbs[index] = pkg_id;
             // Deliberately descending to exercise heapsort before O(log P) binary search
-            pkgs[idx] = rev_pkg_id;
-            fill_lock_target_40_loop(cats, roster, occs, sbs, pkgs, count, idx + 1u64)
+            pkgs[index] = rev_pkg_id;
+            fill_lock_target_40_loop(cats, roster, occs, sbs, pkgs, count, index + 1u64)
         }
     }
 }
@@ -767,15 +767,15 @@ public machine test_validate_lock_target_with_scratch_40_items()
 machine fill_sorted_targets_loop(
     targets: @mutable [|ltv|::LockTargetSummary],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= 100u64 && count <= targets.length && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= 100u64 && count <= targets.length && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            targets[idx] = |ltv|::LockTargetSummary {
-                target_identity: (idx + 1u64) * 100u64,
+            targets[index] = |ltv|::LockTargetSummary {
+                target_identity: (index + 1u64) * 100u64,
                 source_graph_hash: 555u64,
                 pkg_count: 2u64,
                 dep_request_count: 3u64,
@@ -783,7 +783,7 @@ machine fill_sorted_targets_loop(
                 decision_count: 1u64,
                 target_valid: 1u64
             };
-            fill_sorted_targets_loop(targets, count, idx + 1u64)
+            fill_sorted_targets_loop(targets, count, index + 1u64)
         }
     }
 }
@@ -800,12 +800,12 @@ public machine test_validate_and_lookup_package_lock_in_slice_40_targets()
         maximum_dependency_requests: 1000u64,
         maximum_decisions: 1000u64
     };
-    let val: |ltv|::PackageLockValidationResult = |ep|::target_and_acceptance_validate_package_lock_in_slice(@targets[..], 40u64, limits);
-    assert_true(val.status == |oa|::LOCK_OK);
-    assert_true(val.same_graph_checks == 39u64);
-    assert_true(val.total_packages == 80u64);
-    assert_true(val.total_requests == 160u64);
-    assert_true(val.total_decisions == 40u64);
+    let value: |ltv|::PackageLockValidationResult = |ep|::target_and_acceptance_validate_package_lock_in_slice(@targets[..], 40u64, limits);
+    assert_true(value.status == |oa|::LOCK_OK);
+    assert_true(value.same_graph_checks == 39u64);
+    assert_true(value.total_packages == 80u64);
+    assert_true(value.total_requests == 160u64);
+    assert_true(value.total_decisions == 40u64);
 
     assert_true(|ep|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 100u64) == 0u64);
     assert_true(|ep|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 2400u64) == 23u64);

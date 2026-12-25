@@ -1120,10 +1120,10 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
 public machine test_forwarding_order_and_byte_overlap()
     satisfies LoadForwardingTests::run
     crashes? Trap {
-    let a: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 0u64 };
-    let b: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 2u64 };
-    require_true(|fi|::entry_less(a, b));
-    require_true(!|fi|::entry_less(b, a));
+    let left: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 0u64 };
+    let right: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 2u64 };
+    require_true(|fi|::entry_less(left, right));
+    require_true(!|fi|::entry_less(right, left));
 
     require_true(|lfa|::extent_intersects(0u32, 8u32, false, 4u32, 4u32));
     require_true(!|lfa|::extent_intersects(0u32, 4u32, false, 8u32, 4u32));
@@ -1521,27 +1521,27 @@ public machine test_forward_across_chain_with_dirty_block_facts()
         edges: @mutable [|lfa|::LfSuccessorEdge],
         pred_offsets: @mutable [u64],
         csr_preds: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires i <= 40u64 &&
+        requires index <= 40u64 &&
         blocks.length >= 40u64 && insts.length >= 41u64 && edges.length >= 39u64 && pred_offsets.length >= 41u64 && csr_preds.length >= 39u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                let has_edge: u32 = match i < 39u64 {
+                let has_edge: u32 = match index < 39u64 {
                     true -> 1u32,
                     false -> 0u32
                 };
-                blocks[i] = |lfa|::LfBlock {
-                    id: (100u64 + i) as u32,
-                    insts_start: i as u32,
+                blocks[index] = |lfa|::LfBlock {
+                    id: (100u64 + index) as u32,
+                    insts_start: index as u32,
                     insts_len: 1u32,
                     terminator_inst_idx: 40u32,
-                    edges_start: i as u32,
+                    edges_start: index as u32,
                     edges_len: has_edge
                 };
-                insts[i] = |lfa|::LfInstruction {
-                    id: i as u32,
+                insts[index] = |lfa|::LfInstruction {
+                    id: index as u32,
                     kind: |lfa|::IK_OTHER,
                     byte_offset: 0u32,
                     byte_size: 0u8,
@@ -1554,12 +1554,12 @@ public machine test_forward_across_chain_with_dirty_block_facts()
                     unrostered_reach: |lfa|::REACH_PRIVATE,
                     in_normalized_foreign_call: false
                 };
-                match i < 39u64 {
+                match index < 39u64 {
                     true -> {
-                        edges[i] = |lfa|::LfSuccessorEdge {
-                            from_block: i as u32,
-                            to_block: (i + 1u64) as u32,
-                            to_block_id: (101u64 + i) as u32,
+                        edges[index] = |lfa|::LfSuccessorEdge {
+                            from_block: index as u32,
+                            to_block: (index + 1u64) as u32,
+                            to_block_id: (101u64 + index) as u32,
                             bindings_start: 0u32,
                             bindings_len: 0u32,
                             has_structural_dest_place: false,
@@ -1567,15 +1567,15 @@ public machine test_forward_across_chain_with_dirty_block_facts()
                             payload_params_start: 0u32,
                             payload_params_len: 0u32
                         };
-                        csr_preds[i] = i;
+                        csr_preds[index] = index;
                     },
                     false -> {}
                 };
-                pred_offsets[i] = match i == 0u64 {
+                pred_offsets[index] = match index == 0u64 {
                     true -> 0u64,
-                    false -> i - 1u64
+                    false -> index - 1u64
                 };
-                init_40_chain(blocks, insts, edges, pred_offsets, csr_preds, i + 1u64)
+                init_40_chain(blocks, insts, edges, pred_offsets, csr_preds, index + 1u64)
             },
             false -> {
                 pred_offsets[40u64] = 39u64;
@@ -1585,21 +1585,21 @@ public machine test_forward_across_chain_with_dirty_block_facts()
 
     machine dirty_scratch(
         facts: @mutable [|lfa|::BlockFacts],
-        i: u64
+        index: u64
     )
-        requires i <= facts.length
-        terminates by facts.length - i {
-        transition i < facts.length {
+        requires index <= facts.length
+        terminates by facts.length - index {
+        transition index < facts.length {
             false -> {},
             true -> {
-                facts[i] = |lfa|::BlockFacts {
+                facts[index] = |lfa|::BlockFacts {
                     visited: true,
                     resolved: |lfa|::OptU32 { some: true, value: 999 },
                     via_parameter: true,
                     open: true,
                     conflicted: true
                 };
-                dirty_scratch(facts, i + 1)
+                dirty_scratch(facts, index + 1)
             }
         }
     }
@@ -1701,8 +1701,8 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
     ];
     let clones: [|fi|::SpecializedCloneRow; 1] = [|fi|::SpecializedCloneRow { clone: 20u64, original: 10u64 }];
     mutable collected_ops: [u64; 8];
-    let res: |cb|::OptU64 = |fi|::collect_inlined_call_operations(20u64, @callees[..], @clones[..], @mutable collected_ops[..]);
-    require_true(res.some && res.value == 2u64);
+    let outcome: |cb|::OptU64 = |fi|::collect_inlined_call_operations(20u64, @callees[..], @clones[..], @mutable collected_ops[..]);
+    require_true(outcome.some && outcome.value == 2u64);
     require_true(collected_ops[0u64] == 30u64 && collected_ops[1u64] == 70u64);
     require_true(|fi|::is_inlined_origin(@collected_ops[..], 2u64, 30u64));
     require_true(|fi|::is_inlined_origin(@collected_ops[..], 2u64, 70u64));

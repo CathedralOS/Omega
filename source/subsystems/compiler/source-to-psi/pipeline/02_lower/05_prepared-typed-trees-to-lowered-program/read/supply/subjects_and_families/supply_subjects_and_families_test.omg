@@ -217,19 +217,19 @@ public machine test_subject_domain_alias_cycles_and_ancestor_isolation()
     mutable stack: [|dom|::DomainWorkItem; 16];
     mutable counters: |dom|::DomainWorldCounters = |dom|::empty_domain_world_counters();
 
-    mutable a: |dom|::DomainDef = |dom|::empty_domain_def();
-    a.symbol = 100u64;
-    a.has_alias = true;
-    a.constituent_start = 0u64;
-    a.constituent_len = 1u64;
-    domains[0u64] = a;
+    mutable left: |dom|::DomainDef = |dom|::empty_domain_def();
+    left.symbol = 100u64;
+    left.has_alias = true;
+    left.constituent_start = 0u64;
+    left.constituent_len = 1u64;
+    domains[0u64] = left;
 
-    mutable b: |dom|::DomainDef = |dom|::empty_domain_def();
-    b.symbol = 200u64;
-    b.has_alias = true;
-    b.constituent_start = 1u64;
-    b.constituent_len = 1u64;
-    domains[1u64] = b;
+    mutable right: |dom|::DomainDef = |dom|::empty_domain_def();
+    right.symbol = 200u64;
+    right.has_alias = true;
+    right.constituent_start = 1u64;
+    right.constituent_len = 1u64;
+    domains[1u64] = right;
 
     mutable broken: |dom|::DomainDef = |dom|::empty_domain_def();
     broken.symbol = 300u64;
@@ -445,34 +445,34 @@ public machine test_selected_declarations_and_applied_boundaries()
 public machine test_family_record_binary_search_and_term_rewrites()
     satisfies Stage05SupplySubjectsAndFamiliesTests::run
     crashes? Trap {
-    mutable rec: |fam|::FamilyRecord = |fam|::empty_family_record(42u64, 100u64);
-    rec.indices[0u64] = |fam|::FamilyValue {
+    mutable record: |fam|::FamilyRecord = |fam|::empty_family_record(42u64, 100u64);
+    record.indices[0u64] = |fam|::FamilyValue {
         symbol: 1u64,
         domain: |fam|::FamilyDomain { kind: 0u64, payload: 64u64 },
         has_field: false,
         field_id: 0u64
     };
-    rec.indices[1u64] = |fam|::FamilyValue {
+    record.indices[1u64] = |fam|::FamilyValue {
         symbol: 2u64,
         domain: |fam|::FamilyDomain { kind: 1u64, payload: 99u64 },
         has_field: false,
         field_id: 0u64
     };
-    rec.index_count = 2u64;
-    rec.type_positions[0u64] = 0u64;
-    rec.type_symbols[0u64] = 501u64;
-    rec.type_positions[1u64] = 2u64;
-    rec.type_symbols[1u64] = 502u64;
-    rec.type_positions[2u64] = 4u64;
-    rec.type_symbols[2u64] = 503u64;
-    rec.type_count = 3u64;
+    record.index_count = 2u64;
+    record.type_positions[0u64] = 0u64;
+    record.type_symbols[0u64] = 501u64;
+    record.type_positions[1u64] = 2u64;
+    record.type_symbols[1u64] = 502u64;
+    record.type_positions[2u64] = 4u64;
+    record.type_symbols[2u64] = 503u64;
+    record.type_count = 3u64;
 
-    assert_true(|fam|::family_arity(@rec) == 5u64);
-    let lk0: |fam|::TypeLookup = |fam|::family_type_at(@rec, 0u64);
-    let lk1: |fam|::TypeLookup = |fam|::family_type_at(@rec, 1u64);
-    let lk2: |fam|::TypeLookup = |fam|::family_type_at(@rec, 2u64);
-    let lk4: |fam|::TypeLookup = |fam|::family_type_at(@rec, 4u64);
-    let lk5: |fam|::TypeLookup = |fam|::family_type_at(@rec, 5u64);
+    assert_true(|fam|::family_arity(@record) == 5u64);
+    let lk0: |fam|::TypeLookup = |fam|::family_type_at(@record, 0u64);
+    let lk1: |fam|::TypeLookup = |fam|::family_type_at(@record, 1u64);
+    let lk2: |fam|::TypeLookup = |fam|::family_type_at(@record, 2u64);
+    let lk4: |fam|::TypeLookup = |fam|::family_type_at(@record, 4u64);
+    let lk5: |fam|::TypeLookup = |fam|::family_type_at(@record, 5u64);
     assert_true(lk0.found && (lk0.symbol == 501u64));
     assert_true(!lk1.found);
     assert_true(lk2.found && (lk2.symbol == 502u64));
@@ -482,8 +482,8 @@ public machine test_family_record_binary_search_and_term_rewrites()
     assert_true(|fam|::index_place(0u64) == 2u64);
     assert_true(|fam|::index_place(3u64) == 5u64);
 
-    let b0: |fam|::IndexBinding = |fam|::value_binding(rec.indices[0u64], 11u64, 22u64);
-    let b1: |fam|::IndexBinding = |fam|::value_binding(rec.indices[1u64], 11u64, 22u64);
+    let b0: |fam|::IndexBinding = |fam|::value_binding(record.indices[0u64], 11u64, 22u64);
+    let b1: |fam|::IndexBinding = |fam|::value_binding(record.indices[1u64], 11u64, 22u64);
     assert_true((b0.kind == 0u64) && (b0.type_or_record == 64u64) && (b0.value_id == 11u64));
     assert_true((b1.kind == 1u64) && (b1.type_or_record == 99u64) && (b1.value_id == 22u64));
 
@@ -633,37 +633,37 @@ machine fill_domain_alias_chain(
     constituents: @mutable [|dom|::AliasConstituent],
     forms: @mutable [|dom|::DomainFormEntry],
     admitted: @mutable [bool8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= 100u64 && count <= domains.length && count <= constituents.length && count <= forms.length && count <= admitted.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 100u64 && count <= domains.length && count <= constituents.length && count <= forms.length && count <= admitted.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            mutable d: |dom|::DomainDef = |dom|::empty_domain_def();
-            d.symbol = 100u64 + idx;
-            match idx + 1u64 < count {
+            mutable depth: |dom|::DomainDef = |dom|::empty_domain_def();
+            depth.symbol = 100u64 + index;
+            match index + 1u64 < count {
                 true -> {
-                    d.has_alias = true;
-                    d.constituent_start = idx;
-                    d.constituent_len = 1u64;
+                    depth.has_alias = true;
+                    depth.constituent_start = index;
+                    depth.constituent_len = 1u64;
                 },
                 false -> {
-                    d.has_alias = false;
-                    d.type_param_count = 1u64;
-                    d.has_generic_carrier = true;
+                    depth.has_alias = false;
+                    depth.type_param_count = 1u64;
+                    depth.has_generic_carrier = true;
                 }
             };
-            domains[idx] = d;
-            mutable c: |dom|::AliasConstituent = |dom|::empty_constituent();
-            c.domain_symbol = 100u64 + idx + 1u64;
-            c.has_applied_carrier = true;
-            c.applied_carrier = 1u64;
-            constituents[idx] = c;
-            forms[idx] = |dom|::DomainFormEntry { state: 0u64, visiting_root: 0u64 };
-            admitted[idx] = false;
-            fill_domain_alias_chain(domains, constituents, forms, admitted, idx + 1u64, count)
+            domains[index] = depth;
+            mutable third: |dom|::AliasConstituent = |dom|::empty_constituent();
+            third.domain_symbol = 100u64 + index + 1u64;
+            third.has_applied_carrier = true;
+            third.applied_carrier = 1u64;
+            constituents[index] = third;
+            forms[index] = |dom|::DomainFormEntry { state: 0u64, visiting_root: 0u64 };
+            admitted[index] = false;
+            fill_domain_alias_chain(domains, constituents, forms, admitted, index + 1u64, count)
         }
     }
 }
@@ -805,14 +805,14 @@ public machine test_unbounded_family_slices()
 
     machine fill_family_nodes_40(
         out: @mutable [|fam|::FamilyTermNode],
-        idx: u64
+        index: u64
     )
-        requires out.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+        requires out.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             false -> {},
             true -> {
-                out[idx] = match idx == 0u64 {
+                out[index] = match index == 0u64 {
                     true -> |fam|::FamilyTermNode {
                             kind: 3u64,
                             payload: 77u64,
@@ -824,11 +824,11 @@ public machine test_unbounded_family_slices()
                             kind: 4u64,
                             payload: 0u64,
                             op: 0u64,
-                            left: idx - 1u64,
+                            left: index - 1u64,
                             right: 0u64
                         }
                 };
-                fill_family_nodes_40(out, idx + 1u64)
+                fill_family_nodes_40(out, index + 1u64)
             }
         }
     }

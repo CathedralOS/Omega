@@ -91,7 +91,7 @@ public machine test_rigid_invocation_and_callable_params()
         static_param_pos_valid: true,
         static_param_pos: 3u64
     };
-    let ctx: |r|::RigidLookupContext = |r|::RigidLookupContext {
+    let context: |r|::RigidLookupContext = |r|::RigidLookupContext {
         has_record_req: false,
         record_callee_id: 0u64,
         receiver_is_conformance_param: false,
@@ -110,9 +110,9 @@ public machine test_rigid_invocation_and_callable_params()
     scope[0u64] = |r|::ScopeEntry { binder: 900u64, value_type: 901u64 };
     mutable scope_count: u64 = 1u64;
 
-    let res: |r|::RigidCallResult = |r|::evaluate_rigid_call(
+    let outcome: |r|::RigidCallResult = |r|::evaluate_rigid_call(
         inv,
-        ctx,
+        context,
         @params[..],
         2u64,
         app,
@@ -123,8 +123,8 @@ public machine test_rigid_invocation_and_callable_params()
         @mutable scope[..],
         @mutable scope_count
     );
-    match (res.status == |r|::status_ok()) && (res.source_kind == |r|::rigid_source_static_param()) && (res.callee_id == 88u64) && res.has_static_reach_binding
-            && (res.static_reach_binding == 3u64) && (res.scope_depth_restored == 1u64) && (res.supplied_type_count == 1u64) && (res.value_arg_count == 1u64) {
+    match (outcome.status == |r|::status_ok()) && (outcome.source_kind == |r|::rigid_source_static_param()) && (outcome.callee_id == 88u64) && outcome.has_static_reach_binding
+            && (outcome.static_reach_binding == 3u64) && (outcome.scope_depth_restored == 1u64) && (outcome.supplied_type_count == 1u64) && (outcome.value_arg_count == 1u64) {
         true -> {},
         false -> {
             crash Trap;
@@ -522,10 +522,10 @@ public machine test_wired_all_rigid_and_signatures_entrypoints()
         callee_origin: 2u64,
         callee_pkg: 2u64
     };
-    let r1: |s|::Region = |s|::Region { kind: |s|::region_param(), id: 3u64 };
+    let second_register: |s|::Region = |s|::Region { kind: |s|::region_param(), id: 3u64 };
     let r2: |s|::Region = |s|::Region { kind: |s|::region_param(), id: 4u64 };
     let ok: bool8 = inv.target == 10u64 && |ep|::check_visible_declaration(vis_ok_in) == |s|::vis_ok() && |ep|::check_visible_declaration(vis_bad_in) == |s|::vis_violation_cross_package()
-        && |ep|::region_eq(r1, r1) && !|ep|::region_eq(r1, r2);
+        && |ep|::region_eq(second_register, second_register) && !|ep|::region_eq(second_register, r2);
     match ok {
         true -> {},
         false -> {

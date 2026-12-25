@@ -197,8 +197,8 @@ public machine scalar_conditions_provider_edges_and_apps_test()
     mutable comps: [|sc|::CompletionCondRow; 1];
     comps[0u64] = |sc|::CompletionCondRow { present: true, app_id: 11u32 };
     mutable out_apps: [u32; 8];
-    let res: |sc|::CollectCountResult = |sc|::collect_condition_applications(@ranges[..], 1u64, @obs[..], @comps[..], 1u64, @mutable out_apps[..]);
-    expect(res.status == |sc|::SC_OK && res.count == 3u64 && res.target_dep_count == 2u64);
+    let outcome: |sc|::CollectCountResult = |sc|::collect_condition_applications(@ranges[..], 1u64, @obs[..], @comps[..], 1u64, @mutable out_apps[..]);
+    expect(outcome.status == |sc|::SC_OK && outcome.count == 3u64 && outcome.target_dep_count == 2u64);
     expect(out_apps[0u64] == 7u32 && out_apps[1u64] == 9u32 && out_apps[2u64] == 11u32);
 
     // Missing or unknown observation rejected without partially mutating out_apps.
@@ -314,9 +314,9 @@ public machine arrival_storage_view_and_descriptor_access_test()
     let p_a: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: 5u64, root_id: 20u64 };
     let p_b: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: 2u64, root_id: 10u64 };
     let p_c: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: 5u64, root_id: 7u64 };
-    let r1: |arr|::SeenBlockRootsInsertSliceResult = |arr|::seen_block_roots_insert_slices(@mutable seen_slots[..], 0u64, p_a);
-    expect(r1.ok && r1.inserted && r1.occupied == 1u64);
-    let r1_dup: |arr|::SeenBlockRootsInsertSliceResult = |arr|::seen_block_roots_insert_slices(@mutable seen_slots[..], r1.occupied, p_a);
+    let second_value: |arr|::SeenBlockRootsInsertSliceResult = |arr|::seen_block_roots_insert_slices(@mutable seen_slots[..], 0u64, p_a);
+    expect(second_value.ok && second_value.inserted && second_value.occupied == 1u64);
+    let r1_dup: |arr|::SeenBlockRootsInsertSliceResult = |arr|::seen_block_roots_insert_slices(@mutable seen_slots[..], second_value.occupied, p_a);
     expect(r1_dup.ok && !r1_dup.inserted && r1_dup.occupied == 1u64);
     let r2: |arr|::SeenBlockRootsInsertSliceResult = |arr|::seen_block_roots_insert_slices(@mutable seen_slots[..], r1_dup.occupied, p_b);
     expect(r2.ok && r2.inserted && r2.occupied == 2u64);
@@ -418,44 +418,44 @@ public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
         transition step == limit {
             true -> step,
             false -> {
-                let p: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: step / 3u64 + 1u64, root_id: 100u64 + step };
-                let res: |arr|::SeenBlockRootsInsertSliceResult = |entry|::scalar_requirements_seen_block_roots_insert_slices(slots, step, p);
-                expect(res.ok && res.inserted && res.occupied == step + 1u64);
+                let position: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: step / 3u64 + 1u64, root_id: 100u64 + step };
+                let outcome: |arr|::SeenBlockRootsInsertSliceResult = |entry|::scalar_requirements_seen_block_roots_insert_slices(slots, step, position);
+                expect(outcome.ok && outcome.inserted && outcome.occupied == step + 1u64);
                 fill_seen_pairs(slots, step + 1u64, limit)
             }
         }
     }
 
     machine fill_unsorted_behind(
-        buf: @mutable [|arr|::BlockRootPair],
-        idx: u64,
+        buffer: @mutable [|arr|::BlockRootPair],
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= buf.length && limit == 48u64
-        terminates by limit - idx {
-        transition idx == limit {
+        requires index <= limit && limit <= buffer.length && limit == 48u64
+        terminates by limit - index {
+        transition index == limit {
             true -> {},
             false -> {
-                let rev: u64 = 47u64 - idx;
-                buf[idx] = |arr|::BlockRootPair { block_id: rev / 3u64 + 1u64, root_id: 100u64 + rev };
-                fill_unsorted_behind(buf, idx + 1u64, limit)
+                let rev: u64 = 47u64 - index;
+                buffer[index] = |arr|::BlockRootPair { block_id: rev / 3u64 + 1u64, root_id: 100u64 + rev };
+                fill_unsorted_behind(buffer, index + 1u64, limit)
             }
         }
     }
 
     machine verify_sorted_behind(
-        buf: @[|arr|::BlockRootPair],
-        idx: u64,
+        buffer: @[|arr|::BlockRootPair],
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= buf.length && limit == 48u64
-        terminates by limit - idx
+        requires index <= limit && limit <= buffer.length && limit == 48u64
+        terminates by limit - index
         crashes? Trap {
-        transition idx == limit {
+        transition index == limit {
             true -> {},
             false -> {
-                expect(buf[idx].block_id == idx / 3u64 + 1u64 && buf[idx].root_id == 100u64 + idx);
-                verify_sorted_behind(buf, idx + 1u64, limit)
+                expect(buffer[index].block_id == index / 3u64 + 1u64 && buffer[index].root_id == 100u64 + index);
+                verify_sorted_behind(buffer, index + 1u64, limit)
             }
         }
     }

@@ -39,14 +39,14 @@ machine main()
     }
 
     machine run_check(
-        a: SlotPair,
-        b: SlotPair,
-        c: SlotPair
+        first: SlotPair,
+        second: SlotPair,
+        count: SlotPair
     )
-        requires a.left == 10 && a.right == 20 && b.left == 15 && b.right == 25 && c.left == 10 && c.right == 20 {
-        let sum: u64 = a.left + a.right + b.left + b.right + c.left + c.right;
-        let res: u64 = evaluate(sum);
-        transition res == 0 {
+        requires first.left == 10 && first.right == 20 && second.left == 15 && second.right == 25 && count.left == 10 && count.right == 20 {
+        let sum: u64 = first.left + first.right + second.left + second.right + count.left + count.right;
+        let outcome: u64 = evaluate(sum);
+        transition outcome == 0 {
             true -> done(),
             _ -> bad()
         }

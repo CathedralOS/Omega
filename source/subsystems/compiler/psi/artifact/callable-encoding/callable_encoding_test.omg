@@ -108,13 +108,13 @@ public machine test_machine_declaration_roundtrip_and_validation()
         crypto_round: |md|::CRYPTO_ROUND_NONE
     };
     let ptypes: [u32; 2] = [100u32, 200u32];
-    mutable buf: [u8; 256];
-    let enc: |md|::EncodeResult = |md|::encode_machine_declaration(@mutable buf[..], 0u64, @decl, @ptypes[..]);
+    mutable buffer: [u8; 256];
+    let enc: |md|::EncodeResult = |md|::encode_machine_declaration(@mutable buffer[..], 0u64, @decl, @ptypes[..]);
     // 3*4 + 4 + 2*4 + 2*4 + 32 + 3 + (4*4 + 32 + 1 + 4 + 32 + 32) = 184 bytes.
     require_true(enc.status == |md|::CALLABLE_OK && enc.next_offset == 184u64);
 
     mutable out_ptypes: [u32; 2] = [0u32, 0u32];
-    let dec: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@buf[0u64..184u64], 0u64, @mutable out_ptypes[..]);
+    let dec: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@buffer[0u64..184u64], 0u64, @mutable out_ptypes[..]);
     require_true(dec.status == |md|::CALLABLE_OK && dec.next_offset == 184u64 && dec.declaration.machine == 10u32 && dec.declaration.parameter_count == 2u64
         && out_ptypes[0u64] == 100u32 && out_ptypes[1u64] == 200u32 && dec.declaration.published_may_suspend && !dec.declaration.published_may_block
         && dec.declaration.has_specialization && dec.declaration.specialization.has_capture && dec.declaration.specialization.capture.template_identity == 30u32
@@ -135,20 +135,20 @@ public machine test_machine_declaration_roundtrip_and_validation()
         specialization: decl.specialization,
         crypto_round: |md|::CRYPTO_ROUND_SHA256_ROUNDS2
     };
-    let enc_cr: |md|::EncodeResult = |md|::encode_machine_declaration(@mutable buf[..], 0u64, @crypto_decl, @ptypes[..]);
-    require_true(enc_cr.status == |md|::CALLABLE_OK && enc_cr.next_offset == 185u64 && buf[66u64] == 3u8 && buf[184u64] == |md|::CRYPTO_ROUND_SHA256_ROUNDS2);
-    let dec_cr: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@buf[0u64..185u64], 0u64, @mutable out_ptypes[..]);
+    let enc_cr: |md|::EncodeResult = |md|::encode_machine_declaration(@mutable buffer[..], 0u64, @crypto_decl, @ptypes[..]);
+    require_true(enc_cr.status == |md|::CALLABLE_OK && enc_cr.next_offset == 185u64 && buffer[66u64] == 3u8 && buffer[184u64] == |md|::CRYPTO_ROUND_SHA256_ROUNDS2);
+    let dec_cr: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@buffer[0u64..185u64], 0u64, @mutable out_ptypes[..]);
     require_true(dec_cr.status == |md|::CALLABLE_OK && dec_cr.next_offset == 185u64 && dec_cr.declaration.crypto_round == |md|::CRYPTO_ROUND_SHA256_ROUNDS2);
 
     require_true(|md|::declaration_target(@dec_cr.declaration) == 20);
-    require_truncated_declarations(@buf[..185], 0);
+    require_truncated_declarations(@buffer[..185], 0);
 
     // Invalid crypto_round tag (8) refused on decode.
-    buf[184u64] = 8u8;
-    require_true(|md|::decode_machine_declaration(@buf[0u64..185u64], 0u64, @mutable out_ptypes[..]).status == |md|::CALLABLE_ERR_INVALID_TAG);
+    buffer[184u64] = 8u8;
+    require_true(|md|::decode_machine_declaration(@buffer[0u64..185u64], 0u64, @mutable out_ptypes[..]).status == |md|::CALLABLE_ERR_INVALID_TAG);
     // Invalid extensions bitmask (4) refused on decode.
-    buf[66u64] = 4u8;
-    require_true(|md|::decode_machine_declaration(@buf[0u64..185u64], 0u64, @mutable out_ptypes[..]).status == |md|::CALLABLE_ERR_INVALID_TAG);
+    buffer[66u64] = 4u8;
+    require_true(|md|::decode_machine_declaration(@buffer[0u64..185u64], 0u64, @mutable out_ptypes[..]).status == |md|::CALLABLE_ERR_INVALID_TAG);
 
     // Zero contract commitment is refused.
     let zero_bytes: [u8; 32] = [
@@ -199,8 +199,8 @@ public machine test_proof_formals_and_static_dispatch()
             type_identity: 1u32
         }
     ];
-    mutable buf: [u8; 128];
-    let enc: |md|::EncodeResult = |ct|::encode_proof_formals(@mutable buf[..], 0u64, @formals[..]);
+    mutable buffer: [u8; 128];
+    let enc: |md|::EncodeResult = |ct|::encode_proof_formals(@mutable buffer[..], 0u64, @formals[..]);
     // 4 + 2*9 = 22 bytes.
     require_true(enc.status == |md|::CALLABLE_OK && enc.next_offset == 22u64);
 
@@ -208,7 +208,7 @@ public machine test_proof_formals_and_static_dispatch()
         |ct|::ErasedProofFormal { source_kind: 0u8, position: 0u32, type_identity: 0u32 },
         |ct|::ErasedProofFormal { source_kind: 0u8, position: 0u32, type_identity: 0u32 }
     ];
-    let dec: |ct|::DecodeProofFormalsResult = |ct|::decode_proof_formals(@buf[0u64..22u64], 0u64, @mutable out_formals[..]);
+    let dec: |ct|::DecodeProofFormalsResult = |ct|::decode_proof_formals(@buffer[0u64..22u64], 0u64, @mutable out_formals[..]);
     require_true(dec.status == |md|::CALLABLE_OK && dec.count == 2u64 && dec.next_offset == 22u64 && out_formals[0u64].source_kind == |ct|::PROOF_FORMAL_VALUE_PARAM
         && out_formals[1u64].source_kind == |ct|::PROOF_FORMAL_GENERIC_PARAM);
 
@@ -221,7 +221,7 @@ public machine test_proof_formals_and_static_dispatch()
 
     // Absent type_identity (0) is rejected on encode matching decode.
     let zero_tid_formal: [|ct|::ErasedProofFormal; 1] = [|ct|::ErasedProofFormal { source_kind: |ct|::PROOF_FORMAL_VALUE_PARAM, position: 0u32, type_identity: 0u32 }];
-    require_true(|ct|::encode_proof_formals(@mutable buf[..], 0u64, @zero_tid_formal[..]).status == |md|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY);
+    require_true(|ct|::encode_proof_formals(@mutable buffer[..], 0u64, @zero_tid_formal[..]).status == |md|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY);
 
     // Static requirement dispatch 68-byte roundtrip.
     let comm: [u8; 32] = "0123456789abcdef0123456789abcdef";
@@ -235,9 +235,9 @@ public machine test_proof_formals_and_static_dispatch()
         realization_callable_identity: 5u32,
         realization: 99u64
     };
-    let d_enc: |md|::EncodeResult = |ct|::encode_static_dispatch(@mutable buf[..], 0u64, @disp);
+    let d_enc: |md|::EncodeResult = |ct|::encode_static_dispatch(@mutable buffer[..], 0u64, @disp);
     require_true(d_enc.status == |md|::CALLABLE_OK && d_enc.next_offset == 68u64);
-    let d_dec: |ct|::DecodeDispatchResult = |ct|::decode_static_dispatch(@buf[0u64..68u64], 0u64);
+    let d_dec: |ct|::DecodeDispatchResult = |ct|::decode_static_dispatch(@buffer[0u64..68u64], 0u64);
     require_true(d_dec.status == |md|::CALLABLE_OK && d_dec.next_offset == 68u64 && d_dec.dispatch.conformance_application_report_fingerprint == 777u64
         && d_dec.dispatch.realization == 99u64);
 }
@@ -245,17 +245,17 @@ public machine test_proof_formals_and_static_dispatch()
 public machine test_evidence_reference_origins_and_lifetimes()
     satisfies PsiCallableEncodingTests::run
     crashes? Trap {
-    mutable buf: [u8; 64];
+    mutable buffer: [u8; 64];
 
     // EvidenceCallableOwner roundtrip (9 bytes) + zero-id rejection.
     let own_ok: |ec|::EvidenceCallableOwner = |ec|::EvidenceCallableOwner { tag: |ec|::EVIDENCE_OWNER_RUNTIME, id: 42u64 };
-    let e0: |md|::EncodeResult = |ec|::encode_evidence_owner(@mutable buf[..], 0u64, own_ok);
+    let e0: |md|::EncodeResult = |ec|::encode_evidence_owner(@mutable buffer[..], 0u64, own_ok);
     require_true(e0.status == |md|::CALLABLE_OK && e0.next_offset == 9u64);
-    let d0: |ec|::DecodeEvidenceOwnerResult = |ec|::decode_evidence_owner(@buf[0u64..9u64], 0u64);
+    let d0: |ec|::DecodeEvidenceOwnerResult = |ec|::decode_evidence_owner(@buffer[0u64..9u64], 0u64);
     require_true(d0.status == |md|::CALLABLE_OK && d0.owner.tag == |ec|::EVIDENCE_OWNER_RUNTIME && d0.owner.id == 42u64);
 
     let own_zero: |ec|::EvidenceCallableOwner = |ec|::EvidenceCallableOwner { tag: |ec|::EVIDENCE_OWNER_MACHINE, id: 0u64 };
-    require_true(|ec|::encode_evidence_owner(@mutable buf[..], 0u64, own_zero).status == |md|::CALLABLE_ERR_ZERO_IDENTITY);
+    require_true(|ec|::encode_evidence_owner(@mutable buffer[..], 0u64, own_zero).status == |md|::CALLABLE_ERR_ZERO_IDENTITY);
 
     // ReferenceOriginHeader: UpgradedParameter requires SharedBorrow; MutableBorrow fails closed.
     let ro_ok: |ec|::ReferenceOriginHeader = |ec|::ReferenceOriginHeader {
@@ -264,9 +264,9 @@ public machine test_evidence_reference_origins_and_lifetimes()
         access: |ec|::ACCESS_SHARED_BORROW,
         extent: |ec|::REF_EXTENT_WITHIN_REGION
     };
-    let e1: |md|::EncodeResult = |ec|::encode_reference_origin_header(@mutable buf[..], 0u64, ro_ok);
+    let e1: |md|::EncodeResult = |ec|::encode_reference_origin_header(@mutable buffer[..], 0u64, ro_ok);
     require_true(e1.status == |md|::CALLABLE_OK && e1.next_offset == 11u64);
-    let d1: |ec|::DecodeRefOriginResult = |ec|::decode_reference_origin_header(@buf[0u64..11u64], 0u64);
+    let d1: |ec|::DecodeRefOriginResult = |ec|::decode_reference_origin_header(@buffer[0u64..11u64], 0u64);
     require_true(d1.status == |md|::CALLABLE_OK && d1.header.kind == |ec|::REF_ORIGIN_UPGRADED_PARAMETER && d1.header.id == 7u64 && d1.header.access == |ec|::ACCESS_SHARED_BORROW
         && d1.header.extent == |ec|::REF_EXTENT_WITHIN_REGION);
 
@@ -276,7 +276,7 @@ public machine test_evidence_reference_origins_and_lifetimes()
         access: |ec|::ACCESS_MUTABLE_BORROW,
         extent: |ec|::REF_EXTENT_PROJECTED
     };
-    require_true(|ec|::encode_reference_origin_header(@mutable buf[..], 0u64, ro_bad).status == |ec|::CALLABLE_ERR_NON_CANONICAL);
+    require_true(|ec|::encode_reference_origin_header(@mutable buffer[..], 0u64, ro_bad).status == |ec|::CALLABLE_ERR_NON_CANONICAL);
 
     // LifetimeDependencyHeader roundtrip (6 bytes).
     let ld: |ec|::LifetimeDependencyHeader = |ec|::LifetimeDependencyHeader {
@@ -284,9 +284,9 @@ public machine test_evidence_reference_origins_and_lifetimes()
         argument_index: 3u32,
         access: |ec|::ACCESS_MUTABLE_BORROW
     };
-    let e2: |md|::EncodeResult = |ec|::encode_lifetime_dependency_header(@mutable buf[..], 0u64, ld);
+    let e2: |md|::EncodeResult = |ec|::encode_lifetime_dependency_header(@mutable buffer[..], 0u64, ld);
     require_true(e2.status == |md|::CALLABLE_OK && e2.next_offset == 6u64);
-    let d2: |ec|::DecodeLifetimeDepResult = |ec|::decode_lifetime_dependency_header(@buf[0u64..6u64], 0u64);
+    let d2: |ec|::DecodeLifetimeDepResult = |ec|::decode_lifetime_dependency_header(@buffer[0u64..6u64], 0u64);
     require_true(d2.status == |md|::CALLABLE_OK && d2.dependency.kind == |ec|::LIFETIME_DEP_STORED && d2.dependency.argument_index == 3u32 && d2.dependency.access == |ec|::ACCESS_MUTABLE_BORROW);
 }
 
@@ -360,7 +360,7 @@ public machine test_wired_callable_encoding_direct_modules_entrypoints()
     satisfies PsiCallableEncodingTests::run
     crashes? Trap {
     // 1. contracts via facade: static dispatch encode positive + zero-realization fail-closed.
-    mutable buf: [u8; 128];
+    mutable buffer: [u8; 128];
     mutable zero_d: [u8; 32];
     mutable nonzero_d: [u8; 32];
     nonzero_d[0u64] = 7u8;
@@ -384,8 +384,8 @@ public machine test_wired_callable_encoding_direct_modules_entrypoints()
         realization_callable_identity: 5u32,
         realization: 0u64
     };
-    let enc_ok: |md|::EncodeResult = |cee|::callable_encode_static_dispatch(@mutable buf[..], 0u64, @disp_ok);
-    let enc_bad: |md|::EncodeResult = |cee|::callable_encode_static_dispatch(@mutable buf[..], 0u64, @disp_zero);
+    let enc_ok: |md|::EncodeResult = |cee|::callable_encode_static_dispatch(@mutable buffer[..], 0u64, @disp_ok);
+    let enc_bad: |md|::EncodeResult = |cee|::callable_encode_static_dispatch(@mutable buffer[..], 0u64, @disp_zero);
     require_true(enc_ok.status == |md|::CALLABLE_OK && enc_ok.next_offset > 0u64);
     require_true(enc_bad.status == |md|::CALLABLE_ERR_ZERO_IDENTITY);
 

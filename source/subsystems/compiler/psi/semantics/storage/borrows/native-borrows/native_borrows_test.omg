@@ -419,16 +419,16 @@ public machine test_visited_call_input_set_unbounded_slices()
 
     machine fill_dirty_slots(
         slots: @mutable [u64],
-        idx: u64,
-        val: u64
+        index: u64,
+        value: u64
     )
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        match idx == slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        match index == slots.length {
             true -> {},
             false -> {
-                slots[idx] = val;
-                fill_dirty_slots(slots, idx + 1u64, val)
+                slots[index] = value;
+                fill_dirty_slots(slots, index + 1u64, value)
             }
         }
     }

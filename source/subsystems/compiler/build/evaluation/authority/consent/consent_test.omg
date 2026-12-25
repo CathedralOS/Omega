@@ -61,22 +61,7 @@ public machine test_network_scope_validation_and_canonical_loopback(
 
     // Valid IPv6 loopback with max UDP datagram limit 65507.
     let v6_lo: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8
     ];
     let p_v6_lo: |req|::NetworkPeerResult = |req|::peer_new_v6(v6_lo, 8080u16, 0u32, 0u32, 65507u16);
     require_true(p_v6_lo.err == |req|::PEER_OK);
@@ -85,22 +70,7 @@ public machine test_network_scope_validation_and_canonical_loopback(
 
     // Valid IPv4-mapped IPv6 loopback [::ffff:127.0.0.1]:8080 stays confined to loopback.
     let v6_mapped_lo: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0xffu8,
-        0xffu8,
-        127u8,
-        0u8,
-        0u8,
-        1u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xffu8, 0xffu8, 127u8, 0u8, 0u8, 1u8
     ];
     let p_mapped_lo: |req|::NetworkPeerResult = |req|::peer_new_v6(v6_mapped_lo, 8080u16, 0u32, 0u32, 128u16);
     require_true(p_mapped_lo.err == |req|::PEER_OK);
@@ -118,41 +88,11 @@ public machine test_network_scope_validation_and_canonical_loopback(
     require_true(|req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 0u16, 8u16).err == |req|::PEER_ERR_ZERO_PORT_OR_UNSPECIFIED);
     require_true(|req|::peer_new_v4([0u8, 0u8, 0u8, 0u8], 8080u16, 8u16).err == |req|::PEER_ERR_ZERO_PORT_OR_UNSPECIFIED);
     let v6_zero: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     require_true(|req|::peer_new_v6(v6_zero, 8080u16, 0u32, 0u32, 8u16).err == |req|::PEER_ERR_ZERO_PORT_OR_UNSPECIFIED);
     let v6_mapped_zero: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0xffu8,
-        0xffu8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xffu8, 0xffu8, 0u8, 0u8, 0u8, 0u8
     ];
     require_true(|req|::peer_new_v6(v6_mapped_zero, 8080u16, 0u32, 0u32, 8u16).err == |req|::PEER_ERR_ZERO_PORT_OR_UNSPECIFIED);
     require_true(|req|::peer_new_v6(v6_lo, 8080u16, 1u32, 0u32, 8u16).err == |req|::PEER_ERR_NONZERO_FLOWINFO);
@@ -197,22 +137,7 @@ public machine test_network_peer_record_storage_wire_roundtrip(
 
     // IPv6 wire roundtrip: 1 + 1 + 16 + 2 + 4 + 4 + 2 = 30 bytes.
     let v6_lo: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8
     ];
     let p6: |req|::NetworkPeerResult = |req|::peer_new_v6(v6_lo, 9000u16, 0u32, 7u32, 65507u16);
     require_true(p6.err == |req|::PEER_OK);
@@ -263,11 +188,11 @@ public machine test_assigning_product_target_preserves_grants_and_profile(
     require_true(scoped.bounds.artifact_only);
     require_true(!|req|::operation_datagram_peer(@scoped.operation).some);
 
-    let p: |req|::NetworkPeerResult = |req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 256u16);
-    require_true(p.err == |req|::PEER_OK);
+    let pointer: |req|::NetworkPeerResult = |req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 256u16);
+    require_true(pointer.err == |req|::PEER_OK);
     let udp_req: |req|::RestrictedBuildRequest = |req|::request_for_udp(
         |req|::DATAGRAM_RECEIVE_REPLY,
-        p.peer,
+        pointer.peer,
         |req|::TextRange { start: 0u64, end: 4u64 },
         base_bounds,
         true,
@@ -275,12 +200,12 @@ public machine test_assigning_product_target_preserves_grants_and_profile(
     );
     require_true(udp_req.operation.kind == |req|::OP_RECEIVE_DATAGRAM);
     let dp: |req|::OptNetworkPeer = |req|::operation_datagram_peer(@udp_req.operation);
-    require_true(dp.some && |req|::peer_eq(@dp.peer, @p.peer));
+    require_true(dp.some && |req|::peer_eq(@dp.peer, @pointer.peer));
 
     // Unknown UDP access tag must not silently downgrade to OP_RECEIVE_DATAGRAM.
     let bad_udp: |req|::RestrictedBuildRequest = |req|::request_for_udp(
         99u8,
-        p.peer,
+        pointer.peer,
         |req|::TextRange { start: 0u64, end: 4u64 },
         base_bounds,
         true,
@@ -290,7 +215,7 @@ public machine test_assigning_product_target_preserves_grants_and_profile(
     require_true(!|req|::operation_datagram_peer(@bad_udp.operation).some);
 
     // Invalid peer inside a datagram operation must fail closed in operation_datagram_peer and write_network_peer.
-    mutable forged_peer: |req|::BuildNetworkPeer = p.peer;
+    mutable forged_peer: |req|::BuildNetworkPeer = pointer.peer;
     forged_peer.port = 0u16;
     let forged_udp: |req|::RestrictedBuildRequest = |req|::request_for_udp(
         |req|::DATAGRAM_SEND,
@@ -309,7 +234,7 @@ public machine test_assigning_product_target_preserves_grants_and_profile(
     require_true(bufs.writer.pos == 4u64);
 
     // Short output buffer rolls back writer.pos on record write failure.
-    let short_write: |req|::PeerCodecStatus = |req|::write_network_peer(@p.peer, @mutable bufs.writer, @mutable bufs.wire_buf[0u64..8u64]);
+    let short_write: |req|::PeerCodecStatus = |req|::write_network_peer(@pointer.peer, @mutable bufs.writer, @mutable bufs.wire_buf[0u64..8u64]);
     require_true(short_write.code == |req|::PEER_CODEC_ERR_RECORD);
     require_true(bufs.writer.pos == 4u64);
 

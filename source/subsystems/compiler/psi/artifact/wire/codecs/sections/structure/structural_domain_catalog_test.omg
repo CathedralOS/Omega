@@ -1035,28 +1035,28 @@ public machine test_domain_access_consumers_and_auto_cleanup_variants()
     require_true(short_status == |codec|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64);
 
     machine write_domain_policy_prefix(
-        w: @mutable |wire|::WireWriter,
-        buf: @mutable [u8],
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
         domain_id: u64,
         semantic_domain: u64,
         carrier: u64
     )
         crashes? Trap {
-        require_ok(|wire|::write_id(w, buf, domain_id));
-        require_ok(|wire|::write_id(w, buf, semantic_domain));
-        require_ok(|wire|::write_bool(w, buf, false));
-        require_ok(|wire|::write_bool(w, buf, false));
-        require_ok(|wire|::write_u32(w, buf, 1u32));
-        require_ok(|wire|::write_id(w, buf, carrier));
-        require_ok(|wire|::write_u32(w, buf, 2u32));
-        require_ok(|wire|::write_bool(w, buf, false));
-        require_ok(|wire|::write_u8(w, buf, |domain_catalog|::BYTE_PREDICATE_NONE));
-        require_ok(|wire|::write_bool(w, buf, false));
-        require_ok(|wire|::write_bool(w, buf, false));
-        require_ok(|wire|::write_bool(w, buf, true)); // access_policy present
-        write_bytes_field(w, buf, "\x02\0\0\0\0\0\0\0"); // schema
-        require_ok(|wire|::write_bool(w, buf, false)); // issuance absent
-        require_ok(|wire|::write_u32(w, buf, 0u32)); // readers
-        require_ok(|wire|::write_u32(w, buf, 0u32)); // writers
+        require_ok(|wire|::write_id(writer, buffer, domain_id));
+        require_ok(|wire|::write_id(writer, buffer, semantic_domain));
+        require_ok(|wire|::write_bool(writer, buffer, false));
+        require_ok(|wire|::write_bool(writer, buffer, false));
+        require_ok(|wire|::write_u32(writer, buffer, 1u32));
+        require_ok(|wire|::write_id(writer, buffer, carrier));
+        require_ok(|wire|::write_u32(writer, buffer, 2u32));
+        require_ok(|wire|::write_bool(writer, buffer, false));
+        require_ok(|wire|::write_u8(writer, buffer, |domain_catalog|::BYTE_PREDICATE_NONE));
+        require_ok(|wire|::write_bool(writer, buffer, false));
+        require_ok(|wire|::write_bool(writer, buffer, false));
+        require_ok(|wire|::write_bool(writer, buffer, true)); // access_policy present
+        write_bytes_field(writer, buffer, "\x02\0\0\0\0\0\0\0"); // schema
+        require_ok(|wire|::write_bool(writer, buffer, false)); // issuance absent
+        require_ok(|wire|::write_u32(writer, buffer, 0u32)); // readers
+        require_ok(|wire|::write_u32(writer, buffer, 0u32)); // writers
     }
 }

@@ -48,7 +48,7 @@ public machine callback_roster_and_interrupt_test()
     ];
     expect(|cd|::callback_requirement_is_complete(reqs[0u64]));
 
-    let env: |cd|::CallbackContractEnvelope = |cd|::default_callback_envelope();
+    let environment: |cd|::CallbackContractEnvelope = |cd|::default_callback_envelope();
     let usage: |cd|::CallbackUseDeclaration = |cd|::CallbackUseDeclaration {
         application_index: 3u32,
         static_machine_ordinal: 1u32,
@@ -57,9 +57,9 @@ public machine callback_roster_and_interrupt_test()
         has_registration_declaration: true,
         requirement_index: 0u64,
         requirement_overload_identity: 900u64,
-        published: env,
-        actual: env,
-        refinement: |cd|::CallbackContractRefinement { published: env, actual: env },
+        published: environment,
+        actual: environment,
+        refinement: |cd|::CallbackContractRefinement { published: environment, actual: environment },
         has_entry: true,
         has_selected_declaration: true,
         has_selected_entry: true
@@ -75,9 +75,9 @@ public machine callback_roster_and_interrupt_test()
         has_registration_declaration: false,
         requirement_index: 9u64,
         requirement_overload_identity: 0u64,
-        published: env,
-        actual: env,
-        refinement: |cd|::CallbackContractRefinement { published: env, actual: env },
+        published: environment,
+        actual: environment,
+        refinement: |cd|::CallbackContractRefinement { published: environment, actual: environment },
         has_entry: false,
         has_selected_declaration: false,
         has_selected_entry: false
@@ -129,7 +129,7 @@ public machine callback_roster_and_interrupt_test()
     expect(|cd|::callback_application_is_admitted_boundary(apps[0u64]));
     expect(!|cd|::callback_application_is_admitted_boundary(apps[1u64]));
 
-    let reg: |cd|::TerminalInstalledInterruptRegistration = |cd|::TerminalInstalledInterruptRegistration {
+    let register: |cd|::TerminalInstalledInterruptRegistration = |cd|::TerminalInstalledInterruptRegistration {
         machine: 1u64,
         operation: 2u64,
         installer: 3u64,
@@ -140,7 +140,7 @@ public machine callback_roster_and_interrupt_test()
         callbacks_start: 0u64,
         callbacks_len: 3u64
     };
-    expect(|cd|::count_admitted_interrupt_callbacks(reg, @apps[..]) == 2u64);
+    expect(|cd|::count_admitted_interrupt_callbacks(register, @apps[..]) == 2u64);
 }
 
 public machine calling_abi_validation_test()
@@ -289,17 +289,17 @@ public machine reference_result_regions_test()
 
     expect(|rr|::maximum_reference_leaves(3u64) == 3u64);
     mutable matched: [u64; 4];
-    let n: u64 = |rr|::collect_reference_regions_for_path(@regions[..], 3u64, @segs[..], @target [..], 2u64, @mutable matched[..]);
-    expect(n == 2u64 && matched[0u64] == 0u64 && matched[1u64] == 2u64);
+    let count: u64 = |rr|::collect_reference_regions_for_path(@regions[..], 3u64, @segs[..], @target [..], 2u64, @mutable matched[..]);
+    expect(count == 2u64 && matched[0u64] == 0u64 && matched[1u64] == 2u64);
 
     let params: [|rr|::StructuralParamSummary; 2] = [
         |rr|::StructuralParamSummary { structural_type: 50u64, access: 1u8 },
         |rr|::StructuralParamSummary { structural_type: 60u64, access: 3u8 }
     ];
     expect(|rr|::structural_parameter_count(2u64) == 2u64);
-    let p1: |rr|::StructuralParamLookup = |rr|::structural_parameter_at(@params[..], 2u64, 1u64);
+    let second_param: |rr|::StructuralParamLookup = |rr|::structural_parameter_at(@params[..], 2u64, 1u64);
     let p_oob: |rr|::StructuralParamLookup = |rr|::structural_parameter_at(@params[..], 2u64, 2u64);
-    expect(p1.found && p1.structural_type == 60u64 && p1.access == 3u8);
+    expect(second_param.found && second_param.structural_type == 60u64 && second_param.access == 3u8);
     expect(!p_oob.found);
 }
 

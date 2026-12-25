@@ -59,31 +59,31 @@ public machine test_scoped_occurrences()
     crashes? Trap {
     mutable heads: [u32; 8] = zero_value::<[u32; 8]>();
     mutable rows: [|so|::ScopedOccurrenceRow; 8] = zero_value::<[|so|::ScopedOccurrenceRow; 8]>();
-    mutable len: u64 = 0u64;
+    mutable length: u64 = 0u64;
 
-    let r1: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], len, 10u32, 1u32, 2u32, 1u32);
-    len = r1.rows_len;
-    require_true(r1.inserted && len == 1u64);
+    let second_value: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], length, 10u32, 1u32, 2u32, 1u32);
+    length = second_value.rows_len;
+    require_true(second_value.inserted && length == 1u64);
 
-    let dup: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], len, 10u32, 1u32, 2u32, 1u32);
-    len = dup.rows_len;
-    require_true(!dup.inserted && len == 1u64);
+    let dup: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], length, 10u32, 1u32, 2u32, 1u32);
+    length = dup.rows_len;
+    require_true(!dup.inserted && length == 1u64);
 
-    let r2: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], len, 11u32, 1u32, 2u32, 1u32);
-    len = r2.rows_len;
-    require_true(r2.inserted && len == 2u64);
+    let r2: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], length, 11u32, 1u32, 2u32, 1u32);
+    length = r2.rows_len;
+    require_true(r2.inserted && length == 2u64);
 
     // Different generation at same slot 2 chains without colliding with generation 1
-    let r3: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], len, 12u32, 1u32, 2u32, 2u32);
-    len = r3.rows_len;
-    require_true(r3.inserted && len == 3u64);
+    let r3: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], length, 12u32, 1u32, 2u32, 2u32);
+    length = r3.rows_len;
+    require_true(r3.inserted && length == 3u64);
 
-    require_true(|so|::scoped_count_owners(@heads[..], @rows[..], len, 2u32, 1u32) == 2u64);
-    require_true(|so|::scoped_count_owners(@heads[..], @rows[..], len, 2u32, 2u32) == 1u64);
+    require_true(|so|::scoped_count_owners(@heads[..], @rows[..], length, 2u32, 1u32) == 2u64);
+    require_true(|so|::scoped_count_owners(@heads[..], @rows[..], length, 2u32, 2u32) == 1u64);
 
-    |so|::scoped_clear_heads(@mutable heads[..], @rows[..], len);
+    |so|::scoped_clear_heads(@mutable heads[..], @rows[..], length);
     require_true(heads[2] == 0u32);
-    require_true(|so|::scoped_count_owners(@heads[..], @rows[..], len, 2u32, 1u32) == 0u64);
+    require_true(|so|::scoped_count_owners(@heads[..], @rows[..], length, 2u32, 1u32) == 0u64);
 }
 
 public machine test_wired_all_selection_and_scoped_occurrences_entrypoints()

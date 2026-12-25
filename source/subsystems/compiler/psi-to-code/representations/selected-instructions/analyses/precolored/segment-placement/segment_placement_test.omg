@@ -146,8 +146,8 @@ public machine test_sorted_view_counts_and_partner_outlooks()
         |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 },
         |sp|::PartnerOutlookEntry { partner: 0u32, pending: 0u64 }
     ];
-    let p1: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], 0u64, 9u32);
-    let p2: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], p1, 3u32);
+    let second_param: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], 0u64, 9u32);
+    let p2: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], second_param, 3u32);
     let p3: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], p2, 9u32);
     let p4: u64 = |sp|::partner_outlook_increment_sorted(@mutable outlooks[..], p3, 6u32);
     require_ok(p4 == 3u64);

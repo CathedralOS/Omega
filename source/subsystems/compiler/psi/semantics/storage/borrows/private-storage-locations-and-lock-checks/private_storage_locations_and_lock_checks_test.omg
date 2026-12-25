@@ -258,8 +258,8 @@ public machine test_wired_all_private_storage_locations_and_lock_checks_entrypoi
     assert_true(!|entrypoints|::private_storage_guards_compatible(g_pos, g_neg));
     assert_true(|entrypoints|::private_storage_guards_compatible(g_pos, g_pos));
 
-    let h: |sl|::HomeSpec = |entrypoints|::private_storage_empty_home();
-    assert_true(h.alloc_kind == |sl|::ALLOC_PRIVATE);
+    let handle: |sl|::HomeSpec = |entrypoints|::private_storage_empty_home();
+    assert_true(handle.alloc_kind == |sl|::ALLOC_PRIVATE);
 }
 
 machine insert_distinct_conjunctions(

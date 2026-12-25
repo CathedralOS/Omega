@@ -23,11 +23,11 @@ machine require_true(
 
 machine check_u64_at(
     slice: @[u64],
-    idx: u64,
+    index: u64,
     expected: u64
 )
     crashes? Trap {
-    match idx < slice.length && slice[idx] == expected {
+    match index < slice.length && slice[index] == expected {
         true -> {},
         false -> {
             crash Trap;
@@ -508,7 +508,7 @@ public machine test_identity_table_forwarded_binders_and_laws()
     mutable tmp_domains: [|idt|::ClauseCarrier; 16];
     mutable scratch_values: [|idt|::ClauseValue; 64];
 
-    let res: |idt|::TableBuildResult = |idt|::build_identity_table_of_form_slice(
+    let outcome: |idt|::TableBuildResult = |idt|::build_identity_table_of_form_slice(
         3u64,
         7u64,
         @bindings[..],
@@ -550,15 +550,15 @@ public machine test_identity_table_forwarded_binders_and_laws()
         @mutable tmp_domains[..],
         @mutable scratch_values[..]
     );
-    require_true(res.has_table);
-    require_true(res.form_decl == 3u64);
-    require_true(res.form_index == 7u64);
-    require_true(res.supplier_count == 1u64);
+    require_true(outcome.has_table);
+    require_true(outcome.form_decl == 3u64);
+    require_true(outcome.form_index == 7u64);
+    require_true(outcome.supplier_count == 1u64);
     check_u64_at(@out_suppliers[..], 0u64, 100u64);
-    require_true(res.carrier_count == 2u64);
-    require_true(res.op_count == 4u64);
+    require_true(outcome.carrier_count == 2u64);
+    require_true(outcome.op_count == 4u64);
     require_true(out_ops[2u64].decl.supplier == 200u64);
-    require_true(res.law_count == 1u64);
+    require_true(outcome.law_count == 1u64);
     require_true(out_laws[0u64].instance == 500u64);
     require_true(out_laws[0u64].clause == 0u64);
     require_true(out_laws[0u64].formal_count == 2u64);
@@ -751,7 +751,7 @@ public machine test_mathematics_conformance_closure()
     require_true(!empty_res.has_signature);
     require_true(empty_res.read_count == 0u64);
 
-    let res: |math|::MathClosureResult = |math|::collect_demanded_mathematics_into(
+    let outcome: |math|::MathClosureResult = |math|::collect_demanded_mathematics_into(
         @machines[..],
         @deps[..],
         @roots[..],
@@ -765,11 +765,11 @@ public machine test_mathematics_conformance_closure()
         @mutable missing[..],
         @mutable used_sources[..]
     );
-    require_true(res.has_signature);
-    require_true(res.read_count == 4u64);
-    require_true(res.conformance_count == 2u64);
-    require_true(res.lemma_count == 0u64);
-    require_true(res.rounds == 2u64);
+    require_true(outcome.has_signature);
+    require_true(outcome.read_count == 4u64);
+    require_true(outcome.conformance_count == 2u64);
+    require_true(outcome.lemma_count == 0u64);
+    require_true(outcome.rounds == 2u64);
     check_u64_at(@out_read[..], 0u64, 0u64);
     check_u64_at(@out_read[..], 1u64, 1u64);
     check_u64_at(@out_read[..], 2u64, 2u64);
@@ -864,7 +864,7 @@ public machine test_mathematics_natural_fuel_lemmas()
     mutable missing: [u64; 16];
     mutable used_sources: [bool8; 16];
 
-    let res: |math|::MathClosureResult = |math|::collect_demanded_mathematics_into(
+    let outcome: |math|::MathClosureResult = |math|::collect_demanded_mathematics_into(
         @machines[..],
         @deps[..],
         @roots[..],
@@ -878,10 +878,10 @@ public machine test_mathematics_natural_fuel_lemmas()
         @mutable missing[..],
         @mutable used_sources[..]
     );
-    require_true(res.has_signature);
-    require_true(res.lemma_count == 1u64);
+    require_true(outcome.has_signature);
+    require_true(outcome.lemma_count == 1u64);
     check_u64_at(@out_lemmas[..], 0u64, 1u64);
-    require_true(res.read_count == 3u64);
+    require_true(outcome.read_count == 3u64);
     check_u64_at(@out_read[..], 0u64, 0u64);
     check_u64_at(@out_read[..], 1u64, 4u64);
     check_u64_at(@out_read[..], 2u64, 1u64);
@@ -960,72 +960,72 @@ public machine test_indexed_template_set_inline_and_open_spill()
         zero_key,
         zero_key
     ];
-    let e: u64 = |idt|::INDEXED_TEMPLATE_EMPTY_SLOT;
+    let entry: u64 = |idt|::INDEXED_TEMPLATE_EMPTY_SLOT;
     mutable slots: [u64; 64] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry
     ];
     mutable set: |idt|::IndexedTemplateSet = |idt|::new_indexed_template_set();
 
@@ -1077,17 +1077,17 @@ public machine test_wired_compilation_sibling_modules()
 }
 
 machine fill_bool_slice_step(
-    dst: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    destination: @mutable [bool8],
+    value: bool8,
+    index: u64
 )
-    requires idx <= dst.length
-    terminates by dst.length - idx {
-    match idx == dst.length {
+    requires index <= destination.length
+    terminates by destination.length - index {
+    match index == destination.length {
         true -> {},
         false -> {
-            dst[idx] = val;
-            fill_bool_slice_step(dst, val, idx + 1u64)
+            destination[index] = value;
+            fill_bool_slice_step(destination, value, index + 1u64)
         }
     }
 }
@@ -1097,18 +1097,18 @@ machine init_scalar_chain_step(
     node_args: @mutable [u64],
     decl: |idt|::ClauseDeclaration,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= nodes.length
     requires count <= node_args.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
-                    nodes[idx] = |idt|::ScalarTermNode {
+                    nodes[index] = |idt|::ScalarTermNode {
                         kind: |idt|::SCALAR_LITERAL,
                         scalar_type: 64u64,
                         value_id: 0u64,
@@ -1118,18 +1118,18 @@ machine init_scalar_chain_step(
                     };
                 },
                 false -> {
-                    node_args[idx] = idx - 1u64;
-                    nodes[idx] = |idt|::ScalarTermNode {
+                    node_args[index] = index - 1u64;
+                    nodes[index] = |idt|::ScalarTermNode {
                         kind: |idt|::SCALAR_DECL_APP,
                         scalar_type: 64u64,
                         value_id: 0u64,
                         decl: decl,
-                        arg_start: idx,
+                        arg_start: index,
                         arg_count: 1u64
                     };
                 }
             };
-            init_scalar_chain_step(nodes, node_args, decl, count, idx + 1u64)
+            init_scalar_chain_step(nodes, node_args, decl, count, index + 1u64)
         }
     }
 }
@@ -1140,18 +1140,18 @@ machine init_clause_chain_step(
     carrier: |idt|::ClauseCarrier,
     decl: |idt|::ClauseDeclaration,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= values.length
     requires count <= args.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
-                    values[idx] = |idt|::ClauseValue {
+                    values[index] = |idt|::ClauseValue {
                         carrier: carrier,
                         op_kind: |idt|::OP_INPUT,
                         scalar_node: 0u64,
@@ -1166,15 +1166,15 @@ machine init_clause_chain_step(
                     };
                 },
                 false -> {
-                    args[idx] = idx - 1u64;
-                    values[idx] = |idt|::ClauseValue {
+                    args[index] = index - 1u64;
+                    values[index] = |idt|::ClauseValue {
                         carrier: carrier,
                         op_kind: |idt|::OP_APPLICATION,
                         scalar_node: 0u64,
                         decl: decl,
                         case_id: 0u64,
                         subject: 0u64,
-                        arg_start: idx,
+                        arg_start: index,
                         arg_count: 1u64,
                         input_root: 0u64,
                         input_has_path: false,
@@ -1182,7 +1182,7 @@ machine init_clause_chain_step(
                     };
                 }
             };
-            init_clause_chain_step(values, args, carrier, decl, count, idx + 1u64)
+            init_clause_chain_step(values, args, carrier, decl, count, index + 1u64)
         }
     }
 }
@@ -1194,30 +1194,30 @@ machine init_law_inputs_step(
     values: @mutable [|idt|::ClauseValue],
     decl: |idt|::ClauseDeclaration,
     carrier: |idt|::ClauseCarrier,
-    idx: u64
+    index: u64
 )
-    requires idx <= 72u64
+    requires index <= 72u64
     requires structural_params.length >= 36u64
     requires scalar_params.length >= 72u64
     requires nodes.length >= 72u64
     requires values.length >= 72u64
-    terminates by 72u64 - idx {
-    match idx == 72u64 {
+    terminates by 72u64 - index {
+    match index == 72u64 {
         true -> {},
         false -> {
-            scalar_params[idx] = 1000u64 + idx;
-            nodes[idx] = |idt|::ScalarTermNode {
+            scalar_params[index] = 1000u64 + index;
+            nodes[index] = |idt|::ScalarTermNode {
                 kind: |idt|::SCALAR_VALUE,
                 scalar_type: 64u64,
-                value_id: 1000u64 + idx,
+                value_id: 1000u64 + index,
                 decl: decl,
                 arg_start: 0u64,
                 arg_count: 0u64
             };
-            match idx < 36u64 {
+            match index < 36u64 {
                 true -> {
-                    structural_params[idx] = 500u64 + idx;
-                    values[idx] = |idt|::ClauseValue {
+                    structural_params[index] = 500u64 + index;
+                    values[index] = |idt|::ClauseValue {
                         carrier: carrier,
                         op_kind: |idt|::OP_INPUT,
                         scalar_node: 0u64,
@@ -1226,17 +1226,17 @@ machine init_law_inputs_step(
                         subject: 0u64,
                         arg_start: 0u64,
                         arg_count: 0u64,
-                        input_root: 500u64 + idx,
+                        input_root: 500u64 + index,
                         input_has_path: false,
                         formal_pos: 0u64
                     };
                 },
                 false -> {
                     // Mention the upper 36 scalar params (indices 36..71, crossing the 64-bit mask boundary).
-                    values[idx] = |idt|::ClauseValue {
+                    values[index] = |idt|::ClauseValue {
                         carrier: carrier,
                         op_kind: |idt|::OP_SCALAR,
-                        scalar_node: idx,
+                        scalar_node: index,
                         decl: decl,
                         case_id: 0u64,
                         subject: 0u64,
@@ -1248,7 +1248,7 @@ machine init_law_inputs_step(
                     };
                 }
             };
-            init_law_inputs_step(structural_params, scalar_params, nodes, values, decl, carrier, idx + 1u64)
+            init_law_inputs_step(structural_params, scalar_params, nodes, values, decl, carrier, index + 1u64)
         }
     }
 }
@@ -1256,17 +1256,17 @@ machine init_law_inputs_step(
 machine init_wide_domains_step(
     domains: @mutable [|idt|::ClauseCarrier],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= 1024u64
     requires count <= domains.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            domains[idx] = |idt|::ClauseCarrier { kind: |idt|::CARRIER_SCALAR, id: 100u64 + idx };
-            init_wide_domains_step(domains, count, idx + 1u64)
+            domains[index] = |idt|::ClauseCarrier { kind: |idt|::CARRIER_SCALAR, id: 100u64 + index };
+            init_wide_domains_step(domains, count, index + 1u64)
         }
     }
 }
@@ -1275,19 +1275,19 @@ machine init_many_contracts_step(
     binding_instances: @mutable [u64],
     contracts: @mutable [|idt|::LawContractSpec],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= 1024u64
     requires count <= binding_instances.length
     requires count <= contracts.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            let inst_id: u64 = 200u64 + idx;
-            binding_instances[idx] = inst_id;
-            contracts[idx] = |idt|::LawContractSpec {
+            let inst_id: u64 = 200u64 + index;
+            binding_instances[index] = inst_id;
+            contracts[index] = |idt|::LawContractSpec {
                 instance: inst_id,
                 requires_count: 0u64,
                 structural_start: 0u64,
@@ -1297,7 +1297,7 @@ machine init_many_contracts_step(
                 ensures_start: 0u64,
                 ensures_count: 1u64
             };
-            init_many_contracts_step(binding_instances, contracts, count, idx + 1u64)
+            init_many_contracts_step(binding_instances, contracts, count, index + 1u64)
         }
     }
 }
@@ -1681,17 +1681,17 @@ public machine test_identity_tables_unbounded_slice_laws_and_table()
 machine init_filler_math_machines_step(
     machines: @mutable [|math|::MathMachineSpec],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= machines.length
     requires count <= 1000000u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            machines[idx] = |math|::MathMachineSpec {
-                symbol: 1000u64 + idx,
+            machines[index] = |math|::MathMachineSpec {
+                symbol: 1000u64 + index,
                 source_id: 1u64,
                 is_active_case_visitor: false,
                 is_proof_machine: false,
@@ -1704,7 +1704,7 @@ machine init_filler_math_machines_step(
                 dep_start: 0u64,
                 dep_count: 0u64
             };
-            init_filler_math_machines_step(machines, count, idx + 1u64)
+            init_filler_math_machines_step(machines, count, index + 1u64)
         }
     }
 }

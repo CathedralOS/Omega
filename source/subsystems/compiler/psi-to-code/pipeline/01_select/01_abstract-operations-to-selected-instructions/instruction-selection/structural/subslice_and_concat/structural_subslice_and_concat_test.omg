@@ -465,7 +465,7 @@ public machine test_wired_subslice_and_concat_entrypoints()
     st.byte_view_len = 2u64;
     mutable insts: [|scl|::ScEmittedInst; 1];
     mutable views: [|scl|::ScByteViewEntry; 1];
-    mutable op: |scl|::ConcatOperandSpec;
-    let res: |scl|::ScVregResult = |scl|::emit_concat_operand_pointer(@mutable st, @mutable insts[..], @views[..], op);
-    assert_true(res.status == |scl|::SC_ERR_CAPACITY);
+    mutable operation: |scl|::ConcatOperandSpec;
+    let outcome: |scl|::ScVregResult = |scl|::emit_concat_operand_pointer(@mutable st, @mutable insts[..], @views[..], operation);
+    assert_true(outcome.status == |scl|::SC_ERR_CAPACITY);
 }

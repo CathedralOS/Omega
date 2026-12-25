@@ -163,11 +163,11 @@ public machine test_solver_fixed_point_prefix_and_reached()
     mutable lookup: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Open mode: def 0 gathers descriptor bit 2 + formal input bit 1
-    let r0: |cs|::SolveResult = |cs|::resolve_callable_value(@defs[..], @sources[..], @segs[..], 0u64, @mutable slots[..], @mutable lookup[..]);
-    require_true(r0.status == |cs|::SOLVE_OK);
-    require_true(r0.value.descriptors_mask == 4u64);
-    require_true(r0.value.inputs_mask == 2u64);
-    require_true(r0.value.ceilings_mask == 0u64);
+    let first_value: |cs|::SolveResult = |cs|::resolve_callable_value(@defs[..], @sources[..], @segs[..], 0u64, @mutable slots[..], @mutable lookup[..]);
+    require_true(first_value.status == |cs|::SOLVE_OK);
+    require_true(first_value.value.descriptors_mask == 4u64);
+    require_true(first_value.value.inputs_mask == 2u64);
+    require_true(first_value.value.ceilings_mask == 0u64);
 
     // Self-cycle bottom escalates to ceiling(4)
     let r2: |cs|::SolveResult = |cs|::resolve_callable_value(@defs[..], @sources[..], @segs[..], 2u64, @mutable slots[..], @mutable lookup[..]);
@@ -282,12 +282,12 @@ public machine test_open_addressed_ordinal_table_probing()
     |cs|::ordinal_table_clear(@mutable lookup[..]);
 
     // Insert three colliding entries starting at bucket 3 (wraps 3 -> 0 -> 1).
-    let p0: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 10u64, 3u64);
-    require_true(!p0.found && p0.pos == 3u64);
+    let first_param: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 10u64, 3u64);
+    require_true(!first_param.found && first_param.pos == 3u64);
     lookup[3u64] = 0u64;
 
-    let p1: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 20u64, 3u64);
-    require_true(!p1.found && p1.pos == 0u64);
+    let second_param: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 20u64, 3u64);
+    require_true(!second_param.found && second_param.pos == 0u64);
     lookup[0u64] = 1u64;
 
     let p2: |cs|::LookupPos = |cs|::ordinal_table_probe_with_hash(@slots[..], @lookup[..], 30u64, 3u64);
@@ -418,49 +418,49 @@ public machine test_callable_solver_fail_closed_invalid_inputs()
 }
 
 machine build_chain_intrusive_loop(
-    idx: u64,
+    index: u64,
     query_count: u64,
     dep_heads: @mutable [u32],
     dep_nodes: @mutable [|cs|::DependentNode],
     node_count: u64
 ) -> |cs|::DependentRecordResult
-    requires query_count <= dep_heads.length && query_count > 0u64 && idx <= query_count - 1u64
-    terminates by query_count - idx {
-    transition idx < query_count - 1u64 {
+    requires query_count <= dep_heads.length && query_count > 0u64 && index <= query_count - 1u64
+    terminates by query_count - index {
+    transition index < query_count - 1u64 {
         false -> |cs|::DependentRecordResult {
                 status: |cs|::SOLVE_OK,
                 node_count: node_count,
                 inserted: false
             },
         true -> {
-            let rec: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(idx, idx + 1u64, query_count, dep_heads, dep_nodes, node_count);
-            transition rec.status == |cs|::SOLVE_OK && rec.inserted {
-                false -> rec,
-                true -> build_chain_intrusive_loop(idx + 1u64, query_count, dep_heads, dep_nodes, rec.node_count)
+            let record: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(index, index + 1u64, query_count, dep_heads, dep_nodes, node_count);
+            transition record.status == |cs|::SOLVE_OK && record.inserted {
+                false -> record,
+                true -> build_chain_intrusive_loop(index + 1u64, query_count, dep_heads, dep_nodes, record.node_count)
             }
         }
     }
 }
 
 machine build_chain_csr_loop(
-    idx: u64,
+    index: u64,
     query_count: u64,
     dep_offsets: @mutable [u32],
     dep_callers: @mutable [u32]
 )
     requires query_count <= 4294967295u64 && query_count > 0u64
     requires query_count + 1u64 <= dep_offsets.length && query_count - 1u64 <= dep_callers.length
-    requires idx <= query_count - 1u64
-    terminates by query_count - idx {
-    transition idx < query_count - 1u64 {
+    requires index <= query_count - 1u64
+    terminates by query_count - index {
+    transition index < query_count - 1u64 {
         false -> {
             dep_offsets[query_count - 1u64] = (query_count - 1u64) as u32;
             dep_offsets[query_count] = (query_count - 1u64) as u32;
         },
         true -> {
-            dep_offsets[idx] = idx as u32;
-            dep_callers[idx] = (idx + 1u64) as u32;
-            build_chain_csr_loop(idx + 1u64, query_count, dep_offsets, dep_callers)
+            dep_offsets[index] = index as u32;
+            dep_callers[index] = (index + 1u64) as u32;
+            build_chain_csr_loop(index + 1u64, query_count, dep_offsets, dep_callers)
         }
     }
 }
@@ -474,8 +474,15 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
     |cs|::init_dependent_heads(5u64, @mutable dep_heads[..]);
     mutable dep_nodes: [|cs|::DependentNode; 6];
 
-    let r0: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(0u64, 1u64, 5u64, @mutable dep_heads[..], @mutable dep_nodes[..], 0u64);
-    require_true(r0.status == |cs|::SOLVE_OK && r0.inserted && r0.node_count == 1u64);
+    let first_value: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+        0u64,
+        1u64,
+        5u64,
+        @mutable dep_heads[..],
+        @mutable dep_nodes[..],
+        0u64
+    );
+    require_true(first_value.status == |cs|::SOLVE_OK && first_value.inserted && first_value.node_count == 1u64);
     // Duplicate recording of (0 <- 1) is a no-op and does not consume a node.
     let r0_dup: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
         0u64,
@@ -483,10 +490,10 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         5u64,
         @mutable dep_heads[..],
         @mutable dep_nodes[..],
-        r0.node_count
+        first_value.node_count
     );
     require_true(r0_dup.status == |cs|::SOLVE_OK && !r0_dup.inserted && r0_dup.node_count == 1u64);
-    let r1: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+    let second_value: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
         1u64,
         2u64,
         5u64,
@@ -500,7 +507,7 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         5u64,
         @mutable dep_heads[..],
         @mutable dep_nodes[..],
-        r1.node_count
+        second_value.node_count
     );
     let r3: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
         3u64,

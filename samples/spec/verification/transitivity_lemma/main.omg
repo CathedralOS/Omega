@@ -10,12 +10,12 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine less_than_transitive(
-    a: u64,
-    b: u64,
-    c: u64
+    left: u64,
+    right: u64,
+    count: u64
 )
-    requires a < b, b < c
-    ensures a < c {
+    requires left < right, right < count
+    ensures left < count {
 }
 
 data Main {

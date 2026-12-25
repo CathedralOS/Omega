@@ -50,13 +50,13 @@ public machine test_sorted_expression_handles_fast_path_and_dedup(
     crashes? Trap {
     // Strictly sorted fast path with invalid handle (generation 0) filtered out.
     |seh|::seh_reset(@mutable bufs.handles);
-    let p0: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 });
-    let p1: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 5u32, generation: 0u32 });
+    let first_param: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 });
+    let second_param: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 5u32, generation: 0u32 });
     let p2: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 7u32, generation: 1u32 });
     let p3: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 7u32, generation: 2u32 });
     |seh|::seh_finalize(@mutable bufs.handles);
 
-    let sorted_ok: bool8 = p0 && p1 && p2 && p3 && bufs.handles.len == 3u64 && |seh|::seh_contains(
+    let sorted_ok: bool8 = first_param && second_param && p2 && p3 && bufs.handles.len == 3u64 && |seh|::seh_contains(
         @bufs.handles,
         |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 }
     ) && !|seh|::seh_contains(@bufs.handles, |seh|::ExprHandleKey { arena_index: 5u32, generation: 0u32 }) && |seh|::seh_contains(

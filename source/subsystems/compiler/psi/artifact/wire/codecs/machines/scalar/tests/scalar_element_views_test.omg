@@ -50,43 +50,45 @@ public machine test_scalar_element_view_read_decodes_and_rejects_mismatches()
     wire[8] = 3;
     wire[16] = 4;
     wire[24] = 9;
-    mutable pos: |cursor|::Cursor;
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable cursor_position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         kind: 81u8,
         result: |body|::ScalarValue { id: 5, scalar_type: |body|::signed_type(32) },
         ..
     };
 
     // Positive: matching i32 scalar element view decodes and normalizes to OP_BYTE_SEQUENCE_READ.
-    |fixtures|::require_true(|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == wire.length && op.kind == |structural|::OP_BYTE_SEQUENCE_READ && op.left == 1);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 3 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).measurement == 4
-        && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).obligation == 9);
+    |fixtures|::require_true(|body|::read_collection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(cursor_position.offset == wire.length && operation.kind == |structural|::OP_BYTE_SEQUENCE_READ && operation.left == 1);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 3 && |body|::get_runtime_index(
+        @rt_pool,
+        operation.runtime_index_slot
+    ).measurement == 4 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).obligation == 9);
 
     // Negative twin 1: mismatched scalar type (u32 or u8 instead of i32) fails closed.
-    op.kind = 81u8;
-    op.result.scalar_type = |body|::unsigned_type(32);
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
-    op.result.scalar_type = |body|::unsigned_type(8);
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    operation.kind = 81u8;
+    operation.result.scalar_type = |body|::unsigned_type(32);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_collection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    operation.result.scalar_type = |body|::unsigned_type(8);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_collection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
 
     // Negative twin 2: OP_BYTE_SEQUENCE_READ on a non-u8 element view fails closed.
-    op.kind = |structural|::OP_BYTE_SEQUENCE_READ;
-    op.result.scalar_type = |body|::unsigned_type(8);
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    operation.kind = |structural|::OP_BYTE_SEQUENCE_READ;
+    operation.result.scalar_type = |body|::unsigned_type(8);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_collection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
 
     // Negative twin 3: projected view descriptor (first_word == 0) and truncated wire fail closed.
-    op.kind = 81u8;
-    op.result.scalar_type = |body|::signed_type(32);
+    operation.kind = 81u8;
+    operation.result.scalar_type = |body|::signed_type(32);
     wire[0] = 0;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_collection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
     wire[0] = 1;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_collection(@wire[..31], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_collection(@wire[..31], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
 }
 
 public machine test_mutable_element_view_write_and_view_call_matching()
@@ -120,35 +122,37 @@ public machine test_mutable_element_view_write_and_view_call_matching()
     wire[25] = 7;
     wire[33] = 5;
     wire[41] = 9;
-    mutable pos: |cursor|::Cursor;
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable cursor_position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         kind: |structural|::OP_ELEMENT_VIEW_WRITE,
         result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
         ..
     };
 
     // Positive: mutable i32 element view decodes stride=4 and captures value/index/length/obligation.
-    |fixtures|::require_true(|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == wire.length && op.left == 1 && op.right == 7 && op.constant == 4);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 4 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).measurement == 5
-        && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).obligation == 9);
+    |fixtures|::require_true(|body|::write_element_view(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(cursor_position.offset == wire.length && operation.left == 1 && operation.right == 7 && operation.constant == 4);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 4 && |body|::get_runtime_index(
+        @rt_pool,
+        operation.runtime_index_slot
+    ).measurement == 5 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).obligation == 9);
 
     // Negative twins: shared view, shared access tag, non-empty element path, non-unit result all fail closed.
     locals.slots[0].view_mutable = false;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::write_element_view(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
     locals.slots[0].view_mutable = true;
     wire[8] = |tags|::ACCESS_SHARED_BORROW;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::write_element_view(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
     wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
     wire[13] = 1;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::write_element_view(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
     wire[13] = 0;
-    op.result.id = 12;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool));
+    operation.result.id = 12;
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::write_element_view(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
 
     // View call matching: bare formal (storage=2) and borrowed descriptor (storage=3) match on view_element + access.
     mutable table: |inputs|::Table;
@@ -265,9 +269,9 @@ public machine test_affine_mutable_element_view_local_place_lifecycle()
 
     mutable locals: |homes|::Locals;
     mutable no_params: [|inputs|::Input; 0];
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 4u64 };
-    |fixtures|::require_true(|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable no_params[..]));
-    |fixtures|::require_true(pos.offset == wire.length && locals.slots[0].byte_view && locals.slots[0].view_mutable);
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 4u64 };
+    |fixtures|::require_true(|homes|::declarations(@wire[..], @mutable cursor_position, @records[..], @mutable locals, @mutable no_params[..]));
+    |fixtures|::require_true(cursor_position.offset == wire.length && locals.slots[0].byte_view && locals.slots[0].view_mutable);
     |fixtures|::require_true(locals.slots[0].multiplicity == |tags|::MULTIPLICITY_AFFINE);
 
     // Negative twin: unrestricted OperationResultPrefix against an affine mutable view place must fail closed.
@@ -389,8 +393,8 @@ public machine test_establish_element_view_from_embedded_record_array()
         ..
     };
 
-    mutable pos: |cursor|::Cursor;
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable cursor_position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 12,
         kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
         result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
@@ -401,8 +405,8 @@ public machine test_establish_element_view_from_embedded_record_array()
     locals.readable_parameters = |sets|::single(1);
     |fixtures|::require_true(!|body|::establish_byte_view(
         @wire[..],
-        @mutable pos,
-        @mutable op,
+        @mutable cursor_position,
+        @mutable operation,
         @mutable locals,
         @produced,
         @layout,
@@ -414,11 +418,11 @@ public machine test_establish_element_view_from_embedded_record_array()
     // Negative twin: scalar field (id=10, storage=0) must refuse slice borrow.
     locals.writable_parameters = |sets|::single(1);
     wire[22] = 10;
-    pos.offset = 0;
+    cursor_position.offset = 0;
     |fixtures|::require_true(!|body|::establish_byte_view(
         @wire[..],
-        @mutable pos,
-        @mutable op,
+        @mutable cursor_position,
+        @mutable operation,
         @mutable locals,
         @produced,
         @layout,
@@ -429,11 +433,11 @@ public machine test_establish_element_view_from_embedded_record_array()
     wire[22] = 20;
 
     // Positive: mutable record parameter admits mutable slice borrow of embedded array field with extent=4 and field=2 (slot 1 + 1).
-    pos.offset = 0;
+    cursor_position.offset = 0;
     |fixtures|::require_true(|body|::establish_byte_view(
         @wire[..],
-        @mutable pos,
-        @mutable op,
+        @mutable cursor_position,
+        @mutable operation,
         @mutable locals,
         @produced,
         @layout,
@@ -441,9 +445,9 @@ public machine test_establish_element_view_from_embedded_record_array()
         @mutable records,
         @mutable rt_pool
     ));
-    |fixtures|::require_true(pos.offset == wire.length && op.left == 2 && op.right == 1 && op.constant == 4 && |body|::get_runtime_index(
+    |fixtures|::require_true(cursor_position.offset == wire.length && operation.left == 2 && operation.right == 1 && operation.constant == 4 && |body|::get_runtime_index(
         @rt_pool,
-        op.runtime_index_slot
+        operation.runtime_index_slot
     ).field == 2);
     |fixtures|::require_true(|homes|::is_open_view(@locals, 2) && locals.slots[1].origin == 1 && locals.slots[1].live);
 }
@@ -506,33 +510,36 @@ public machine test_mutable_element_view_subslice()
     locals.slots[0].view_mutable = false;
     locals.readable_parameters = |sets|::single(1);
     locals.writable_parameters = |sets|::PlaceSet { .. };
-    mutable pos: |cursor|::Cursor;
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable cursor_position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 20,
         kind: |structural|::OP_ELEMENT_VIEW_SUBSLICE,
         result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
         ..
     };
-    |fixtures|::require_true(!|body|::subslice(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::subslice(@wire[..], @mutable cursor_position, @mutable operation, @mutable locals, @produced, @mutable rt_pool));
 
     // Negative twin 2: OP_BYTE_SEQUENCE_SUBSLICE must reject mutable access even on a mutable source.
     locals.slots[0].view_mutable = true;
     locals.readable_parameters = |sets|::single(1);
     locals.writable_parameters = |sets|::single(1);
-    pos.offset = 0;
-    op.kind = |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
-    |fixtures|::require_true(!|body|::subslice(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced, @mutable rt_pool));
+    cursor_position.offset = 0;
+    operation.kind = |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
+    |fixtures|::require_true(!|body|::subslice(@wire[..], @mutable cursor_position, @mutable operation, @mutable locals, @produced, @mutable rt_pool));
 
     // Positive: mutable element-view subslice of mutable u32 slice parameter succeeds with stride 4 and tracks open_views.
-    pos.offset = 0;
-    op.kind = |structural|::OP_ELEMENT_VIEW_SUBSLICE;
-    |fixtures|::require_true(|body|::subslice(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == wire.length && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE);
-    |fixtures|::require_true(op.left == 2 && op.right == 1 && op.constant == 4);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 10 && |body|::get_runtime_index(
+    cursor_position.offset = 0;
+    operation.kind = |structural|::OP_ELEMENT_VIEW_SUBSLICE;
+    |fixtures|::require_true(|body|::subslice(@wire[..], @mutable cursor_position, @mutable operation, @mutable locals, @produced, @mutable rt_pool));
+    |fixtures|::require_true(cursor_position.offset == wire.length && operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE);
+    |fixtures|::require_true(operation.left == 2 && operation.right == 1 && operation.constant == 4);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 10 && |body|::get_runtime_index(
         @rt_pool,
-        op.runtime_index_slot
-    ).end == 11 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).measurement == 12 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).obligation == 13);
+        operation.runtime_index_slot
+    ).end == 11 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).measurement == 12 && |body|::get_runtime_index(
+        @rt_pool,
+        operation.runtime_index_slot
+    ).obligation == 13);
     |fixtures|::require_true(|homes|::is_open_view(@locals, 2) && locals.slots[1].origin == 1 && locals.slots[1].live);
 }
 
@@ -659,10 +666,10 @@ public machine test_record_view_declarations_read_write_subslice_and_borrow()
         access: |tags|::ACCESS_MUTABLE_BORROW,
         ..
     };
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 73u64 };
-    |fixtures|::require_true(|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable params[..]));
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 73u64 };
+    |fixtures|::require_true(|homes|::declarations(@wire[..], @mutable cursor_position, @records[..], @mutable locals, @mutable params[..]));
     // Parameter ABI count stays 2 ([address, u64]) and is not inflated by the 3 record fields.
-    |fixtures|::require_true(pos.offset == wire.length && params[0].count == 2u64 && locals.parameter_fields == 2u64);
+    |fixtures|::require_true(cursor_position.offset == wire.length && params[0].count == 2u64 && locals.parameter_fields == 2u64);
     |fixtures|::require_true(locals.slots[0].byte_view && locals.slots[0].view_mutable && locals.slots[0].view_field_count == 3u64 && locals.slots[0].view_stride == 12u64);
     |fixtures|::require_true(locals.slots[1].byte_view && !locals.slots[1].view_mutable && locals.slots[1].view_field_count == 3u64 && locals.slots[1].view_stride == 12u64);
     |fixtures|::require_true(locals.view_fields[0].identity == 10u64 && locals.view_fields[0].byte_offset == 0u64 && locals.view_fields[0].byte_size == 1u64);
@@ -947,15 +954,15 @@ public machine test_record_view_whole_element_copy()
 
     // Negative twin 1: zero obligation ID fails closed.
     wire[21] = 0u8;
-    mutable pos: |cursor|::Cursor;
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    mutable cursor_position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -969,15 +976,15 @@ public machine test_record_view_whole_element_copy()
     // Negative twin 2: mismatched field scalar type (u16 vs u32) fails closed.
     locals.slots[1].live = false;
     layout.fields[1] = |body|::unsigned_type(16);
-    pos.offset = 0;
-    op = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    cursor_position.offset = 0;
+    operation = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -991,15 +998,15 @@ public machine test_record_view_whole_element_copy()
     // Negative twin 3: element storage mismatch fails closed.
     locals.slots[1].live = false;
     locals.slots[0].element_storage = 99u64;
-    pos.offset = 0;
-    op = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    cursor_position.offset = 0;
+    operation = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -1022,15 +1029,15 @@ public machine test_record_view_whole_element_copy()
         },
         ..
     };
-    pos.offset = 0;
-    op = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    cursor_position.offset = 0;
+    operation = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -1044,15 +1051,15 @@ public machine test_record_view_whole_element_copy()
     // Positive: whole-record copy from @[Mix] view decodes stride=12, count=3, runtime_index=(5, obl=9, extent=0).
     locals.slots[1].live = false;
     locals.roots = |sets|::PlaceSet { .. };
-    pos.offset = 0;
-    op = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    cursor_position.offset = 0;
+    operation = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
     |fixtures|::require_true(|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -1061,12 +1068,12 @@ public machine test_record_view_whole_element_copy()
         @mutable layout,
         false
     ));
-    |fixtures|::require_true(pos.offset == wire.length && op.left == 2u64 && op.right == 1u64);
-    |fixtures|::require_true(op.constant == 12u64 && op.constant_high == 3u64);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 5u64 && |body|::get_runtime_index(
+    |fixtures|::require_true(cursor_position.offset == wire.length && operation.left == 2u64 && operation.right == 1u64);
+    |fixtures|::require_true(operation.constant == 12u64 && operation.constant_high == 3u64);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 5u64 && |body|::get_runtime_index(
         @rt_pool,
-        op.runtime_index_slot
-    ).obligation == 9u64 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).extent == 0u64);
+        operation.runtime_index_slot
+    ).obligation == 9u64 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).extent == 0u64);
 }
 
 public machine test_byte_sequence_literal_decode_and_aliasing()
@@ -1110,8 +1117,8 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
     ];
 
     // Positive 1: valid byte-sequence literal establishes place 1, copies bytes, and does not open a reference.
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 10u64,
         kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
         result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
@@ -1119,20 +1126,20 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
     };
     |fixtures|::require_true(|body|::read_byte_sequence_literal(
         @wire_omega[..],
-        @mutable pos,
-        @mutable op,
+        @mutable cursor_position,
+        @mutable operation,
         @mutable locals,
         @mutable literals[..],
         @mutable literal_count
     ));
-    |fixtures|::require_true(pos.offset == wire_omega.length && literal_count == 5u64);
-    |fixtures|::require_true(op.left == 1u64 && op.right == 0u64 && op.constant == 0u64 && op.constant_high == 5u64);
+    |fixtures|::require_true(cursor_position.offset == wire_omega.length && literal_count == 5u64);
+    |fixtures|::require_true(operation.left == 1u64 && operation.right == 0u64 && operation.constant == 0u64 && operation.constant_high == 5u64);
     |fixtures|::require_true(literals[0] == 111u8 && literals[4] == 97u8);
     |fixtures|::require_true(locals.slots[0].live && locals.established == 1u64 && !|homes|::has_open_views(@locals));
 
     // Negative twin 1: re-establishing place 1 fails closed.
-    pos.offset = 0u64;
-    op = |body|::ScalarOperation {
+    cursor_position.offset = 0u64;
+    operation = |body|::ScalarOperation {
         id: 11u64,
         kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
         result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
@@ -1140,8 +1147,8 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
     };
     |fixtures|::require_true(!|body|::read_byte_sequence_literal(
         @wire_omega[..],
-        @mutable pos,
-        @mutable op,
+        @mutable cursor_position,
+        @mutable operation,
         @mutable locals,
         @mutable literals[..],
         @mutable literal_count
@@ -1152,11 +1159,11 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
     let wire_qualified: [u8; 29] = [
         2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 104u8, 105u8, 1u8, 0u8, 0u8, 0u8, 7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    pos.offset = 0u64;
+    cursor_position.offset = 0u64;
     |fixtures|::require_true(!|body|::read_byte_sequence_literal(
         @wire_qualified[..26],
-        @mutable pos,
-        @mutable op,
+        @mutable cursor_position,
+        @mutable operation,
         @mutable locals,
         @mutable literals[..],
         @mutable literal_count
@@ -1172,11 +1179,11 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
     let wire_overflow: [u8; 20] = [
         2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 65u8, 66u8, 67u8, 68u8, 0u8, 0u8, 0u8, 0u8
     ];
-    pos.offset = 0u64;
+    cursor_position.offset = 0u64;
     |fixtures|::require_true(!|body|::read_byte_sequence_literal(
         @wire_overflow[..],
-        @mutable pos,
-        @mutable op,
+        @mutable cursor_position,
+        @mutable operation,
         @mutable locals,
         @mutable literals[..],
         @mutable literal_count
@@ -1187,11 +1194,11 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
     let wire_non_lit: [u8; 17] = [
         4u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 120u8, 0u8, 0u8, 0u8, 0u8
     ];
-    pos.offset = 0u64;
+    cursor_position.offset = 0u64;
     |fixtures|::require_true(!|body|::read_byte_sequence_literal(
         @wire_non_lit[..],
-        @mutable pos,
-        @mutable op,
+        @mutable cursor_position,
+        @mutable operation,
         @mutable locals,
         @mutable literals[..],
         @mutable literal_count
@@ -1260,15 +1267,15 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
         result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
         ..
     };
-    pos.offset = 0u64;
-    |fixtures|::require_true(|body|::subslice(@subslice_wire[..], @mutable pos, @mutable sub_op, @mutable locals, @sub_produced, @mutable rt_pool));
+    cursor_position.offset = 0u64;
+    |fixtures|::require_true(|body|::subslice(@subslice_wire[..], @mutable cursor_position, @mutable sub_op, @mutable locals, @sub_produced, @mutable rt_pool));
     |fixtures|::require_true(|homes|::is_open_view(@locals, 3u64));
 
     let wire_empty: [u8; 16] = [
         2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    pos.offset = 0u64;
-    op = |body|::ScalarOperation {
+    cursor_position.offset = 0u64;
+    operation = |body|::ScalarOperation {
         id: 12u64,
         kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
         result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
@@ -1276,13 +1283,14 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
     };
     |fixtures|::require_true(|body|::read_byte_sequence_literal(
         @wire_empty[..],
-        @mutable pos,
-        @mutable op,
+        @mutable cursor_position,
+        @mutable operation,
         @mutable locals,
         @mutable literals[..],
         @mutable literal_count
     ));
-    |fixtures|::require_true(pos.offset == wire_empty.length && op.left == 2u64 && op.constant == 5u64 && op.constant_high == 0u64 && literal_count == 5u64);
+    |fixtures|::require_true(cursor_position.offset == wire_empty.length && operation.left == 2u64 && operation.constant == 5u64 && operation.constant_high == 0u64
+        && literal_count == 5u64);
     |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 3u64, false));
 }
 
@@ -1311,17 +1319,17 @@ public machine test_nested_record_view_multi_segment_read_and_write()
         multiplicity: |tags|::MULTIPLICITY_AFFINE,
         ..
     };
-    mutable p0: [u64; 8];
-    p0[0] = 20u64;
-    p0[1] = 30u64;
-    mutable p1: [u64; 8];
-    p1[0] = 20u64;
-    p1[1] = 31u64;
+    mutable first_param: [u64; 8];
+    first_param[0] = 20u64;
+    first_param[1] = 30u64;
+    mutable second_param: [u64; 8];
+    second_param[0] = 20u64;
+    second_param[1] = 31u64;
     mutable p2: [u64; 8];
     p2[0] = 21u64;
     locals.view_fields[0] = |homes|::ViewField {
         identity: 20u64,
-        path: p0,
+        path: first_param,
         depth: 2u8,
         byte_offset: 0u64,
         byte_size: 1u64,
@@ -1329,7 +1337,7 @@ public machine test_nested_record_view_multi_segment_read_and_write()
     };
     locals.view_fields[1] = |homes|::ViewField {
         identity: 20u64,
-        path: p1,
+        path: second_param,
         depth: 2u8,
         byte_offset: 4u64,
         byte_size: 4u64,
@@ -1360,15 +1368,15 @@ public machine test_nested_record_view_multi_segment_read_and_write()
     read_wire[42] = 31u8;
 
     // Positive 1: 2-segment projected read xs[i].inner.y resolves to byte_offset=4, stride=12.
-    mutable pos: |cursor|::Cursor;
+    mutable cursor_position: |cursor|::Cursor;
     mutable rop: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 30u64,
         kind: |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED,
         result: |body|::ScalarValue { id: 8u64, scalar_type: |body|::unsigned_type(32) },
         ..
     };
-    |fixtures|::require_true(|body|::read_collection(@read_wire[..], @mutable pos, @mutable rop, @locals, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == read_wire.length && rop.kind == |structural|::OP_BYTE_SEQUENCE_READ);
+    |fixtures|::require_true(|body|::read_collection(@read_wire[..], @mutable cursor_position, @mutable rop, @locals, @mutable rt_pool));
+    |fixtures|::require_true(cursor_position.offset == read_wire.length && rop.kind == |structural|::OP_BYTE_SEQUENCE_READ);
     |fixtures|::require_true(rop.left == 1u64 && rop.constant == 12u64 && rop.constant_high == 4u64);
     |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, rop.runtime_index_slot).value == 5u64 && |body|::get_runtime_index(
         @rt_pool,
@@ -1377,14 +1385,14 @@ public machine test_nested_record_view_multi_segment_read_and_write()
 
     // Negative twin 1: unknown inner field identity [20, 99] fails closed.
     read_wire[42] = 99u8;
-    pos.offset = 0u64;
+    cursor_position.offset = 0u64;
     rop = |body|::ScalarOperation {
         id: 30u64,
         kind: |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED,
         result: |body|::ScalarValue { id: 8u64, scalar_type: |body|::unsigned_type(32) },
         ..
     };
-    |fixtures|::require_true(!|body|::read_collection(@read_wire[..], @mutable pos, @mutable rop, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(@read_wire[..], @mutable cursor_position, @mutable rop, @locals, @mutable rt_pool));
     read_wire[42] = 31u8;
 
     // Negative twin 2: truncated 1-segment path [20] (naming nested struct, not scalar leaf) fails closed.
@@ -1396,14 +1404,14 @@ public machine test_nested_record_view_multi_segment_read_and_write()
     trunc_read[32] = 1u8;
     trunc_read[36] = |places|::SEG_FIELD;
     trunc_read[37] = 20u8;
-    pos.offset = 0u64;
+    cursor_position.offset = 0u64;
     rop = |body|::ScalarOperation {
         id: 30u64,
         kind: |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED,
         result: |body|::ScalarValue { id: 8u64, scalar_type: |body|::unsigned_type(32) },
         ..
     };
-    |fixtures|::require_true(!|body|::read_collection(@trunc_read[..], @mutable pos, @mutable rop, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(@trunc_read[..], @mutable cursor_position, @mutable rop, @locals, @mutable rt_pool));
 
     // OP_ELEMENT_VIEW_WRITE wire:
     // dest(place=1:8B, access=MUTABLE:1B, path_len=0:4B)=13B
@@ -1423,15 +1431,15 @@ public machine test_nested_record_view_multi_segment_read_and_write()
     write_wire[51] = 7u8;
 
     // Positive 2: 2-segment projected write xs[i].inner.y = v resolves to slot 2, byte_offset=4, projected_bytes=4, extent=0.
-    pos.offset = 0u64;
+    cursor_position.offset = 0u64;
     mutable wop: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 31u64,
         kind: |structural|::OP_ELEMENT_VIEW_WRITE,
         result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
         ..
     };
-    |fixtures|::require_true(|body|::write_element_view(@write_wire[..], @mutable pos, @mutable wop, @locals, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == write_wire.length && wop.left == 1u64 && wop.right == 9u64);
+    |fixtures|::require_true(|body|::write_element_view(@write_wire[..], @mutable cursor_position, @mutable wop, @locals, @mutable rt_pool));
+    |fixtures|::require_true(cursor_position.offset == write_wire.length && wop.left == 1u64 && wop.right == 9u64);
     |fixtures|::require_true(wop.constant == 12u64 && wop.constant_high == 4u64);
     |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, wop.runtime_index_slot).field == 2u64 && |body|::get_runtime_index(
         @rt_pool,
@@ -1440,14 +1448,14 @@ public machine test_nested_record_view_multi_segment_read_and_write()
 
     // Negative twin 3: non-SEG_FIELD tag inside nested write element_path fails closed.
     write_wire[22] = |places|::SEG_FIXED_INDEX;
-    pos.offset = 0u64;
+    cursor_position.offset = 0u64;
     wop = |body|::ScalarOperation {
         id: 31u64,
         kind: |structural|::OP_ELEMENT_VIEW_WRITE,
         result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
         ..
     };
-    |fixtures|::require_true(!|body|::write_element_view(@write_wire[..], @mutable pos, @mutable wop, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::write_element_view(@write_wire[..], @mutable cursor_position, @mutable wop, @locals, @mutable rt_pool));
 }
 
 public machine test_byte_equal_decode_and_fail_closed()
@@ -1481,7 +1489,7 @@ public machine test_byte_equal_decode_and_fail_closed()
         0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 11u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     mutable pool: |body|::RuntimeIndexPool;
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 77u64,
         kind: |structural|::OP_BYTE_SEQUENCE_EQUAL,
         result: |body|::ScalarValue {
@@ -1490,14 +1498,15 @@ public machine test_byte_equal_decode_and_fail_closed()
         },
         ..
     };
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
-    |fixtures|::require_true(|element_views|::read_byte_equal(@wire[..], @mutable pos, @mutable op, @locals, @mutable pool));
-    let idx: |body|::RuntimeIndex = |body|::get_runtime_index(@pool, op.runtime_index_slot);
-    |fixtures|::require_true(pos.offset == 44u64 && op.left == 1u64 && op.right == 2u64 && idx.measurement == 10u64 && idx.end == 11u64);
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+    |fixtures|::require_true(|element_views|::read_byte_equal(@wire[..], @mutable cursor_position, @mutable operation, @locals, @mutable pool));
+    let index: |body|::RuntimeIndex = |body|::get_runtime_index(@pool, operation.runtime_index_slot);
+    |fixtures|::require_true(cursor_position.offset == 44u64 && operation.left == 1u64 && operation.right == 2u64 && index.measurement == 10u64
+        && index.end == 11u64);
     // Negative twins: truncated input, non-bool result.
     mutable bad_pos: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
-    |fixtures|::require_true(!|element_views|::read_byte_equal(@wire[..20u64], @mutable bad_pos, @mutable op, @locals, @mutable pool));
-    op.result.scalar_type = |body|::unsigned_type(64);
+    |fixtures|::require_true(!|element_views|::read_byte_equal(@wire[..20u64], @mutable bad_pos, @mutable operation, @locals, @mutable pool));
+    operation.result.scalar_type = |body|::unsigned_type(64);
     bad_pos.offset = 0u64;
-    |fixtures|::require_true(!|element_views|::read_byte_equal(@wire[..], @mutable bad_pos, @mutable op, @locals, @mutable pool));
+    |fixtures|::require_true(!|element_views|::read_byte_equal(@wire[..], @mutable bad_pos, @mutable operation, @locals, @mutable pool));
 }

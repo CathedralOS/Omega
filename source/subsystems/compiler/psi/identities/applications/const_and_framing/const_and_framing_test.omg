@@ -27,9 +27,9 @@ public machine test_canonical_const_hex_decimal_and_piece_framing()
     // "3f800000" -> 0x3f800000 (1.0f32)
     let f32_ok: [u8; 8] = [51u8, 102u8, 56u8, 48u8, 48u8, 48u8, 48u8, 48u8];
     let f32_upper: [u8; 8] = [51u8, 70u8, 56u8, 48u8, 48u8, 48u8, 48u8, 48u8];
-    let r1: |cvf|::HexParseResult = |cvf|::parse_canonical_lowercase_hex(@f32_ok[..], 8u64);
-    require_true(r1.ok);
-    require_true(r1.bits == 1065353216u64);
+    let second_value: |cvf|::HexParseResult = |cvf|::parse_canonical_lowercase_hex(@f32_ok[..], 8u64);
+    require_true(second_value.ok);
+    require_true(second_value.bits == 1065353216u64);
     require_true(!|cvf|::parse_canonical_lowercase_hex(@f32_upper[..], 8u64).ok);
     require_true(!|cvf|::parse_canonical_lowercase_hex(@f32_ok[..], 16u64).ok);
 
@@ -55,13 +55,13 @@ public machine test_canonical_const_hex_decimal_and_piece_framing()
 
     // 3. Single-pass `<len>:<payload>` piece framing: "4:true0:"
     let framed: [u8; 8] = [52u8, 58u8, 116u8, 114u8, 117u8, 101u8, 48u8, 58u8];
-    let p1: |cvf|::CanonicalPieceResult = |cvf|::take_canonical_piece(@framed[..], 0u64);
-    require_true(p1.ok);
-    require_true(p1.payload_start == 2u64);
-    require_true(p1.payload_len == 4u64);
-    require_true(p1.next_offset == 6u64);
+    let second_param: |cvf|::CanonicalPieceResult = |cvf|::take_canonical_piece(@framed[..], 0u64);
+    require_true(second_param.ok);
+    require_true(second_param.payload_start == 2u64);
+    require_true(second_param.payload_len == 4u64);
+    require_true(second_param.next_offset == 6u64);
 
-    let p2: |cvf|::CanonicalPieceResult = |cvf|::take_canonical_piece(@framed[..], p1.next_offset);
+    let p2: |cvf|::CanonicalPieceResult = |cvf|::take_canonical_piece(@framed[..], second_param.next_offset);
     require_true(p2.ok);
     require_true(p2.payload_len == 0u64);
     require_true(p2.next_offset == 8u64);

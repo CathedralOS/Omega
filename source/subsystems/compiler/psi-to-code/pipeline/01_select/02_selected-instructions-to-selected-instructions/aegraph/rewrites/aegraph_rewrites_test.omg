@@ -42,47 +42,47 @@ machine require_true(
 }
 
 machine reset_u64(
-    buf: @mutable [u64],
-    val: u64,
+    buffer: @mutable [u64],
+    value: u64,
     elem_index: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = val;
-            reset_u64(buf, val, elem_index + 1u64)
+            buffer[elem_index] = value;
+            reset_u64(buffer, value, elem_index + 1u64)
         }
     }
 }
 
 machine reset_bool(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     elem_index: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = false;
-            reset_bool(buf, elem_index + 1u64)
+            buffer[elem_index] = false;
+            reset_bool(buffer, elem_index + 1u64)
         }
     }
 }
 
 machine reset_ranges(
-    buf: @mutable [|cap|::ValueRange],
+    buffer: @mutable [|cap|::ValueRange],
     elem_index: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = |cap|::range_none();
-            reset_ranges(buf, elem_index + 1u64)
+            buffer[elem_index] = |cap|::range_none();
+            reset_ranges(buffer, elem_index + 1u64)
         }
     }
 }
@@ -126,7 +126,7 @@ public machine test_flags_mul_strength_and_add_fusion(
     bufs.nodes[3u64] = |cap|::enode_binary(|cap|::ENODE_MUL, 0u64, 1u64);
     bufs.class_head[3u64] = 3u64;
 
-    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+    let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
     // x * 9 -> AddShiftedLeft(x, x, 3)
     let c1: |rw|::EmitCounts = |rw|::collect_node_rewrites(
         3u64,
@@ -141,7 +141,7 @@ public machine test_flags_mul_strength_and_add_fusion(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c1.equiv_len == 1u64);
     require_true(bufs.equivs[0u64].node.kind == |cap|::ENODE_ADD_SHIFTED_LEFT && bufs.equivs[0u64].node.imm == 3u64);
@@ -163,7 +163,7 @@ public machine test_flags_mul_strength_and_add_fusion(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(negative.equiv_len == 1u64);
     let subtract: |cap|::ENode = bufs.equivs[0u64].node;
@@ -187,7 +187,7 @@ public machine test_flags_mul_strength_and_add_fusion(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c2.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_ADD_SHIFTED_LEFT);
 
@@ -204,7 +204,7 @@ public machine test_flags_mul_strength_and_add_fusion(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c3.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_MADD && bufs.equivs[0u64].node.c == 0u64);
 }
@@ -227,7 +227,7 @@ public machine test_bitwise_shifts_ranges_and_select(
     bufs.nodes[3u64] = |cap|::enode_unary(|cap|::ENODE_NOT, 0u64, 0u64);
     bufs.class_head[3u64] = 3u64;
 
-    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+    let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
 
     // And(c0, 255) -> Zext(c0, 8) + AndMask(c0, 8)
     let c1: |rw|::EmitCounts = |rw|::collect_node_rewrites(
@@ -243,7 +243,7 @@ public machine test_bitwise_shifts_ranges_and_select(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c1.equiv_len == 2u64);
     require_true(bufs.equivs[0u64].node.kind == |cap|::ENODE_ZEXT && bufs.equivs[0u64].node.imm == 8u64);
@@ -263,7 +263,7 @@ public machine test_bitwise_shifts_ranges_and_select(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c2.union_len == 1u64 && bufs.unions[0u64].rhs == 0u64);
 
@@ -281,7 +281,7 @@ public machine test_bitwise_shifts_ranges_and_select(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c3.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_SHR_U_IMM && bufs.equivs[0u64].node.imm == 3u64);
 
@@ -298,7 +298,7 @@ public machine test_bitwise_shifts_ranges_and_select(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c4.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_SHL_IMM && bufs.equivs[0u64].node.imm == 6u64);
 
@@ -316,7 +316,7 @@ public machine test_bitwise_shifts_ranges_and_select(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c5.union_len == 1u64 && bufs.unions[0u64].rhs == 0u64);
 
@@ -342,7 +342,7 @@ public machine test_bitwise_shifts_ranges_and_select(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c6.union_len == 1u64 && bufs.unions[0u64].rhs == 0u64);
 }
@@ -354,7 +354,7 @@ public machine test_vector_fusion_and_range_narrowing(
     crashes? Trap {
     _ = reset_all(bufs);
     let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());
-    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+    let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
 
     // c0 = vA (i16x8), c1 = vB (i16x8), both in [0, 255]
     bufs.ranges[0u64] = |cap|::range_new(0i64, 255i64);
@@ -391,7 +391,7 @@ public machine test_vector_fusion_and_range_narrowing(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c1.union_len == 1u64 && bufs.unions[0u64].rhs == 0u64);
 
@@ -409,7 +409,7 @@ public machine test_vector_fusion_and_range_narrowing(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c2.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_ADD_I16X8);
     require_true(bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.b == 1u64);
@@ -428,7 +428,7 @@ public machine test_vector_fusion_and_range_narrowing(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c3.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_ADD_I16X8);
 
@@ -448,7 +448,7 @@ public machine test_vector_fusion_and_range_narrowing(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c4.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_SRA_NARROW_I16X8_U8X8_SAT && bufs.equivs[0u64].node.imm == 4u64);
 }
@@ -461,7 +461,7 @@ public machine test_mul_imm_extract_bits_and_and_mask_zext(
     _ = reset_all(bufs);
     let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());
     let x64: |cap|::TargetRewriteCaps = |cap|::caps_x86_64(|cap|::known_flags_none());
-    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+    let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
 
     // 1. x86-64 Mul(x, 12) emits MulImm(x, 12).
     bufs.nodes[0u64] = |cap|::enode_unary(|cap|::ENODE_EXTERNAL, 0u64, 1u64);
@@ -483,7 +483,7 @@ public machine test_mul_imm_extract_bits_and_and_mask_zext(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_mul.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_MUL_IMM && bufs.equivs[0u64].node.imm == 12u64);
 
@@ -501,7 +501,7 @@ public machine test_mul_imm_extract_bits_and_and_mask_zext(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_shl1.equiv_len == 2u64);
     require_true(bufs.equivs[0u64].node.kind == |cap|::ENODE_ADD && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.b == 0u64);
@@ -520,7 +520,7 @@ public machine test_mul_imm_extract_bits_and_and_mask_zext(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_shl31.equiv_len == 0u64);
 
@@ -540,7 +540,7 @@ public machine test_mul_imm_extract_bits_and_and_mask_zext(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_ext.equiv_len == 2u64);
     require_true(bufs.equivs[0u64].node.kind == |cap|::ENODE_EXTRACT_BITS && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.aux == 8u8
@@ -563,7 +563,7 @@ public machine test_mul_imm_extract_bits_and_and_mask_zext(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_zext.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_EXTRACT_BITS && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.aux == 16u8
         && bufs.equivs[0u64].node.aux2 == 16u8);
@@ -584,7 +584,7 @@ public machine test_mul_imm_extract_bits_and_and_mask_zext(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_fold.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == 35u64);
 }
@@ -595,7 +595,7 @@ public machine test_aegraph_rewrites_parity_and_fail_closed(
     satisfies AegraphRewritesTests::run
     crashes? Trap {
     _ = reset_all(bufs);
-    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+    let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
 
     // 1. known_flags_eval rejects !has and invalid condition tags; rewrite_select refuses unknown cond.
     let no_flags: |cap|::KnownFlagOutcome = |cap|::known_flags_none();
@@ -627,7 +627,7 @@ public machine test_aegraph_rewrites_parity_and_fail_closed(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_bad_sel.union_len == 0u64);
 
@@ -650,7 +650,7 @@ public machine test_aegraph_rewrites_parity_and_fail_closed(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_inv_shrs.equiv_len == 0u64);
 
@@ -670,7 +670,7 @@ public machine test_aegraph_rewrites_parity_and_fail_closed(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_sext_neg.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == 18446744073709551488u64);
 
@@ -690,7 +690,7 @@ public machine test_aegraph_rewrites_parity_and_fail_closed(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_bypass_ok.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_ZEXT && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.imm == 8u64);
 
@@ -709,7 +709,7 @@ public machine test_aegraph_rewrites_parity_and_fail_closed(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_bypass_no.equiv_len == 0u64);
 
@@ -727,7 +727,7 @@ public machine test_aegraph_rewrites_parity_and_fail_closed(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_mismatch.equiv_len == 0u64 && c_mismatch.union_len == 0u64);
 }
@@ -760,7 +760,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         has_vec_pack_i32x4_to_i16x8: x64.has_vec_pack_i32x4_to_i16x8,
         known_flags: x64.known_flags
     };
-    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+    let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
 
     // 1. Mul(Const, Const) constant folding with wrapping 64-bit arithmetic.
     bufs.const_has[1u64] = true;
@@ -780,7 +780,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_mul_wrap.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == 0u64);
 
@@ -799,7 +799,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_shrs_const.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == |cap|::wrap_neg_u64(4u64));
 
@@ -819,7 +819,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_shl_shru.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_ZEXT && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.imm == 8u64);
 
@@ -838,7 +838,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_shl_shrs.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_SEXT && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.imm == 16u64);
 
@@ -857,7 +857,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_shl_neg.equiv_len == 0u64);
 
@@ -876,7 +876,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_and_zext.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_ZEXT && bufs.equivs[0u64].node.imm == 32u64);
 
@@ -894,7 +894,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_xor_not.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_NOT && bufs.equivs[0u64].node.a == 0u64);
 
@@ -914,7 +914,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_asl_fold.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == 22u64);
 
@@ -933,7 +933,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_asl_fuse.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_ADD_SHIFTED_LEFT && bufs.equivs[0u64].node.imm == 3u64);
 
@@ -950,7 +950,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_asl_over.equiv_len == 0u64);
 
@@ -970,7 +970,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_salu_fold.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == 96u64);
 
@@ -988,7 +988,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_salu_sub0.equiv_len == 0u64 && c_salu_sub0.union_len == 0u64);
 
@@ -1007,7 +1007,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_madd_pow2.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_ADD_SHIFTED_LEFT && bufs.equivs[0u64].node.a == 3u64
         && bufs.equivs[0u64].node.b == 0u64 && bufs.equivs[0u64].node.imm == 2u64);
@@ -1026,7 +1026,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_madd_zero.union_len == 1u64 && bufs.unions[0u64].rhs == 3u64);
 }
@@ -1038,7 +1038,7 @@ public machine test_vector_parity_identities_and_mla_narrowing(
     crashes? Trap {
     _ = reset_all(bufs);
     let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());
-    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+    let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
 
     // 1. VecAddU32x4 fuses VecMulI32x4 into VecMulAddI32x4.
     bufs.nodes[3u64] = |cap|::enode_binary(|cap|::ENODE_VEC_MUL_I32X4, 0u64, 1u64);
@@ -1056,7 +1056,7 @@ public machine test_vector_parity_identities_and_mla_narrowing(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_mla32.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_MUL_ADD_I32X4 && bufs.equivs[0u64].node.c == 2u64);
 
@@ -1075,7 +1075,7 @@ public machine test_vector_parity_identities_and_mla_narrowing(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_vxor.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_ZERO);
 
@@ -1092,7 +1092,7 @@ public machine test_vector_parity_identities_and_mla_narrowing(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_vmla_zero.union_len == 1u64 && bufs.unions[0u64].rhs == 2u64);
 
@@ -1130,7 +1130,7 @@ public machine test_vector_parity_identities_and_mla_narrowing(
         @bufs.ranges[..],
         @mutable bufs.equivs[..],
         @mutable bufs.unions[..],
-        z
+        third_value
     );
     require_true(c_narrow_mla.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_MUL_ADD_I16X8);
     require_true(bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.b == 1u64 && bufs.equivs[0u64].node.c == 2u64);

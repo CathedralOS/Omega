@@ -14,14 +14,14 @@ machine loop_calc(
     }
 
     machine step_a(
-        rem: u64,
-        acc: u64
+        remaining: u64,
+        accumulator: u64
     ) -> u64
-        requires rem <= 10 && rem > 0 && acc == 100
-        terminates by rem
+        requires remaining <= 10 && remaining > 0 && accumulator == 100
+        terminates by remaining
         ensures result >= 100 && result <= 100 {
-        let a1: u64 = acc + 1;
-        let a2: u64 = a1 + 1;
+        let second_arg: u64 = accumulator + 1;
+        let a2: u64 = second_arg + 1;
         let a3: u64 = a2 + 1;
         let a4: u64 = a3 + 1;
         let a5: u64 = a4 + 1;
@@ -44,20 +44,20 @@ machine loop_calc(
         let s10: u64 = s9 - 1;
         let s11: u64 = s10 - 1;
         let s12: u64 = s11 - 1;
-        transition rem > 1 {
-            true -> step_b(rem - 1, s12),
+        transition remaining > 1 {
+            true -> step_b(remaining - 1, s12),
             false -> done(s12)
         }
     }
 
     machine step_b(
-        rem: u64,
-        acc: u64
+        remaining: u64,
+        accumulator: u64
     ) -> u64
-        requires rem <= 9 && rem > 0 && acc == 100
-        terminates by rem
+        requires remaining <= 9 && remaining > 0 && accumulator == 100
+        terminates by remaining
         ensures result >= 100 && result <= 100 {
-        let b1: u64 = acc + 1;
+        let b1: u64 = accumulator + 1;
         let b2: u64 = b1 + 1;
         let b3: u64 = b2 + 1;
         let b4: u64 = b3 + 1;
@@ -81,18 +81,18 @@ machine loop_calc(
         let t10: u64 = t9 - 1;
         let t11: u64 = t10 - 1;
         let t12: u64 = t11 - 1;
-        transition rem > 1 {
-            true -> step_a(rem - 1, t12),
+        transition remaining > 1 {
+            true -> step_a(remaining - 1, t12),
             false -> done(t12)
         }
     }
 
     machine done(
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires acc == 100
+        requires accumulator == 100
         ensures result >= 100 && result <= 100 {
-        acc
+        accumulator
     }
 }
 
@@ -107,8 +107,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: u64 = loop_calc(10, 100);
-    let diff: u64 = evaluate(res);
+    let outcome: u64 = loop_calc(10, 100);
+    let diff: u64 = evaluate(outcome);
     transition diff == 0 {
         true -> done(),
         _ -> bad()

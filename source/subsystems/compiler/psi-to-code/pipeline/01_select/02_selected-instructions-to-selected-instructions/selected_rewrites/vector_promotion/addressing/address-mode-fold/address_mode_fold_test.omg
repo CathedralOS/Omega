@@ -127,7 +127,7 @@ public machine test_copy_propagation_and_x86_flag_scans()
 
 machine index_add(
     id: u32,
-    reg: u32,
+    register: u32,
     offset: i64
 ) -> |cb|::Instruction {
     |cb|::Instruction {
@@ -135,7 +135,7 @@ machine index_add(
         kind: |cb|::INDEX_ADD,
         operand_count: 2u8,
         base: 1u32,
-        index: reg,
+        index: register,
         value: 0u32,
         width: 0u8,
         scale: 0u8,
@@ -150,7 +150,7 @@ machine index_add(
 
 machine indexed_access(
     id: u32,
-    reg: u32,
+    register: u32,
     width: u8,
     scale: u8,
     store: bool8
@@ -163,10 +163,10 @@ machine indexed_access(
         },
         operand_count: 3u8,
         base: 0u32,
-        index: reg,
+        index: register,
         value: match store {
             true -> 1u32,
-            _ -> reg +% 8u32
+            _ -> register +% 8u32
         },
         width: width,
         scale: scale,
@@ -183,20 +183,20 @@ machine indexed_access(
 // the optional return. Count them before and after the fold to check DCE liveness.
 machine index_uses(
     rows: @[|cb|::Instruction],
-    reg: u32,
-    pos: u64,
+    register: u32,
+    position: u64,
     count: u64
 ) -> u64
-    requires pos <= rows.length
-    terminates by rows.length - pos {
-    transition pos < rows.length {
+    requires position <= rows.length
+    terminates by rows.length - position {
+    transition position < rows.length {
         true -> {
-            let row: |cb|::Instruction = rows[pos];
-            let increment: u64 = match (row.kind == |cb|::LOAD_INDEXED || row.kind == |cb|::STORE_INDEXED) && row.index == reg {
+            let row: |cb|::Instruction = rows[position];
+            let increment: u64 = match (row.kind == |cb|::LOAD_INDEXED || row.kind == |cb|::STORE_INDEXED) && row.index == register {
                 true -> 1u64,
                 _ -> 0u64
             };
-            index_uses(rows, reg, pos + 1u64, count +% increment)
+            index_uses(rows, register, position + 1u64, count +% increment)
         },
         _ -> count
     }
@@ -355,18 +355,7 @@ public machine test_x86_memory_alu_compare_and_add_folds()
         has_add_mem_i64: true
     };
     let multi_def: [bool8; 12] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false
     ];
     let use_counts: [u8; 12] = [0u8, 3u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8];
 
@@ -562,18 +551,7 @@ public machine test_x86_memory_alu_hazard_and_flag_guards()
         has_add_mem_i64: true
     };
     let multi_def: [bool8; 12] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false
     ];
     let use_counts: [u8; 12] = [0u8, 3u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8];
 
@@ -1003,7 +981,7 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
     // 1. Positive twin: unsettled, unspilled, and `flags_dead_into_successors = true` folds.
     mutable insts_pos: [|xma|::X86MemAluInst; 2] = template;
     mutable rem_pos: [bool8; 2];
-    let pos: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block_guarded(
+    let position: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block_guarded(
         @mutable insts_pos[..],
         @mutable rem_pos[..],
         @use_counts[..],
@@ -1015,7 +993,7 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
         false,
         true
     );
-    require_true(pos.ok && pos.folded_count == 1u32 && pos.cmp_mem_imm_folds == 1u32);
+    require_true(position.ok && position.folded_count == 1u32 && position.cmp_mem_imm_folds == 1u32);
     require_true(rem_pos[0u64] && insts_pos[1u64].kind == |xma|::INST_COMPARE_MEM_I64_IMM && insts_pos[1u64].byte_size == 1u8);
 
     // 2. Negative twin: successor reads flags on entry (`flags_dead_into_successors = false`).

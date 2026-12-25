@@ -181,11 +181,11 @@ public machine test_parameter_ranges_and_shared_type_table()
             crash Trap;
         }
     };
-    let x: |declarations|::StateParameterNode = text.roots.parameters.items[0];
-    check(x.is_const && x.is_erased && !x.is_mutable && x.type_reference.arena_index == 2);
-    check(x.name.source_span.span.start == 35 && x.name.source_span.span.end == 36);
-    let b: |declarations|::StateParameterNode = text.roots.parameters.items[1];
-    check(!b.is_const && !b.is_erased && b.is_mutable && b.type_reference.arena_index == 5);
+    let first_value: |declarations|::StateParameterNode = text.roots.parameters.items[0];
+    check(first_value.is_const && first_value.is_erased && !first_value.is_mutable && first_value.type_reference.arena_index == 2);
+    check(first_value.name.source_span.span.start == 35 && first_value.name.source_span.span.end == 36);
+    let right: |declarations|::StateParameterNode = text.roots.parameters.items[1];
+    check(!right.is_const && !right.is_erased && right.is_mutable && right.type_reference.arena_index == 5);
     match text.roots.items[2] {
         |parser|::Root::Machine { declaration } -> {
             check(declaration.parameters.start.arena_index == 3 && declaration.parameters.count == 1);

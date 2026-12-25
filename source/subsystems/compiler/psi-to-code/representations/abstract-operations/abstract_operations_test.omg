@@ -1295,40 +1295,40 @@ public machine test_sort_dedup_reaching_writes_heapsort(
     verify_sorted_writes(@bufs.reached[..], 0u64, 8u64);
 
     machine fill_unsorted_writes(
-        buf: @mutable [|ac|::ReachingWrite],
+        buffer: @mutable [|ac|::ReachingWrite],
         slot_index: u64
     )
-        requires slot_index <= 32u64 && 32u64 <= buf.length
+        requires slot_index <= 32u64 && 32u64 <= buffer.length
         terminates by 32u64 - slot_index {
         match slot_index < 32u64 {
             false -> {},
             true -> {
                 let rev_id: u32 = (7u64 - (slot_index & 7u64)) as u32;
-                buf[slot_index] = |ac|::ReachingWrite {
+                buffer[slot_index] = |ac|::ReachingWrite {
                     kind: |ac|::WRITE_ATOMIC,
                     block_or_op: rev_id,
                     position: rev_id * 2u32
                 };
-                fill_unsorted_writes(buf, slot_index + 1u64)
+                fill_unsorted_writes(buffer, slot_index + 1u64)
             }
         }
     }
 
     machine verify_sorted_writes(
-        buf: @[|ac|::ReachingWrite],
+        buffer: @[|ac|::ReachingWrite],
         slot_index: u64,
         limit: u64
     )
-        requires slot_index <= limit && limit <= buf.length && limit <= 1024u64
+        requires slot_index <= limit && limit <= buffer.length && limit <= 1024u64
         crashes? Trap
         terminates by limit - slot_index {
         match slot_index < limit {
             false -> {},
             true -> {
                 let expected_id: u32 = slot_index as u32;
-                let row: |ac|::ReachingWrite = buf[slot_index];
+                let row: |ac|::ReachingWrite = buffer[slot_index];
                 require_ok(row.kind == |ac|::WRITE_ATOMIC && row.block_or_op == expected_id && row.position == expected_id * 2u32);
-                verify_sorted_writes(buf, slot_index + 1u64, limit)
+                verify_sorted_writes(buffer, slot_index + 1u64, limit)
             }
         }
     }
@@ -1509,14 +1509,14 @@ public machine test_integer_result_types(
         crashes? Trap
         requires bits > 0 && bits <= 64
         terminates by bits {
-        let i: u8 = |ir|::integer_type(bits, true);
-        let u: u8 = |ir|::integer_type(bits, false);
-        require_ok(|ir|::integer_bits(i) == bits && |ir|::signed_integer(i));
-        require_ok(|ir|::integer_bits(u) == bits && !|ir|::signed_integer(u));
-        let add: |ir|::TrappingInteger = |ir|::TrappingInteger { primitive: |ir|::TRAPPING_ADD, operand_type: i };
-        require_ok(|ir|::valid_trapping_integer(1, add, i, 2));
-        require_ok(!|ir|::valid_trapping_integer(0, add, i, 2));
-        require_ok(!|ir|::valid_trapping_integer(1, add, u, 2));
+        let index: u8 = |ir|::integer_type(bits, true);
+        let unit_value: u8 = |ir|::integer_type(bits, false);
+        require_ok(|ir|::integer_bits(index) == bits && |ir|::signed_integer(index));
+        require_ok(|ir|::integer_bits(unit_value) == bits && !|ir|::signed_integer(unit_value));
+        let add: |ir|::TrappingInteger = |ir|::TrappingInteger { primitive: |ir|::TRAPPING_ADD, operand_type: index };
+        require_ok(|ir|::valid_trapping_integer(1, add, index, 2));
+        require_ok(!|ir|::valid_trapping_integer(0, add, index, 2));
+        require_ok(!|ir|::valid_trapping_integer(1, add, unit_value, 2));
         transition bits == 1 {
             true -> {},
             false -> check(bits - 1)
@@ -1807,7 +1807,7 @@ public machine test_wired_all_direct_abstract_operations_entrypoints(
 }
 
 machine fill_atomic_fan_in_graph(
-    idx: u64,
+    index: u64,
     writer_count: u64,
     blocks: @mutable [|ac|::BlockSpan],
     ops: @mutable [|ac|::AtomicOpRow],
@@ -1815,25 +1815,25 @@ machine fill_atomic_fan_in_graph(
     events: @mutable [|ac|::AtomicEventInfo],
     alts: @mutable [|ac|::AtomicResidencySource]
 )
-    requires idx <= writer_count && writer_count + 2u64 <=
+    requires index <= writer_count && writer_count + 2u64 <=
     blocks.length
         && writer_count + 1u64 <= ops.length
         && writer_count + writer_count <= preds.length
         && writer_count <= events.length
         && writer_count <= alts.length
         && writer_count <= 70u64
-    terminates by writer_count - idx {
-    transition idx < writer_count {
+    terminates by writer_count - index {
+    transition index < writer_count {
         true -> {
-            let block_idx: u64 = idx + 1u64;
-            let op_id: u32 = (idx as u32) + 100u32;
+            let block_idx: u64 = index + 1u64;
+            let op_id: u32 = (index as u32) + 100u32;
             blocks[block_idx] = |ac|::BlockSpan {
-                op_start: idx,
+                op_start: index,
                 op_count: 1u64,
-                pred_start: idx,
+                pred_start: index,
                 pred_count: 1u64
             };
-            ops[idx] = |ac|::AtomicOpRow {
+            ops[index] = |ac|::AtomicOpRow {
                 psi_operation: op_id,
                 is_atomic_event: true,
                 observes_resident: false,
@@ -1842,18 +1842,18 @@ machine fill_atomic_fan_in_graph(
                 invalidates_location: false
             };
             // Each writer block has entry block 0 as its predecessor.
-            preds[idx] = 0u64;
+            preds[index] = 0u64;
             // Join block (block_idx = writer_count + 1) has all writer blocks as predecessors.
-            preds[writer_count + idx] = block_idx;
-            events[idx] = |ac|::AtomicEventInfo {
+            preds[writer_count + index] = block_idx;
+            events[index] = |ac|::AtomicEventInfo {
                 psi_operation: op_id,
                 block_idx: block_idx as u32,
                 position: 0u32,
                 location_id: 7u32,
                 joins_modification_order: true
             };
-            alts[idx] = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: op_id };
-            fill_atomic_fan_in_graph(idx + 1u64, writer_count, blocks, ops, preds, events, alts)
+            alts[index] = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: op_id };
+            fill_atomic_fan_in_graph(index + 1u64, writer_count, blocks, ops, preds, events, alts)
         },
         false -> {}
     }
@@ -1901,7 +1901,7 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
     };
 
     // Positive: compute all 70 distinct reaching writes across 72 blocks.
-    let res: |ac|::ReachingWritesOutcome = |aoe|::compute_atomic_reaching_writes_with_scratch(
+    let outcome: |ac|::ReachingWritesOutcome = |aoe|::compute_atomic_reaching_writes_with_scratch(
         @blocks[..],
         @ops[..],
         @preds[..],
@@ -1913,7 +1913,7 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         @mutable pending[..],
         @mutable reached[..]
     );
-    require_ok(!res.capacity_exceeded && res.count == 70u64);
+    require_ok(!outcome.capacity_exceeded && outcome.count == 70u64);
     require_ok(reached[0u64].kind == |ac|::WRITE_ATOMIC && reached[0u64].block_or_op == 1u32);
     require_ok(reached[69u64].kind == |ac|::WRITE_ATOMIC && reached[69u64].block_or_op == 70u32);
 
@@ -1935,8 +1935,8 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         @empty_dom[..],
         72u64,
         @reached[..],
-        res.count,
-        res.capacity_exceeded,
+        outcome.count,
+        outcome.capacity_exceeded,
         @mutable covered[..]
     );
     require_ok(viol_ok == |ac|::VIOL_NONE);
@@ -1959,8 +1959,8 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         @empty_dom[..],
         72u64,
         @reached[..],
-        res.count,
-        res.capacity_exceeded,
+        outcome.count,
+        outcome.capacity_exceeded,
         @mutable covered[..]
     );
     require_ok(viol_missing == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
@@ -2010,8 +2010,8 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         @empty_dom[..],
         72u64,
         @reached[..],
-        res.count,
-        res.capacity_exceeded,
+        outcome.count,
+        outcome.capacity_exceeded,
         @mutable covered[0u64..64u64]
     );
     require_ok(viol_small_cov == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);

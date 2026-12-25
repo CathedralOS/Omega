@@ -3,11 +3,11 @@
 // Expected exit: 0
 
 machine shift_local(
-    val: u64,
+    value: u64,
     shift: u32
 ) -> u64
-    requires val >= 24 && val <= 24 && shift == 2 {
-    let local_val: u64 = val;
+    requires value >= 24 && value <= 24 && shift == 2 {
+    let local_val: u64 = value;
     let local_shift: u32 = shift;
     let shifted: u64 = local_val << local_shift;
     shifted - 100u64

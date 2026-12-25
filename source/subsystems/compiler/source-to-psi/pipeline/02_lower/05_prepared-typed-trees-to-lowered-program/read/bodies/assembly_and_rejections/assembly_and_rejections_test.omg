@@ -339,33 +339,33 @@ machine init_80_block_assembly_cfg_loop(
     succ_targets: @mutable [u32],
     pred_offsets: @mutable [u32],
     pred_sources: @mutable [u32],
-    idx: u64
+    index: u64
 )
     requires reachable.length == 80u64 && has_ranking.length == 80u64 && block_gen.length == 80u64 && block_kill.length == 80u64
     requires succ_offsets.length == 81u64 && succ_targets.length == 80u64 && pred_offsets.length == 81u64 && pred_sources.length == 80u64
-    requires idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {
             succ_offsets[80u64] = 80u32;
             pred_offsets[80u64] = 80u32;
         },
         true -> {
             // Chain 0 -> 1 -> ... -> 78 -> 79 -> 78 (blocks 78 and 79 form a 2-block SCC cycle).
-            reachable[idx] = true;
-            has_ranking[idx] = false;
-            block_gen[idx] = match idx == 0u64 {
+            reachable[index] = true;
+            has_ranking[index] = false;
+            block_gen[index] = match index == 0u64 {
                 true -> 1u64,
                 false ->
-                    match idx == 50u64 {
+                    match index == 50u64 {
                         true -> 2u64,
                         false -> 0u64
                     }
             };
-            block_kill[idx] = 0u64;
-            succ_offsets[idx] = idx as u32;
-            succ_targets[idx] = match idx < 79u64 {
-                true -> (idx + 1u64) as u32,
+            block_kill[index] = 0u64;
+            succ_offsets[index] = index as u32;
+            succ_targets[index] = match index < 79u64 {
+                true -> (index + 1u64) as u32,
                 false -> 78u32
             };
             // Predecessors:
@@ -373,18 +373,18 @@ machine init_80_block_assembly_cfg_loop(
             //   block 1..77: [idx - 1] (idx-1..idx)
             //   block 78: [77, 79] (77..79)
             //   block 79: [78] (79..80)
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
                     pred_offsets[0u64] = 0u32;
                 },
                 false ->
-                    match idx < 78u64 {
+                    match index < 78u64 {
                         true -> {
-                            pred_offsets[idx] = (idx - 1u64) as u32;
-                            pred_sources[idx - 1u64] = (idx - 1u64) as u32;
+                            pred_offsets[index] = (index - 1u64) as u32;
+                            pred_sources[index - 1u64] = (index - 1u64) as u32;
                         },
                         false ->
-                            match idx == 78u64 {
+                            match index == 78u64 {
                                 true -> {
                                     pred_offsets[78u64] = 77u32;
                                     pred_sources[77u64] = 77u32;
@@ -397,7 +397,7 @@ machine init_80_block_assembly_cfg_loop(
                             }
                     }
             };
-            init_80_block_assembly_cfg_loop(reachable, has_ranking, block_gen, block_kill, succ_offsets, succ_targets, pred_offsets, pred_sources, idx + 1u64)
+            init_80_block_assembly_cfg_loop(reachable, has_ranking, block_gen, block_kill, succ_offsets, succ_targets, pred_offsets, pred_sources, index + 1u64)
         }
     }
 }
@@ -583,37 +583,37 @@ public machine test_peel_open_parameter_mismatch_into_beyond_1024_leaves()
 
     machine init_ref_chain(
         leaves: @mutable [|rej|::OpenLeaf],
-        idx: u64,
+        index: u64,
         end: u64
     )
         requires leaves.length == 2402u64
-        requires idx <= end && end < 2402u64
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end < 2402u64
+        terminates by end - index {
+        transition index < end {
             false -> {},
             true -> {
-                leaves[idx] = |rej|::OpenLeaf {
+                leaves[index] = |rej|::OpenLeaf {
                     kind: |rej|::LEAF_REF,
                     access: 1u64,
-                    id_or_referent: idx + 1u64
+                    id_or_referent: index + 1u64
                 };
-                init_ref_chain(leaves, idx + 1u64, end)
+                init_ref_chain(leaves, index + 1u64, end)
             }
         }
     }
 
     machine dirty_visited(
         visited: @mutable [u64],
-        idx: u64
+        index: u64
     )
         requires visited.length == 38u64
-        requires idx <= 38u64
-        terminates by 38u64 - idx {
-        transition idx < 38u64 {
+        requires index <= 38u64
+        terminates by 38u64 - index {
+        transition index < 38u64 {
             false -> {},
             true -> {
-                visited[idx] = 18446744073709551615u64;
-                dirty_visited(visited, idx + 1u64)
+                visited[index] = 18446744073709551615u64;
+                dirty_visited(visited, index + 1u64)
             }
         }
     }

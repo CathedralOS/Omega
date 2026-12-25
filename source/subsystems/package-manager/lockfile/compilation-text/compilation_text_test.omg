@@ -786,53 +786,53 @@ machine fill_slice_bindings_and_perms_loop(
     bindings: @mutable [|ct|::SemanticBindingRow],
     perms: @mutable [|ct|::PermissionRow],
     binding_count: u64,
-    idx: u64
+    index: u64
 )
-    requires binding_count <= 24u64 && binding_count <= bindings.length && perms.length >= 48u64 && idx <= binding_count
-    terminates by binding_count - idx {
-    transition (idx >= binding_count) {
+    requires binding_count <= 24u64 && binding_count <= bindings.length && perms.length >= 48u64 && index <= binding_count
+    terminates by binding_count - index {
+    transition (index >= binding_count) {
         true -> {},
         false -> {
-            let p_off: u64 = idx * 2u64;
-            bindings[idx] = |ct|::SemanticBindingRow {
-                role_tag: idx % 4u64,
+            let p_off: u64 = index * 2u64;
+            bindings[index] = |ct|::SemanticBindingRow {
+                role_tag: index % 4u64,
                 owner_hi: 1u64,
-                owner_lo: idx + 10u64,
+                owner_lo: index + 10u64,
                 has_plan: true,
                 perm_offset: p_off,
                 perm_count: 2u64
             };
             perms[p_off] = |ct|::PermissionRow {
-                requirement_id: (idx * 10u64) + 1u64,
+                requirement_id: (index * 10u64) + 1u64,
                 class_count: 1u64,
                 class0: 0u64,
                 class1: 0u64,
                 class2: 0u64
             };
             perms[p_off + 1u64] = |ct|::PermissionRow {
-                requirement_id: (idx * 10u64) + 2u64,
+                requirement_id: (index * 10u64) + 2u64,
                 class_count: 2u64,
                 class0: 1u64,
                 class1: 3u64,
                 class2: 0u64
             };
-            fill_slice_bindings_and_perms_loop(bindings, perms, binding_count, idx + 1u64)
+            fill_slice_bindings_and_perms_loop(bindings, perms, binding_count, index + 1u64)
         }
     }
 }
 
 machine fill_lower_hex_80_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length >= 80u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition (idx >= 40u64) {
+    requires buffer.length >= 80u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition (index >= 40u64) {
         true -> {},
         false -> {
-            buf[idx * 2u64] = 97u8; // 'a' (10)
-            buf[(idx * 2u64) + 1u64] = 53u8; // '5' (5) -> 0xa5 = 165
-            fill_lower_hex_80_loop(buf, idx + 1u64)
+            buffer[index * 2u64] = 97u8; // 'a' (10)
+            buffer[(index * 2u64) + 1u64] = 53u8; // '5' (5) -> 0xa5 = 165
+            fill_lower_hex_80_loop(buffer, index + 1u64)
         }
     }
 }

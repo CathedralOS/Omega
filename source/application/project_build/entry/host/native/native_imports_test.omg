@@ -58,20 +58,20 @@ data Fixture {
 }
 
 machine name(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     id: u64,
     text: @[u8]
 )
-    requires id < f.names.length
+    requires id < field_value.names.length
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    let start: u64 = f.writer.offset;
-    check(|wire|::write_bytes(@mutable f.writer, @mutable f.bytes[..], text) == |codec|::CODEC_OK);
-    f.names[id] = |prefix|::IdentitySlot { start: start, end: f.writer.offset };
+    let start: u64 = field_value.writer.offset;
+    check(|wire|::write_bytes(@mutable field_value.writer, @mutable field_value.bytes[..], text) == |codec|::CODEC_OK);
+    field_value.names[id] = |prefix|::IdentitySlot { start: start, end: field_value.writer.offset };
 }
 
 machine variant(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     row: u64,
     id: u64,
     identity: u32,
@@ -80,18 +80,18 @@ machine variant(
     requires row < 2
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    f.records[row].header.type_id = 8 + row;
-    f.records[row].cases_start = f.writer.offset;
-    f.records[row].case_count = 1;
-    check(|wire|::write_u32(@mutable f.writer, @mutable f.bytes[..], 1) == |codec|::CODEC_OK);
-    check(|wire|::write_u32(@mutable f.writer, @mutable f.bytes[..], identity) == |codec|::CODEC_OK);
-    check(|wire|::write_id(@mutable f.writer, @mutable f.bytes[..], id) == |codec|::CODEC_OK);
-    check(|wire|::write_u32(@mutable f.writer, @mutable f.bytes[..], identity) == |codec|::CODEC_OK);
-    check(|wire|::write_u32(@mutable f.writer, @mutable f.bytes[..], count) == |codec|::CODEC_OK);
+    field_value.records[row].header.type_id = 8 + row;
+    field_value.records[row].cases_start = field_value.writer.offset;
+    field_value.records[row].case_count = 1;
+    check(|wire|::write_u32(@mutable field_value.writer, @mutable field_value.bytes[..], 1) == |codec|::CODEC_OK);
+    check(|wire|::write_u32(@mutable field_value.writer, @mutable field_value.bytes[..], identity) == |codec|::CODEC_OK);
+    check(|wire|::write_id(@mutable field_value.writer, @mutable field_value.bytes[..], id) == |codec|::CODEC_OK);
+    check(|wire|::write_u32(@mutable field_value.writer, @mutable field_value.bytes[..], identity) == |codec|::CODEC_OK);
+    check(|wire|::write_u32(@mutable field_value.writer, @mutable field_value.bytes[..], count) == |codec|::CODEC_OK);
 }
 
 machine field(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     identity: u32,
     storage_id: u64
 )
@@ -117,11 +117,11 @@ machine field(
             },
         false -> |fields|::FieldType::Structural { type_id: storage_id }
     };
-    check(|fields|::encode_field(@mutable f.writer, @mutable f.bytes[..], @member) == |codec|::CODEC_OK);
+    check(|fields|::encode_field(@mutable field_value.writer, @mutable field_value.bytes[..], @member) == |codec|::CODEC_OK);
 }
 
 machine declaration(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     label: @[u8],
     first: @[u8],
     second: @[u8],
@@ -130,66 +130,66 @@ machine declaration(
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    f.writer = |wire|::writer_new();
-    name(f, 1, "ForeignBinding::DllImport");
-    name(f, 2, "import");
-    name(f, 3, label);
-    name(f, 4, first);
-    name(f, 5, second);
-    name(f, 6, "version");
-    variant(f, 0, 47, 1, 1);
-    field(f, 2, 9);
-    f.records[0].payload_end = f.writer.offset;
+    field_value.writer = |wire|::writer_new();
+    name(field_value, 1, "ForeignBinding::DllImport");
+    name(field_value, 2, "import");
+    name(field_value, 3, label);
+    name(field_value, 4, first);
+    name(field_value, 5, second);
+    name(field_value, 6, "version");
+    variant(field_value, 0, 47, 1, 1);
+    field(field_value, 2, 9);
+    field_value.records[0].payload_end = field_value.writer.offset;
     let count: u32 = match elf {
         true -> 3,
         false -> 2
     };
-    variant(f, 1, 51, 3, count);
-    field(f, 4, 11);
+    variant(field_value, 1, 51, 3, count);
+    field(field_value, 4, 11);
     match ordinal {
-        true -> field(f, 5, 0),
-        false -> field(f, 5, 12)
+        true -> field(field_value, 5, 0),
+        false -> field(field_value, 5, 12)
     };
     match elf {
-        true -> field(f, 6, 13),
+        true -> field(field_value, 6, 13),
         false -> {}
     };
-    f.records[1].payload_end = f.writer.offset;
-    f.records[2].header.type_id = 10;
-    f.records[2].header.shape.shape_tag = |types|::TAG_PRIMITIVE_SCALAR;
-    f.records[2].header.shape.offset = f.writer.offset;
+    field_value.records[1].payload_end = field_value.writer.offset;
+    field_value.records[2].header.type_id = 10;
+    field_value.records[2].header.shape.shape_tag = |types|::TAG_PRIMITIVE_SCALAR;
+    field_value.records[2].header.shape.offset = field_value.writer.offset;
     let byte: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_UNSIGNED,
         width_bits: 8,
         ..
     };
-    check(|places|::encode_scalar_type_wire(@mutable f.writer, @mutable f.bytes[..], byte) == |codec|::CODEC_OK);
-    f.records[2].payload_end = f.writer.offset;
+    check(|places|::encode_scalar_type_wire(@mutable field_value.writer, @mutable field_value.bytes[..], byte) == |codec|::CODEC_OK);
+    field_value.records[2].payload_end = field_value.writer.offset;
 }
 
 machine issue(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     act_bufs: @mutable |tickets|::ActivationBuffers
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: f.original };
-    check(|tickets|::dispatch(@mutable f.host, act_bufs, f.owner, f.prepare, args) in |tickets|::Result::Ticket);
+    let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: field_value.original };
+    check(|tickets|::dispatch(@mutable field_value.host, act_bufs, field_value.owner, field_value.prepare, args) in |tickets|::Result::Ticket);
 }
 
 machine stage(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     act_bufs: @mutable |tickets|::ActivationBuffers,
     vm: @mutable |storage|::InterpreterState,
     widths: |decoder|::LocatorWidths
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    f.owner.invocation = 1;
-    f.original = |tickets|::Receiver { root: 2, record_type: 7 };
-    f.prepare = |tickets|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
-    f.published = |adapter|::Published {
+    field_value.owner.invocation = 1;
+    field_value.original = |tickets|::Receiver { root: 2, record_type: 7 };
+    field_value.prepare = |tickets|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
+    field_value.published = |adapter|::Published {
         site: |tickets|::Site { machine_id: 1, operation_id: 9, boundary_id: 4 },
         storage: 8,
         locator: |native|::Locator::Import {
@@ -198,9 +198,9 @@ machine stage(
             version_length: widths.w2
         }
     };
-    |tickets|::begin(@mutable f.host, act_bufs, f.owner, f.original);
-    check(|tickets|::install_native(@mutable f.host, act_bufs, f.prepare, f.published.site, 0, |vocabulary|::EXT_BIND_FOREIGN));
-    issue(f, act_bufs);
+    |tickets|::begin(@mutable field_value.host, act_bufs, field_value.owner, field_value.original);
+    check(|tickets|::install_native(@mutable field_value.host, act_bufs, field_value.prepare, field_value.published.site, 0, |vocabulary|::EXT_BIND_FOREIGN));
+    issue(field_value, act_bufs);
     vm.next_root_id = 5;
     vm.cell_count = 0;
     vm.case_count = 0;
@@ -226,8 +226,8 @@ machine stage(
     let outer: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE, 47);
     let child: |storage|::PathKey = |storage|::path_append(outer, |storage|::SEG_KIND_FIELD, 2);
     check(|storage|::case_set(vm, 5, child, 51));
-    f.owner_path = child;
-    f.path = |storage|::path_append(child, |storage|::SEG_KIND_CASE, 51);
+    field_value.owner_path = child;
+    field_value.path = |storage|::path_append(child, |storage|::SEG_KIND_CASE, 51);
 }
 
 machine write(
@@ -253,21 +253,21 @@ machine write(
 }
 
 machine commit(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     act_bufs: @mutable |tickets|::ActivationBuffers,
     vm: @|storage|::InterpreterState
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
     let result: |tickets|::Result = |adapter|::commit(
-        @mutable f.host,
+        @mutable field_value.host,
         act_bufs,
-        f.owner,
-        @mutable f.rows[..],
-        @mutable f.pool,
-        f.published,
-        @f.bytes[..],
-        @f.names[..],
-        @f.records[..],
+        field_value.owner,
+        @mutable field_value.rows[..],
+        @mutable field_value.pool,
+        field_value.published,
+        @field_value.bytes[..],
+        @field_value.names[..],
+        @field_value.records[..],
         vm
     );
     result in |tickets|::Result::Unit
@@ -280,41 +280,41 @@ public machine test_elf_binding_retains_the_realpath_coordinates_until_the_next_
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable f: Fixture;
-    declaration(@mutable f, "DllImport::ElfVersioned", "object", "symbol", true, false);
-    stage(@mutable f, @mutable buffers.session_buffers.activation, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 9, w1: 8, w2: 9 });
-    write(@mutable buffers.vm, f.path, 4, "libc.so.6", 0);
-    write(@mutable buffers.vm, f.path, 5, "realpath", 0);
-    write(@mutable buffers.vm, f.path, 6, "GLIBC_2.", 0);
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    write(@mutable buffers.vm, f.path, 6, "GLIBC_2.3", 8);
-    f.published.locator = |native|::Locator::Import { object_length: 8, symbol_length: 8, version_length: 9 };
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    f.published.locator = |native|::Locator::Import {
+    mutable field_value: Fixture;
+    declaration(@mutable field_value, "DllImport::ElfVersioned", "object", "symbol", true, false);
+    stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 9, w1: 8, w2: 9 });
+    write(@mutable buffers.vm, field_value.path, 4, "libc.so.6", 0);
+    write(@mutable buffers.vm, field_value.path, 5, "realpath", 0);
+    write(@mutable buffers.vm, field_value.path, 6, "GLIBC_2.", 0);
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    write(@mutable buffers.vm, field_value.path, 6, "GLIBC_2.3", 8);
+    field_value.published.locator = |native|::Locator::Import { object_length: 8, symbol_length: 8, version_length: 9 };
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    field_value.published.locator = |native|::Locator::Import {
         object_length: 18446744073709551615,
         symbol_length: 8,
         version_length: 9
     };
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    f.published.locator = |native|::Locator::Import { object_length: 9, symbol_length: 8, version_length: 9 };
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    field_value.published.locator = |native|::Locator::Import { object_length: 9, symbol_length: 8, version_length: 9 };
     |fixtures|::set_array_element(@mutable buffers.vm, 0, 9);
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
     |fixtures|::set_array_element(@mutable buffers.vm, 0, 10);
-    check(f.pool.used == 0 && f.host.native_count == 0);
-    check(commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(f.rows[0]).import_kind == |decoder|::IMPORT_ELF_VERSIONED && f.pool.used == 26);
-    check(|native_test|::imported(f.rows[0]).part0.offset == 0 && |native_test|::imported(f.rows[0]).part1.offset == 9 && |native_test|::imported(f.rows[0]).part2.offset == 17);
-    check(f.pool.bytes[0] == 108 && f.pool.bytes[9] == 114 && f.pool.bytes[25] == 51);
-    issue(@mutable f, @mutable buffers.session_buffers.activation);
-    write(@mutable buffers.vm, f.path, 6, "GLIBC_2.4", 8);
+    check(field_value.pool.used == 0 && field_value.host.native_count == 0);
+    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_ELF_VERSIONED && field_value.pool.used == 26);
+    check(|native_test|::imported(field_value.rows[0]).part0.offset == 0 && |native_test|::imported(field_value.rows[0]).part1.offset == 9 && |native_test|::imported(field_value.rows[0]).part2.offset == 17);
+    check(field_value.pool.bytes[0] == 108 && field_value.pool.bytes[9] == 114 && field_value.pool.bytes[25] == 51);
+    issue(@mutable field_value, @mutable buffers.session_buffers.activation);
+    write(@mutable buffers.vm, field_value.path, 6, "GLIBC_2.4", 8);
     // Reusing the first ticket must not publish the changed version.
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(f.pool.used == 26 && f.pool.bytes[25] == 51 && f.host.native_count == 1);
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(field_value.pool.used == 26 && field_value.pool.bytes[25] == 51 && field_value.host.native_count == 1);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
-    check(commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(f.rows[1]).part0.offset == 26 && |native_test|::imported(f.rows[1]).part2.offset == 43 && f.pool.used == 52);
-    check(f.pool.bytes[25] == 51 && f.pool.bytes[51] == 52);
-    check(|tickets|::finish(@mutable f.host, @mutable buffers.session_buffers.activation, f.owner, true) in |tickets|::Completion::Returned);
+    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(field_value.rows[1]).part0.offset == 26 && |native_test|::imported(field_value.rows[1]).part2.offset == 43 && field_value.pool.used == 52);
+    check(field_value.pool.bytes[25] == 51 && field_value.pool.bytes[51] == 52);
+    check(|tickets|::finish(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, true) in |tickets|::Completion::Returned);
 }
 
 public machine test_named_imports_read_each_platforms_declared_fields(
@@ -324,28 +324,28 @@ public machine test_named_imports_read_each_platforms_declared_fields(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable f: Fixture;
+    mutable field_value: Fixture;
     let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: 3, w1: 2, w2: 0 };
-    stage(@mutable f, @mutable buffers.session_buffers.activation, @mutable buffers.vm, widths);
-    declaration(@mutable f, "MachODylibSymbol", "install_name", "symbol", false, false);
-    write(@mutable buffers.vm, f.path, 4, "lib", 0);
-    write(@mutable buffers.vm, f.path, 5, "_f", 0);
-    check(commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(f.rows[0]).import_kind == |decoder|::IMPORT_MACHO_DYLIB);
-    stage(@mutable f, @mutable buffers.session_buffers.activation, @mutable buffers.vm, widths);
-    declaration(@mutable f, "PeByName", "library", "symbol", false, false);
-    write(@mutable buffers.vm, f.path, 4, "dll", 0);
-    write(@mutable buffers.vm, f.path, 5, "go", 0);
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    declaration(@mutable f, "PeByName", "library", "export", false, false);
-    check(commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(f.rows[0]).import_kind == |decoder|::IMPORT_PE_BY_NAME && f.pool.used == 5);
-    stage(@mutable f, @mutable buffers.session_buffers.activation, @mutable buffers.vm, widths);
-    declaration(@mutable f, "WasmImport", "module", "name", false, false);
-    write(@mutable buffers.vm, f.path, 4, "env", 0);
-    write(@mutable buffers.vm, f.path, 5, "go", 0);
-    check(commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(f.rows[0]).import_kind == |decoder|::IMPORT_WASM_IMPORT && f.pool.bytes[0] == 101);
+    stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, widths);
+    declaration(@mutable field_value, "MachODylibSymbol", "install_name", "symbol", false, false);
+    write(@mutable buffers.vm, field_value.path, 4, "lib", 0);
+    write(@mutable buffers.vm, field_value.path, 5, "_f", 0);
+    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_MACHO_DYLIB);
+    stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, widths);
+    declaration(@mutable field_value, "PeByName", "library", "symbol", false, false);
+    write(@mutable buffers.vm, field_value.path, 4, "dll", 0);
+    write(@mutable buffers.vm, field_value.path, 5, "go", 0);
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    declaration(@mutable field_value, "PeByName", "library", "export", false, false);
+    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_PE_BY_NAME && field_value.pool.used == 5);
+    stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, widths);
+    declaration(@mutable field_value, "WasmImport", "module", "name", false, false);
+    write(@mutable buffers.vm, field_value.path, 4, "env", 0);
+    write(@mutable buffers.vm, field_value.path, 5, "go", 0);
+    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_WASM_IMPORT && field_value.pool.bytes[0] == 101);
 }
 
 public machine test_pe_ordinal_requires_a_nonzero_owned_u16(
@@ -355,28 +355,28 @@ public machine test_pe_ordinal_requires_a_nonzero_owned_u16(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable f: Fixture;
-    stage(@mutable f, @mutable buffers.session_buffers.activation, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 3,.. });
-    declaration(@mutable f, "PeByOrdinal", "library", "ordinal", false, true);
-    write(@mutable buffers.vm, f.path, 4, "dll", 0);
-    let wrong: |storage|::PathKey = |storage|::path_append(f.path, |storage|::SEG_KIND_FIELD, 5);
+    mutable field_value: Fixture;
+    stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 3,.. });
+    declaration(@mutable field_value, "PeByOrdinal", "library", "ordinal", false, true);
+    write(@mutable buffers.vm, field_value.path, 4, "dll", 0);
+    let wrong: |storage|::PathKey = |storage|::path_append(field_value.path, |storage|::SEG_KIND_FIELD, 5);
     mutable decoy: |values|::ScalarVal = |values|::u64_val(17);
     decoy.width_bits = 16;
     check(|storage|::cell_set(@mutable buffers.vm, 5, wrong, decoy));
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    let common: |storage|::PathKey = |storage|::path_append(f.owner_path, |storage|::SEG_KIND_FIELD, 5);
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    let common: |storage|::PathKey = |storage|::path_append(field_value.owner_path, |storage|::SEG_KIND_FIELD, 5);
     check(|storage|::cell_set(@mutable buffers.vm, 5, common, decoy));
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    let path: |storage|::PathKey = |storage|::path_append(f.owner_path, |storage|::SEG_KIND_CASE_FIELD, 5);
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    let path: |storage|::PathKey = |storage|::path_append(field_value.owner_path, |storage|::SEG_KIND_CASE_FIELD, 5);
     mutable ordinal: |values|::ScalarVal = |values|::u64_val(1);
     check(|storage|::cell_set(@mutable buffers.vm, 5, path, ordinal));
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
     ordinal.width_bits = 16;
     ordinal.lo = 0;
     check(|storage|::cell_set(@mutable buffers.vm, 5, path, ordinal));
-    check(!commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(!commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
     ordinal.lo = 65535;
     check(|storage|::cell_set(@mutable buffers.vm, 5, path, ordinal));
-    check(commit(@mutable f, @mutable buffers.session_buffers.activation, @buffers.vm));
-    check(|native_test|::imported(f.rows[0]).import_kind == |decoder|::IMPORT_PE_BY_ORDINAL && |native_test|::imported(f.rows[0]).ordinal == 65535);
+    check(commit(@mutable field_value, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(|native_test|::imported(field_value.rows[0]).import_kind == |decoder|::IMPORT_PE_BY_ORDINAL && |native_test|::imported(field_value.rows[0]).ordinal == 65535);
 }

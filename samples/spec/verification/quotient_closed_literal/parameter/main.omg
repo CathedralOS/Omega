@@ -11,26 +11,26 @@ data Representative [copy] {
 let equivalent(a: Representative, b: Representative): |proof|::Type<0> = |proof|::Identity::<Representative>(a, b);
 
 machine equivalent_reflexive(
-    a: Representative
+    left: Representative
 )
-    ensures |proof|::Identity::<Representative>(a, a) {
+    ensures |proof|::Identity::<Representative>(left, left) {
 }
 
 machine equivalent_symmetric(
-    a: Representative,
-    b: Representative
+    left: Representative,
+    right: Representative
 )
-    requires |proof|::Identity::<Representative>(a, b)
-    ensures |proof|::Identity::<Representative>(b, a) {
+    requires |proof|::Identity::<Representative>(left, right)
+    ensures |proof|::Identity::<Representative>(right, left) {
 }
 
 machine equivalent_transitive(
-    a: Representative,
-    b: Representative,
-    c: Representative
+    left: Representative,
+    right: Representative,
+    count: Representative
 )
-    requires |proof|::Identity::<Representative>(a, b), |proof|::Identity::<Representative>(b, c)
-    ensures |proof|::Identity::<Representative>(a, c) {
+    requires |proof|::Identity::<Representative>(left, right), |proof|::Identity::<Representative>(right, count)
+    ensures |proof|::Identity::<Representative>(left, count) {
 }
 
 RepresentativeEquivalence satisfies |relation|::MereEquivalence<Representative, equivalent> {
@@ -61,10 +61,10 @@ RepresentativeEquivalence satisfies |relation|::MereEquivalence<Representative, 
     }
 
     machine proofs_agree(
-        a: Representative,
-        b: Representative
+        left: Representative,
+        right: Representative
     )
-        ensures |relation|::IsMere(equivalent(a, b)) {
+        ensures |relation|::IsMere(equivalent(left, right)) {
     }
 }
 

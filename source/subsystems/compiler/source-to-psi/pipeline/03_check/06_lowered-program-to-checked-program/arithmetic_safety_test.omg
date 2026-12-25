@@ -368,8 +368,8 @@ public machine test_float_operation_conversion_and_classify_twins()
     |fixture_types|::seed(@mutable program.types);
     let input_loc: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_F64, true, false);
     let entry: u32 = |ir|::append_block(@mutable program);
-    let val: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, |types|::TYPE_F64, input_loc, 0u32, 0u64);
-    require_ok(|ir|::append_arg(@mutable program, val));
+    let value: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, |types|::TYPE_F64, input_loc, 0u32, 0u64);
+    require_ok(|ir|::append_arg(@mutable program, value));
     // Key 50 = I32::from_f64, selection = 2 (Saturating) -> admitted.
     let conv: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_FLOAT_OPERATION, |types|::TYPE_I32, 50u32, 0u32, 1u64);
     program.insts[1].selection = 2u32;

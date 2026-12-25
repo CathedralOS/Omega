@@ -30,7 +30,7 @@ public machine test_pack_byte_literals_dedup_and_alignment()
     satisfies BodyObjectPoolsTests::run
     crashes? Trap {
     // "DoorGate"
-    let src: [u8; 8] = [0x44u8, 0x6fu8, 0x6fu8, 0x72u8, 0x47u8, 0x61u8, 0x74u8, 0x65u8];
+    let source: [u8; 8] = [0x44u8, 0x6fu8, 0x6fu8, 0x72u8, 0x47u8, 0x61u8, 0x74u8, 0x65u8];
     let lits: [|bop|::LiteralSpan; 3] = [
         |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 },
         |bop|::LiteralSpan { start: 4u64, len: 4u64, alignment: 1u64 },
@@ -38,16 +38,16 @@ public machine test_pack_byte_literals_dedup_and_alignment()
     ];
     mutable pool: [u8; 32];
     mutable offsets: [u64; 4];
-    let res: |bop|::PackResult = |bop|::pack_byte_literals(@src[..], @lits[..], 20u64, @mutable pool[..], @mutable offsets[..]);
-    assert_true(res.ok && res.pool_len == 12u64);
+    let outcome: |bop|::PackResult = |bop|::pack_byte_literals(@source[..], @lits[..], 20u64, @mutable pool[..], @mutable offsets[..]);
+    assert_true(outcome.ok && outcome.pool_len == 12u64);
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 4u64 && offsets[2u64] == 0u64);
     assert_true(pool[0u64] == 0x44u8 && pool[4u64] == 0x47u8 && pool[8u64] == 0u8);
 
     // Empty literal still owns one aligned granule.
     let empty_lit: [|bop|::LiteralSpan; 1] = [|bop|::LiteralSpan { start: 0u64, len: 0u64, alignment: 1u64 }];
-    let res_empty_32: |bop|::PackResult = |bop|::pack_byte_literals(@src[..], @empty_lit[..], 32u64, @mutable pool[..], @mutable offsets[..]);
+    let res_empty_32: |bop|::PackResult = |bop|::pack_byte_literals(@source[..], @empty_lit[..], 32u64, @mutable pool[..], @mutable offsets[..]);
     assert_true(res_empty_32.ok && res_empty_32.pool_len == 16u64 && offsets[0u64] == 0u64);
-    let res_empty_33: |bop|::PackResult = |bop|::pack_byte_literals(@src[..], @empty_lit[..], 33u64, @mutable pool[..], @mutable offsets[..]);
+    let res_empty_33: |bop|::PackResult = |bop|::pack_byte_literals(@source[..], @empty_lit[..], 33u64, @mutable pool[..], @mutable offsets[..]);
     assert_true(res_empty_33.ok && res_empty_33.pool_len == 15u64);
 
     // 4-byte aligned literal after "Gate" at text_offset=21 -> offset 7 (21+7=28 % 4 == 0).
@@ -55,12 +55,12 @@ public machine test_pack_byte_literals_dedup_and_alignment()
         |bop|::LiteralSpan { start: 4u64, len: 4u64, alignment: 1u64 },
         |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 4u64 }
     ];
-    let res_align: |bop|::PackResult = |bop|::pack_byte_literals(@src[..], @aligned_lits[..], 21u64, @mutable pool[..], @mutable offsets[..]);
+    let res_align: |bop|::PackResult = |bop|::pack_byte_literals(@source[..], @aligned_lits[..], 21u64, @mutable pool[..], @mutable offsets[..]);
     assert_true(res_align.ok && offsets[0u64] == 0u64 && offsets[1u64] == 7u64);
 
     // Alignment > 16 rejects.
     let bad_align: [|bop|::LiteralSpan; 1] = [|bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 32u64 }];
-    assert_true(!|bop|::pack_byte_literals(@src[..], @bad_align[..], 0u64, @mutable pool[..], @mutable offsets[..]).ok);
+    assert_true(!|bop|::pack_byte_literals(@source[..], @bad_align[..], 0u64, @mutable pool[..], @mutable offsets[..]).ok);
 }
 
 public machine test_image_addresses_residence_and_layout_metadata()
@@ -276,19 +276,7 @@ public machine test_private_addresses_and_fixed_activations()
 
     // 3. x86-64 forward and backward fixed-activation call patching + mismatch preservation.
     mutable x86_text: [u8; 13] = [
-        0x90u8,
-        0xe8u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0xc3u8,
-        0xe8u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0xc3u8
+        0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8
     ];
     assert_true(|pfa|::resolve_call(|pfa|::ARCH_X86_64, @mutable x86_text[..], 2u64, 7u64) == |pfa|::FA_OK);
     assert_true(|pfa|::resolve_call(|pfa|::ARCH_X86_64, @mutable x86_text[..], 8u64, 0u64) == |pfa|::FA_OK);
@@ -304,22 +292,7 @@ public machine test_private_addresses_and_fixed_activations()
 
     // 4. AArch64 bl forward/backward + b branch + call retargeting + full field patcher.
     mutable arm_text: [u8; 16] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x94u8,
-        0xc0u8,
-        0x03u8,
-        0x5fu8,
-        0xd6u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x94u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x14u8
+        0x00u8, 0x00u8, 0x00u8, 0x94u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8, 0x00u8, 0x00u8, 0x00u8, 0x94u8, 0x00u8, 0x00u8, 0x00u8, 0x14u8
     ];
     let fa_fields: [|pfa|::FixedActivationField; 1] = [|pfa|::FixedActivationField { caller_machine: 1u64, owner_id: 9u64, opcode_section_offset: 0u64, field_section_offset: 0u64, next_instruction_section_offset: 0u64, field_byte_width: 4u64, addend: 0i64 }];
     let fa_calls: [|pfa|::FixedActivationCall; 1] = [|pfa|::FixedActivationCall { machine_id: 1u64, owner_id: 9u64, text_offset: 0u64, binding_id: 77u64, is_fixed_activation: true }];
@@ -412,22 +385,7 @@ public machine test_body_object_pools_fail_closed_and_atomic_errors()
 
     // 4. Atomic patch_fixed_activation_fields leaves text untouched if a later field fails.
     mutable text: [u8; 16] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x94u8,
-        0xc0u8,
-        0x03u8,
-        0x5fu8,
-        0xd6u8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x94u8,
-        0xc0u8,
-        0x03u8,
-        0x5fu8,
-        0xd6u8
+        0x00u8, 0x00u8, 0x00u8, 0x94u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8, 0x01u8, 0x00u8, 0x00u8, 0x94u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8
     ];
     let fields: [|pfa|::FixedActivationField; 2] = [
         |pfa|::FixedActivationField {
@@ -552,11 +510,11 @@ machine init_100_regions(
 }
 
 machine read_u64_le_test(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> u64
-    requires buf.length >= 8u64 && offset <= buf.length - 8u64 {
-    (buf[offset] as u64) | ((buf[offset + 1u64] as u64) << 8u64) | ((buf[offset + 2u64] as u64) << 16u64) | ((buf[offset + 3u64] as u64) << 24u64) | ((buf[offset + 4u64] as u64) << 32u64) | ((buf[offset + 5u64] as u64) << 40u64) | ((buf[offset + 6u64] as u64) << 48u64) | ((buf[offset + 7u64] as u64) << 56u64)
+    requires buffer.length >= 8u64 && offset <= buffer.length - 8u64 {
+    (buffer[offset] as u64) | ((buffer[offset + 1u64] as u64) << 8u64) | ((buffer[offset + 2u64] as u64) << 16u64) | ((buffer[offset + 3u64] as u64) << 24u64) | ((buffer[offset + 4u64] as u64) << 32u64) | ((buffer[offset + 5u64] as u64) << 40u64) | ((buffer[offset + 6u64] as u64) << 48u64) | ((buffer[offset + 7u64] as u64) << 56u64)
 }
 
 machine init_120_src_and_lits(
@@ -571,11 +529,11 @@ machine init_120_src_and_lits(
     match index >= 60u64 {
         true -> {},
         false -> {
-            let off: u64 = index * 2u64;
-            src_bytes[off] = (index + 1u64) as u8;
-            src_bytes[off + 1u64] = (200u64 - index) as u8;
-            lits[index] = |bop|::LiteralSpan { start: off, len: 2u64, alignment: 2u64 };
-            lits[60u64 + index] = |bop|::LiteralSpan { start: off, len: 2u64, alignment: 1u64 };
+            let offset: u64 = index * 2u64;
+            src_bytes[offset] = (index + 1u64) as u8;
+            src_bytes[offset + 1u64] = (200u64 - index) as u8;
+            lits[index] = |bop|::LiteralSpan { start: offset, len: 2u64, alignment: 2u64 };
+            lits[60u64 + index] = |bop|::LiteralSpan { start: offset, len: 2u64, alignment: 1u64 };
             init_120_src_and_lits(src_bytes, lits, index + 1u64)
         }
     }

@@ -481,7 +481,7 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
     mutable out_calls: [|psd|::PhysicalStackCallOut; 8];
     mutable out_foreign: [|psd|::PhysicalForeignStackOut; 4];
 
-    let res: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack(
+    let outcome: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack(
         true,
         32u64,
         16u64,
@@ -499,11 +499,11 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
         @mutable out_foreign[..]
     );
     // local = max(32 + 4 = 36, caller_live = 32 + 8 = 40) = 40; 4 calls emitted (1 + 2 + 1).
-    require_ok(res.error == |psd|::STACK_OK);
-    require_ok(res.local_bytes == 40u32);
-    require_ok(!res.has_hosted_instruction);
-    require_ok(res.call_count == 4u64);
-    require_ok(res.foreign_call_count == 2u64);
+    require_ok(outcome.error == |psd|::STACK_OK);
+    require_ok(outcome.local_bytes == 40u32);
+    require_ok(!outcome.has_hosted_instruction);
+    require_ok(outcome.call_count == 4u64);
+    require_ok(outcome.foreign_call_count == 2u64);
     require_ok(out_calls[0u64].target_machine == 5u64 && out_calls[0u64].caller_live_bytes == 40u32);
     require_ok(out_calls[1u64].target_machine == 2u64 && out_calls[2u64].target_machine == 9u64);
     require_ok(out_calls[3u64].target_machine == 5u64 && out_calls[3u64].caller_live_bytes == 0u32);
@@ -1519,7 +1519,7 @@ public machine test_home_assignment()
     let model: |s3_ha_pp|::PreservationModel = |s3_ha_pp|::neutral_preservation_model();
     require_ok(|s3_ha_entry|::ha_pick_preferred_view(model, 8u64, 0u64) == 3u16);
     require_ok(|s3_ha_entry|::ha_pick_preferred_view(model, 0u64, 0u64) == |s3_ha_pp|::VIEW_INVALID);
-    let regs: [u32; 2] = [2u32, 4u32];
+    let registers: [u32; 2] = [2u32, 4u32];
     let roots: [u32; 5] = [
         |s3_ha_sh|::ROOT_UNASSIGNED,
         |s3_ha_sh|::ROOT_UNASSIGNED,
@@ -1527,8 +1527,8 @@ public machine test_home_assignment()
         |s3_ha_sh|::ROOT_UNASSIGNED,
         0u32
     ];
-    require_ok(|s3_ha_entry|::ha_same_home_leader(@regs[..], 2u64, @roots[..], 4u32) == 2u32);
-    require_ok(|s3_ha_entry|::ha_same_home_leader(@regs[..], 2u64, @roots[..], 3u32) == 3u32);
+    require_ok(|s3_ha_entry|::ha_same_home_leader(@registers[..], 2u64, @roots[..], 4u32) == 2u32);
+    require_ok(|s3_ha_entry|::ha_same_home_leader(@registers[..], 2u64, @roots[..], 3u32) == 3u32);
 }
 
 public machine test_runtime_spill_uses()
@@ -1974,8 +1974,8 @@ public machine test_instruction_roster_stable_heapsort_with_scratch()
     require_ok(!bad.ok);
 
     mutable order_buf: [u64; 5];
-    let res: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 5u64, @mutable order_buf[..], @mutable copy_buf[..]);
-    require_ok(res.ok && res.meta.len == 5u64 && !res.meta.unique_ids && !res.meta.has_dense_base);
+    let outcome: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 5u64, @mutable order_buf[..], @mutable copy_buf[..]);
+    require_ok(outcome.ok && outcome.meta.len == 5u64 && !outcome.meta.unique_ids && !outcome.meta.has_dense_base);
     require_ok(rows[0u64].instruction_id == 10u32 && rows[1u64].instruction_id == 15u32);
     require_ok(rows[2u64].block_index == 1u32 && rows[3u64].block_index == 3u32 && rows[4u64].block_index == 4u32);
 

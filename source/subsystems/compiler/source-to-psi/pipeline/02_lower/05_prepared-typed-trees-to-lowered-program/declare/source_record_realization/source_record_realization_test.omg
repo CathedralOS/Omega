@@ -55,10 +55,10 @@ public machine test_semantic_reference_and_record_operations()
         application_identity: 200u64
     };
 
-    let r0: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, no_storage, no_plan);
-    assert_true(r0.status == |sr|::SR_OK && r0.reference == 5u64);
-    let r1: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, storage, matching_plan);
-    assert_true(r1.status == |sr|::SR_OK && r1.reference == 11u64);
+    let first_value: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, no_storage, no_plan);
+    assert_true(first_value.status == |sr|::SR_OK && first_value.reference == 5u64);
+    let second_value: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, storage, matching_plan);
+    assert_true(second_value.status == |sr|::SR_OK && second_value.reference == 11u64);
     let r2: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, storage, no_plan);
     assert_true(r2.status == |sr|::SR_OK && r2.reference == 10u64);
     let r3: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, storage, wrong_plan);
@@ -413,7 +413,7 @@ public machine test_source_record_realization_entrypoints_wiring()
 
     mutable set: |sr|::ExpectedSymbolSet = |entry|::expected_symbol_set_new();
     mutable open_slots: [|sr|::ExpectedSymbolSlot; 4];
-    let h: |sr|::ExpectedSymbolHandle = |sr|::ExpectedSymbolHandle { arena_index: 3u32, generation: 1u32 };
-    assert_true(|entry|::expected_symbol_set_insert(@mutable set, @mutable open_slots[..], h) == |sr|::EXPECTED_SYMBOL_ADDED);
-    assert_true(|entry|::expected_symbol_set_insert(@mutable set, @mutable open_slots[..], h) == |sr|::EXPECTED_SYMBOL_DUPLICATE);
+    let handle: |sr|::ExpectedSymbolHandle = |sr|::ExpectedSymbolHandle { arena_index: 3u32, generation: 1u32 };
+    assert_true(|entry|::expected_symbol_set_insert(@mutable set, @mutable open_slots[..], handle) == |sr|::EXPECTED_SYMBOL_ADDED);
+    assert_true(|entry|::expected_symbol_set_insert(@mutable set, @mutable open_slots[..], handle) == |sr|::EXPECTED_SYMBOL_DUPLICATE);
 }

@@ -572,17 +572,17 @@ public machine test_wired_all_typing_queries_entrypoints()
 
 machine fill_deep_infer_chain(
     nodes: @mutable [|result_types|::InferTypeNode],
-    i: u64
+    index: u64
 )
-    requires nodes.length == 146u64 && i <= 72u64
-    terminates by 72u64 - i {
-    transition i == 72u64 {
+    requires nodes.length == 146u64 && index <= 72u64
+    terminates by 72u64 - index {
+    transition index == 72u64 {
         true -> {},
         false -> {
-            let formal_next: u32 = (i + 1u64) as u32;
-            let concrete_idx: u64 = 73u64 + i;
+            let formal_next: u32 = (index + 1u64) as u32;
+            let concrete_idx: u64 = 73u64 + index;
             let concrete_next: u32 = (concrete_idx + 1u64) as u32;
-            nodes[i] = |result_types|::InferTypeNode {
+            nodes[index] = |result_types|::InferTypeNode {
                 kind: |result_types|::TNODE_REFERENCE,
                 symbol: 0u32,
                 inner: formal_next,
@@ -596,7 +596,7 @@ machine fill_deep_infer_chain(
                 arg_start: 0u32,
                 arg_count: 0u32
             };
-            fill_deep_infer_chain(nodes, i + 1u64)
+            fill_deep_infer_chain(nodes, index + 1u64)
         }
     }
 }

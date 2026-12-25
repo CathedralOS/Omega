@@ -23,7 +23,7 @@ machine assert_true(
 public machine test_operation_prefix_and_opcode_catalog()
     satisfies BlockWireTests::run
     crashes? Trap {
-    mutable buf: [u8; 64];
+    mutable buffer: [u8; 64];
 
     // Assigned vs unassigned opcodes (tags 71 and 72 explicitly rejected).
     assert_true(|bw|::is_assigned_operation_tag(1u8));
@@ -45,9 +45,9 @@ public machine test_operation_prefix_and_opcode_catalog()
         required_contract: 77u64,
         result_tag: |bw|::TAG_OP_RESULT_STRUCTURAL
     };
-    let w0: |bw|::WireCursor = |bw|::encode_operation_prefix(@mutable buf[..], 0u64, pref);
+    let w0: |bw|::WireCursor = |bw|::encode_operation_prefix(@mutable buffer[..], 0u64, pref);
     assert_true(w0.code == |bw|::OK && w0.offset == 23u64);
-    let d0: |bw|::DecodeOperationPrefix = |bw|::decode_operation_prefix(@buf[..], 0u64);
+    let d0: |bw|::DecodeOperationPrefix = |bw|::decode_operation_prefix(@buffer[..], 0u64);
     assert_true(d0.code == |bw|::OK && d0.offset == 23u64 && d0.value.operation_id == 9u64 && d0.value.has_static_reach_binding && d0.value.static_reach_binding == 3u32
         && d0.value.has_required_contract && d0.value.required_contract == 77u64 && d0.value.result_tag == |bw|::TAG_OP_RESULT_STRUCTURAL);
 
@@ -60,7 +60,7 @@ public machine test_operation_prefix_and_opcode_catalog()
         required_contract: 0u64,
         result_tag: 3u8
     };
-    assert_true(|bw|::encode_operation_prefix(@mutable buf[..], 24u64, bad_pref).code == |bw|::ERR_INVALID_TAG);
+    assert_true(|bw|::encode_operation_prefix(@mutable buffer[..], 24u64, bad_pref).code == |bw|::ERR_INVALID_TAG);
 }
 
 // Match the OperationRow fixture in block_wire/operation_row_tests.rs.
@@ -151,35 +151,35 @@ public machine test_operation_prefix_rejects_bad_fields_in_order()
 public machine test_paired_opcodes_transform_payload_and_block_header()
     satisfies BlockWireTests::run
     crashes? Trap {
-    mutable buf: [u8; 64];
+    mutable buffer: [u8; 64];
 
     // Paired optional-obligation opcodes.
     assert_true(|bw|::select_paired_opcode(|bw|::OP_SCALAR_FIELD_STORE_PLAIN, |bw|::OP_SCALAR_FIELD_STORE_RANGED, false) == 46u8);
     assert_true(|bw|::select_paired_opcode(|bw|::OP_SCALAR_FIELD_STORE_PLAIN, |bw|::OP_SCALAR_FIELD_STORE_RANGED, true) == 75u8);
-    _ = |bw|::write_u64_le(@mutable buf[..], 0u64, 55u64);
-    let p_ok: |bw|::PairedObligationResult = |bw|::decode_paired_tail_obligation(@buf[..], 0u64, true);
+    _ = |bw|::write_u64_le(@mutable buffer[..], 0u64, 55u64);
+    let p_ok: |bw|::PairedObligationResult = |bw|::decode_paired_tail_obligation(@buffer[..], 0u64, true);
     assert_true(p_ok.code == |bw|::OK && p_ok.has_obligation && p_ok.obligation_id == 55u64 && p_ok.offset == 8u64);
 
     // TransformContent single-payload count check rejects count != 1 directly.
-    _ = |bw|::write_u32_le(@mutable buf[..], 8u64, 1u32);
-    _ = |bw|::write_u32_le(@mutable buf[..], 12u64, 2u32);
-    assert_true(|bw|::decode_transform_content_payload_count(@buf[..], 8u64).code == |bw|::OK);
-    assert_true(|bw|::decode_transform_content_payload_count(@buf[..], 12u64).code == |bw|::ERR_NEEDS_ONE_PAYLOAD);
+    _ = |bw|::write_u32_le(@mutable buffer[..], 8u64, 1u32);
+    _ = |bw|::write_u32_le(@mutable buffer[..], 12u64, 2u32);
+    assert_true(|bw|::decode_transform_content_payload_count(@buffer[..], 8u64).code == |bw|::OK);
+    assert_true(|bw|::decode_transform_content_payload_count(@buffer[..], 12u64).code == |bw|::ERR_NEEDS_ONE_PAYLOAD);
 
     // The next byte belongs to the first value declaration.
     let hdr: |bw|::BlockHeader = |bw|::BlockHeader { block_id: 4, param_count: 1 };
-    buf[28] = 83;
-    let wb: |bw|::WireCursor = |bw|::encode_block_header(@mutable buf[..], 16, hdr);
-    assert_true(wb.code == |bw|::OK && wb.offset == 28 && buf[28] == 83);
-    let db: |bw|::DecodeBlockHeader = |bw|::decode_block_header(@buf[0..28], 16);
+    buffer[28] = 83;
+    let wb: |bw|::WireCursor = |bw|::encode_block_header(@mutable buffer[..], 16, hdr);
+    assert_true(wb.code == |bw|::OK && wb.offset == 28 && buffer[28] == 83);
+    let db: |bw|::DecodeBlockHeader = |bw|::decode_block_header(@buffer[0..28], 16);
     assert_true(db.code == |bw|::OK && db.offset == 28 && db.value.block_id == 4 && db.value.param_count == 1);
-    assert_true(|bw|::decode_block_header(@buf[0..27], 16).code != |bw|::OK);
+    assert_true(|bw|::decode_block_header(@buffer[0..27], 16).code != |bw|::OK);
 }
 
 public machine test_block_structural_param_and_operation_result_encoders()
     satisfies BlockWireTests::run
     crashes? Trap {
-    mutable buf: [u8; 256];
+    mutable buffer: [u8; 256];
     let empty_ids: [u64; 0] = [];
     let empty_pquals: [|bw|::PathQualificationWire; 0] = [];
     let empty_ests: [|bw|::QualificationEstablishmentWire; 0] = [];
@@ -207,9 +207,9 @@ public machine test_block_structural_param_and_operation_result_encoders()
         access: |tags|::ACCESS_MUTABLE_BORROW
     };
     // 34 base + 8 (1 qual) + (4 path len + 1 seg + 8 domain = 13) = 55 bytes.
-    let wp: |bw|::WireCursor = |bw|::encode_block_structural_param(@mutable buf[..], 0u64, param_hdr, @param_quals[..], @param_proj[..], @empty_pquals[..]);
+    let wp: |bw|::WireCursor = |bw|::encode_block_structural_param(@mutable buffer[..], 0u64, param_hdr, @param_quals[..], @param_proj[..], @empty_pquals[..]);
     assert_true(wp.code == |bw|::OK && wp.offset == 55u64);
-    assert_true(buf[20u64] == |tags|::MULTIPLICITY_UNRESTRICTED && buf[21u64] == |tags|::ACCESS_MUTABLE_BORROW);
+    assert_true(buffer[20u64] == |tags|::MULTIPLICITY_UNRESTRICTED && buffer[21u64] == |tags|::ACCESS_MUTABLE_BORROW);
 
     // 2. Positive: StructuralOperationResult (tag 2) with 1 establishment + 1 claim binding.
     mutable claim_path: |places|::StructuralPathList;
@@ -231,7 +231,7 @@ public machine test_block_structural_param_and_operation_result_encoders()
     };
     // 1 tag + 37 base + 16 (1 est) + (8 claim + 4 len + 1 seg + 4 field_idx = 17) = 71 bytes.
     let wr: |bw|::WireCursor = |bw|::encode_structural_operation_result(
-        @mutable buf[..],
+        @mutable buffer[..],
         wp.offset,
         res_hdr,
         @empty_ids[..],
@@ -240,7 +240,7 @@ public machine test_block_structural_param_and_operation_result_encoders()
         @ests[..],
         @claims[..]
     );
-    assert_true(wr.code == |bw|::OK && wr.offset == 126u64 && buf[55u64] == |bw|::TAG_OP_RESULT_STRUCTURAL);
+    assert_true(wr.code == |bw|::OK && wr.offset == 126u64 && buffer[55u64] == |bw|::TAG_OP_RESULT_STRUCTURAL);
 
     // 3. Negative twins: invalid multiplicity/access, zero ID, forbidden AllElements in claim path, truncated buffer.
     let bad_access: |bw|::BlockStructuralParamHeader = |bw|::BlockStructuralParamHeader {
@@ -250,11 +250,11 @@ public machine test_block_structural_param_and_operation_result_encoders()
         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         access: 5u8
     };
-    assert_true(|bw|::encode_block_structural_param(@mutable buf[..], 0u64, bad_access, @empty_ids[..], @empty_pquals[..], @empty_pquals[..]).code == |bw|::ERR_INVALID_TAG);
+    assert_true(|bw|::encode_block_structural_param(@mutable buffer[..], 0u64, bad_access, @empty_ids[..], @empty_pquals[..], @empty_pquals[..]).code == |bw|::ERR_INVALID_TAG);
 
     let bad_mult: |bw|::StructuralResultHeader = |bw|::StructuralResultHeader { place_id: 2u64, structural_type: 10u64, multiplicity: 4u8 };
     assert_true(|bw|::encode_structural_operation_result(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         bad_mult,
         @empty_ids[..],
@@ -266,7 +266,7 @@ public machine test_block_structural_param_and_operation_result_encoders()
 
     let bad_claim: [|bw|::ClaimBindingWire; 1] = [|bw|::ClaimBindingWire { claim: 51u64, path: qual_path }];
     assert_true(|bw|::encode_structural_operation_result(
-        @mutable buf[..],
+        @mutable buffer[..],
         0u64,
         res_hdr,
         @empty_ids[..],

@@ -314,22 +314,22 @@ public machine test_machine_conformers_entrypoints_wiring()
 
 machine fill_const_binders_rev(
     binders: @mutable [|cs|::ConstBinderRow],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= 1000u64 && count <= binders.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 1000u64 && count <= binders.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            binders[idx] = |cs|::ConstBinderRow {
+            binders[index] = |cs|::ConstBinderRow {
                 symbol_valid: true,
-                symbol: (count - idx) * 10u64,
+                symbol: (count - index) * 10u64,
                 is_named_scalar: true,
                 is_declared: true,
                 scalar_tag: 64u64
             };
-            fill_const_binders_rev(binders, idx + 1u64, count)
+            fill_const_binders_rev(binders, index + 1u64, count)
         }
     }
 }
@@ -337,46 +337,46 @@ machine fill_const_binders_rev(
 machine fill_eq_chain(
     eqs: @mutable [|cs|::TypeEquationRow],
     deps: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= 1000u64 && count <= eqs.length && count <= deps.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 1000u64 && count <= eqs.length && count <= deps.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let has_dep: bool8 = idx + 1u64 < count;
+            let has_dep: bool8 = index + 1u64 < count;
             let dep_len: u64 = match has_dep {
                 true -> 1u64,
                 false -> 0u64
             };
-            eqs[idx] = |cs|::TypeEquationRow {
+            eqs[index] = |cs|::TypeEquationRow {
                 param_valid: true,
-                param_symbol: 1000u64 + idx,
+                param_symbol: 1000u64 + index,
                 param_in_scope: true,
                 param_is_rigid: true,
                 def_valid: true,
-                dep_start: idx,
+                dep_start: index,
                 dep_len: dep_len
             };
-            deps[idx] = 1000u64 + idx + 1u64;
-            fill_eq_chain(eqs, deps, idx + 1u64, count)
+            deps[index] = 1000u64 + index + 1u64;
+            fill_eq_chain(eqs, deps, index + 1u64, count)
         }
     }
 }
 
 machine dirty_u64_slice(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            dirty_u64_slice(buf, val, idx + 1u64)
+            buffer[index] = value;
+            dirty_u64_slice(buffer, value, index + 1u64)
         }
     }
 }

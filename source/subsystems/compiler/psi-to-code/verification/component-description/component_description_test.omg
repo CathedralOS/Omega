@@ -48,16 +48,16 @@ machine make_digest(
     out
 
     machine fill(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         seed: u8,
-        i: u64
+        index: u64
     )
-        requires dst.length == 32u64 && seed <= 200u8 && i <= 32u64
-        terminates by 32u64 - i {
-        match i < 32u64 {
+        requires destination.length == 32u64 && seed <= 200u8 && index <= 32u64
+        terminates by 32u64 - index {
+        match index < 32u64 {
             true -> {
-                dst[i] = seed + (i as u8);
-                fill(dst, seed, i + 1u64)
+                destination[index] = seed + (index as u8);
+                fill(destination, seed, index + 1u64)
             },
             _ -> {}
         }
@@ -66,19 +66,19 @@ machine make_digest(
 
 machine test_intern_checked(
     desc: @mutable |r|::ComponentDescription,
-    src: @[u8]
+    source: @[u8]
 ) -> |r|::InternBytesResult {
     mutable next_text_len: u64 = desc.text_len;
-    let res: |r|::InternBytesResult = |r|::intern_bytes_slice_checked(@mutable desc.text_pool[..], @mutable next_text_len, src);
+    let outcome: |r|::InternBytesResult = |r|::intern_bytes_slice_checked(@mutable desc.text_pool[..], @mutable next_text_len, source);
     desc.text_len = next_text_len;
-    res
+    outcome
 }
 
 machine test_intern(
     desc: @mutable |r|::ComponentDescription,
-    src: @[u8]
+    source: @[u8]
 ) -> |r|::ByteSpan {
-    test_intern_checked(desc, src).span
+    test_intern_checked(desc, source).span
 }
 
 machine test_encode(
@@ -392,8 +392,8 @@ public machine test_component_round_trip_all_nine_rosters(
     require_true(enc.ok);
     require_true(enc.written > 64u64 && enc.written <= 4096u64);
 
-    let err: u8 = test_decode(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
-    require_true(err == |r|::DEC_OK);
+    let error: u8 = test_decode(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
+    require_true(error == |r|::DEC_OK);
     require_true(bufs.dst.schema == |r|::COMPONENT_DESCRIPTION_SCHEMA);
     require_true(bufs.dst.frontier == |r|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE);
     require_true(bufs.dst.artifact_len == 4u64);
@@ -1165,7 +1165,7 @@ machine init_cd_unbounded_methods_48(
     exports: @mutable [|ver|::CheckedExportCandidate],
     plan_digest: @[u8],
     reverse_reqs: bool8,
-    i: u64
+    index: u64
 )
     requires methods.length == 48u64
         && raw_rows.length == 48u64
@@ -1173,16 +1173,16 @@ machine init_cd_unbounded_methods_48(
         && sealed.length == 24u64
         && exports.length == 24u64
         && plan_digest.length == 32u64
-        && i <= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+        && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
             let req_id: u64 = match reverse_reqs {
-                true -> 10000u64 + (47u64 - i) * 10u64,
-                false -> 10000u64 + i * 10u64
+                true -> 10000u64 + (47u64 - index) * 10u64,
+                false -> 10000u64 + index * 10u64
             };
-            let name_id: u64 = 100u64 + i;
-            methods[i] = |rp|::MethodSchema {
+            let name_id: u64 = 100u64 + index;
+            methods[index] = |rp|::MethodSchema {
                 name_id: name_id,
                 requirement_id: req_id,
                 parameter_count: 1u64,
@@ -1200,8 +1200,8 @@ machine init_cd_unbounded_methods_48(
                 calling_app_start: 0u64,
                 calling_app_count: 0u64
             };
-            let is_called: bool8 = i % 2u64 == 0u64;
-            raw_rows[i] = |rp|::RawProviderRow {
+            let is_called: bool8 = index % 2u64 == 0u64;
+            raw_rows[index] = |rp|::RawProviderRow {
                 name_id: name_id,
                 requirement_id: req_id,
                 declared_requirement_id: req_id,
@@ -1216,7 +1216,7 @@ machine init_cd_unbounded_methods_48(
                 evaluated_commitment_len: 0u64,
                 adapter_machine_id: match is_called {
                     true -> 0u64,
-                    false -> 7000u64 + i
+                    false -> 7000u64 + index
                 },
                 has_adapter_package: match is_called {
                     true -> 0u64,
@@ -1227,8 +1227,8 @@ machine init_cd_unbounded_methods_48(
                     false -> 500u64
                 }
             };
-            claimed[i] = 10000u64 + i * 10u64;
-            let half_slot: u64 = i / 2u64;
+            claimed[index] = 10000u64 + index * 10u64;
+            let half_slot: u64 = index / 2u64;
             match is_called {
                 true -> {
                     mutable d32: [u8; 32];
@@ -1239,29 +1239,29 @@ machine init_cd_unbounded_methods_48(
                     exports[half_slot] = |ver|::CheckedExportCandidate {
                         requirement_id: req_id,
                         provider_id: 42u64,
-                        candidate_machine_id: 7000u64 + i,
+                        candidate_machine_id: 7000u64 + index,
                         has_package: 1u64,
                         package_id: 500u64,
                         body_matches_candidate: true
                     };
                 }
             };
-            init_cd_unbounded_methods_48(methods, raw_rows, claimed, sealed, exports, plan_digest, reverse_reqs, i + 1u64)
+            init_cd_unbounded_methods_48(methods, raw_rows, claimed, sealed, exports, plan_digest, reverse_reqs, index + 1u64)
         },
         false -> {}
     }
 
     machine copy_digest32(
-        src: @[u8],
-        dst: @mutable [u8],
-        k: u64
+        source: @[u8],
+        destination: @mutable [u8],
+        key: u64
     )
-        requires src.length == 32u64 && dst.length == 32u64 && k <= 32u64
-        terminates by 32u64 - k {
-        transition k < 32u64 {
+        requires source.length == 32u64 && destination.length == 32u64 && key <= 32u64
+        terminates by 32u64 - key {
+        transition key < 32u64 {
             true -> {
-                dst[k] = src[k];
-                copy_digest32(src, dst, k + 1u64)
+                destination[key] = source[key];
+                copy_digest32(source, destination, key + 1u64)
             },
             false -> {}
         }
@@ -1637,9 +1637,9 @@ machine intern_indexed_label(
         tens_digit,
         ones_digit
     ];
-    let res: |r|::InternBytesResult = |cde|::cd_intern_bytes_slice_checked(text_pool, text_len, @label[..]);
-    require_true(res.ok);
-    res.span
+    let outcome: |r|::InternBytesResult = |cde|::cd_intern_bytes_slice_checked(text_pool, text_len, @label[..]);
+    require_true(outcome.ok);
+    outcome.span
 }
 
 machine fill_unbounded_artifact_bytes(

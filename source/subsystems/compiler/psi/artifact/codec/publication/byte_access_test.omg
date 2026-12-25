@@ -89,7 +89,7 @@ machine admitted(
     width: u16
 ) -> bool8 {
     let owner: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec { id: 1, .. };
-    let op: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
+    let operation: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
         id: 4,
         kind: |canon|::OP_STRUCTURAL_DISPATCH,
         result: match row.result_kind == |block|::TAG_OP_RESULT_UNIT {
@@ -98,7 +98,7 @@ machine admitted(
         },
         ..
     };
-    |checks|::valid_byte_access(input, owner, 0, 3, op, row, mode)
+    |checks|::valid_byte_access(input, owner, 0, 3, operation, row, mode)
 }
 
 public machine test_byte_access_uses_result_or_stored_width(

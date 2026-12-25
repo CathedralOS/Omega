@@ -57,14 +57,14 @@ machine number(
 
 machine binary(
     left: u32,
-    op: |syntax|::BinaryOperator,
+    operation: |syntax|::BinaryOperator,
     right: u32
 ) -> |syntax|::ExpressionNode {
     |syntax|::ExpressionNode::Binary {
         expression: |syntax|::TableBinaryExpression {
             left: handle(left),
             right: handle(right),
-            operator: op,
+            operator: operation,
             policy: |policy|::ARITH_EXACT,
             negation: false
         }
@@ -179,16 +179,16 @@ public machine test_operand_graph_reuse_and_refusals()
 
     machine fill(
         nodes: @mutable [|syntax|::ExpressionNode],
-        i: u64
+        index: u64
     )
-        requires nodes.length == 301 && i <= 300
-        terminates by 300 - i {
-        transition i < 300 {
+        requires nodes.length == 301 && index <= 300
+        terminates by 300 - index {
+        transition index < 300 {
             false -> {},
             true -> {
-                let child: u32 = (i + 2) as u32;
-                nodes[i] = binary(child, |syntax|::BinaryOperator::Add, child);
-                fill(nodes, i + 1)
+                let child: u32 = (index + 2) as u32;
+                nodes[index] = binary(child, |syntax|::BinaryOperator::Add, child);
+                fill(nodes, index + 1)
             }
         }
     }

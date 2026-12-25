@@ -154,20 +154,20 @@ public machine analyze(
     )
         requires (index as - |numeric_policy|::Wrapping) >= 0 && (index as - |numeric_policy|::Wrapping) < 32
         terminates? {
-        let idx: i32 = index as - |numeric_policy|::Wrapping;
-        let selected: bool8 = group == -1 || records.group[idx] == group as - |numeric_policy|::Wrapping;
-        let at_risk: bool8 = selected && records.time[idx] >= time;
-        let failure: bool8 = selected && records.time[idx] == time && records.event[idx] == 1;
-        let censored: bool8 = selected && records.time[idx] == time && records.event[idx] == 0;
+        let entry_index: i32 = index as - |numeric_policy|::Wrapping;
+        let selected: bool8 = group == -1 || records.group[entry_index] == group as - |numeric_policy|::Wrapping;
+        let at_risk: bool8 = selected && records.time[entry_index] >= time;
+        let failure: bool8 = selected && records.time[entry_index] == time && records.event[entry_index] == 1;
+        let censored: bool8 = selected && records.time[entry_index] == time && records.event[entry_index] == 0;
         let risk_step: i32 in |numeric_policy|::Wrapping = indicator(at_risk);
         let next_risk: i32 in |numeric_policy|::Wrapping = risk + risk_step;
         let event_step: i32 in |numeric_policy|::Wrapping = indicator(failure);
         let next_event: i32 in |numeric_policy|::Wrapping = event + event_step;
         let censor_step: i32 in |numeric_policy|::Wrapping = indicator(censored);
         let next_censor: i32 in |numeric_policy|::Wrapping = censor + censor_step;
-        let risk0_step: i32 in |numeric_policy|::Wrapping = indicator(at_risk && records.group[idx] == 0);
+        let risk0_step: i32 in |numeric_policy|::Wrapping = indicator(at_risk && records.group[entry_index] == 0);
         let next_risk0: i32 in |numeric_policy|::Wrapping = risk0 + risk0_step;
-        let event0_step: i32 in |numeric_policy|::Wrapping = indicator(failure && records.group[idx] == 0);
+        let event0_step: i32 in |numeric_policy|::Wrapping = indicator(failure && records.group[entry_index] == 0);
         let next_event0: i32 in |numeric_policy|::Wrapping = event0 + event0_step;
         transition {
             _ -> tally(records, group, table, logrank, survival, greenwood, time, index + 1, next_risk, next_event, next_censor, next_risk0, next_event0)
@@ -199,10 +199,10 @@ public machine analyze(
             @mutable table.denominator,
             |numeric_conversion|::narrow_i32_to_u64_wrapping(risk as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping
         );
-        let n: f64 = |float_operations|::F64::from_i32(risk as - |numeric_policy|::Wrapping);
-        let d: f64 = |float_operations|::F64::from_i32(event as - |numeric_policy|::Wrapping);
-        let next_survival: f64 = survival * (n - d) / n;
-        let next_greenwood: f64 = greenwood_step(greenwood, n, d);
+        let total_count: f64 = |float_operations|::F64::from_i32(risk as - |numeric_policy|::Wrapping);
+        let depth: f64 = |float_operations|::F64::from_i32(event as - |numeric_policy|::Wrapping);
+        let next_survival: f64 = survival * (total_count - depth) / total_count;
+        let next_greenwood: f64 = greenwood_step(greenwood, total_count, depth);
         accumulate(logrank, group, risk, risk0, event, event0);
         let position: i32 in |numeric_policy|::Wrapping = table.count;
         transition position >= 0 && position < 32 {
@@ -324,13 +324,13 @@ machine accumulate(
         event0: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let n: f64 = |float_operations|::F64::from_i32(risk as - |numeric_policy|::Wrapping);
+        let total_count: f64 = |float_operations|::F64::from_i32(risk as - |numeric_policy|::Wrapping);
         let n0: f64 = |float_operations|::F64::from_i32(risk0 as - |numeric_policy|::Wrapping);
-        let d: f64 = |float_operations|::F64::from_i32(event as - |numeric_policy|::Wrapping);
+        let depth: f64 = |float_operations|::F64::from_i32(event as - |numeric_policy|::Wrapping);
         logrank.observed = logrank.observed + |float_operations|::F64::from_i32(event0 as - |numeric_policy|::Wrapping);
-        logrank.expected = logrank.expected + d * n0 / n;
+        logrank.expected = logrank.expected + depth * n0 / total_count;
         transition risk > 1 {
-            true -> variance(logrank, n, n0, d),
+            true -> variance(logrank, total_count, n0, depth),
             false -> {}
         }
     }

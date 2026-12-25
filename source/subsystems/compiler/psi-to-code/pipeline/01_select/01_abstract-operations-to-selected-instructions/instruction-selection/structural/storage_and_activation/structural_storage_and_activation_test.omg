@@ -1322,7 +1322,7 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
 
     ptrs[0u64] = |als|::StoragePointerEntry { place: 10u64, vreg: 500u32 };
     st.ptr_len = 1u64;
-    let p0: |als|::VregEmitResult = |ebd|::emit_place_pointer_at_site(
+    let first_param: |als|::VregEmitResult = |ebd|::emit_place_pointer_at_site(
         @mutable st,
         @slots[..],
         @mutable insts[..],
@@ -1334,7 +1334,7 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
         true,
         true
     );
-    assert_true(p0.status == |als|::ST_OK && p0.vreg == 500u32 && st.inst_len == 0u64);
+    assert_true(first_param.status == |als|::ST_OK && first_param.vreg == 500u32 && st.inst_len == 0u64);
     let p16a: |als|::VregEmitResult = |ebd|::emit_place_pointer_at_site(
         @mutable st,
         @slots[..],

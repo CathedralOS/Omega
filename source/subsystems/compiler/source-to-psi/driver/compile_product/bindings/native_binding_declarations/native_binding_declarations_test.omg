@@ -35,10 +35,10 @@ machine supplier(
 }
 
 machine executed(
-    i: u64
+    index: u64
 ) -> |bindings|::ExecutedNativeBindingEvent
-    requires i < 24 {
-    let source: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(2), |st|::span_new(i, i + 1));
+    requires index < 24 {
+    let source: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(2), |st|::span_new(index, index + 1));
     mutable service: [u8; 32] = zero_value::<[u8; 32]>();
     service[0] = 7;
     |bindings|::ExecutedNativeBindingEvent {
@@ -53,9 +53,9 @@ machine executed(
         selecting_machine: |st|::source_span_new(|st|::source_id_new(1), |st|::span_new(8, 17)),
         target: 1,
         locator_kind: 2,
-        locator_ref: 7000 + i,
-        subject: |sym|::SymbolHandle { raw: (300u64 + i) as u32 },
-        requirement: |sym|::SymbolHandle { raw: (400u64 + i) as u32 },
+        locator_ref: 7000 + index,
+        subject: |sym|::SymbolHandle { raw: (300u64 + index) as u32 },
+        requirement: |sym|::SymbolHandle { raw: (400u64 + index) as u32 },
         requirement_identity: |custody|::TextSpan { start: 4, len: 5 },
         service_declaration: service,
         has_default_body: false
@@ -307,17 +307,17 @@ public machine test_attach_admitted_local_and_dependency_bindings()
     machine fill_native_bindings(
         forms: @mutable [|bindings|::NativeFormation],
         events: @mutable [|bindings|::ExecutedNativeBindingEvent],
-        i: u64
+        index: u64
     )
-        requires forms.length == 24, events.length == 24, i <= 24
-        terminates by 24 - i {
-        transition i < 24 {
+        requires forms.length == 24, events.length == 24, index <= 24
+        terminates by 24 - index {
+        transition index < 24 {
             false -> {},
             true -> {
-                let event: |bindings|::ExecutedNativeBindingEvent = executed(i);
-                events[i] = event;
-                forms[23 - i] = formed(event);
-                fill_native_bindings(forms, events, i + 1)
+                let event: |bindings|::ExecutedNativeBindingEvent = executed(index);
+                events[index] = event;
+                forms[23 - index] = formed(event);
+                fill_native_bindings(forms, events, index + 1)
             }
         }
     }
@@ -326,11 +326,11 @@ public machine test_attach_admitted_local_and_dependency_bindings()
 public machine test_dependency_defaults_match_only_reached_owner_and_signature()
     satisfies CompilerDriverNativeBindingDeclarationsTests::run
     crashes? Trap {
-    let a: |bindings|::BoundaryRequirement = |bindings|::BoundaryRequirement { owner: |sym|::SymbolHandle { raw: 1 }, signature: 4 };
-    let b: |bindings|::BoundaryRequirement = |bindings|::BoundaryRequirement { owner: |sym|::SymbolHandle { raw: 2 }, signature: 4 };
-    let c: |bindings|::BoundaryRequirement = |bindings|::BoundaryRequirement { owner: |sym|::SymbolHandle { raw: 1 }, signature: 5 };
-    let defaults: [|bindings|::BoundaryRequirement; 2] = [a, b];
-    let lowered: [|bindings|::BoundaryRequirement; 3] = [c, b, a];
+    let left: |bindings|::BoundaryRequirement = |bindings|::BoundaryRequirement { owner: |sym|::SymbolHandle { raw: 1 }, signature: 4 };
+    let right: |bindings|::BoundaryRequirement = |bindings|::BoundaryRequirement { owner: |sym|::SymbolHandle { raw: 2 }, signature: 4 };
+    let count: |bindings|::BoundaryRequirement = |bindings|::BoundaryRequirement { owner: |sym|::SymbolHandle { raw: 1 }, signature: 5 };
+    let defaults: [|bindings|::BoundaryRequirement; 2] = [left, right];
+    let lowered: [|bindings|::BoundaryRequirement; 3] = [count, right, left];
     require_true(|bindings|::first_reached_default_binding(@defaults[..], @lowered[0..0]) == defaults.length);
     require_true(|bindings|::first_reached_default_binding(@defaults[0..1], @lowered[0..2]) == 1);
     require_true(|bindings|::first_reached_default_binding(@defaults[..], @lowered[0..2]) == 1);

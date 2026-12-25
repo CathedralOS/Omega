@@ -82,8 +82,8 @@ public machine test_manifest_root_mismatch_and_transition_rejection()
     let trans: [u8; 0] = [];
     let views: [u16; 0] = [];
     mutable scratch: [u16; 2] = [0u16, 0u16];
-    let r1: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(bad_roots, @trans[..], @views[..], @mutable scratch[..]);
-    require_ok(r1.verdict == |pm|::MANIFEST_ROOT_MISMATCH);
+    let second_value: |pm|::ManifestStatistics = |pm|::reconstruct_manifest_statistics(bad_roots, @trans[..], @views[..], @mutable scratch[..]);
+    require_ok(second_value.verdict == |pm|::MANIFEST_ROOT_MISMATCH);
 
     let unresolved: |pm|::ManifestRoots = |pm|::ManifestRoots {
         legality_selected_id: 10u64,
@@ -136,10 +136,10 @@ public machine test_flat_use_reloads_resolution()
         |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },
         |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 }
     ];
-    let r1: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], 0u64, 10u32, 50u32);
-    require_ok(r1.ok && r1.len == 1u64);
+    let second_value: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], 0u64, 10u32, 50u32);
+    require_ok(second_value.ok && second_value.len == 1u64);
     // Adjacent duplicate inst_id keeps first reload_vreg (or_insert semantics).
-    let r2: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], r1.len, 10u32, 99u32);
+    let r2: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], second_value.len, 10u32, 99u32);
     require_ok(r2.ok && r2.len == 1u64);
     let r3: |pm|::RecordUseReloadResult = |pm|::record_first_use_reload(@mutable entries[..], r2.len, 11u32, 50u32);
     require_ok(r3.ok && r3.len == 2u64);
@@ -342,14 +342,14 @@ machine verify_manifest_popcount_loop(
 
 machine fill_seq_views_loop(
     out: @mutable [u16],
-    idx: u64
+    index: u64
 )
-    requires idx <= out.length && out.length <= 200u64
-    terminates by out.length - idx {
-    match idx < out.length {
+    requires index <= out.length && out.length <= 200u64
+    terminates by out.length - index {
+    match index < out.length {
         true -> {
-            out[idx] = idx as u16;
-            fill_seq_views_loop(out, idx + 1u64)
+            out[index] = index as u16;
+            fill_seq_views_loop(out, index + 1u64)
         },
         false -> {}
     }

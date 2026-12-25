@@ -124,11 +124,13 @@ public machine test_provider_adapters_and_builtins(
 
     // Exclude imported plan 100.
     bufs.imported_digests[0u64] = plan(100);
-    let rem: |pb|::RetainAdaptersOutcome = |pb|::adapters_without_imports(@mutable bufs.adapter_rows[..], ret.adapters, @bufs.imported_digests[0u64..1u64]);
-    require_true(rem.status == |pb|::PB_OK && rem.adapters.count == 1u64 && |pi|::same_selection(rem.adapters.selection, selection(3)) && |pi|::same_plan(
-        bufs.adapter_rows[0u64].provider_plan_digest,
-        plan(200)
-    ));
+    let remaining: |pb|::RetainAdaptersOutcome = |pb|::adapters_without_imports(
+        @mutable bufs.adapter_rows[..],
+        ret.adapters,
+        @bufs.imported_digests[0u64..1u64]
+    );
+    require_true(remaining.status == |pb|::PB_OK && remaining.adapters.count == 1u64 && |pi|::same_selection(remaining.adapters.selection, selection(3))
+        && |pi|::same_plan(bufs.adapter_rows[0u64].provider_plan_digest, plan(200)));
 
     // Equal requirements order by the complete plan identity.
     bufs.adapter_inputs[1].requirement_id = 50;
@@ -254,8 +256,8 @@ public machine test_entry_settlement_and_physical_admission(
         erased_inputs_ok: true,
         has_direct_physical_ordinals: false
     };
-    let val: |es|::ValidateSettlementOutcome = |es|::validate_native_program_entry_settlement(inp, @bufs.machine_ids[0u64..2u64], 99u32);
-    require_true(val.status == |es|::SETTLE_OK);
+    let value: |es|::ValidateSettlementOutcome = |es|::validate_native_program_entry_settlement(inp, @bufs.machine_ids[0u64..2u64], 99u32);
+    require_true(value.status == |es|::SETTLE_OK);
 
     mutable wrong_sig: |es|::EntrySettlementInput = inp;
     wrong_sig.source_sig_digest[31] = 14;
@@ -267,7 +269,7 @@ public machine test_entry_settlement_and_physical_admission(
     let bad_schema_val: |es|::ValidateSettlementOutcome = |es|::validate_native_program_entry_settlement(bad_schema_inp, @bufs.machine_ids[0u64..2u64], 99u32);
     require_true(bad_schema_val.status == |es|::SETTLE_ERR_TARGET_DRIFT);
 
-    let adm: |es|::AdmittedPhysicalEntryOutcome = |es|::admit_physical_entry(val.validated, 99u32, 8000u64, 8u32);
+    let adm: |es|::AdmittedPhysicalEntryOutcome = |es|::admit_physical_entry(value.validated, 99u32, 8000u64, 8u32);
     require_true(adm.status == |es|::SETTLE_OK && adm.adapter_machine == 8u32 && adm.semantic_entry == 7u32);
 
     // 0-arg HostedApplication pairing (positive + negative twins) and unknown schema rejection.

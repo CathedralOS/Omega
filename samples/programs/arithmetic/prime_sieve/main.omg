@@ -50,22 +50,22 @@ machine main(
         terminates?
         blocks?
         crashes? Trap {
-        let idx: i32 = main.i as - |numeric_policy|::Wrapping;
-        transition idx >= 2 && idx < 50 {
-            true -> blocks? read_marked(main, idx),
+        let index: i32 = main.i as - |numeric_policy|::Wrapping;
+        transition index >= 2 && index < 50 {
+            true -> blocks? read_marked(main, index),
             _ -> blocks? write_out(main)
         }
     }
 
     machine read_marked(
         main: @mutable Main,
-        idx: i32
+        index: i32
     )
-        requires idx >= 2 && idx < 50
+        requires index >= 2 && index < 50
         terminates?
         blocks?
         crashes? Trap {
-        main.mi = main.marked[idx];
+        main.mi = main.marked[index];
         transition main.mi == 0 {
             true -> blocks? mark_init(main),
             _ -> blocks? next_i(main)
@@ -91,22 +91,22 @@ machine main(
         terminates?
         blocks?
         crashes? Trap {
-        let idx: i32 = main.j as - |numeric_policy|::Wrapping;
-        transition idx >= 0 && idx < 50 {
-            true -> blocks? mark_set(main, idx),
+        let index: i32 = main.j as - |numeric_policy|::Wrapping;
+        transition index >= 0 && index < 50 {
+            true -> blocks? mark_set(main, index),
             _ -> blocks? append(main)
         }
     }
 
     machine mark_set(
         main: @mutable Main,
-        idx: i32
+        index: i32
     )
-        requires idx >= 0 && idx < 50
+        requires index >= 0 && index < 50
         terminates?
         blocks?
         crashes? Trap {
-        main.marked[idx] = 1i32 as + |numeric_policy|::Wrapping;
+        main.marked[index] = 1i32 as + |numeric_policy|::Wrapping;
         main.j = main.j + main.i;
         transition {
             _ -> blocks? mark_loop(main)
@@ -160,25 +160,25 @@ machine main(
         blocks?
         crashes? Trap {
         main.p1 = main.pos + 1;
-        let p0: i32 = main.pos as - |numeric_policy|::Wrapping;
-        let p1: i32 = main.p1 as - |numeric_policy|::Wrapping;
-        transition p0 >= 0 && p0 < 48 && p1 >= 0 && p1 < 48 {
-            true -> blocks? append_store(main, p0, p1),
+        let first_param: i32 = main.pos as - |numeric_policy|::Wrapping;
+        let second_param: i32 = main.p1 as - |numeric_policy|::Wrapping;
+        transition first_param >= 0 && first_param < 48 && second_param >= 0 && second_param < 48 {
+            true -> blocks? append_store(main, first_param, second_param),
             _ -> blocks? next_i(main)
         }
     }
 
     machine append_store(
         main: @mutable Main,
-        p0: i32,
-        p1: i32
+        first_param: i32,
+        second_param: i32
     )
-        requires p0 >= 0 && p0 < 48 && p1 >= 0 && p1 < 48
+        requires first_param >= 0 && first_param < 48 && second_param >= 0 && second_param < 48
         terminates?
         blocks?
         crashes? Trap {
-        main.line[p0] = main.tc;
-        main.line[p1] = main.oc;
+        main.line[first_param] = main.tc;
+        main.line[second_param] = main.oc;
         main.pos = main.pos + 3;
         transition {
             _ -> blocks? next_i(main)

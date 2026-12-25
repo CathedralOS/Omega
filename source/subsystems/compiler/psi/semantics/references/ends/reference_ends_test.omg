@@ -849,22 +849,22 @@ public machine test_resolved_segment_slices_prime_full_load_and_fail_closed()
     ));
 
     machine fill_dirty_slots(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        match idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        match index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 999u64;
-                fill_dirty_slots(buf, idx + 1u64)
+                buffer[index] = 999u64;
+                fill_dirty_slots(buffer, index + 1u64)
             }
         }
     }
 
     machine insert_range(
-        m: @mutable |re|::ResolvedSegmentSliceMeta,
+        mask: @mutable |re|::ResolvedSegmentSliceMeta,
         ks: @mutable [|re|::SegmentKey],
         hr: @mutable [bool8],
         rt: @mutable [u64],
@@ -881,15 +881,15 @@ public machine test_resolved_segment_slices_prime_full_load_and_fail_closed()
                 let seg_id: u64 = step + 1u64;
                 let key: |re|::SegmentKey = |re|::SegmentKey { seg_len: 3u64, seg0: seg_id, seg1: seg_id * 7u64 + 1u64 };
                 let has_res: bool8 = (seg_id & 1u64) == 1u64;
-                assert_true(|re|::resolved_segment_insert_slices(m, ks, hr, rt, sl, key, has_res, seg_id * 11u64));
-                assert_true(!|re|::resolved_segment_insert_slices(m, ks, hr, rt, sl, key, false, 0u64));
-                insert_range(m, ks, hr, rt, sl, step + 1u64, limit)
+                assert_true(|re|::resolved_segment_insert_slices(mask, ks, hr, rt, sl, key, has_res, seg_id * 11u64));
+                assert_true(!|re|::resolved_segment_insert_slices(mask, ks, hr, rt, sl, key, false, 0u64));
+                insert_range(mask, ks, hr, rt, sl, step + 1u64, limit)
             }
         }
     }
 
     machine verify_range(
-        m: @|re|::ResolvedSegmentSliceMeta,
+        mask: @|re|::ResolvedSegmentSliceMeta,
         ks: @[|re|::SegmentKey],
         hr: @[bool8],
         rt: @[u64],
@@ -906,9 +906,9 @@ public machine test_resolved_segment_slices_prime_full_load_and_fail_closed()
                 let seg_id: u64 = step + 1u64;
                 let key: |re|::SegmentKey = |re|::SegmentKey { seg_len: 3u64, seg0: seg_id, seg1: seg_id * 7u64 + 1u64 };
                 let has_res: bool8 = (seg_id & 1u64) == 1u64;
-                let hit: |re|::ResolvedSegmentHit = |re|::resolved_segment_lookup_slices(m, ks, hr, rt, sl, key);
+                let hit: |re|::ResolvedSegmentHit = |re|::resolved_segment_lookup_slices(mask, ks, hr, rt, sl, key);
                 assert_true(hit.found && hit.has_resolved == has_res && hit.resolved_tag == seg_id * 11u64);
-                verify_range(m, ks, hr, rt, sl, step + 1u64, limit)
+                verify_range(mask, ks, hr, rt, sl, step + 1u64, limit)
             }
         }
     }

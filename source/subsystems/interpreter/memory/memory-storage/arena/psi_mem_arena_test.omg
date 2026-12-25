@@ -111,22 +111,7 @@ public machine test_growable_spill_beyond_16kib_and_cross_boundary_slice()
 
     // Write and read back a 16-byte slice straddling [16380..16396).
     let payload: [u8; 16] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8
     ];
     assert_true(|mem|::psi_mem_write_slice(@mutable arena, @mutable spill[..], straddle.address, @payload[..]) == |mem|::MEM_OK);
     mutable readback: [u8; 16];
@@ -206,9 +191,9 @@ public machine test_init_bitset_cross_frame_refs_scalar_loans_and_free()
     mutable refs: [|mem|::ArenaRefSlot; 4];
     mutable loans: [|mem|::ArenaLoanScope; 4];
 
-    let r1: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], 0u64, 1u32, 0u64, 16u64, 1u64, false);
-    assert_true(r1.status == |mem|::MEM_OK && r1.handle == 1u32 && r1.next_count == 1u64);
-    let r2: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], r1.next_count, 1u32, 8u64, 16u64, 2u64, false);
+    let second_value: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], 0u64, 1u32, 0u64, 16u64, 1u64, false);
+    assert_true(second_value.status == |mem|::MEM_OK && second_value.handle == 1u32 && second_value.next_count == 1u64);
+    let r2: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], second_value.next_count, 1u32, 8u64, 16u64, 2u64, false);
     assert_true(r2.status == |mem|::MEM_OK && r2.handle == 2u32);
     // Negative twin: mutable borrow overlapping active shared borrow is rejected.
     let r_conflict: |mem|::ArenaHandleResult = |mem|::psi_mem_create_ref(@extents[..], 2u64, @mutable refs[..], r2.next_count, 1u32, 12u64, 8u64, 2u64, true);
@@ -218,7 +203,7 @@ public machine test_init_bitset_cross_frame_refs_scalar_loans_and_free()
     assert_true(r3.status == |mem|::MEM_OK && r3.handle == 3u32);
 
     // Return-ref escape check: r1 (frame 1) may return from frame 2; r2 (frame 2) cannot.
-    assert_true(|mem|::psi_mem_check_return_ref(@refs[..], r3.next_count, r1.handle, 2u64) == |mem|::MEM_OK);
+    assert_true(|mem|::psi_mem_check_return_ref(@refs[..], r3.next_count, second_value.handle, 2u64) == |mem|::MEM_OK);
     assert_true(|mem|::psi_mem_check_return_ref(@refs[..], r3.next_count, r2.handle, 2u64) == |mem|::MEM_ERR_DANGLING_REF);
 
     // Freeing extent 1 while refs are active fails with ALIASING_CONFLICT.

@@ -136,8 +136,8 @@ public machine call_projection_translation_test()
 
     // Shared formal -> Mutable actual reference & bounded view within cap 8 succeeds,
     // remapping field 100 -> 200.
-    let res: |cp|::TranslateResult = |cp|::translate_projection(@types[..], @fields[..], @cases[..], 1u32, 2u32, @path[..], 3u64, @mutable out[..]);
-    expect(res.ok && res.written == 3u64);
+    let outcome: |cp|::TranslateResult = |cp|::translate_projection(@types[..], @fields[..], @cases[..], 1u32, 2u32, @path[..], 3u64, @mutable out[..]);
+    expect(outcome.ok && outcome.written == 3u64);
     expect(out[0u64].kind == |cp|::PROJ_FIELD && out[0u64].id_or_index == 200u64);
     expect(out[1u64].kind == |cp|::PROJ_REFERENT);
     expect(out[2u64].kind == |cp|::PROJ_FIXED_INDEX && out[2u64].id_or_index == 5u64);

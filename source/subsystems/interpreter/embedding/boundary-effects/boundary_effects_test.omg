@@ -1837,7 +1837,7 @@ public machine test_normal_qualifications_capture_sort_and_binary_search_cover()
         suffix_hash: 0u64
     };
     mutable captured: [|br|::CapturedNormalQualificationKey; 4] = [zero_key, zero_key, zero_key, zero_key];
-    let res: |br|::CaptureNormalQualificationsResult = |br|::capture_normal_qualifications_batch(
+    let outcome: |br|::CaptureNormalQualificationsResult = |br|::capture_normal_qualifications_batch(
         1u64,
         |br|::NQ_ACCESS_MUTABLE_BORROW,
         7u64,
@@ -1845,7 +1845,7 @@ public machine test_normal_qualifications_capture_sort_and_binary_search_cover()
         @candidates[..],
         @mutable captured[..]
     );
-    require_true(res.status == |br|::NQ_OK && res.captured_count == 3u64);
+    require_true(outcome.status == |br|::NQ_OK && outcome.captured_count == 3u64);
     // Sorted order: domain 10, domain 20, domain 30.
     require_true(captured[0u64].domain_id == 10u64 && captured[1u64].domain_id == 20u64 && captured[2u64].domain_id == 30u64);
 
@@ -1858,10 +1858,10 @@ public machine test_normal_qualifications_capture_sort_and_binary_search_cover()
         |br|::NormalQualificationCoverQuery { is_intrinsic: false, key: captured[1u64] },
         |br|::NormalQualificationCoverQuery { is_intrinsic: false, key: captured[2u64] }
     ];
-    require_true(|br|::check_normal_qualifications_cover(@whole_ok[..], @proj_ok[..], @captured[..], res.captured_count));
+    require_true(|br|::check_normal_qualifications_cover(@whole_ok[..], @proj_ok[..], @captured[..], outcome.captured_count));
     // Negative twin: uncaptured key fails coverage.
     let missing_query: [|br|::NormalQualificationCoverQuery; 1] = [|br|::NormalQualificationCoverQuery { is_intrinsic: false, key: |br|::CapturedNormalQualificationKey { domain_id: 25u64, carrier_type_id: 1u64, subject_kind: |br|::NQ_SUBJECT_ACTIVE, place_identity: 500u64, place_path_hash: 20u64, guard_carrier_id: 0u64, suffix_hash: 0u64 } }];
-    require_true(!|br|::check_normal_qualifications_cover(@whole_ok[..], @missing_query[..], @captured[..], res.captured_count));
+    require_true(!|br|::check_normal_qualifications_cover(@whole_ok[..], @missing_query[..], @captured[..], outcome.captured_count));
 
     // Negative twin: required-on-entry guarantee missing from value fails with NQ_ERR_MISSING_ENTRY_MEMBERSHIP.
     let missing_entry_cand: [|br|::NormalQualificationCaptureCandidate; 1] = [|br|::NormalQualificationCaptureCandidate { is_boundary_guarantee: true, is_parameter_projected: false, is_current_structural_ensure: false, argument_index: 1u64, root_place_id: 0u64, storage_path_valid: true, is_intrinsic: false, carrier_resolved: true, carrier_type_id: 1u64, domain_id: 10u64, subject_kind: |br|::NQ_SUBJECT_ACTIVE, value_type_id: 1u64, value_has_domain: false, place_identity: 500u64, place_path_hash: 10u64, guard_carrier_id: 0u64, suffix_hash: 0u64 }];
@@ -2200,27 +2200,27 @@ public machine test_wired_all_boundary_effects_entrypoints()
 
 machine fill_prop_chain_80_loop(
     nodes: @mutable [|bp|::PropositionNode],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    match idx >= 80u64 {
+    requires nodes.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    match index >= 80u64 {
         true -> {},
         false -> {
             mutable node: |bp|::PropositionNode = zero_value::<|bp|::PropositionNode>();
             node.valid_in_context = true;
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
                     node.kind = |bp|::PROP_TRUTH;
                 },
                 false -> {
                     node.kind = |bp|::PROP_CONJUNCTION;
-                    node.first_child = idx - 1u64;
+                    node.first_child = index - 1u64;
                     node.second_child = 0u64;
                 }
             };
-            nodes[idx] = node;
-            fill_prop_chain_80_loop(nodes, idx + 1u64)
+            nodes[index] = node;
+            fill_prop_chain_80_loop(nodes, index + 1u64)
         }
     }
 }
@@ -2230,16 +2230,16 @@ machine fill_processor_state_32_loop(
     sys_regs: @mutable [|pss|::SortedRegisterEntry],
     msrs: @mutable [|pss|::SortedRegisterEntry],
     ports: @mutable [|pss|::SortedRegisterEntry],
-    idx: u64
+    index: u64
 )
-    requires sys_regs.length == 32u64 && msrs.length == 32u64 && ports.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx
+    requires sys_regs.length == 32u64 && msrs.length == 32u64 && ports.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index
     crashes? Trap {
-    match idx >= 32u64 {
+    match index >= 32u64 {
         true -> {},
         false -> {
             // Insert in reverse order to exercise sorted insertion and shifting beyond cap 16.
-            let rev: u64 = 31u64 - idx;
+            let rev: u64 = 31u64 - index;
             let st_sys: u8 = |bee|::be_processor_state_header_with_system_register_slice(
                 hdr,
                 sys_regs,
@@ -2253,7 +2253,7 @@ machine fill_processor_state_32_loop(
             require_true(st_msr == |pss|::STATE_OK);
             let st_port: u8 = |bee|::be_processor_state_header_with_port_input_slice(hdr, ports, (300u64 + rev) as u16, (rev & 255u64) as u8);
             require_true(st_port == |pss|::STATE_OK);
-            fill_processor_state_32_loop(hdr, sys_regs, msrs, ports, idx + 1u64)
+            fill_processor_state_32_loop(hdr, sys_regs, msrs, ports, index + 1u64)
         }
     }
 }

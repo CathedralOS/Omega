@@ -174,19 +174,19 @@ machine fill_succ_chain(
     nodes: @mutable [|lv|::LevelNode],
     start: u64,
     end: u64,
-    idx: u64
+    index: u64
 )
-    requires start >= 1u64 && start <= end && end <= nodes.length && end <= 4294967295u64 && idx >= start && idx <= end
-    terminates by end - idx {
-    transition idx < end {
+    requires start >= 1u64 && start <= end && end <= nodes.length && end <= 4294967295u64 && index >= start && index <= end
+    terminates by end - index {
+    transition index < end {
         true -> {
-            nodes[idx] = |lv|::LevelNode {
+            nodes[index] = |lv|::LevelNode {
                 tag: 2u8,
                 payload: 0u32,
-                left: (idx - 1u64) as u32,
+                left: (index - 1u64) as u32,
                 right: 0u32
             };
-            fill_succ_chain(nodes, start, end, idx + 1u64)
+            fill_succ_chain(nodes, start, end, index + 1u64)
         },
         _ -> {}
     }

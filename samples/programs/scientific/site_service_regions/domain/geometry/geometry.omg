@@ -10,13 +10,13 @@ public machine absolute(
 }
 
 public machine distance(
-    x: f64,
-    y: f64,
+    first_value: f64,
+    second_value: f64,
     site_x: f64,
     site_y: f64
 ) -> f64 {
-    let horizontal: f64 = x - site_x;
-    let vertical: f64 = y - site_y;
+    let horizontal: f64 = first_value - site_x;
+    let vertical: f64 = second_value - site_y;
     horizontal * horizontal + vertical * vertical
 }
 

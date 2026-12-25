@@ -242,8 +242,25 @@ machine check_signed_width(
 public machine test_saturating_shift_left_dag_matches_clamping()
     satisfies Stage05LoweringCoreTests::run
     crashes? Trap {
-    let z: |pol|::ShiftDagNode = |pol|::empty_shift_node();
-    mutable nodes: [|pol|::ShiftDagNode; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+    let third_value: |pol|::ShiftDagNode = |pol|::empty_shift_node();
+    mutable nodes: [|pol|::ShiftDagNode; 16] = [
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value
+    ];
 
     // Unsigned 1, 8, 13, 32-bit checks.
     let u_plan: |pol|::SaturatingShiftPlan = |pol|::build_saturating_shift_left_dag(false, @mutable nodes[..]);

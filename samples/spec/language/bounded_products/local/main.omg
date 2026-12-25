@@ -2,23 +2,23 @@
 // Place: local. Both bounded operands are copied into locals before multiplying.
 // Expected exit: 0
 machine mul(
-    a: u64,
-    b: u64
+    first: u64,
+    second: u64
 ) -> u64
-    requires a <= 50 && b <= 50
+    requires first <= 50 && second <= 50
     ensures result <= 2500 {
-    let left: u64 = a;
-    let right: u64 = b;
+    let left: u64 = first;
+    let right: u64 = second;
     left * right
 }
 
 machine probe(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    requires a <= 50 && b <= 50
+    requires left <= 50 && right <= 50
     ensures result <= 2500 {
-    mul(a, b)
+    mul(left, right)
 }
 
 machine main()

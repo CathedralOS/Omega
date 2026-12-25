@@ -69,7 +69,7 @@ public machine test_optimized_projection_and_d29_scoping()
     mutable small_surviving: [bool8; 4];
     mutable small_seen_m: [u64; 4];
     mutable small_seen_o: [u64; 4];
-    let res: |php|::ProjectionSummary = |php|::validate_optimized_projection_with_scratch(
+    let outcome: |php|::ProjectionSummary = |php|::validate_optimized_projection_with_scratch(
         99u64,
         99u64,
         @refs[..],
@@ -79,7 +79,7 @@ public machine test_optimized_projection_and_d29_scoping()
         @mutable small_seen_m[..],
         @mutable small_seen_o[..]
     );
-    require_true(res.status == |php|::ERR_OK && res.surviving_operators == 1u64 && res.surviving_boundaries == 1u64);
+    require_true(outcome.status == |php|::ERR_OK && outcome.surviving_operators == 1u64 && outcome.surviving_boundaries == 1u64);
 
     // Detached final plan rejected.
     require_true(|php|::validate_optimized_projection_with_scratch(

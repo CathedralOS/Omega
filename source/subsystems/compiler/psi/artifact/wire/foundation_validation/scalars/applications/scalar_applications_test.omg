@@ -371,42 +371,42 @@ public machine test_pending_and_sealed_heapsorts_72()
     ) == |sa|::ERR_OK);
 
     machine fill_pending_72(
-        dst: @mutable [u64],
-        i: u64
+        destination: @mutable [u64],
+        index: u64
     )
-        requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires destination.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let k: u64 = match i < 48u64 {
-                    true -> (i * 29u64 + 7u64) % 48u64,
-                    false -> ((i - 48u64) * 19u64 + 5u64) % 48u64
+                let key: u64 = match index < 48u64 {
+                    true -> (index * 29u64 + 7u64) % 48u64,
+                    false -> ((index - 48u64) * 19u64 + 5u64) % 48u64
                 };
-                dst[i] = 100u64 + k * 10u64;
-                fill_pending_72(dst, i + 1u64)
+                destination[index] = 100u64 + key * 10u64;
+                fill_pending_72(destination, index + 1u64)
             }
         }
     }
 
     machine fill_seals_72(
-        dst: @mutable [|sa|::SealedOperationCoord],
-        i: u64
+        destination: @mutable [|sa|::SealedOperationCoord],
+        index: u64
     )
-        requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires destination.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let k: u64 = match i < 48u64 {
-                    true -> (i * 29u64 + 13u64) % 48u64,
-                    false -> ((i - 48u64) * 17u64 + 1u64) % 48u64
+                let key: u64 = match index < 48u64 {
+                    true -> (index * 29u64 + 13u64) % 48u64,
+                    false -> ((index - 48u64) * 17u64 + 1u64) % 48u64
                 };
-                dst[i] = |sa|::SealedOperationCoord {
-                    machine_id: (k / 8u64) + 1u64,
-                    obligation_id: (k % 8u64) + 1u64
+                destination[index] = |sa|::SealedOperationCoord {
+                    machine_id: (key / 8u64) + 1u64,
+                    obligation_id: (key % 8u64) + 1u64
                 };
-                fill_seals_72(dst, i + 1u64)
+                fill_seals_72(destination, index + 1u64)
             }
         }
     }
@@ -414,35 +414,35 @@ public machine test_pending_and_sealed_heapsorts_72()
     machine fill_expected_24(
         hashes: @mutable [u64],
         ranges: @mutable [|sa|::ExpectedRangeSpec],
-        i: u64
+        index: u64
     )
-        requires hashes.length == 12u64 && ranges.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires hashes.length == 12u64 && ranges.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                match i < 12u64 {
+                match index < 12u64 {
                     true -> {
-                        let h: u64 = 5000u64 + i;
-                        hashes[i] = h;
-                        ranges[i] = |sa|::ExpectedRangeSpec {
+                        let handle: u64 = 5000u64 + index;
+                        hashes[index] = handle;
+                        ranges[index] = |sa|::ExpectedRangeSpec {
                             machine_id: 99u64,
                             obligation_id: 99u64,
-                            owner_id: 100u64 + (i * 4u64) * 10u64,
-                            range_hash: h
+                            owner_id: 100u64 + (index * 4u64) * 10u64,
+                            range_hash: handle
                         };
                     },
                     false -> {
-                        let k: u64 = (i - 12u64) * 4u64;
-                        ranges[i] = |sa|::ExpectedRangeSpec {
-                            machine_id: (k / 8u64) + 1u64,
-                            obligation_id: (k % 8u64) + 1u64,
+                        let key: u64 = (index - 12u64) * 4u64;
+                        ranges[index] = |sa|::ExpectedRangeSpec {
+                            machine_id: (key / 8u64) + 1u64,
+                            obligation_id: (key % 8u64) + 1u64,
                             owner_id: 8888u64,
                             range_hash: 99999u64
                         };
                     }
                 };
-                fill_expected_24(hashes, ranges, i + 1u64)
+                fill_expected_24(hashes, ranges, index + 1u64)
             }
         }
     }

@@ -134,7 +134,7 @@ public machine test_branch_citation_verification()
     mutable used_scratch: [bool8; 4] = [false, false, false, false];
     mutable out_rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let res: |bw|::CitationResult = |bw|::verify_and_retain_citations(
+    let outcome: |bw|::CitationResult = |bw|::verify_and_retain_citations(
         @assumption_rows[..],
         @assumption_hashes[..],
         @cited_indices[..],
@@ -142,8 +142,8 @@ public machine test_branch_citation_verification()
         @mutable used_scratch[..],
         @mutable out_rows[..]
     );
-    assert_true(res.valid);
-    assert_true(res.retained_len == 2u64);
+    assert_true(outcome.valid);
+    assert_true(outcome.retained_len == 2u64);
     assert_true(out_rows[0u64] == 22u64);
     assert_true(out_rows[1u64] == 44u64);
 
@@ -253,17 +253,17 @@ public machine test_slow_check_polling_and_top_five_ranking()
     mutable slots: [|sc|::InFlightMachine; 4] = [e0, e0, e0, e0];
     let _sr: |sc|::StartResult = |sc|::start_in_flight(@mutable slots[..], 1u64, 1u64, 7u64, 100u64, 5u64, 12u64);
     mutable reported_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let p0: |sc|::PhasePollState = |sc|::PhasePollState {
+    let first_param: |sc|::PhasePollState = |sc|::PhasePollState {
         started_ms: 0u64,
         has_reported: false,
         last_reported_ms: 0u64
     };
 
-    let r1: |sc|::PollReport = |sc|::poll_slow_tick(@mutable slots[..], p0, 1100u64, 1000u64, @mutable reported_ids[..]);
-    assert_true(r1.machine_reports == 1u64 && !r1.phase_reported);
+    let second_value: |sc|::PollReport = |sc|::poll_slow_tick(@mutable slots[..], first_param, 1100u64, 1000u64, @mutable reported_ids[..]);
+    assert_true(second_value.machine_reports == 1u64 && !second_value.phase_reported);
     assert_true(reported_ids[0u64] == 7u64);
 
-    let r2: |sc|::PollReport = |sc|::poll_slow_tick(@mutable slots[..], r1.phase_state, 1500u64, 1000u64, @mutable reported_ids[..]);
+    let r2: |sc|::PollReport = |sc|::poll_slow_tick(@mutable slots[..], second_value.phase_state, 1500u64, 1000u64, @mutable reported_ids[..]);
     assert_true(r2.machine_reports == 0u64 && r2.phase_reported);
 
     let completed: [|sc|::CompletedMachine; 7] = [

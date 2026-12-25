@@ -264,8 +264,8 @@ public machine suspension_plan_value_ids_and_fingerprint_test()
     };
 
     mutable ids: [u64; 8];
-    let n: u64 = |susp|::collect_plan_value_ids(plan, @lives[..], @loans[..], @segments[..], @mutable ids[..]);
-    expect(n == 5u64 && ids[0u64] == 77u64 && ids[1u64] == 101u64 && ids[2u64] == 202u64 && ids[3u64] == 303u64 && ids[4u64] == 404u64);
+    let count: u64 = |susp|::collect_plan_value_ids(plan, @lives[..], @loans[..], @segments[..], @mutable ids[..]);
+    expect(count == 5u64 && ids[0u64] == 77u64 && ids[1u64] == 101u64 && ids[2u64] == 202u64 && ids[3u64] == 303u64 && ids[4u64] == 404u64);
 
     // Report identity distinguishes frames and places
     let rid_f1: u64 = |susp|::suspension_place_report_identity(1u64, lives[0u64], @segments[..]);
@@ -320,9 +320,9 @@ public machine unoptimized_behavior_and_task_activation_test()
     let blocks: [|unob|::BlockBehaviorSummary; 1] = [|unob|::BlockBehaviorSummary { block_id: 7u64, ops_start: 0u64, ops_len: 5u64, term_reach_kind: |unob|::REACH_BOUNDARY, term_reach_target: 55u64, term_is_crash: true, term_crash_cause: 1u8, cleanups_start: 0u64, cleanups_len: 2u64 }];
 
     mutable captured: [|unob|::UnoptimizedBehaviorOp; 10];
-    let n: u64 = |unob|::capture_unoptimized_behavior(@blocks[..], 1u64, @ops[..], @cleanups[..], @mutable captured[..]);
+    let count: u64 = |unob|::capture_unoptimized_behavior(@blocks[..], 1u64, @ops[..], @cleanups[..], @mutable captured[..]);
     // 3 ops (Machine, Boundary, InstructionService(Some)) + 1 term Boundary + 1 Crash + 1 InvokeOwned cleanup = 6
-    expect(n == 6u64);
+    expect(count == 6u64);
     expect(captured[0u64].kind == |unob|::BEHAVIOR_INVOCATION && captured[0u64].target_or_cause == 10u64);
     expect(captured[1u64].kind == |unob|::BEHAVIOR_BOUNDARY_INVOCATION && captured[1u64].target_or_cause == 20u64);
     expect(captured[2u64].kind == |unob|::BEHAVIOR_INSTRUCTION_SERVICE && captured[2u64].target_or_cause == 30u64);
@@ -493,75 +493,75 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
 
     machine fill_unsorted_pool(
         pool: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires pool.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires pool.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let raw: u64 = match i < 36u64 {
-                    true -> i,
+                let raw: u64 = match index < 36u64 {
+                    true -> index,
                     false ->
-                        match i < 60u64 {
-                            true -> i - 36u64,
-                            false -> 36u64 + (i - 60u64)
+                        match index < 60u64 {
+                            true -> index - 36u64,
+                            false -> 36u64 + (index - 60u64)
                         }
                 };
-                let k: u64 = (raw * 29u64 + 11u64) % 48u64;
-                pool[i] = 100u64 + k * 5u64;
-                fill_unsorted_pool(pool, i + 1u64)
+                let key: u64 = (raw * 29u64 + 11u64) % 48u64;
+                pool[index] = 100u64 + key * 5u64;
+                fill_unsorted_pool(pool, index + 1u64)
             }
         }
     }
 
     machine fill_sorted_pool(
         pool: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires pool.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires pool.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                pool[i] = 100u64 + i * 5u64;
-                fill_sorted_pool(pool, i + 1u64)
+                pool[index] = 100u64 + index * 5u64;
+                fill_sorted_pool(pool, index + 1u64)
             }
         }
     }
 
     machine verify_expected_48(
-        arr: @[u64],
-        i: u64
+        array: @[u64],
+        index: u64
     )
-        requires arr.length >= 48u64 && i <= 48u64
+        requires array.length >= 48u64 && index <= 48u64
         crashes? Trap
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                expect(arr[i] == 100u64 + i * 5u64);
-                verify_expected_48(arr, i + 1u64)
+                expect(array[index] == 100u64 + index * 5u64);
+                verify_expected_48(array, index + 1u64)
             }
         }
     }
 
     machine verify_strictly_increasing(
-        arr: @[u64],
-        len: u64,
-        i: u64
+        array: @[u64],
+        byte_length: u64,
+        index: u64
     )
-        requires len <= arr.length && i <= len
+        requires byte_length <= array.length && index <= byte_length
         crashes? Trap
-        terminates by len - i {
-        transition i < len {
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> {},
             true -> {
-                match i > 0u64 {
-                    true -> expect(arr[i - 1u64] < arr[i]),
+                match index > 0u64 {
+                    true -> expect(array[index - 1u64] < array[index]),
                     false -> {}
                 };
-                verify_strictly_increasing(arr, len, i + 1u64)
+                verify_strictly_increasing(array, byte_length, index + 1u64)
             }
         }
     }

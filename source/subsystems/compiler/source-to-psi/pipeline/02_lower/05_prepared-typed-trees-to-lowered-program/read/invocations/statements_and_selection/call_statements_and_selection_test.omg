@@ -343,6 +343,6 @@ public machine test_statements_and_selection_entrypoints_wiring()
 
     mutable mode: |st|::CallModeInput;
     mode.has_runtime_call = true;
-    let r: |st|::CallRouteResult = |entry|::classify_call_mode(mode);
-    assert_true((r.status == |st|::CS_OK) && (r.route == |st|::ROUTE_RUNTIME_CALL));
+    let range_value: |st|::CallRouteResult = |entry|::classify_call_mode(mode);
+    assert_true((range_value.status == |st|::CS_OK) && (range_value.route == |st|::ROUTE_RUNTIME_CALL));
 }

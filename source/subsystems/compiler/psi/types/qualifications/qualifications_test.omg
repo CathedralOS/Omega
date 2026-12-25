@@ -375,42 +375,42 @@ machine init_chain_domains(
     rows: @mutable [|q|::StructuralDomainDecl],
     req_pool: @mutable [u64],
     local_ok: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= 64u64 && rows.length >= 64u64 && req_pool.length >= 64u64 && local_ok.length >= 64u64
-    terminates by 64u64 - idx {
-    transition idx < 64u64 {
+    requires index <= 64u64 && rows.length >= 64u64 && req_pool.length >= 64u64 && local_ok.length >= 64u64
+    terminates by 64u64 - index {
+    transition index < 64u64 {
         false -> {},
         true -> {
-            mutable row: |q|::StructuralDomainDecl = base_domain(idx + 1u64, idx + 1u64, 1u64);
-            match idx > 0u64 {
+            mutable row: |q|::StructuralDomainDecl = base_domain(index + 1u64, index + 1u64, 1u64);
+            match index > 0u64 {
                 true -> {
-                    req_pool[idx - 1u64] = idx;
-                    row.required_start = idx - 1u64;
+                    req_pool[index - 1u64] = index;
+                    row.required_start = index - 1u64;
                     row.required_len = 1u64;
                 },
                 false -> {}
             };
-            rows[idx] = row;
-            local_ok[idx] = true;
-            init_chain_domains(rows, req_pool, local_ok, idx + 1u64)
+            rows[index] = row;
+            local_ok[index] = true;
+            init_chain_domains(rows, req_pool, local_ok, index + 1u64)
         }
     }
 }
 
 machine verify_all_true(
     ans: @[bool8],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> bool8
-    requires idx <= limit && limit <= ans.length
-    terminates by limit - idx {
-    transition idx < limit {
+    requires index <= limit && limit <= ans.length
+    terminates by limit - index {
+    transition index < limit {
         false -> true,
         true ->
-            match ans[idx] {
+            match ans[index] {
                 false -> false,
-                true -> verify_all_true(ans, idx + 1u64, limit)
+                true -> verify_all_true(ans, index + 1u64, limit)
             }
     }
 }
@@ -687,38 +687,38 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
 }
 
 machine reverse_rows_loop(
-    src: @[|q|::StructuralDomainDecl],
-    dst: @mutable [|q|::StructuralDomainDecl],
+    source: @[|q|::StructuralDomainDecl],
+    destination: @mutable [|q|::StructuralDomainDecl],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= src.length
-    requires count <= dst.length
-    requires idx <= count
+    requires count <= source.length
+    requires count <= destination.length
+    requires index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            dst[idx] = src[(count - 1u64) - idx];
-            reverse_rows_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[(count - 1u64) - index];
+            reverse_rows_loop(source, destination, count, index + 1u64)
         }
     }
 }
 
 machine verify_ascending_1_to_64(
     items: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
     requires 64u64 <= items.length
-    requires idx <= 64u64
+    requires index <= 64u64
     reaches none
-    terminates by 64u64 - idx {
-    transition idx == 64u64 {
+    terminates by 64u64 - index {
+    transition index == 64u64 {
         true -> true,
         false ->
-            match items[idx] == idx + 1u64 {
-                true -> verify_ascending_1_to_64(items, idx + 1u64),
+            match items[index] == index + 1u64 {
+                true -> verify_ascending_1_to_64(items, index + 1u64),
                 false -> false
             }
     }

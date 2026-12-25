@@ -47,24 +47,24 @@ data RunOut [copy] {
 }
 
 machine mix64(
-    acc: u64,
-    v: u64
+    accumulator: u64,
+    value: u64
 ) -> u64
     terminates? {
     let mul_k: u64 = 11400714819323198485;
-    let a: u64 in |numeric_policy|::Wrapping = (acc as + |numeric_policy|::Wrapping) ^ (v as + |numeric_policy|::Wrapping);
-    let m: u64 in |numeric_policy|::Wrapping = a * (mul_k as + |numeric_policy|::Wrapping);
-    let r: u64 = m as - |numeric_policy|::Wrapping;
-    r ^ (r >> 27)
+    let left: u64 in |numeric_policy|::Wrapping = (accumulator as + |numeric_policy|::Wrapping) ^ (value as + |numeric_policy|::Wrapping);
+    let mask: u64 in |numeric_policy|::Wrapping = left * (mul_k as + |numeric_policy|::Wrapping);
+    let range_value: u64 = mask as - |numeric_policy|::Wrapping;
+    range_value ^ (range_value >> 27)
 }
 
 machine add_wrap(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     terminates? {
-    let s: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
-    s as - |numeric_policy|::Wrapping
+    let slice: u64 in |numeric_policy|::Wrapping = (left as + |numeric_policy|::Wrapping) + (right as + |numeric_policy|::Wrapping);
+    slice as - |numeric_policy|::Wrapping
 }
 
 machine read_one_file(
@@ -89,19 +89,19 @@ machine read_one_file(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         let start: u64 = st.buf_len;
-        let rem: u64 = SRC_CAP - start;
-        transition rem > 1 {
+        let remaining: u64 = SRC_CAP - start;
+        transition remaining > 1 {
             true -> {
-                let res: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable st.buf[start..SRC_CAP], rem);
-                match res {
+                let outcome: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable st.buf[start..SRC_CAP], remaining);
+                match outcome {
                     |fs|::IoResult::Ok { count } -> {
-                        transition count > 0 && count < rem {
+                        transition count > 0 && count < remaining {
                             true -> {
                                 let end: u64 = start + count;
-                                let idx: u64 = st.file_count;
-                                st.file_start[idx] = start;
-                                st.file_end[idx] = end;
-                                st.file_count = idx + 1;
+                                let index: u64 = st.file_count;
+                                st.file_start[index] = start;
+                                st.file_end[index] = end;
+                                st.file_count = index + 1;
                                 st.buf_len = end;
                                 true
                             },
@@ -131,34 +131,34 @@ machine load_all_files(
 
     machine walk(
         args: @|h|::ArgList,
-        i: u64,
+        index: u64,
         st: @mutable LexBenchState
     ) -> bool8
-        requires i <= args.count && args.count <= |h|::MAX_ARGS
+        requires index <= args.count && args.count <= |h|::MAX_ARGS
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        transition i < args.count {
-            true -> blocks? step(args, i, st),
+        transition index < args.count {
+            true -> blocks? step(args, index, st),
             false -> (st.file_count > 0 && st.buf_len > 0)
         }
     }
 
     machine step(
         args: @|h|::ArgList,
-        i: u64,
+        index: u64,
         st: @mutable LexBenchState
     ) -> bool8
-        requires i < args.count && args.count <= |h|::MAX_ARGS
+        requires index < args.count && args.count <= |h|::MAX_ARGS
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        let tok: |h|::ArgToken = args.items[i];
+        let tok: |h|::ArgToken = args.items[index];
         transition tok.len > 0 && tok.len <= |h|::ARG_CAP && st.buf_len <= SRC_CAP && st.file_count < MAX_FILES {
             true -> {
                 let ok: bool8 = blocks? read_one_file(@tok.bytes[0..tok.len], st);
                 transition ok {
-                    true -> blocks? walk(args, i + 1, st),
+                    true -> blocks? walk(args, index + 1, st),
                     false -> false
                 }
             },
@@ -315,7 +315,7 @@ machine run_timed_lex(
         iter: u64,
         iters: u64,
         total_tokens: u64,
-        acc: u64
+        accumulator: u64
     ) -> RunOut
         requires st.file_count <= MAX_FILES && iter <= iters
         terminates? {
@@ -323,11 +323,11 @@ machine run_timed_lex(
             true -> {
                 let pass: RunOut = run_pass(st, stream, false);
                 transition pass.ok {
-                    true -> outer(st, stream, iter + 1, iters, add_wrap(total_tokens, pass.total_tokens), add_wrap(acc, pass.run_acc)),
+                    true -> outer(st, stream, iter + 1, iters, add_wrap(total_tokens, pass.total_tokens), add_wrap(accumulator, pass.run_acc)),
                     false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
                 }
             },
-            false -> RunOut { ok: true, total_tokens: total_tokens, run_acc: acc }
+            false -> RunOut { ok: true, total_tokens: total_tokens, run_acc: accumulator }
         }
     }
 }

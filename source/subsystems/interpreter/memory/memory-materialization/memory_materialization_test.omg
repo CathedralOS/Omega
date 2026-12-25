@@ -202,18 +202,7 @@ public machine test_field_codec_stage_scalar_and_decode_aggregate()
     let entries: [|fw|::LayoutEntry; 2] = [e_small, e_signed];
 
     mutable image: [u8; 12] = [
-        165u8,
-        165u8,
-        165u8,
-        165u8,
-        165u8,
-        165u8,
-        165u8,
-        165u8,
-        165u8,
-        165u8,
-        165u8,
-        165u8
+        165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8
     ];
     assert_true(|fc|::stage_scalar_field(@entries[..], 2u64, 8u64, 1u64, 8u64, 2u64, |fw|::BYTE_ORDER_LITTLE, @mutable image[..]) == |mat|::MAT_OK);
     assert_true(image[0u64] == 149u8);
@@ -271,7 +260,7 @@ public machine test_field_codec_stage_scalar_and_decode_aggregate()
     assert_true(|fc|::stage_scalar_field(@entries[..], 2u64, 8u64, 99u64, 8u64, 0u64, |fw|::BYTE_ORDER_LITTLE, @mutable image[..]) == |mat|::MAT_ERR_ABSENT_FIELD);
 
     // Repeated array element gather from unsorted retained offsets (8, 0, 4).
-    let r0: |fw|::LayoutEntry = |fw|::LayoutEntry {
+    let first_value: |fw|::LayoutEntry = |fw|::LayoutEntry {
         field_key: 91u64,
         placement_kind: |fw|::PLACEMENT_AT,
         offset_or_container: 8u64,
@@ -280,7 +269,7 @@ public machine test_field_codec_stage_scalar_and_decode_aggregate()
         source_lsb: 0u64,
         width: 0u64
     };
-    let r1: |fw|::LayoutEntry = |fw|::LayoutEntry {
+    let second_value: |fw|::LayoutEntry = |fw|::LayoutEntry {
         field_key: 91u64,
         placement_kind: |fw|::PLACEMENT_AT,
         offset_or_container: 0u64,
@@ -298,7 +287,7 @@ public machine test_field_codec_stage_scalar_and_decode_aggregate()
         source_lsb: 0u64,
         width: 0u64
     };
-    let rep_entries: [|fw|::LayoutEntry; 3] = [r0, r1, r2];
+    let rep_entries: [|fw|::LayoutEntry; 3] = [first_value, second_value, r2];
     let rep_image: [u8; 10] = [1u8, 2u8, 0u8, 0u8, 3u8, 4u8, 0u8, 0u8, 5u8, 6u8];
     let rep_schema: |mat|::AggregateFieldSchema = |mat|::AggregateFieldSchema {
         field_key: 91u64,
@@ -331,15 +320,15 @@ public machine test_wired_memory_materialization_entrypoints()
     satisfies InterpreterMemoryMaterializationTests::run
     crashes? Trap {
     let empty_entries: [|fw|::LayoutEntry; 0] = [];
-    mutable dst: [u8; 4] = [9u8, 9u8, 9u8, 9u8];
-    let st_miss: u8 = |entrypoints|::stage_scalar_field(@empty_entries[..], 0u64, 4u64, 1u64, 32u64, 42u64, |fw|::BYTE_ORDER_LITTLE, @mutable dst[..]);
+    mutable destination: [u8; 4] = [9u8, 9u8, 9u8, 9u8];
+    let st_miss: u8 = |entrypoints|::stage_scalar_field(@empty_entries[..], 0u64, 4u64, 1u64, 32u64, 42u64, |fw|::BYTE_ORDER_LITTLE, @mutable destination[..]);
     assert_true(st_miss == |mat|::MAT_ERR_ABSENT_FIELD);
 
     assert_true(|entrypoints|::low_mask(8u64) == 255u64);
     assert_true(|entrypoints|::low_mask(0u64) == 0u64);
 
-    |entrypoints|::zero_bytes_loop(@mutable dst[..], 4u64, 0u64);
-    assert_true(dst[0u64] == 0u8 && dst[3u64] == 0u8);
+    |entrypoints|::zero_bytes_loop(@mutable destination[..], 4u64, 0u64);
+    assert_true(destination[0u64] == 0u8 && destination[3u64] == 0u8);
 }
 
 public machine test_materialization_atomicity_validation_and_bounds()

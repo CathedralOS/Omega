@@ -90,8 +90,8 @@ public machine test_settled_executions_and_staged_grants(
         has_graph: false,
         has_live_source: false
     };
-    let r1: |hp|::RememberSettledResult = |hp|::remember_settled_slice(@mutable bufs.settled[..], 0u64, e0);
-    require_true(r1.err == |hp|::STATUS_OK && r1.index == 0u64 && r1.new_len == 1u64);
+    let second_value: |hp|::RememberSettledResult = |hp|::remember_settled_slice(@mutable bufs.settled[..], 0u64, e0);
+    require_true(second_value.err == |hp|::STATUS_OK && second_value.index == 0u64 && second_value.new_len == 1u64);
 
     // Compatible second settlement merges registrations, handoffs, graph, and live source.
     let e0_merge: |hp|::SettledSourceEntry = |hp|::SettledSourceEntry {
@@ -523,27 +523,27 @@ public machine test_checked_publication_and_workspace_check(
 machine insert_settled32(
     settled: @mutable [|hp|::SettledSourceEntry],
     cur_len: u64,
-    idx: u64
+    entry_index: u64
 ) -> |hp|::RememberSettledResult
-    requires settled.length == 32u64 && cur_len <= 32u64 && idx <= 32u64
+    requires settled.length == 32u64 && cur_len <= 32u64 && entry_index <= 32u64
     ensures result.new_len <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    terminates by 32u64 - entry_index {
+    transition entry_index < 32u64 {
         true -> {
             let entry: |hp|::SettledSourceEntry = |hp|::SettledSourceEntry {
-                source_id: 100u64 + idx,
-                capture_digest: 5000u64 + idx,
-                source_inputs_hash: 6000u64 + idx,
-                product_and_obs_hash: 7000u64 + idx,
+                source_id: 100u64 + entry_index,
+                capture_digest: 5000u64 + entry_index,
+                source_inputs_hash: 6000u64 + entry_index,
+                product_and_obs_hash: 7000u64 + entry_index,
                 registration_count: 1u64,
                 handoff_mask: 1u64,
                 has_graph: false,
                 has_live_source: false
             };
-            let res: |hp|::RememberSettledResult = |hp|::remember_settled_slice(settled, cur_len, entry);
-            match res.err == |hp|::STATUS_OK {
-                true -> insert_settled32(settled, res.new_len, idx + 1u64),
-                _ -> res
+            let outcome: |hp|::RememberSettledResult = |hp|::remember_settled_slice(settled, cur_len, entry);
+            match outcome.err == |hp|::STATUS_OK {
+                true -> insert_settled32(settled, outcome.new_len, entry_index + 1u64),
+                _ -> outcome
             }
         },
         _ -> |hp|::RememberSettledResult { err: |hp|::STATUS_OK, index: 0u64, new_len: cur_len }
@@ -551,24 +551,24 @@ machine insert_settled32(
 }
 
 machine insert_ids32(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     cur_len: u64,
-    idx: u64
+    index: u64
 ) -> |hp|::SortedInsertResult
-    requires buf.length == 32u64 && cur_len <= 32u64 && idx <= 32u64
+    requires buffer.length == 32u64 && cur_len <= 32u64 && index <= 32u64
     ensures result.new_len <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
             // First 16 ascending evens (0, 2, ..., 30) hit O(1) append; next 16 descending odds (31, 29, ..., 1) exercise binary search + shift.
-            let key: u64 = match idx < 16u64 {
-                true -> idx * 2u64,
-                _ -> (31u64 - (idx - 16u64) * 2u64)
+            let key: u64 = match index < 16u64 {
+                true -> index * 2u64,
+                _ -> (31u64 - (index - 16u64) * 2u64)
             };
-            let res: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id_slice(buf, cur_len, key);
-            match res.err == |hp|::STATUS_OK {
-                true -> insert_ids32(buf, res.new_len, idx + 1u64),
-                _ -> res
+            let outcome: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id_slice(buffer, cur_len, key);
+            match outcome.err == |hp|::STATUS_OK {
+                true -> insert_ids32(buffer, outcome.new_len, index + 1u64),
+                _ -> outcome
             }
         },
         _ -> |hp|::SortedInsertResult { err: |hp|::STATUS_OK, new_len: cur_len }
@@ -576,15 +576,15 @@ machine insert_ids32(
 }
 
 machine verify_seq32(
-    buf: @[u64],
-    idx: u64
+    buffer: @[u64],
+    index: u64
 ) -> bool8
-    requires buf.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires buffer.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true ->
-            match buf[idx] == idx {
-                true -> verify_seq32(buf, idx + 1u64),
+            match buffer[index] == index {
+                true -> verify_seq32(buffer, index + 1u64),
                 _ -> false
             },
         _ -> true

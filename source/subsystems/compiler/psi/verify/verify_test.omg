@@ -440,23 +440,23 @@ public machine test_native_audit_keeps_checked_integers_separate_from_leaves(
     satisfies PsiVerifyTests::run
     crashes? Trap {
     require_true(publish_arithmetic_module(buffers, 40, 2, true).ok);
-    mutable op: |scalar_body|::ScalarOperation = buffers.publish_input.ops[2];
-    require_true(|verify|::operation_is_admitted(@op, true));
-    require_true(|verify|::operation_is_admitted(@op, false));
-    op.kind = |structural|::OP_EXACT_INTEGER_ADD;
-    require_true(!|verify|::operation_is_admitted(@op, true));
-    op.obligation = 1;
-    require_true(|verify|::operation_is_admitted(@op, true));
-    require_true(!|verify|::operation_is_admitted(@op, false));
-    op.kind = |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT;
-    require_true(|verify|::operation_is_admitted(@op, true));
+    mutable operation: |scalar_body|::ScalarOperation = buffers.publish_input.ops[2];
+    require_true(|verify|::operation_is_admitted(@operation, true));
+    require_true(|verify|::operation_is_admitted(@operation, false));
+    operation.kind = |structural|::OP_EXACT_INTEGER_ADD;
+    require_true(!|verify|::operation_is_admitted(@operation, true));
+    operation.obligation = 1;
+    require_true(|verify|::operation_is_admitted(@operation, true));
+    require_true(!|verify|::operation_is_admitted(@operation, false));
+    operation.kind = |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT;
+    require_true(|verify|::operation_is_admitted(@operation, true));
     // A safety obligation cannot replace the crash route of a trapping operation.
-    op.kind = |structural|::OP_TRAPPING_INTEGER;
-    op.constant = |structural|::TRAPPING_ADD as u64;
-    require_true(!|verify|::operation_is_admitted(@op, true));
-    op.constant = 0;
-    op.kind = |scalar_body|::WRAPPING_INTEGER_ADD;
-    require_true(!|verify|::operation_is_admitted(@op, true));
+    operation.kind = |structural|::OP_TRAPPING_INTEGER;
+    operation.constant = |structural|::TRAPPING_ADD as u64;
+    require_true(!|verify|::operation_is_admitted(@operation, true));
+    operation.constant = 0;
+    operation.kind = |scalar_body|::WRAPPING_INTEGER_ADD;
+    require_true(!|verify|::operation_is_admitted(@operation, true));
 }
 
 public machine test_audit_machine_cfg_validates_structural_case_targets(
@@ -1663,10 +1663,14 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
         @mutable buffers.publish_scratch,
         @mutable buffers.artifact_bytes[..]
     );
-    let len: u64 = published.written;
-    require_true(published.ok && len > 0 && len <= buffers.artifact_bytes.length);
+    let byte_length: u64 = published.written;
+    require_true(published.ok && byte_length > 0 && byte_length <= buffers.artifact_bytes.length);
     let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    let verified: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(@buffers.artifact_bytes[..len], @policy, @mutable buffers.workspace);
+    let verified: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
+        @buffers.artifact_bytes[..byte_length],
+        @policy,
+        @mutable buffers.workspace
+    );
     require_true(
         match verified {
             |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
@@ -1699,16 +1703,16 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
 
     machine chain(
         blocks: @mutable [|scalar_body|::ScalarBlock],
-        i: u64
+        index: u64
     )
-        requires i <= 64 &&
+        requires index <= 64 &&
         blocks.length >= 65
-        terminates by 64 - i {
-        transition i < 64 {
+        terminates by 64 - index {
+        transition index < 64 {
             false -> {},
             true -> {
-                blocks[i] = |scalar_body|::ScalarBlock { id: i + 1, exit: jump(i + 1, i + 2), .. };
-                chain(blocks, i + 1)
+                blocks[index] = |scalar_body|::ScalarBlock { id: index + 1, exit: jump(index + 1, index + 2), .. };
+                chain(blocks, index + 1)
             }
         }
     }
@@ -2072,20 +2076,20 @@ public machine test_large_graph_and_folded_scalar_closure(
         ids_out: @mutable [u64],
         off_out: @mutable [u64],
         tgt_out: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires ids_out.length == 80u64 && off_out.length == 81u64 && tgt_out.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires ids_out.length == 80u64 && off_out.length == 81u64 && tgt_out.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                ids_out[idx] = 100u64 + idx;
-                off_out[idx] = idx;
-                tgt_out[idx] = match idx < 79u64 {
-                    true -> idx + 1u64,
+                ids_out[index] = 100u64 + index;
+                off_out[index] = index;
+                tgt_out[index] = match index < 79u64 {
+                    true -> index + 1u64,
                     false -> 40u64
                 };
-                fill_cfg_80(ids_out, off_out, tgt_out, idx + 1u64)
+                fill_cfg_80(ids_out, off_out, tgt_out, index + 1u64)
             }
         }
     }
@@ -2094,16 +2098,16 @@ public machine test_large_graph_and_folded_scalar_closure(
         deps_out: @mutable [|folded_constants|::FoldedDep],
         lo_out: @mutable [u64],
         hi_out: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires deps_out.length == 40u64 && lo_out.length == 40u64 && hi_out.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+        requires deps_out.length == 40u64 && lo_out.length == 40u64 && hi_out.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             false -> {},
             true -> {
-                let lo_val: u64 = 1000u64 + idx;
-                let hi_val: u64 = 2000u64 + idx;
-                deps_out[idx] = |folded_constants|::FoldedDep {
+                let lo_val: u64 = 1000u64 + index;
+                let hi_val: u64 = 2000u64 + index;
+                deps_out[index] = |folded_constants|::FoldedDep {
                     target_id: 7u64,
                     requirement_id: 1u64,
                     plan_lo: lo_val,
@@ -2113,9 +2117,9 @@ public machine test_large_graph_and_folded_scalar_closure(
                     machine_id: 4u64,
                     decl_id: 5u64
                 };
-                lo_out[idx] = lo_val;
-                hi_out[idx] = hi_val;
-                fill_folded_40(deps_out, lo_out, hi_out, idx + 1u64)
+                lo_out[index] = lo_val;
+                hi_out[index] = hi_val;
+                fill_folded_40(deps_out, lo_out, hi_out, index + 1u64)
             }
         }
     }

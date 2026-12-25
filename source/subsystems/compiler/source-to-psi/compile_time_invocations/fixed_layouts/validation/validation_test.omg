@@ -81,7 +81,7 @@ public machine test_header_and_direct_record_validation()
     mutable out_offsets: [u64; 4];
     mutable out_ov_keys: [u64; 4];
     mutable out_ov_groups: [u64; 4];
-    let res: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
+    let outcome: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 8u64, align: 4u64, entry_count: 2u64 },
         @entries[..],
         @schema[..],
@@ -90,9 +90,9 @@ public machine test_header_and_direct_record_validation()
         @mutable out_ov_keys[..],
         @mutable out_ov_groups[..]
     );
-    require_true(res.error == |fv|::VAL_ERR_NONE);
-    require_true(res.has_all_direct_offsets);
-    require_true(!res.is_overlay);
+    require_true(outcome.error == |fv|::VAL_ERR_NONE);
+    require_true(outcome.has_all_direct_offsets);
+    require_true(!outcome.is_overlay);
     require_true(out_offsets[0u64] == 0u64);
     require_true(out_offsets[1u64] == 4u64);
 
@@ -410,32 +410,32 @@ public machine test_unbounded_fixed_layout_validation_slices()
     require_true(r560_cap.error == |fv|::VAL_ERR_CAPACITY && r560_cap.placement_count == 0);
 
     machine fill_schema80(
-        dst: @mutable [|fv|::RecordSchemaField],
-        idx: u64
+        destination: @mutable [|fv|::RecordSchemaField],
+        index: u64
     )
-        requires dst.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        match idx == 80u64 {
+        requires destination.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        match index == 80u64 {
             true -> {},
             false -> {
-                dst[idx] = |fv|::record_schema_field(1000u64 + idx, 4u64, 4u64, true, 32u64);
-                fill_schema80(dst, idx + 1u64)
+                destination[index] = |fv|::record_schema_field(1000u64 + index, 4u64, 4u64, true, 32u64);
+                fill_schema80(destination, index + 1u64)
             }
         }
     }
 
     machine fill_entries80_reverse(
-        dst: @mutable [|fv|::ReturnedRecordEntry],
-        idx: u64
+        destination: @mutable [|fv|::ReturnedRecordEntry],
+        index: u64
     )
-        requires dst.length >= 80u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        match idx == 80u64 {
+        requires destination.length >= 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        match index == 80u64 {
             true -> {},
             false -> {
-                let field_idx: u64 = 79u64 - idx;
-                dst[idx] = |fv|::returned_record_at(1000u64 + field_idx, field_idx * 4u64);
-                fill_entries80_reverse(dst, idx + 1u64)
+                let field_idx: u64 = 79u64 - index;
+                destination[index] = |fv|::returned_record_at(1000u64 + field_idx, field_idx * 4u64);
+                fill_entries80_reverse(destination, index + 1u64)
             }
         }
     }
@@ -443,48 +443,48 @@ public machine test_unbounded_fixed_layout_validation_slices()
     machine dirty_overlay_scratch(
         has_group: @mutable [bool8],
         groups: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires has_group.length == 80u64 && groups.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        match idx == 80u64 {
+        requires has_group.length == 80u64 && groups.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        match index == 80u64 {
             true -> {},
             false -> {
-                has_group[idx] = true;
-                groups[idx] = 777u64;
-                dirty_overlay_scratch(has_group, groups, idx + 1u64)
+                has_group[index] = true;
+                groups[index] = 777u64;
+                dirty_overlay_scratch(has_group, groups, index + 1u64)
             }
         }
     }
 
     machine fill_schema70_u8(
-        dst: @mutable [|fv|::RecordSchemaField],
-        idx: u64
+        destination: @mutable [|fv|::RecordSchemaField],
+        index: u64
     )
-        requires dst.length == 70u64 && idx <= 70u64
-        terminates by 70u64 - idx {
-        match idx == 70u64 {
+        requires destination.length == 70u64 && index <= 70u64
+        terminates by 70u64 - index {
+        match index == 70u64 {
             true -> {},
             false -> {
-                dst[idx] = |fv|::record_schema_field(2000u64 + idx, 1u64, 1u64, true, 8u64);
-                fill_schema70_u8(dst, idx + 1u64)
+                destination[index] = |fv|::record_schema_field(2000u64 + index, 1u64, 1u64, true, 8u64);
+                fill_schema70_u8(destination, index + 1u64)
             }
         }
     }
 
     machine fill_entries560_bits(
-        dst: @mutable [|fv|::ReturnedRecordEntry],
-        idx: u64
+        destination: @mutable [|fv|::ReturnedRecordEntry],
+        index: u64
     )
-        requires dst.length == 560u64 && idx <= 560u64
-        terminates by 560u64 - idx {
-        match idx == 560u64 {
+        requires destination.length == 560u64 && index <= 560u64
+        terminates by 560u64 - index {
+        match index == 560u64 {
             true -> {},
             false -> {
-                let f_idx: u64 = idx / 8u64;
-                let bit_idx: u64 = idx % 8u64;
-                dst[idx] = |fv|::returned_record_bits(2000u64 + f_idx, f_idx, 8u64, bit_idx, bit_idx, 1u64);
-                fill_entries560_bits(dst, idx + 1u64)
+                let f_idx: u64 = index / 8u64;
+                let bit_idx: u64 = index % 8u64;
+                destination[index] = |fv|::returned_record_bits(2000u64 + f_idx, f_idx, 8u64, bit_idx, bit_idx, 1u64);
+                fill_entries560_bits(destination, index + 1u64)
             }
         }
     }

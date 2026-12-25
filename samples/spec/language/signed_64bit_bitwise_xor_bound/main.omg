@@ -2,11 +2,11 @@
 // Place: root. Evaluates 64-bit signed bitwise XOR across bounded i64 values.
 // Expected exit: 0
 machine verify_xored(
-    res: i64
+    outcome: i64
 ) -> i32
-    requires res >= 40 && res <= 63 {
-    let head: i64 = 63 - res;
-    let tail: i64 = res - 40;
+    requires outcome >= 40 && outcome <= 63 {
+    let head: i64 = 63 - outcome;
+    let tail: i64 = outcome - 40;
     let sum: i64 = head + tail;
     let diff: i64 = sum - 23;
     diff as i32
@@ -27,8 +27,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: i32 = evaluate();
-    transition res == 0 {
+    let outcome: i32 = evaluate();
+    transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }

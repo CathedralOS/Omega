@@ -5,7 +5,8 @@
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
-data Token [linear] access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
+data Token [linear]
+    access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
     value: u64;
 }
 
@@ -18,9 +19,9 @@ machine drop_token(
 machine retire(
     token: Token
 ) -> u64 {
-    let v: u64 = token.value;
+    let entry_value: u64 = token.value;
     |drop|::drop(token);
-    v
+    entry_value
 }
 
 machine probe(

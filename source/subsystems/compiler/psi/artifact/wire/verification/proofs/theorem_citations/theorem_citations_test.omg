@@ -320,32 +320,32 @@ public machine test_unbounded_theorem_citations_slices()
         parameters: @mutable [|tc|::TheoremParameterRow],
         citations: @mutable [|tc|::TheoremCitationRow],
         applications: @mutable [|tc|::FlatApplicationHeader],
-        idx: u64
+        index: u64
     )
         requires carriers.length == 40u64 && machines.length == 40u64 && formals.length == 80u64 && ops.length == 40u64
-        requires parameters.length == 80u64 && citations.length == 80u64 && applications.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx
+        requires parameters.length == 80u64 && citations.length == 80u64 && applications.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index
         reaches none {
-        transition idx < 40u64 {
+        transition index < 40u64 {
             true -> {
-                let mid: u64 = idx + 1u64;
-                carriers[idx] = |tc|::MathematicalCarrier {
+                let mid: u64 = index + 1u64;
+                carriers[index] = |tc|::MathematicalCarrier {
                     type_identity: 100u64 + mid,
                     carrier_key: 777u64,
                     has_non_empty_text: true
                 };
                 // Store machines in reverse ID order (40..1) to exercise logical_callees sorting past 32.
-                let rev_mid: u64 = 40u64 - idx;
+                let rev_mid: u64 = 40u64 - index;
                 let callee_mid: u64 = match rev_mid == 40u64 {
                     true -> 1u64,
                     false -> rev_mid + 1u64
                 };
-                let p_base: u64 = idx * 2u64;
-                machines[idx] = |tc|::FlatMachineHeader {
+                let p_base: u64 = index * 2u64;
+                machines[index] = |tc|::FlatMachineHeader {
                     machine_id: rev_mid,
                     formal_start: p_base as u32,
                     formal_count: 2u32,
-                    op_start: idx as u32,
+                    op_start: index as u32,
                     op_count: 1u32
                 };
                 formals[p_base] = |tc|::ErasedProofFormal {
@@ -358,7 +358,7 @@ public machine test_unbounded_theorem_citations_slices()
                     generic_source_pos: 1u64,
                     type_identity: 100u64 + rev_mid
                 };
-                ops[idx] = |tc|::CallOperation {
+                ops[index] = |tc|::CallOperation {
                     op_id: 7u64,
                     is_call: true,
                     has_required_contract: false,
@@ -387,14 +387,14 @@ public machine test_unbounded_theorem_citations_slices()
                     instantiation_count: 0u64,
                     derivation_count: 3u64
                 };
-                applications[idx] = |tc|::FlatApplicationHeader {
+                applications[index] = |tc|::FlatApplicationHeader {
                     machine_id: mid,
                     edge_id: 1u64,
                     source_block: 0u64,
                     arg_start: 0u32,
                     arg_count: 0u32
                 };
-                fill_40_module(carriers, machines, formals, ops, parameters, citations, applications, idx + 1u64)
+                fill_40_module(carriers, machines, formals, ops, parameters, citations, applications, index + 1u64)
             },
             false -> {}
         }
@@ -402,20 +402,20 @@ public machine test_unbounded_theorem_citations_slices()
 
     machine fill_40_decls(
         decls: @mutable [|tc|::ScalarDeclaration],
-        idx: u64
+        index: u64
     )
-        requires decls.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx
+        requires decls.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index
         reaches none {
-        transition idx < 40u64 {
+        transition index < 40u64 {
             true -> {
-                let vid: u64 = 40u64 - idx;
-                let def_blk: u64 = match idx == 0u64 {
+                let vid: u64 = 40u64 - index;
+                let def_blk: u64 = match index == 0u64 {
                     true -> 23u64,
                     false -> 0u64
                 };
-                decls[idx] = |tc|::ScalarDeclaration { value_id: vid, scalar_type: 64u64, def_block: def_blk };
-                fill_40_decls(decls, idx + 1u64)
+                decls[index] = |tc|::ScalarDeclaration { value_id: vid, scalar_type: 64u64, def_block: def_blk };
+                fill_40_decls(decls, index + 1u64)
             },
             false -> {}
         }
@@ -424,22 +424,22 @@ public machine test_unbounded_theorem_citations_slices()
     machine fill_40_subject_apps(
         apps: @mutable [|tc|::FlatApplicationHeader],
         args: @mutable [|tc|::ApplicationArg],
-        idx: u64
+        index: u64
     )
-        requires apps.length == 40u64 && args.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx
+        requires apps.length == 40u64 && args.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index
         reaches none {
-        transition idx < 40u64 {
+        transition index < 40u64 {
             true -> {
-                apps[idx] = |tc|::FlatApplicationHeader {
-                    machine_id: idx + 1u64,
+                apps[index] = |tc|::FlatApplicationHeader {
+                    machine_id: index + 1u64,
                     edge_id: 1u64,
                     source_block: 23u64,
-                    arg_start: idx as u32,
+                    arg_start: index as u32,
                     arg_count: 1u32
                 };
-                args[idx] = |tc|::ApplicationArg { value_id: idx + 1u64, scalar_type: 64u64 };
-                fill_40_subject_apps(apps, args, idx + 1u64)
+                args[index] = |tc|::ApplicationArg { value_id: index + 1u64, scalar_type: 64u64 };
+                fill_40_subject_apps(apps, args, index + 1u64)
             },
             false -> {}
         }
@@ -558,19 +558,19 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
 
     machine fill_20_carriers(
         carriers: @mutable [|tc|::MathematicalCarrier],
-        i: u64
+        index: u64
     )
-        requires carriers.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
+        requires carriers.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index
         reaches none {
-        transition i < 20u64 {
+        transition index < 20u64 {
             true -> {
-                carriers[i] = |tc|::MathematicalCarrier {
-                    type_identity: 100u64 + i,
-                    carrier_key: 500u64 + i,
+                carriers[index] = |tc|::MathematicalCarrier {
+                    type_identity: 100u64 + index,
+                    carrier_key: 500u64 + index,
                     has_non_empty_text: true
                 };
-                fill_20_carriers(carriers, i + 1u64)
+                fill_20_carriers(carriers, index + 1u64)
             },
             false -> {}
         }
@@ -578,23 +578,23 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
 
     machine fill_40_formals(
         formals: @mutable [|tc|::ErasedProofFormal],
-        i: u64
+        index: u64
     )
-        requires formals.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
+        requires formals.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index
         reaches none {
-        transition i < 40u64 {
+        transition index < 40u64 {
             true -> {
-                let pos: u64 = match i < 20u64 {
-                    true -> i,
-                    false -> i - 20u64
+                let position: u64 = match index < 20u64 {
+                    true -> index,
+                    false -> index - 20u64
                 };
-                formals[i] = |tc|::ErasedProofFormal {
+                formals[index] = |tc|::ErasedProofFormal {
                     is_generic_parameter: true,
-                    generic_source_pos: pos,
-                    type_identity: 100u64 + pos
+                    generic_source_pos: position,
+                    type_identity: 100u64 + position
                 };
-                fill_40_formals(formals, i + 1u64)
+                fill_40_formals(formals, index + 1u64)
             },
             false -> {}
         }
@@ -602,14 +602,14 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
 
     machine fill_40_ops(
         ops: @mutable [|tc|::CallOperation],
-        i: u64
+        index: u64
     )
-        requires ops.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
+        requires ops.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index
         reaches none {
-        transition i < 40u64 {
+        transition index < 40u64 {
             true -> {
-                ops[i] = match i == 39u64 {
+                ops[index] = match index == 39u64 {
                     true -> |tc|::CallOperation {
                             op_id: 700u64,
                             is_call: true,
@@ -619,14 +619,14 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
                         },
                     false ->
                         |tc|::CallOperation {
-                            op_id: 100u64 + i,
+                            op_id: 100u64 + index,
                             is_call: false,
                             has_required_contract: false,
                             callee_machine_id: 0u64,
                             actual_count: 0u64
                         }
                 };
-                fill_40_ops(ops, i + 1u64)
+                fill_40_ops(ops, index + 1u64)
             },
             false -> {}
         }
@@ -634,18 +634,18 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
 
     machine fill_40_params(
         params: @mutable [|tc|::TheoremParameterRow],
-        i: u64
+        index: u64
     )
-        requires params.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
+        requires params.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index
         reaches none {
-        transition i < 40u64 {
+        transition index < 40u64 {
             true -> {
-                params[i] = match i < 20u64 {
-                    true -> |tc|::TheoremParameterRow { machine_id: 10u64, proof_position: i },
-                    false -> |tc|::TheoremParameterRow { machine_id: 20u64, proof_position: i - 20u64 }
+                params[index] = match index < 20u64 {
+                    true -> |tc|::TheoremParameterRow { machine_id: 10u64, proof_position: index },
+                    false -> |tc|::TheoremParameterRow { machine_id: 20u64, proof_position: index - 20u64 }
                 };
-                fill_40_params(params, i + 1u64)
+                fill_40_params(params, index + 1u64)
             },
             false -> {}
         }
@@ -653,24 +653,24 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
 
     machine fill_20_citations(
         citations: @mutable [|tc|::TheoremCitationRow],
-        i: u64
+        index: u64
     )
-        requires citations.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
+        requires citations.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index
         reaches none {
-        transition i < 20u64 {
+        transition index < 20u64 {
             true -> {
-                citations[i] = |tc|::TheoremCitationRow {
+                citations[index] = |tc|::TheoremCitationRow {
                     machine_id: 10u64,
                     is_operation_site: true,
                     site_op_id: 700u64,
-                    proof_position: i,
+                    proof_position: index,
                     source_kind: |tc|::SOURCE_FORMAL,
-                    source_id: i,
+                    source_id: index,
                     instantiation_count: 0u64,
                     derivation_count: 0u64
                 };
-                fill_20_citations(citations, i + 1u64)
+                fill_20_citations(citations, index + 1u64)
             },
             false -> {}
         }
@@ -678,15 +678,15 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
 
     machine fill_40_rev_decls(
         decls: @mutable [|tc|::ScalarDeclaration],
-        i: u64
+        index: u64
     )
-        requires decls.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
+        requires decls.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index
         reaches none {
-        transition i < 40u64 {
+        transition index < 40u64 {
             true -> {
-                decls[i] = |tc|::ScalarDeclaration { value_id: 40u64 - i, scalar_type: 64u64, def_block: 0u64 };
-                fill_40_rev_decls(decls, i + 1u64)
+                decls[index] = |tc|::ScalarDeclaration { value_id: 40u64 - index, scalar_type: 64u64, def_block: 0u64 };
+                fill_40_rev_decls(decls, index + 1u64)
             },
             false -> {}
         }
@@ -694,15 +694,15 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
 
     machine fill_20_args(
         args: @mutable [|tc|::ApplicationArg],
-        i: u64
+        index: u64
     )
-        requires args.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
+        requires args.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index
         reaches none {
-        transition i < 20u64 {
+        transition index < 20u64 {
             true -> {
-                args[i] = |tc|::ApplicationArg { value_id: i + 1u64, scalar_type: 64u64 };
-                fill_20_args(args, i + 1u64)
+                args[index] = |tc|::ApplicationArg { value_id: index + 1u64, scalar_type: 64u64 };
+                fill_20_args(args, index + 1u64)
             },
             false -> {}
         }

@@ -200,7 +200,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     op_range.has_end_arg = true;
     op_range.end_is_integer = true;
     op_range.end_term = |ec|::term_literal(5u64);
-    let r1: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
+    let second_value: |ec|::CustodyCheckOutcome = |ec|::check_core_each_operation(
         op_range,
         @mutable domains[..],
         @mutable intervals[..],
@@ -209,7 +209,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
         |ec|::empty_counts(),
         @empty_facts[0u64..0u64]
     );
-    assert_true(r1.status == |ec|::CUSTODY_OK);
+    assert_true(second_value.status == |ec|::CUSTODY_OK);
 
     // 2. SparseSplitOne at index 2 produces rest = [0, 2) U [3, 5) under place 11.field(7).
     mutable op_split: |ec|::CoreEachOpInput = base_op_input(|ec|::CORE_EACH_SPARSE_SPLIT_ONE, 2u64);
@@ -228,7 +228,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
         @mutable intervals[..],
         @mutable loans[..],
         @mutable scratch[..],
-        r1.counts,
+        second_value.counts,
         @empty_facts[0u64..0u64]
     );
     assert_true(r2.status == |ec|::CUSTODY_OK);

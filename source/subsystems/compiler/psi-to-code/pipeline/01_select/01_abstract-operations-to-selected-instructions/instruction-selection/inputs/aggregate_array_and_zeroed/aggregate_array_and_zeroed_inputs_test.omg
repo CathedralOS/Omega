@@ -188,8 +188,19 @@ public machine test_zeroed_structural_home_and_leaf_stores()
         tag_byte_size: 0u64
     };
     let leaves: [|az|::ZeroedLeafSpec; 5] = [l_rec, l_view, l_bytes, l_sum, l_skip];
-    let z: |az|::ZeroedStoreOp = |az|::ZeroedStoreOp { byte_offset: 0u64, width_bytes: 0u64 };
-    mutable stores: [|az|::ZeroedStoreOp; 10] = [z, z, z, z, z, z, z, z, z, z];
+    let third_value: |az|::ZeroedStoreOp = |az|::ZeroedStoreOp { byte_offset: 0u64, width_bytes: 0u64 };
+    mutable stores: [|az|::ZeroedStoreOp; 10] = [
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value
+    ];
     let plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
     assert_true(plan.valid);
     // 1 (record) + 2 (empty byte view ptr+len) + 3 (rev byte array 26,25,24) + 2 (tag 3B = 2+1) = 8!

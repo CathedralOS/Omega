@@ -49,15 +49,15 @@ machine require_true(
 
 machine intern_name(
     bufs: @mutable RegEnvTestBufs,
-    src: @[u8]
+    source: @[u8]
 ) -> |rv|::SliceRange {
     let start: u64 = bufs.name_len;
-    let len: u64 = src.length;
-    match start <= 512u64 && len <= 512u64 - start {
+    let byte_length: u64 = source.length;
+    match start <= 512u64 && byte_length <= 512u64 - start {
         true -> {
-            copy_loop(bufs, start, src, len, 0u64);
-            bufs.name_len = start + len;
-            |rv|::SliceRange { start: start, end: start + len }
+            copy_loop(bufs, start, source, byte_length, 0u64);
+            bufs.name_len = start + byte_length;
+            |rv|::SliceRange { start: start, end: start + byte_length }
         },
         _ -> |rv|::SliceRange { start: 0u64, end: 0u64 }
     }
@@ -65,16 +65,16 @@ machine intern_name(
     machine copy_loop(
         bufs: @mutable RegEnvTestBufs,
         start: u64,
-        src: @[u8],
-        len: u64,
+        source: @[u8],
+        byte_length: u64,
         byte_index: u64
     )
-        requires start <= 512u64 && len <= 512u64 - start && len <= src.length && byte_index <= len
-        terminates by len - byte_index {
-        match byte_index < len {
+        requires start <= 512u64 && byte_length <= 512u64 - start && byte_length <= source.length && byte_index <= byte_length
+        terminates by byte_length - byte_index {
+        match byte_index < byte_length {
             true -> {
-                bufs.name_pool[start + byte_index] = src[byte_index];
-                copy_loop(bufs, start, src, len, byte_index + 1u64)
+                bufs.name_pool[start + byte_index] = source[byte_index];
+                copy_loop(bufs, start, source, byte_length, byte_index + 1u64)
             },
             _ -> {}
         }
@@ -102,16 +102,16 @@ machine make_digest(
     out
 
     machine fill(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         seed: u8,
         byte_index: u64
     )
-        requires dst.length == 32u64 && seed <= 200u8 && byte_index <= 32u64
+        requires destination.length == 32u64 && seed <= 200u8 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             true -> {
-                dst[byte_index] = seed + (byte_index as u8);
-                fill(dst, seed, byte_index + 1u64)
+                destination[byte_index] = seed + (byte_index as u8);
+                fill(destination, seed, byte_index + 1u64)
             },
             _ -> {}
         }
@@ -529,19 +529,19 @@ public machine test_alpha_physical_register_model_and_allocation_window(
     require_true(!|al|::alpha_register(65535u16).found);
 
     // Resolve the actual pool ranges read by the validator and allocator.
-    let c: |rm|::PreservationConvention = model.convention;
-    require_true(c.result_views.start == 0 && c.result_views.end == 1);
-    require_true(c.fixed.start == 1 && c.fixed.end == 3);
-    require_true(c.argument_views.start == 16 && c.argument_views.end == 24);
-    require_true(c.callee_saved.start == 24 && c.callee_saved.end == 32);
-    require_true(c.caller_saved.start == 256 && c.caller_saved.end == 502);
-    require_true(c.stack_alignment == 16 && c.red_zone_bytes == 0);
+    let count: |rm|::PreservationConvention = model.convention;
+    require_true(count.result_views.start == 0 && count.result_views.end == 1);
+    require_true(count.fixed.start == 1 && count.fixed.end == 3);
+    require_true(count.argument_views.start == 16 && count.argument_views.end == 24);
+    require_true(count.callee_saved.start == 24 && count.callee_saved.end == 32);
+    require_true(count.caller_saved.start == 256 && count.caller_saved.end == 502);
+    require_true(count.stack_alignment == 16 && count.red_zone_bytes == 0);
     check_clobbers(@model, 0);
 
     mutable encoded: [u8; 32768];
     mutable flags: [bool8; 256];
     mutable none: [|rm|::RegisterReservationOverlay; 1];
-    let conventions: [|rm|::PreservationConvention; 1] = [c];
+    let conventions: [|rm|::PreservationConvention; 1] = [count];
     let validated: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
         @mutable _bufs.enc,
         @mutable encoded[..],
@@ -580,7 +580,7 @@ public machine test_alpha_physical_register_model_and_allocation_window(
     };
 
     machine check_clobbers(
-        m: @|al|::AlphaPhysicalModel,
+        mask: @|al|::AlphaPhysicalModel,
         slot: u64
     )
         requires slot <= 246
@@ -593,33 +593,33 @@ public machine test_alpha_physical_register_model_and_allocation_window(
                     slot < 22 -> slot + 2,
                     _ -> slot + 10
                 };
-                require_true((m.view_unit_pool[256 + slot] as u64) == expected);
-                check_clobbers(m, slot + 1)
+                require_true((mask.view_unit_pool[256 + slot] as u64) == expected);
+                check_clobbers(mask, slot + 1)
             },
             false -> {}
         }
     }
 
     machine check_views(
-        m: @|al|::AlphaPhysicalModel,
-        idx: u64
+        mask: @|al|::AlphaPhysicalModel,
+        index: u64
     )
-        requires idx <= 256u64
-        terminates by 256u64 - idx
+        requires index <= 256u64
+        terminates by 256u64 - index
         crashes? Trap {
-        match idx >= 256u64 {
+        match index >= 256u64 {
             true -> {},
             false -> {
-                let v: |rv|::RegisterView = m.views[idx];
-                let u: |rv|::RegisterUnit = m.units[idx];
-                let lk: |al|::AlphaRegisterLookup = |al|::alpha_register(v.id);
-                require_true(u.id == (idx as u16) && u.bits == 64u16 && u.kind == |rv|::UNIT_KIND_INTEGER_LANE);
-                require_true(v.id == (idx as u16) && v.bits == 64u16 && v.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW);
-                require_true(lk.found && (lk.register as u64) == idx);
-                let expected_alloc: bool8 = idx >= 16u64 && idx < 32u64;
-                require_true(v.allocatable == expected_alloc);
-                require_true(m.class_view_pool[idx] == v.id && m.view_unit_pool[idx] == u.id);
-                check_views(m, idx + 1u64)
+                let value: |rv|::RegisterView = mask.views[index];
+                let unit_value: |rv|::RegisterUnit = mask.units[index];
+                let lk: |al|::AlphaRegisterLookup = |al|::alpha_register(value.id);
+                require_true(unit_value.id == (index as u16) && unit_value.bits == 64u16 && unit_value.kind == |rv|::UNIT_KIND_INTEGER_LANE);
+                require_true(value.id == (index as u16) && value.bits == 64u16 && value.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW);
+                require_true(lk.found && (lk.register as u64) == index);
+                let expected_alloc: bool8 = index >= 16u64 && index < 32u64;
+                require_true(value.allocatable == expected_alloc);
+                require_true(mask.class_view_pool[index] == value.id && mask.view_unit_pool[index] == unit_value.id);
+                check_views(mask, index + 1u64)
             }
         }
     }
@@ -671,7 +671,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     check_caller_pool(@model, 0u64);
 
     machine check_args(
-        m: @|rv64|::Riscv64PhysicalModel,
+        mask: @|rv64|::Riscv64PhysicalModel,
         slot: u64
     )
         requires slot <= 8u64
@@ -680,94 +680,94 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
         match slot >= 8u64 {
             true -> {},
             false -> {
-                require_true(m.view_unit_pool[64u64 + slot] == ((10u64 + slot) as u16));
-                require_true(m.view_unit_pool[72u64 + slot] == ((42u64 + slot) as u16));
-                check_args(m, slot + 1u64)
+                require_true(mask.view_unit_pool[64u64 + slot] == ((10u64 + slot) as u16));
+                require_true(mask.view_unit_pool[72u64 + slot] == ((42u64 + slot) as u16));
+                check_args(mask, slot + 1u64)
             }
         }
     }
 
     machine check_views(
-        m: @|rv64|::Riscv64PhysicalModel,
-        idx: u64
+        mask: @|rv64|::Riscv64PhysicalModel,
+        index: u64
     )
-        requires idx <= 64u64
-        terminates by 64u64 - idx
+        requires index <= 64u64
+        terminates by 64u64 - index
         crashes? Trap {
-        match idx >= 64u64 {
+        match index >= 64u64 {
             true -> {},
             false -> {
-                let v: |rv|::RegisterView = m.views[idx];
-                let u: |rv|::RegisterUnit = m.units[idx];
-                let lk: |rv64|::Riscv64RegisterLookup = |re|::register_environment_riscv64_register(v.id);
-                require_true(u.id == (idx as u16) && u.bits == 64u16);
-                require_true(v.id == (idx as u16) && v.bits == 64u16 && v.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW);
-                let expected_kind: u8 = match idx < 32u64 {
+                let value: |rv|::RegisterView = mask.views[index];
+                let unit_value: |rv|::RegisterUnit = mask.units[index];
+                let lk: |rv64|::Riscv64RegisterLookup = |re|::register_environment_riscv64_register(value.id);
+                require_true(unit_value.id == (index as u16) && unit_value.bits == 64u16);
+                require_true(value.id == (index as u16) && value.bits == 64u16 && value.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW);
+                let expected_kind: u8 = match index < 32u64 {
                     true ->
-                        match idx == 2u64 {
+                        match index == 2u64 {
                             true -> |rv|::UNIT_KIND_STACK_POINTER,
                             false -> |rv|::UNIT_KIND_INTEGER_LANE
                         },
                     false -> |rv|::UNIT_KIND_VECTOR_LANE
                 };
-                require_true(u.kind == expected_kind);
-                let expected_bank: u8 = match idx < 32u64 {
+                require_true(unit_value.kind == expected_kind);
+                let expected_bank: u8 = match index < 32u64 {
                     true -> |rv64|::RISCV64_BANK_X,
                     false -> |rv64|::RISCV64_BANK_F
                 };
-                let expected_reg: u8 = match idx < 32u64 {
-                    true -> idx as u8,
-                    false -> (idx - 32u64) as u8
+                let expected_reg: u8 = match index < 32u64 {
+                    true -> index as u8,
+                    false -> (index - 32u64) as u8
                 };
                 require_true(lk.found && lk.bank == expected_bank && lk.register == expected_reg);
-                let expected_alloc: bool8 = match idx < 32u64 {
-                    true -> idx == 9u64 || (idx >= 18u64 && idx <= 27u64),
+                let expected_alloc: bool8 = match index < 32u64 {
+                    true -> index == 9u64 || (index >= 18u64 && index <= 27u64),
                     false -> {
-                        let fr: u64 = idx - 32u64;
+                        let fr: u64 = index - 32u64;
                         fr == 8u64 || fr == 9u64 || (fr >= 18u64 && fr <= 27u64)
                     }
                 };
-                require_true(v.allocatable == expected_alloc);
-                require_true(m.class_view_pool[idx] == v.id && m.view_unit_pool[idx] == u.id);
-                check_views(m, idx + 1u64)
+                require_true(value.allocatable == expected_alloc);
+                require_true(mask.class_view_pool[index] == value.id && mask.view_unit_pool[index] == unit_value.id);
+                check_views(mask, index + 1u64)
             }
         }
     }
 
     machine check_callee_pool(
-        m: @|rv64|::Riscv64PhysicalModel,
-        idx: u64
+        mask: @|rv64|::Riscv64PhysicalModel,
+        index: u64
     )
-        requires idx <= 24u64
-        terminates by 24u64 - idx
+        requires index <= 24u64
+        terminates by 24u64 - index
         crashes? Trap {
-        match idx >= 24u64 {
+        match index >= 24u64 {
             true -> {},
             false -> {
-                let u: u16 = m.view_unit_pool[88u64 + idx];
-                require_true(|rv64|::riscv64_unit_is_callee_saved(u));
-                require_true(!|rv64|::riscv64_unit_is_caller_saved(u));
-                require_true(!|rv64|::riscv64_unit_is_fixed(u));
-                check_callee_pool(m, idx + 1u64)
+                let unit_value: u16 = mask.view_unit_pool[88u64 + index];
+                require_true(|rv64|::riscv64_unit_is_callee_saved(unit_value));
+                require_true(!|rv64|::riscv64_unit_is_caller_saved(unit_value));
+                require_true(!|rv64|::riscv64_unit_is_fixed(unit_value));
+                check_callee_pool(mask, index + 1u64)
             }
         }
     }
 
     machine check_caller_pool(
-        m: @|rv64|::Riscv64PhysicalModel,
-        idx: u64
+        mask: @|rv64|::Riscv64PhysicalModel,
+        index: u64
     )
-        requires idx <= 36u64
-        terminates by 36u64 - idx
+        requires index <= 36u64
+        terminates by 36u64 - index
         crashes? Trap {
-        match idx >= 36u64 {
+        match index >= 36u64 {
             true -> {},
             false -> {
-                let u: u16 = m.view_unit_pool[112u64 + idx];
-                require_true(|rv64|::riscv64_unit_is_caller_saved(u));
-                require_true(!|rv64|::riscv64_unit_is_callee_saved(u));
-                require_true(!|rv64|::riscv64_unit_is_fixed(u));
-                check_caller_pool(m, idx + 1u64)
+                let unit_value: u16 = mask.view_unit_pool[112u64 + index];
+                require_true(|rv64|::riscv64_unit_is_caller_saved(unit_value));
+                require_true(!|rv64|::riscv64_unit_is_callee_saved(unit_value));
+                require_true(!|rv64|::riscv64_unit_is_fixed(unit_value));
+                check_caller_pool(mask, index + 1u64)
             }
         }
     }
@@ -832,15 +832,15 @@ public machine test_wired_all_register_environment_entrypoints(
     require_true(!sel_small.ok && sel_small.count == 0u64);
 
     machine fill_keys(
-        dst: @mutable [u32],
-        idx: u64
+        destination: @mutable [u32],
+        index: u64
     )
-        requires dst.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx {
-        match idx < 32u64 {
+        requires destination.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        match index < 32u64 {
             true -> {
-                dst[idx] = 1000u32 + (idx as u32);
-                fill_keys(dst, idx + 1u64)
+                destination[index] = 1000u32 + (index as u32);
+                fill_keys(destination, index + 1u64)
             },
             _ -> {}
         }
@@ -848,45 +848,45 @@ public machine test_wired_all_register_environment_entrypoints(
 
     machine fill_reverse_overlays(
         pool: @mutable [u8],
-        dst: @mutable [|rm|::RegisterReservationOverlay],
-        idx: u64
+        destination: @mutable [|rm|::RegisterReservationOverlay],
+        index: u64
     )
-        requires pool.length == 256u64 && dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires pool.length == 256u64 && destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             true -> {
-                let rev: u64 = 47u64 - idx;
-                let base: u64 = idx * 4u64;
+                let rev: u64 = 47u64 - index;
+                let base: u64 = index * 4u64;
                 pool[base] = 111u8;
                 pool[base + 1u64] = 118u8;
                 pool[base + 2u64] = (48u64 + (rev / 10u64)) as u8;
                 pool[base + 3u64] = (48u64 + (rev % 10u64)) as u8;
-                dst[idx] = |rm|::RegisterReservationOverlay {
+                destination[index] = |rm|::RegisterReservationOverlay {
                     name: |rv|::SliceRange { start: base, end: base + 4u64 },
                     reason: |rp|::RES_REASON_STACK_POINTER,
                     units: |rv|::SliceRange { start: 0u64, end: 1u64 }
                 };
-                fill_reverse_overlays(pool, dst, idx + 1u64)
+                fill_reverse_overlays(pool, destination, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine copy_sorted_inputs(
-        src: @[|rv|::SliceRange],
-        dst: @mutable [|rm|::RegisterReservationOverlay],
-        idx: u64
+        source: @[|rv|::SliceRange],
+        destination: @mutable [|rm|::RegisterReservationOverlay],
+        index: u64
     )
-        requires src.length == 48u64 && dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires source.length == 48u64 && destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             true -> {
-                dst[idx] = |rm|::RegisterReservationOverlay {
-                    name: src[idx],
+                destination[index] = |rm|::RegisterReservationOverlay {
+                    name: source[index],
                     reason: |rp|::RES_REASON_STACK_POINTER,
                     units: |rv|::SliceRange { start: 0u64, end: 1u64 }
                 };
-                copy_sorted_inputs(src, dst, idx + 1u64)
+                copy_sorted_inputs(source, destination, index + 1u64)
             },
             _ -> {}
         }
@@ -895,18 +895,18 @@ public machine test_wired_all_register_environment_entrypoints(
     machine verify_sorted_overlays(
         pool: @[u8],
         sorted: @[|rv|::SliceRange],
-        idx: u64
+        index: u64
     )
-        requires pool.length == 256u64 && sorted.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires pool.length == 256u64 && sorted.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             true -> {
-                let r: |rv|::SliceRange = sorted[idx];
-                require_true(r.start <= 252u64 && r.end == r.start + 4u64);
-                require_true(pool[r.start + 2u64] == ((48u64 + (idx / 10u64)) as u8));
-                require_true(pool[r.start + 3u64] == ((48u64 + (idx % 10u64)) as u8));
-                verify_sorted_overlays(pool, sorted, idx + 1u64)
+                let range_value: |rv|::SliceRange = sorted[index];
+                require_true(range_value.start <= 252u64 && range_value.end == range_value.start + 4u64);
+                require_true(pool[range_value.start + 2u64] == ((48u64 + (index / 10u64)) as u8));
+                require_true(pool[range_value.start + 3u64] == ((48u64 + (index % 10u64)) as u8));
+                verify_sorted_overlays(pool, sorted, index + 1u64)
             },
             _ -> {}
         }

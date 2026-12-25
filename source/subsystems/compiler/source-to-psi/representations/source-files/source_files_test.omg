@@ -101,9 +101,9 @@ public machine test_loaded_sources_and_origin_classification(
     require_true(def.scope == |sf|::DEPENDENCY_SCOPE_PRODUCT);
 
     // LoadedSources batch assembly, lookup, and dynamic growth beyond legacy 64-item / 8 KiB caps.
-    let p0: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8];
+    let first_param: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8];
     let t0: [u8; 4] = [100u8, 97u8, 116u8, 97u8];
-    let p1: [u8; 8] = [99u8, 111u8, 114u8, 101u8, 46u8, 111u8, 109u8, 103u8];
+    let second_param: [u8; 8] = [99u8, 111u8, 114u8, 101u8, 46u8, 111u8, 109u8, 103u8];
     let t1: [u8; 0] = [];
     |sf|::loaded_sources_clear(@mutable bufs.sources);
     require_true(bufs.sources.batch.start == 0u64 && bufs.sources.batch.len == 0u64);
@@ -113,13 +113,20 @@ public machine test_loaded_sources_and_origin_classification(
             crash Trap;
         },
         |sf|::LoadedSourcesCreateOutcome::Ok { sources as empty } -> {
-            transition |sf|::loaded_sources_push(move empty, 1u32, @p0[..], @t0[..], |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT) {
+            transition |sf|::loaded_sources_push(move empty, 1u32, @first_param[..], @t0[..], |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT) {
                 |sf|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
                     |sf|::loaded_sources_release(move failed);
                     crash Trap;
                 },
                 |sf|::LoadedSourcesPushOutcome::Ok { sources as one } -> {
-                    transition |sf|::loaded_sources_push(move one, 2u32, @p1[..], @t1[..], |sf|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY, |sf|::DEPENDENCY_SCOPE_BUILD) {
+                    transition |sf|::loaded_sources_push(
+                            move one,
+                            2u32,
+                            @second_param[..],
+                            @t1[..],
+                            |sf|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY,
+                            |sf|::DEPENDENCY_SCOPE_BUILD
+                        ) {
                         |sf|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
                             |sf|::loaded_sources_release(move failed);
                             crash Trap;
@@ -142,7 +149,7 @@ public machine test_loaded_sources_and_origin_classification(
                                     require_true(!|sf|::source_origin_is_toolchain(items[0].origin));
                                     require_true(|sf|::source_origin_is_toolchain(items[1].origin));
                                     // Grow well past the retired 64-item cap.
-                                    let grown: |sf|::LoadedSources = push_many(move two, 160u64, 100u32, @p0[..], @t0[..]);
+                                    let grown: |sf|::LoadedSources = push_many(move two, 160u64, 100u32, @first_param[..], @t0[..]);
                                     require_true(|sf|::loaded_sources_len(@grown) == 162u64);
                                     require_true(|sf|::loaded_sources_find_by_id(@grown, 259u32) == 161u64);
                                     require_true(|sf|::loaded_sources_text_matches(@grown, 161u64, @t0[..]));

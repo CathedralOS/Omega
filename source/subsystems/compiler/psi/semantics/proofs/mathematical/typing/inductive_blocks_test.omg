@@ -112,7 +112,7 @@ public machine test_mutual_family_parameters()
         mutable reduction_args: [u32; 32];
 
         mutable state: |blocks|::State = |blocks|::State { term_len: 9, level_len: 2, budget: |tw|::budget_default(), .. };
-        mutable ctx: [u32; 8];
+        mutable context: [u32; 8];
         mutable frames_types: [|types|::Slot; 128];
         mutable frames: [|tc|::JudgmentFrame; 32];
         mutable applications: [|delta|::Application; 64];
@@ -144,7 +144,7 @@ public machine test_mutual_family_parameters()
             @mutable args[..],
             @mutable seen[..],
             @mutable pending[..],
-            @mutable ctx[..],
+            @mutable context[..],
             @mutable frames_types[..],
             @mutable frames[..],
             @mutable applications[..],
@@ -224,7 +224,7 @@ public machine test_constructor_positivity_and_universe_bounds()
         mutable constructors: [|rules|::Constructor; 1];
         mutable storage: [u32; 8];
         mutable state: |blocks|::State = |blocks|::State { term_len: 5, level_len: 1, budget: |tw|::budget_default(), .. };
-        mutable ctx: [u32; 8];
+        mutable context: [u32; 8];
         mutable frames_types: [|types|::Slot; 128];
         mutable frames: [|tc|::JudgmentFrame; 32];
         mutable applications: [|delta|::Application; 64];
@@ -254,7 +254,7 @@ public machine test_constructor_positivity_and_universe_bounds()
             @mutable args[..],
             @mutable seen[..],
             @mutable pending[..],
-            @mutable ctx[..],
+            @mutable context[..],
             @mutable frames_types[..],
             @mutable frames[..],
             @mutable applications[..],
@@ -288,13 +288,13 @@ public machine test_integer_recursor_types()
     let nat: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], theory.core.nat);
     let zero: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], theory.core.nat_zero);
     let succ: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], theory.core.nat_succ, zero);
-    let rec: u32 = |ints|::term_constant_level(@mutable arena, @mutable terms[..], theory.core.nat_rec, |ints|::TYPE_ZERO);
+    let record: u32 = |ints|::term_constant_level(@mutable arena, @mutable terms[..], theory.core.nat_rec, |ints|::TYPE_ZERO);
     let motive: u32 = |ints|::term_lambda(@mutable arena, @mutable terms[..], nat, nat);
-    let v: u32 = |ints|::term_variable(@mutable arena, @mutable terms[..], 0);
-    let inner: u32 = |ints|::term_lambda(@mutable arena, @mutable terms[..], nat, v);
+    let entry_value: u32 = |ints|::term_variable(@mutable arena, @mutable terms[..], 0);
+    let inner: u32 = |ints|::term_lambda(@mutable arena, @mutable terms[..], nat, entry_value);
     let step: u32 = |ints|::term_lambda(@mutable arena, @mutable terms[..], nat, inner);
-    let fold: u32 = |ints|::term_apply_four(@mutable arena, @mutable terms[..], rec, motive, zero, step, succ);
-    let neutral: u32 = |ints|::term_apply_four(@mutable arena, @mutable terms[..], rec, motive, zero, step, v);
+    let fold: u32 = |ints|::term_apply_four(@mutable arena, @mutable terms[..], record, motive, zero, step, succ);
+    let neutral: u32 = |ints|::term_apply_four(@mutable arena, @mutable terms[..], record, motive, zero, step, entry_value);
     let goal: u32 = |ints|::term_id(@mutable arena, @mutable terms[..], nat, fold, zero);
     let proof: u32 = |ints|::term_refl(@mutable arena, @mutable terms[..], nat, zero);
     let equation: |tw|::Declaration = |tw|::Declaration {
@@ -310,18 +310,18 @@ public machine test_integer_recursor_types()
     levels[1] = initial[1];
     levels[2] = initial[2];
     mutable checked_entries: [|tw|::SignatureEntry; 28];
-    let n: u64 = arena.term_count;
-    transition n <= 16384 {
+    let total_count: u64 = arena.term_count;
+    transition total_count <= 16384 {
         false -> {
             crash Trap;
         },
         true -> {
-            let len: u32 = n as u32;
+            let byte_length: u32 = total_count as u32;
             let recursor: u64 = theory.core.nat_rec as u64;
             require_true(arena.declaration_count == 28);
             let all: |spe|::SignatureCheckResult = verify_signature(
                 @mutable terms[..],
-                len,
+                byte_length,
                 @decls[..28],
                 0,
                 @mutable levels[..],
@@ -332,7 +332,7 @@ public machine test_integer_recursor_types()
             decls[8] = equation;
             let admitted: |spe|::SignatureCheckResult = verify_signature(
                 @mutable terms[..],
-                len,
+                byte_length,
                 @decls[..9],
                 0,
                 @mutable levels[..],
@@ -427,7 +427,7 @@ public machine test_integer_recursor_types()
                 admitted.level_len,
                 @mutable checked_entries[..]
             ).status == |tc|::TYPE_OK);
-            require_true(verify_signature(@mutable terms[..], len, @decls[..8], 1, @mutable levels[..], 3, @mutable checked_entries[..]).status == |blocks|::INVALID_BLOCK);
+            require_true(verify_signature(@mutable terms[..], byte_length, @decls[..8], 1, @mutable levels[..], 3, @mutable checked_entries[..]).status == |blocks|::INVALID_BLOCK);
             transition recursor < 8 {
                 false -> {
                     crash Trap;
@@ -436,7 +436,7 @@ public machine test_integer_recursor_types()
                     decls[recursor].ty = decls[0].ty;
                     let bad: |spe|::SignatureCheckResult = verify_signature(
                         @mutable terms[..],
-                        len,
+                        byte_length,
                         @decls[..8],
                         0,
                         @mutable levels[..],
@@ -452,7 +452,7 @@ public machine test_integer_recursor_types()
 
 public machine verify_signature(
     terms: @mutable [|tw|::TermNode],
-    len: u32,
+    byte_length: u32,
     decls: @[|tw|::Declaration],
     base: u64,
     levels: @mutable [|lv|::LevelNode],
@@ -468,7 +468,7 @@ public machine verify_signature(
     mutable constructors: [|rules|::Constructor; 5];
     mutable recursive: [|rules|::RecursiveField; 2];
     mutable storage: [u32; 32];
-    mutable ctx: [u32; 128];
+    mutable context: [u32; 128];
     mutable frames_types: [|types|::Slot; 4096];
     mutable frames: [|tc|::JudgmentFrame; 512];
     mutable applications: [|delta|::Application; 128];
@@ -484,7 +484,7 @@ public machine verify_signature(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         terms,
-        len,
+        byte_length,
         levels,
         level_len,
         decls,
@@ -498,7 +498,7 @@ public machine verify_signature(
         @mutable args[..],
         @mutable seen[..],
         @mutable pending[..],
-        @mutable ctx[..],
+        @mutable context[..],
         @mutable frames_types[..],
         @mutable frames[..],
         @mutable applications[..],
@@ -577,9 +577,9 @@ public machine test_indexed_mutual_recursion_under_a_function()
     levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, .. };
     levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, .. };
     levels[2] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 1, .. };
-    let v0: u32 = |b|::variable(@mutable arena, @mutable terms[..], 0);
-    let v1: u32 = |b|::variable(@mutable arena, @mutable terms[..], 1);
-    let v2: u32 = |b|::variable(@mutable arena, @mutable terms[..], 2);
+    let first_value: u32 = |b|::variable(@mutable arena, @mutable terms[..], 0);
+    let second_value: u32 = |b|::variable(@mutable arena, @mutable terms[..], 1);
+    let third_value: u32 = |b|::variable(@mutable arena, @mutable terms[..], 2);
     let v3: u32 = |b|::variable(@mutable arena, @mutable terms[..], 3);
     let v4: u32 = |b|::variable(@mutable arena, @mutable terms[..], 4);
     let v5: u32 = |b|::variable(@mutable arena, @mutable terms[..], 5);
@@ -593,39 +593,39 @@ public machine test_indexed_mutual_recursion_under_a_function()
     let odd: u32 = |b|::constant(@mutable arena, @mutable terms[..], 1);
     let tip: u32 = |b|::constant(@mutable arena, @mutable terms[..], 2);
     let step: u32 = |b|::constant(@mutable arena, @mutable terms[..], 3);
-    let even_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], even, v0);
+    let even_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], even, first_value);
     let even_range: u32 = |b|::pi(@mutable arena, @mutable terms[..], even_t, universe);
     let even_motive: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, even_range);
-    let odd_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], odd, v0);
+    let odd_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], odd, first_value);
     let odd_range: u32 = |b|::pi(@mutable arena, @mutable terms[..], odd_t, universe);
     let odd_motive: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, odd_range);
     let tip_type: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, even_t);
     let odd_one: u32 = |b|::apply(@mutable arena, @mutable terms[..], odd, one);
     let step_type: u32 = |b|::pi(@mutable arena, @mutable terms[..], tip_type, odd_one);
     // Each recursor binds both motives, both cases, an index and a value.
-    let tip_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], tip, v0);
-    let on_tip: u32 = |b|::apply(@mutable arena, @mutable terms[..], v2, v0);
+    let tip_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], tip, first_value);
+    let on_tip: u32 = |b|::apply(@mutable arena, @mutable terms[..], third_value, first_value);
     let tip_ret: u32 = |b|::apply(@mutable arena, @mutable terms[..], on_tip, tip_t);
     let tip_case: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, tip_ret);
-    let child_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], v1, v0);
-    let on_child: u32 = |b|::apply(@mutable arena, @mutable terms[..], v4, v0);
+    let child_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], second_value, first_value);
+    let on_child: u32 = |b|::apply(@mutable arena, @mutable terms[..], v4, first_value);
     let child_ret: u32 = |b|::apply(@mutable arena, @mutable terms[..], on_child, child_t);
     let hypothesis: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, child_ret);
-    let step_f: u32 = |b|::apply(@mutable arena, @mutable terms[..], step, v1);
+    let step_f: u32 = |b|::apply(@mutable arena, @mutable terms[..], step, second_value);
     let on_step: u32 = |b|::apply(@mutable arena, @mutable terms[..], v3, one);
     let step_ret: u32 = |b|::apply(@mutable arena, @mutable terms[..], on_step, step_f);
     let after_hypothesis: u32 = |b|::pi(@mutable arena, @mutable terms[..], hypothesis, step_ret);
     let step_case: u32 = |b|::pi(@mutable arena, @mutable terms[..], tip_type, after_hypothesis);
-    let even_at_index: u32 = |b|::apply(@mutable arena, @mutable terms[..], v5, v1);
-    let even_result: u32 = |b|::apply(@mutable arena, @mutable terms[..], even_at_index, v0);
+    let even_at_index: u32 = |b|::apply(@mutable arena, @mutable terms[..], v5, second_value);
+    let even_result: u32 = |b|::apply(@mutable arena, @mutable terms[..], even_at_index, first_value);
     let even_value: u32 = |b|::pi(@mutable arena, @mutable terms[..], even_t, even_result);
     let even_index: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, even_value);
     let even_step: u32 = |b|::pi(@mutable arena, @mutable terms[..], step_case, even_index);
     let even_tip: u32 = |b|::pi(@mutable arena, @mutable terms[..], tip_case, even_step);
     let even_odd: u32 = |b|::pi(@mutable arena, @mutable terms[..], odd_motive, even_tip);
     let even_rec: u32 = |b|::pi(@mutable arena, @mutable terms[..], even_motive, even_odd);
-    let odd_at_index: u32 = |b|::apply(@mutable arena, @mutable terms[..], v4, v1);
-    let odd_result: u32 = |b|::apply(@mutable arena, @mutable terms[..], odd_at_index, v0);
+    let odd_at_index: u32 = |b|::apply(@mutable arena, @mutable terms[..], v4, second_value);
+    let odd_result: u32 = |b|::apply(@mutable arena, @mutable terms[..], odd_at_index, first_value);
     let odd_value: u32 = |b|::pi(@mutable arena, @mutable terms[..], odd_t, odd_result);
     let odd_index: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, odd_value);
     let odd_step: u32 = |b|::pi(@mutable arena, @mutable terms[..], step_case, odd_index);
@@ -637,9 +637,9 @@ public machine test_indexed_mutual_recursion_under_a_function()
     let even_predicate: u32 = |b|::lambda(@mutable arena, @mutable terms[..], two, even_constant);
     let odd_constant: u32 = |b|::lambda(@mutable arena, @mutable terms[..], odd_t, two);
     let odd_predicate: u32 = |b|::lambda(@mutable arena, @mutable terms[..], two, odd_constant);
-    let leaf: u32 = |b|::lambda(@mutable arena, @mutable terms[..], two, v0);
+    let leaf: u32 = |b|::lambda(@mutable arena, @mutable terms[..], two, first_value);
     let hyp_type: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, two);
-    let select: u32 = |b|::apply(@mutable arena, @mutable terms[..], v0, zero);
+    let select: u32 = |b|::apply(@mutable arena, @mutable terms[..], first_value, zero);
     let select_zero: u32 = |b|::lambda(@mutable arena, @mutable terms[..], hyp_type, select);
     let branch: u32 = |b|::lambda(@mutable arena, @mutable terms[..], tip_type, select_zero);
     let scrutinee: u32 = |b|::apply(@mutable arena, @mutable terms[..], step, tip);

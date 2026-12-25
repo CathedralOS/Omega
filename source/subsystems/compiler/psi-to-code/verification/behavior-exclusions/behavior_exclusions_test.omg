@@ -42,41 +42,41 @@ machine require_true(
 }
 
 machine repeat32(
-    b: u8
+    byte: u8
 ) -> [u8; 32] {
     [
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte
     ]
 }
 
@@ -668,8 +668,8 @@ public machine test_wired_all_behavior_exclusions_entrypoints(
     let phys_res: |phys|::PhysicalClosureResult = |entry|::behavior_exclusions_validate_physical_authority_closure(empty_ex, @leaves[..]);
     require_true(phys_res.status == |phys|::PHYS_OK);
 
-    let z: [u8; 32] = |entry|::behavior_exclusions_zero_digest32();
-    require_true(|entry|::behavior_exclusions_digest32_eq(z, z));
+    let third_value: [u8; 32] = |entry|::behavior_exclusions_zero_digest32();
+    require_true(|entry|::behavior_exclusions_digest32_eq(third_value, third_value));
 }
 
 public machine test_exclusions_and_receipts_unbounded_slices(
@@ -874,16 +874,16 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     machine insert_range_svcs(
         svcs: @mutable [u64],
         counts: @mutable |ex|::ExclusionCounts,
-        cur: u64,
+        current: u64,
         end: u64
     )
-        requires cur <= end
+        requires current <= end
         crashes? Trap
-        terminates by end - cur {
-        transition cur < end {
+        terminates by end - current {
+        transition current < end {
             true -> {
-                require_true(|entry|::behavior_exclusions_with_service_into(svcs, counts, cur));
-                insert_range_svcs(svcs, counts, cur + 1u64, end)
+                require_true(|entry|::behavior_exclusions_with_service_into(svcs, counts, current));
+                insert_range_svcs(svcs, counts, current + 1u64, end)
             },
             _ -> {}
         }
@@ -892,16 +892,16 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     machine insert_range_abs(
         abs: @mutable [u64],
         counts: @mutable |ex|::ExclusionCounts,
-        cur: u64,
+        current: u64,
         end: u64
     )
-        requires cur <= end
+        requires current <= end
         crashes? Trap
-        terminates by end - cur {
-        transition cur < end {
+        terminates by end - current {
+        transition current < end {
             true -> {
-                require_true(|entry|::behavior_exclusions_with_absent_service_into(abs, counts, cur));
-                insert_range_abs(abs, counts, cur + 1u64, end)
+                require_true(|entry|::behavior_exclusions_with_absent_service_into(abs, counts, current));
+                insert_range_abs(abs, counts, current + 1u64, end)
             },
             _ -> {}
         }
@@ -910,18 +910,18 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     machine init_service_pool_24(
         pool: @mutable [u8],
         spans: @mutable [|rcpt|::ByteSpan],
-        i: u64
+        index: u64
     )
-        requires pool.length >= 128u64 && spans.length >= 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires pool.length >= 128u64 && spans.length >= 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             true -> {
-                let start: u64 = 8u64 + (i * 4u64);
+                let start: u64 = 8u64 + (index * 4u64);
                 pool[start] = 115u8;
-                pool[start + 1u64] = (48u64 + (i / 10u64)) as u8;
-                pool[start + 2u64] = (48u64 + (i % 10u64)) as u8;
-                spans[i] = |rcpt|::ByteSpan { start: start, len: 3u64 };
-                init_service_pool_24(pool, spans, i + 1u64)
+                pool[start + 1u64] = (48u64 + (index / 10u64)) as u8;
+                pool[start + 2u64] = (48u64 + (index % 10u64)) as u8;
+                spans[index] = |rcpt|::ByteSpan { start: start, len: 3u64 };
+                init_service_pool_24(pool, spans, index + 1u64)
             },
             _ -> {}
         }
@@ -929,55 +929,55 @@ public machine test_exclusions_and_receipts_unbounded_slices(
 
     machine init_machines_32(
         machines: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires machines.length >= 32u64 && i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires machines.length >= 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                machines[i] = 100u64 + i;
-                init_machines_32(machines, i + 1u64)
+                machines[index] = 100u64 + index;
+                init_machines_32(machines, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_digest32(
-        b: u8
+        byte: u8
     ) -> [u8; 32] {
         [
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b,
-            b
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte
         ]
     }
 }
@@ -1134,23 +1134,23 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
     machine init_machine_chain_72(
         machines: @mutable [|clo|::MachineBehaviorNode],
         ops: @mutable [|clo|::BehaviorOpNode],
-        i: u64
+        index: u64
     )
-        requires machines.length >= 72u64 && ops.length >= 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires machines.length >= 72u64 && ops.length >= 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             true -> {
-                machines[i] = |clo|::MachineBehaviorNode {
-                    machine_id: 100u64 + i,
+                machines[index] = |clo|::MachineBehaviorNode {
+                    machine_id: 100u64 + index,
                     has_unoptimized_behavior: true,
-                    ops_start: i,
+                    ops_start: index,
                     ops_len: 1u64
                 };
-                ops[i] = match i < 71u64 {
-                    true -> |clo|::BehaviorOpNode { kind: |clo|::BOP_INVOCATION, target_id: 101u64 + i },
+                ops[index] = match index < 71u64 {
+                    true -> |clo|::BehaviorOpNode { kind: |clo|::BOP_INVOCATION, target_id: 101u64 + index },
                     false -> |clo|::BehaviorOpNode { kind: |clo|::BOP_INSTRUCTION_SERVICE, target_id: 0u64 }
                 };
-                init_machine_chain_72(machines, ops, i + 1u64)
+                init_machine_chain_72(machines, ops, index + 1u64)
             },
             _ -> {}
         }
@@ -1159,22 +1159,22 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
     machine init_service_chain_40(
         services: @mutable [|clo|::ServiceParentsNode],
         parent_edges: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires services.length >= 40u64 && parent_edges.length >= 39u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires services.length >= 40u64 && parent_edges.length >= 39u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                match i < 39u64 {
+                match index < 39u64 {
                     true -> {
-                        parent_edges[i] = i + 1u64;
-                        services[i] = |clo|::ServiceParentsNode { service_id: i, parents_start: i, parents_len: 1u64 };
+                        parent_edges[index] = index + 1u64;
+                        services[index] = |clo|::ServiceParentsNode { service_id: index, parents_start: index, parents_len: 1u64 };
                     },
                     false -> {
-                        services[i] = |clo|::ServiceParentsNode { service_id: i, parents_start: 0u64, parents_len: 0u64 };
+                        services[index] = |clo|::ServiceParentsNode { service_id: index, parents_start: 0u64, parents_len: 0u64 };
                     }
                 };
-                init_service_chain_40(services, parent_edges, i + 1u64)
+                init_service_chain_40(services, parent_edges, index + 1u64)
             },
             _ -> {}
         }
@@ -1182,14 +1182,14 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
 
     machine init_excluded_20(
         out: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires out.length >= 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires out.length >= 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             true -> {
-                out[i] = 20u64 + i;
-                init_excluded_20(out, i + 1u64)
+                out[index] = 20u64 + index;
+                init_excluded_20(out, index + 1u64)
             },
             _ -> {}
         }
@@ -1267,14 +1267,14 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
 
     machine fill_evens_24(
         out: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires out.length >= 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires out.length >= 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             true -> {
-                out[i] = (i + 1u64) * 2u64;
-                fill_evens_24(out, i + 1u64)
+                out[index] = (index + 1u64) * 2u64;
+                fill_evens_24(out, index + 1u64)
             },
             _ -> {}
         }
@@ -1282,41 +1282,41 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
 
     machine fill_odds_and_overlap_36(
         out: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires out.length >= 36u64 && i <= 36u64
-        terminates by 36u64 - i {
-        transition i < 36u64 {
+        requires out.length >= 36u64 && index <= 36u64
+        terminates by 36u64 - index {
+        transition index < 36u64 {
             true -> {
                 // Groups of 3 per 4 numbers: (4k+1, 4k+3, 4k+4) for k = 0..11 -> strictly ascending 36 elements.
-                let k: u64 = i / 3u64;
-                let r: u64 = i % 3u64;
-                let base: u64 = k * 4u64;
-                let v: u64 = match r == 0u64 {
+                let key: u64 = index / 3u64;
+                let range_value: u64 = index % 3u64;
+                let base: u64 = key * 4u64;
+                let value: u64 = match range_value == 0u64 {
                     true -> base + 1u64,
                     _ ->
-                        match r == 1u64 {
+                        match range_value == 1u64 {
                             true -> base + 3u64,
                             _ -> base + 4u64
                         }
                 };
-                out[i] = v;
-                fill_odds_and_overlap_36(out, i + 1u64)
+                out[index] = value;
+                fill_odds_and_overlap_36(out, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine check_iota_48(
-        arr: @[u64],
-        i: u64
+        array: @[u64],
+        index: u64
     ) -> bool8
-        requires arr.length >= 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires array.length >= 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true ->
-                match arr[i] == i + 1u64 {
-                    true -> check_iota_48(arr, i + 1u64),
+                match array[index] == index + 1u64 {
+                    true -> check_iota_48(array, index + 1u64),
                     _ -> false
                 },
             _ -> true

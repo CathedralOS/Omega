@@ -72,11 +72,11 @@ public machine test_callable_contract_admission_and_dedup()
         signature_hash: 10u64,
         envelope_hash: 20u64
     };
-    let r0: |cb|::CallableTypeResult = |cb|::resolve_callable_type(first_in, @mutable contracts[..], 0u64);
-    assert_true(r0.status == |cb|::CB_OK && r0.contract_id == 0u64 && r0.contract_count == 1u64);
+    let first_value: |cb|::CallableTypeResult = |cb|::resolve_callable_type(first_in, @mutable contracts[..], 0u64);
+    assert_true(first_value.status == |cb|::CB_OK && first_value.contract_id == 0u64 && first_value.contract_count == 1u64);
 
-    let r1: |cb|::CallableTypeResult = |cb|::resolve_callable_type(first_in, @mutable contracts[..], r0.contract_count);
-    assert_true(r1.status == |cb|::CB_OK && r1.contract_id == 0u64 && r1.contract_count == 1u64 && !r1.needed_lifetime_subst);
+    let second_value: |cb|::CallableTypeResult = |cb|::resolve_callable_type(first_in, @mutable contracts[..], first_value.contract_count);
+    assert_true(second_value.status == |cb|::CB_OK && second_value.contract_id == 0u64 && second_value.contract_count == 1u64 && !second_value.needed_lifetime_subst);
 
     // Equal identity with mismatched lifetime count or signature -> ForeignIdentity.
     let bad_lt: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
@@ -97,7 +97,7 @@ public machine test_callable_contract_admission_and_dedup()
         signature_hash: 10u64,
         envelope_hash: 20u64
     };
-    assert_true(|cb|::resolve_callable_type(bad_lt, @mutable contracts[..], r1.contract_count).status == |cb|::CB_FOREIGN);
+    assert_true(|cb|::resolve_callable_type(bad_lt, @mutable contracts[..], second_value.contract_count).status == |cb|::CB_FOREIGN);
 
     // Recursive callable signature -> Unserved.
     let rec_in: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
@@ -118,7 +118,7 @@ public machine test_callable_contract_admission_and_dedup()
         signature_hash: 30u64,
         envelope_hash: 40u64
     };
-    assert_true(|cb|::resolve_callable_type(rec_in, @mutable contracts[..], r1.contract_count).status == |cb|::CB_UNSERVED);
+    assert_true(|cb|::resolve_callable_type(rec_in, @mutable contracts[..], second_value.contract_count).status == |cb|::CB_UNSERVED);
 }
 
 public machine test_machine_value_descriptor_interning()
@@ -430,9 +430,9 @@ public machine test_callables_and_abis_entrypoints_wiring()
     assert_true(|entry|::require_closed_callable(false, true, |cb|::CRASH_AXIS_OPEN, false) != |cb|::CB_OK);
 
     mutable bodies: [u64; 4];
-    let n: u64 = |entry|::retain_calling_policy_body(@mutable bodies[..], 0u64, 42u64);
-    assert_true((n == 1u64) && |entry|::keeps_witness_body(@bodies[..], n, 42u64));
-    assert_true(!|entry|::keeps_witness_body(@bodies[..], n, 99u64));
+    let count: u64 = |entry|::retain_calling_policy_body(@mutable bodies[..], 0u64, 42u64);
+    assert_true((count == 1u64) && |entry|::keeps_witness_body(@bodies[..], count, 42u64));
+    assert_true(!|entry|::keeps_witness_body(@bodies[..], count, 99u64));
 }
 
 public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
@@ -569,151 +569,151 @@ public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
 
     machine fill_known96(
         known: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires known.length == 96u64 && idx <= 96u64
-        terminates by 96u64 - idx {
-        transition idx < 96u64 {
+        requires known.length == 96u64 && index <= 96u64
+        terminates by 96u64 - index {
+        transition index < 96u64 {
             false -> {},
             true -> {
-                known[idx] = 5000u64 + idx;
-                fill_known96(known, idx + 1u64)
+                known[index] = 5000u64 + index;
+                fill_known96(known, index + 1u64)
             }
         }
     }
 
     machine fill_prepublished16(
         pub_rows: @mutable [|abi|::BoundaryCallingRow],
-        idx: u64
+        index: u64
     )
-        requires pub_rows.length == 96u64 && idx <= 16u64
-        terminates by 16u64 - idx {
-        transition idx < 16u64 {
+        requires pub_rows.length == 96u64 && index <= 16u64
+        terminates by 16u64 - index {
+        transition index < 16u64 {
             false -> {},
             true -> {
-                pub_rows[idx] = |abi|::BoundaryCallingRow { boundary_id: 5000u64 + idx, abi_id: 7000u64 + idx };
-                fill_prepublished16(pub_rows, idx + 1u64)
+                pub_rows[index] = |abi|::BoundaryCallingRow { boundary_id: 5000u64 + index, abi_id: 7000u64 + index };
+                fill_prepublished16(pub_rows, index + 1u64)
             }
         }
     }
 
     machine fill_incoming144(
         inc: @mutable [|abi|::BoundaryCallingRow],
-        idx: u64
+        index: u64
     )
-        requires inc.length == 144u64 && idx <= 144u64
-        terminates by 144u64 - idx {
-        transition idx < 144u64 {
+        requires inc.length == 144u64 && index <= 144u64
+        terminates by 144u64 - index {
+        transition index < 144u64 {
             false -> {},
             true -> {
-                let ord: u64 = idx % 96u64;
-                inc[idx] = |abi|::BoundaryCallingRow { boundary_id: 5000u64 + ord, abi_id: 7000u64 + ord };
-                fill_incoming144(inc, idx + 1u64)
+                let ord: u64 = index % 96u64;
+                inc[index] = |abi|::BoundaryCallingRow { boundary_id: 5000u64 + ord, abi_id: 7000u64 + ord };
+                fill_incoming144(inc, index + 1u64)
             }
         }
     }
 
     machine dirty_u64_slots(
         slots: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        transition idx < slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
             false -> {},
             true -> {
-                slots[idx] = ((idx % 13u64) * 5u64) % 13u64;
-                dirty_u64_slots(slots, idx + 1u64)
+                slots[index] = ((index % 13u64) * 5u64) % 13u64;
+                dirty_u64_slots(slots, index + 1u64)
             }
         }
     }
 
     machine boundary_rows_equal(
-        a: @[|abi|::BoundaryCallingRow],
-        b: @[|abi|::BoundaryCallingRow],
-        idx: u64
+        left_slice: @[|abi|::BoundaryCallingRow],
+        bytes: @[|abi|::BoundaryCallingRow],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx {
-        transition idx < a.length {
+        requires left_slice.length == bytes.length && index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             false -> true,
             true ->
-                match a[idx].boundary_id == b[idx].boundary_id && a[idx].abi_id == b[idx].abi_id {
+                match left_slice[index].boundary_id == bytes[index].boundary_id && left_slice[index].abi_id == bytes[index].abi_id {
                     false -> false,
-                    true -> boundary_rows_equal(a, b, idx + 1u64)
+                    true -> boundary_rows_equal(left_slice, bytes, index + 1u64)
                 }
         }
     }
 
     machine fill_methods128(
         methods: @mutable [|abi|::InheritedMethodOwnerRow],
-        idx: u64
+        index: u64
     )
-        requires methods.length == 128u64 && idx <= 128u64
-        terminates by 128u64 - idx {
-        transition idx < 128u64 {
+        requires methods.length == 128u64 && index <= 128u64
+        terminates by 128u64 - index {
+        transition index < 128u64 {
             false -> {},
             true -> {
                 // Reverse-ordered owners 1063..1000 in first 64, duplicates + self/zero/Calling noise in second 64.
-                let owner: u64 = match idx < 64u64 {
-                    true -> 1063u64 - idx,
+                let owner: u64 = match index < 64u64 {
+                    true -> 1063u64 - index,
                     false ->
-                        match idx % 4u64 {
+                        match index % 4u64 {
                             0u64 -> 9999u64,
                             1u64 -> 0u64,
-                            2u64 -> 1000u64 + (idx % 64u64),
-                            _ -> 1063u64 - (idx % 64u64)
+                            2u64 -> 1000u64 + (index % 64u64),
+                            _ -> 1063u64 - (index % 64u64)
                         }
                 };
-                let is_calling: bool8 = idx >= 64u64 && idx % 4u64 == 2u64;
-                methods[idx] = |abi|::InheritedMethodOwnerRow {
-                    method_requirement_id: idx,
+                let is_calling: bool8 = index >= 64u64 && index % 4u64 == 2u64;
+                methods[index] = |abi|::InheritedMethodOwnerRow {
+                    method_requirement_id: index,
                     requirement_owner_id: owner,
-                    boundary_id: idx + 1u64,
+                    boundary_id: index + 1u64,
                     has_boundary_id: true,
                     is_calling_trait_parent: is_calling
                 };
-                fill_methods128(methods, idx + 1u64)
+                fill_methods128(methods, index + 1u64)
             }
         }
     }
 
     machine fill_asc_methods64(
         methods: @mutable [|abi|::InheritedMethodOwnerRow],
-        idx: u64
+        index: u64
     )
-        requires methods.length == 64u64 && idx <= 64u64
-        terminates by 64u64 - idx {
-        transition idx < 64u64 {
+        requires methods.length == 64u64 && index <= 64u64
+        terminates by 64u64 - index {
+        transition index < 64u64 {
             false -> {},
             true -> {
-                methods[idx] = |abi|::InheritedMethodOwnerRow {
-                    method_requirement_id: idx,
-                    requirement_owner_id: 1000u64 + idx,
-                    boundary_id: idx + 1u64,
+                methods[index] = |abi|::InheritedMethodOwnerRow {
+                    method_requirement_id: index,
+                    requirement_owner_id: 1000u64 + index,
+                    boundary_id: index + 1u64,
                     has_boundary_id: true,
                     is_calling_trait_parent: false
                 };
-                fill_asc_methods64(methods, idx + 1u64)
+                fill_asc_methods64(methods, index + 1u64)
             }
         }
     }
 
     machine is_strictly_ascending_u64(
         values: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= values.length
-        terminates by values.length - idx {
-        transition idx < values.length {
+        requires index <= values.length
+        terminates by values.length - index {
+        transition index < values.length {
             false -> true,
             true -> {
-                transition idx == 0u64 {
+                transition index == 0u64 {
                     true -> is_strictly_ascending_u64(values, 1u64),
                     false ->
-                        match values[idx - 1u64] < values[idx] {
+                        match values[index - 1u64] < values[index] {
                             false -> false,
-                            true -> is_strictly_ascending_u64(values, idx + 1u64)
+                            true -> is_strictly_ascending_u64(values, index + 1u64)
                         }
                 }
             }
@@ -721,18 +721,18 @@ public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
     }
 
     machine u64_slices_equal(
-        a: @[u64],
-        b: @[u64],
-        idx: u64
+        left_slice: @[u64],
+        bytes: @[u64],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx {
-        transition idx < a.length {
+        requires left_slice.length == bytes.length && index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             false -> true,
             true ->
-                match a[idx] == b[idx] {
+                match left_slice[index] == bytes[index] {
                     false -> false,
-                    true -> u64_slices_equal(a, b, idx + 1u64)
+                    true -> u64_slices_equal(left_slice, bytes, index + 1u64)
                 }
         }
     }

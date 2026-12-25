@@ -21,22 +21,22 @@ data Main {}
 
 // Temperature conversions.
 machine celsius_to_fahrenheit(
-    c: f64
+    count: f64
 ) -> f64 {
-    c * 1.8 + 32.0
+    count * 1.8 + 32.0
 }
 
 machine fahrenheit_to_celsius(
-    f: f64
+    field_value: f64
 ) -> f64 {
-    let shifted: f64 = f - 32.0;
+    let shifted: f64 = field_value - 32.0;
     shifted * 0.5555555555555556
 }
 
 machine kelvin_to_celsius(
-    k: f64
+    key: f64
 ) -> f64 {
-    k - 273.15
+    key - 273.15
 }
 
 // Distance conversion.

@@ -386,20 +386,21 @@ public machine test_target_profile_and_app_id(
         terminates by 18u64 - profile_index {
         transition profile_index < 18u64 {
             true -> {
-                let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
-                require_true(|tp|::profile_is_valid(p));
-                let core: bool8 = p == |tp|::PROFILE_WASM32_WASI || p == |tp|::PROFILE_WASM32_FREESTANDING || p == |tp|::PROFILE_WASM64_WASI || p == |tp|::PROFILE_WASM64_FREESTANDING;
-                require_true(|tp|::profile_is_core_wasm(p) == core);
-                let model: u8 = |tp|::machine_model(|tp|::profile_native_target(p, |tp|::target_linux_x64()));
-                match |tp|::profile_is_wasm(p) {
+                let position: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
+                require_true(|tp|::profile_is_valid(position));
+                let core: bool8 = position == |tp|::PROFILE_WASM32_WASI || position == |tp|::PROFILE_WASM32_FREESTANDING || position == |tp|::PROFILE_WASM64_WASI
+                    || position == |tp|::PROFILE_WASM64_FREESTANDING;
+                require_true(|tp|::profile_is_core_wasm(position) == core);
+                let model: u8 = |tp|::machine_model(|tp|::profile_native_target(position, |tp|::target_linux_x64()));
+                match |tp|::profile_is_wasm(position) {
                     true -> require_true(model == |tp|::MACHINE_MODEL_STACK),
                     false -> require_true(model == |tp|::MACHINE_MODEL_REGISTER)
                 };
-                require_true(|tp|::profile_admit_address_representation(p));
-                require_true(|tp|::profile_from_target_name(|tp|::profile_target_name(p)) == p);
-                require_true(|tp|::profile_from_build_case_name(|tp|::profile_build_case_name(p)) == p);
-                let primary_slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(p);
-                match p == |tp|::PROFILE_UEFI_X64 {
+                require_true(|tp|::profile_admit_address_representation(position));
+                require_true(|tp|::profile_from_target_name(|tp|::profile_target_name(position)) == position);
+                require_true(|tp|::profile_from_build_case_name(|tp|::profile_build_case_name(position)) == position);
+                let primary_slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(position);
+                match position == |tp|::PROFILE_UEFI_X64 {
                     true ->
                         require_true(|tp|::bytes_eq(
                             |tp|::entry_slot_semantic_arrival_requirement(primary_slot),
@@ -742,22 +743,22 @@ public machine test_target_semantics(
     t_commit.compatibility_commitment[0u64] = t_commit.compatibility_commitment[0u64] ^ 1u8;
     require_true(!|ts|::application_matches_exact_uefi_x64(@mutable bufs.enc, @t_commit));
 
-    let g: |ts|::TargetEntryStackGuarantee = |ts|::close_guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64);
-    require_true(g.ok);
-    require_true(|ts|::guarantee_matches_exact_uefi_x64(@mutable bufs.enc, @g));
-    require_true(g.guaranteed_available_bytes == 131072u64);
-    require_true(g.required_alignment == 16u64);
-    require_true(g.admission_reserve_bytes == 4096u64);
-    require_true(!|af|::digest32_eq(@g.compatibility_commitment, @g.application.compatibility_commitment));
-    require_true(!|af|::digest32_eq(@g.compatibility_commitment, @zero));
+    let group: |ts|::TargetEntryStackGuarantee = |ts|::close_guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64);
+    require_true(group.ok);
+    require_true(|ts|::guarantee_matches_exact_uefi_x64(@mutable bufs.enc, @group));
+    require_true(group.guaranteed_available_bytes == 131072u64);
+    require_true(group.required_alignment == 16u64);
+    require_true(group.admission_reserve_bytes == 4096u64);
+    require_true(!|af|::digest32_eq(@group.compatibility_commitment, @group.application.compatibility_commitment));
+    require_true(!|af|::digest32_eq(@group.compatibility_commitment, @zero));
 
     let avail: u64 = 131072u64 - 4096u64;
-    require_true(|ts|::guarantee_admits_demand(@g, avail, 16u64));
-    require_true(!|ts|::guarantee_admits_demand(@g, avail + 1u64, 16u64));
-    require_true(!|ts|::guarantee_admits_demand(@g, 18446744073709551615u64, 16u64));
-    require_true(!|ts|::guarantee_admits_demand(@g, 0u64, 32u64));
-    require_true(!|ts|::guarantee_admits_demand(@g, 0u64, 0u64));
-    mutable zero_align_g: |ts|::TargetEntryStackGuarantee = g;
+    require_true(|ts|::guarantee_admits_demand(@group, avail, 16u64));
+    require_true(!|ts|::guarantee_admits_demand(@group, avail + 1u64, 16u64));
+    require_true(!|ts|::guarantee_admits_demand(@group, 18446744073709551615u64, 16u64));
+    require_true(!|ts|::guarantee_admits_demand(@group, 0u64, 32u64));
+    require_true(!|ts|::guarantee_admits_demand(@group, 0u64, 0u64));
+    mutable zero_align_g: |ts|::TargetEntryStackGuarantee = group;
     zero_align_g.required_alignment = 0u64;
     require_true(!|ts|::guarantee_admits_demand(@zero_align_g, 0u64, 16u64));
 
@@ -765,7 +766,7 @@ public machine test_target_semantics(
     let bad_g: |ts|::TargetEntryStackGuarantee = |ts|::close_guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64);
     require_true(!bad_g.ok && !|ts|::guarantee_admits_demand(@bad_g, 0u64, 16u64));
 
-    mutable t_bytes: |ts|::TargetEntryStackGuarantee = g;
+    mutable t_bytes: |ts|::TargetEntryStackGuarantee = group;
     t_bytes.guaranteed_available_bytes = 131073u64;
     require_true(!|ts|::guarantee_matches_exact_uefi_x64(@mutable bufs.enc, @t_bytes));
 
@@ -778,9 +779,9 @@ public machine test_target_semantics(
         terminates by 18u64 - profile_index {
         transition profile_index < 18u64 {
             true -> {
-                let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
-                let expected: |tp|::OptU32 = |tp|::profile_address_bits(p);
-                let closed: |ts|::TargetAddressModel = |ts|::close_address_model(enc, p);
+                let position: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
+                let expected: |tp|::OptU32 = |tp|::profile_address_bits(position);
+                let closed: |ts|::TargetAddressModel = |ts|::close_address_model(enc, position);
                 require_true(closed.valid == expected.some);
                 verify_closed(closed, expected);
                 check_address_models(enc, profile_index + 1u64)
@@ -987,8 +988,8 @@ public machine test_float_realization(
         terminates by |fops|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index {
         transition operation_index < |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
             true -> {
-                let r: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization_by_index(profile, operation_index);
-                require_true(r.kind != |fr|::FLOAT_REAL_NONE);
+                let range_value: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization_by_index(profile, operation_index);
+                require_true(range_value.kind != |fr|::FLOAT_REAL_NONE);
                 check_all_ops(profile, operation_index + 1u64)
             },
             _ -> {}
@@ -1226,16 +1227,16 @@ public machine test_target_contract_sources(
     walk(0);
 
     machine walk(
-        i: u64
+        index: u64
     )
-        requires i <= |ec|::CONTRACT_SOURCE_COUNT
+        requires index <= |ec|::CONTRACT_SOURCE_COUNT
         crashes? Trap
-        terminates by |ec|::CONTRACT_SOURCE_COUNT - i {
-        let path: @[u8] = |ec|::contract_source(i);
-        transition i < |ec|::CONTRACT_SOURCE_COUNT {
+        terminates by |ec|::CONTRACT_SOURCE_COUNT - index {
+        let path: @[u8] = |ec|::contract_source(index);
+        transition index < |ec|::CONTRACT_SOURCE_COUNT {
             true -> {
-                require_true(path.length > 0 && unique(path, i));
-                walk(i + 1)
+                require_true(path.length > 0 && unique(path, index));
+                walk(index + 1)
             },
             _ -> require_true(path.length == 0)
         }

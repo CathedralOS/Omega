@@ -20,9 +20,9 @@ machine eval(
 
 machine main()
     crashes? Trap {
-    let a: Outcome = Outcome::Ready { value: 32 };
-    let b: Outcome = Outcome::Empty {};
-    transition eval(a) == 42 && eval(b) == 0 {
+    let left: Outcome = Outcome::Ready { value: 32 };
+    let right: Outcome = Outcome::Empty {};
+    transition eval(left) == 42 && eval(right) == 0 {
         true -> done(),
         _ -> bad()
     }

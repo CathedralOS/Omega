@@ -70,13 +70,13 @@ public machine test_sorted_upsert_and_merge()
 public machine test_merge_checks_capacity_before_marking_existing_entries()
     satisfies CompilerDriverAdvisoriesTests::run
     crashes? Trap {
-    let a: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_rank: 1, .. };
-    let b: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_rank: 2, .. };
+    let left: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_rank: 1, .. };
+    let right: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_rank: 2, .. };
     mutable rows: [|advisories|::AdvisoryEntry; 2];
-    rows[0] = |advisories|::AdvisoryEntry { key: a, alias_id: 5, .. };
+    rows[0] = |advisories|::AdvisoryEntry { key: left, alias_id: 5, .. };
     let incoming: [|advisories|::AdvisoryEntry; 2] = [
-        |advisories|::AdvisoryEntry { key: a, alias_id: 10, flag_satisfied: true },
-        |advisories|::AdvisoryEntry { key: b, alias_id: 20, .. }
+        |advisories|::AdvisoryEntry { key: left, alias_id: 10, flag_satisfied: true },
+        |advisories|::AdvisoryEntry { key: right, alias_id: 20, .. }
     ];
     let refused: |advisories|::AdvisoryUpdate = |advisories|::merge_sorted_advisories(@mutable rows[0..1], 1, @incoming[..]);
     require_true(!refused.accepted && refused.next_entry_count == 1);

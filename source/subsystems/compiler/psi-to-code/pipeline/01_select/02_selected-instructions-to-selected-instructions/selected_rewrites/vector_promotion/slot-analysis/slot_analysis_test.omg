@@ -310,32 +310,32 @@ public machine test_pointer_chain_above_64_with_dirty_scratch()
     assert_eq_u64(origins[71u64].slot, |sa|::NO_SLOT);
 
     machine init_origins(
-        buf: @mutable [|sa|::PtrOriginEntry],
-        i: u64
+        buffer: @mutable [|sa|::PtrOriginEntry],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[i] = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0u64 };
-                init_origins(buf, i + 1u64)
+                buffer[index] = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0u64 };
+                init_origins(buffer, index + 1u64)
             }
         }
     }
 
     machine fill_reverse_derives(
-        buf: @mutable [|sa|::PtrDeriveInst],
-        i: u64
+        buffer: @mutable [|sa|::PtrDeriveInst],
+        index: u64
     )
-        requires buf.length == 70u64 && i <= 69u64
-        terminates by 69u64 - i {
-        transition i < 69u64 {
+        requires buffer.length == 70u64 && index <= 69u64
+        terminates by 69u64 - index {
+        transition index < 69u64 {
             false -> {},
             true -> {
-                let src: u64 = 68u64 - i;
-                buf[i] = |sa|::PtrDeriveInst { src_vreg: src, dst_vreg: src + 1u64, add_offset: 2u64 };
-                fill_reverse_derives(buf, i + 1u64)
+                let source: u64 = 68u64 - index;
+                buffer[index] = |sa|::PtrDeriveInst { src_vreg: source, dst_vreg: source + 1u64, add_offset: 2u64 };
+                fill_reverse_derives(buffer, index + 1u64)
             }
         }
     }

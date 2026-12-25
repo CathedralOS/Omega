@@ -671,32 +671,32 @@ public machine test_static_reach_unbounded_slices()
         pr: @mutable [|sr|::ReachTerm],
         po: @mutable [|sr|::OpTerm],
         args: @mutable [|sr|::ReachArg],
-        i: u64
+        index: u64
     )
-        requires pr.length >= 70u64 && po.length >= 70u64 && args.length >= 70u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
+        requires pr.length >= 70u64 && po.length >= 70u64 && args.length >= 70u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             true -> {
-                let req_slot: u64 = 40u64 + (i % 10u64);
-                let conc: u64 = match i == 0u64 {
+                let req_slot: u64 = 40u64 + (index % 10u64);
+                let conc: u64 = match index == 0u64 {
                     true -> |sr|::bit_u64(3u64),
                     false -> 0u64
                 };
-                pr[i] = |sr|::ReachTerm { concrete: conc, params: |sr|::bit_u64(req_slot) };
-                po[i] = |sr|::OpTerm { concrete: false, params: |sr|::bit_u64(req_slot) };
-                args[i] = |sr|::ReachArg {
+                pr[index] = |sr|::ReachTerm { concrete: conc, params: |sr|::bit_u64(req_slot) };
+                po[index] = |sr|::OpTerm { concrete: false, params: |sr|::bit_u64(req_slot) };
+                args[index] = |sr|::ReachArg {
                     requirement: req_slot,
-                    selected: i + 1u64,
-                    nested_start: match i + 1u64 < 70u64 {
-                        true -> i + 1u64,
+                    selected: index + 1u64,
+                    nested_start: match index + 1u64 < 70u64 {
+                        true -> index + 1u64,
                         false -> 0u64
                     },
-                    nested_len: match i + 1u64 < 70u64 {
+                    nested_len: match index + 1u64 < 70u64 {
                         true -> 1u64,
                         false -> 0u64
                     }
                 };
-                init_70_callback_chain(pr, po, args, i + 1u64)
+                init_70_callback_chain(pr, po, args, index + 1u64)
             },
             _ -> {}
         }
@@ -705,13 +705,13 @@ public machine test_static_reach_unbounded_slices()
     machine init_48_chain(
         ms: @mutable [|sr|::MachineStaticDesc],
         cs: @mutable [|sr|::ContribDesc],
-        i: u64
+        index: u64
     )
-        requires ms.length == 48u64 && cs.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires ms.length == 48u64 && cs.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                match i == 0u64 {
+                match index == 0u64 {
                     true -> {
                         ms[0u64].reach_fixed = false;
                         ms[0u64].op_fixed = false;
@@ -728,13 +728,13 @@ public machine test_static_reach_unbounded_slices()
                         };
                     },
                     false -> {
-                        ms[i].reach_fixed = false;
-                        ms[i].op_fixed = false;
-                        ms[i].contrib_start = i;
-                        ms[i].contrib_len = 1u64;
-                        cs[i] = |sr|::ContribDesc {
+                        ms[index].reach_fixed = false;
+                        ms[index].op_fixed = false;
+                        ms[index].contrib_start = index;
+                        ms[index].contrib_len = 1u64;
+                        cs[index] = |sr|::ContribDesc {
                             kind: |sr|::CONTRIB_CALL,
-                            callee: i - 1u64,
+                            callee: index - 1u64,
                             fixed_reach: 0u64,
                             fixed_op_mask: 0u32,
                             args_start: 0u64,
@@ -742,7 +742,7 @@ public machine test_static_reach_unbounded_slices()
                         };
                     }
                 };
-                init_48_chain(ms, cs, i + 1u64)
+                init_48_chain(ms, cs, index + 1u64)
             },
             _ -> {}
         }

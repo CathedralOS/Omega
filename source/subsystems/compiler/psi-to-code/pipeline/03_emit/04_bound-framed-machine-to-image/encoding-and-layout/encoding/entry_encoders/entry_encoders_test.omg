@@ -30,135 +30,135 @@ machine assert_true(
 public machine test_adapter_x86_encoders()
     satisfies EntryEncodersTests::run
     crashes? Trap {
-    mutable buf: [u8; 64];
-    let r1: |ee|::EncodeResult = |ee|::encode_x86_push_pop(12u8, false, @mutable buf[..], 0u64);
-    assert_true(r1.ok && r1.next_pos == 2u64 && buf[0u64] == 0x41u8 && buf[1u64] == 0x54u8);
+    mutable buffer: [u8; 64];
+    let second_value: |ee|::EncodeResult = |ee|::encode_x86_push_pop(12u8, false, @mutable buffer[..], 0u64);
+    assert_true(second_value.ok && second_value.next_pos == 2u64 && buffer[0u64] == 0x41u8 && buffer[1u64] == 0x54u8);
 
-    let r2: |ee|::EncodeResult = |ee|::encode_x86_push_pop(3u8, true, @mutable buf[..], 0u64);
-    assert_true(r2.ok && r2.next_pos == 1u64 && buf[0u64] == 0x5bu8);
-    assert_true(!|ee|::encode_x86_push_pop(16u8, false, @mutable buf[..], 0u64).ok);
+    let r2: |ee|::EncodeResult = |ee|::encode_x86_push_pop(3u8, true, @mutable buffer[..], 0u64);
+    assert_true(r2.ok && r2.next_pos == 1u64 && buffer[0u64] == 0x5bu8);
+    assert_true(!|ee|::encode_x86_push_pop(16u8, false, @mutable buffer[..], 0u64).ok);
 
-    let r3: |ee|::EncodeResult = |ee|::encode_x86_descriptor_store(16u32, false, @mutable buf[..], 0u64);
-    assert_true(r3.ok && r3.next_pos == 8u64 && buf[0u64] == 0x0fu8 && buf[2u64] == 0x84u8 && buf[4u64] == 16u8);
-    assert_true(!|ee|::encode_x86_descriptor_store(0x80000000u32, false, @mutable buf[..], 0u64).ok);
+    let r3: |ee|::EncodeResult = |ee|::encode_x86_descriptor_store(16u32, false, @mutable buffer[..], 0u64);
+    assert_true(r3.ok && r3.next_pos == 8u64 && buffer[0u64] == 0x0fu8 && buffer[2u64] == 0x84u8 && buffer[4u64] == 16u8);
+    assert_true(!|ee|::encode_x86_descriptor_store(0x80000000u32, false, @mutable buffer[..], 0u64).ok);
 
-    let r4: |ee|::EncodeResult = |ee|::encode_x86_descriptor_store(16u32, true, @mutable buf[..], 0u64);
-    assert_true(r4.ok && buf[2u64] == 0x8cu8);
+    let r4: |ee|::EncodeResult = |ee|::encode_x86_descriptor_store(16u32, true, @mutable buffer[..], 0u64);
+    assert_true(r4.ok && buffer[2u64] == 0x8cu8);
 
     // imm8 sign-extension boundary for adjust_stack and require_equal (0x83 accepts 0..=127 only).
-    assert_true(|ee|::encode_x86_adjust_stack(127u8, true, @mutable buf[..], 0u64).ok);
-    assert_true(!|ee|::encode_x86_adjust_stack(128u8, true, @mutable buf[..], 0u64).ok);
-    assert_true(|ee|::encode_x86_require_equal(0u8, 127u8, @mutable buf[..], 0u64).ok);
-    assert_true(!|ee|::encode_x86_require_equal(0u8, 128u8, @mutable buf[..], 0u64).ok);
+    assert_true(|ee|::encode_x86_adjust_stack(127u8, true, @mutable buffer[..], 0u64).ok);
+    assert_true(!|ee|::encode_x86_adjust_stack(128u8, true, @mutable buffer[..], 0u64).ok);
+    assert_true(|ee|::encode_x86_require_equal(0u8, 127u8, @mutable buffer[..], 0u64).ok);
+    assert_true(!|ee|::encode_x86_require_equal(0u8, 128u8, @mutable buffer[..], 0u64).ok);
 
-    let r5: |ee|::EncodeResult = |ee|::encode_x86_require_cond(|ee|::COND_NOT_EQUAL, @mutable buf[..], 0u64);
-    assert_true(r5.ok && r5.next_pos == 6u64 && buf[0u64] == 0x75u8 && buf[1u64] == 4u8 && buf[2u64] == 0xfau8 && buf[5u64] == 0xfdu8);
+    let r5: |ee|::EncodeResult = |ee|::encode_x86_require_cond(|ee|::COND_NOT_EQUAL, @mutable buffer[..], 0u64);
+    assert_true(r5.ok && r5.next_pos == 6u64 && buffer[0u64] == 0x75u8 && buffer[1u64] == 4u8 && buffer[2u64] == 0xfau8 && buffer[5u64] == 0xfdu8);
 
     // Scalar32 AND eax short form vs non-eax form, and ShiftLeft bounds.
-    let s1: |ee|::EncodeResult = |ee|::encode_x86_scalar32(|ee|::SCALAR32_AND, 0u8, 0u8, 0x00ff00ffu32, 0u8, @mutable buf[..], 0u64);
-    assert_true(s1.ok && s1.next_pos == 5u64 && buf[0u64] == 0x25u8 && buf[1u64] == 0xffu8 && buf[2u64] == 0x00u8);
+    let s1: |ee|::EncodeResult = |ee|::encode_x86_scalar32(|ee|::SCALAR32_AND, 0u8, 0u8, 0x00ff00ffu32, 0u8, @mutable buffer[..], 0u64);
+    assert_true(s1.ok && s1.next_pos == 5u64 && buffer[0u64] == 0x25u8 && buffer[1u64] == 0xffu8 && buffer[2u64] == 0x00u8);
 
-    let s2: |ee|::EncodeResult = |ee|::encode_x86_scalar32(|ee|::SCALAR32_AND, 1u8, 0u8, 7u32, 0u8, @mutable buf[..], 0u64);
-    assert_true(s2.ok && s2.next_pos == 6u64 && buf[0u64] == 0x81u8 && buf[1u64] == 0xe1u8 && buf[2u64] == 7u8);
+    let s2: |ee|::EncodeResult = |ee|::encode_x86_scalar32(|ee|::SCALAR32_AND, 1u8, 0u8, 7u32, 0u8, @mutable buffer[..], 0u64);
+    assert_true(s2.ok && s2.next_pos == 6u64 && buffer[0u64] == 0x81u8 && buffer[1u64] == 0xe1u8 && buffer[2u64] == 7u8);
 
-    let s3: |ee|::EncodeResult = |ee|::encode_x86_scalar32(|ee|::SCALAR32_SHIFT_LEFT, 2u8, 0u8, 0u32, 16u8, @mutable buf[..], 0u64);
-    assert_true(s3.ok && s3.next_pos == 3u64 && buf[0u64] == 0xc1u8 && buf[1u64] == 0xe2u8 && buf[2u64] == 16u8);
-    assert_true(!|ee|::encode_x86_scalar32(|ee|::SCALAR32_SHIFT_LEFT, 2u8, 0u8, 0u32, 32u8, @mutable buf[..], 0u64).ok);
+    let s3: |ee|::EncodeResult = |ee|::encode_x86_scalar32(|ee|::SCALAR32_SHIFT_LEFT, 2u8, 0u8, 0u32, 16u8, @mutable buffer[..], 0u64);
+    assert_true(s3.ok && s3.next_pos == 3u64 && buffer[0u64] == 0xc1u8 && buffer[1u64] == 0xe2u8 && buffer[2u64] == 16u8);
+    assert_true(!|ee|::encode_x86_scalar32(|ee|::SCALAR32_SHIFT_LEFT, 2u8, 0u8, 0u32, 32u8, @mutable buffer[..], 0u64).ok);
 }
 
 public machine test_hosted_entry_and_stack_switch_encoders()
     satisfies EntryEncodersTests::run
     crashes? Trap {
-    mutable buf: [u8; 64];
+    mutable buffer: [u8; 64];
     // Hosted x86_64 RIP-relative address into r8 (code=8 -> 0x4c 0x8d 0x05 0 0 0 0).
-    let hr: |ee|::EncodeResult = |ee|::encode_hosted_x86_reference(|recipe|::X86_REF_ADDRESS, 8u8, @mutable buf[..], 0u64);
-    assert_true(hr.ok && hr.next_pos == 7u64 && buf[0u64] == 0x4cu8 && buf[1u64] == 0x8du8 && buf[2u64] == 0x05u8);
-    assert_true(!|ee|::encode_hosted_x86_reference(|recipe|::X86_REF_ADDRESS, 15u8, @mutable buf[..], 0u64).ok);
+    let hr: |ee|::EncodeResult = |ee|::encode_hosted_x86_reference(|recipe|::X86_REF_ADDRESS, 8u8, @mutable buffer[..], 0u64);
+    assert_true(hr.ok && hr.next_pos == 7u64 && buffer[0u64] == 0x4cu8 && buffer[1u64] == 0x8du8 && buffer[2u64] == 0x05u8);
+    assert_true(!|ee|::encode_hosted_x86_reference(|recipe|::X86_REF_ADDRESS, 15u8, @mutable buffer[..], 0u64).ok);
 
     // Hosted x86_64 failure branch forward patch (+10 bytes from end of branch).
-    let fb_x86: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|tp|::ARCH_X86_64, |recipe|::FAIL_ZERO, @mutable buf[..], 0u64);
-    assert_true(fb_x86.ok && fb_x86.patch_offset == 2u64 && fb_x86.next_pos == 6u64 && buf[0u64] == 0x0fu8 && buf[1u64] == 0x84u8);
-    assert_true(|ee|::patch_hosted_failure_branch(|tp|::ARCH_X86_64, @mutable buf[..], fb_x86.patch_offset, 16u64));
-    assert_true(buf[2u64] == 10u8 && buf[3u64] == 0u8);
+    let fb_x86: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|tp|::ARCH_X86_64, |recipe|::FAIL_ZERO, @mutable buffer[..], 0u64);
+    assert_true(fb_x86.ok && fb_x86.patch_offset == 2u64 && fb_x86.next_pos == 6u64 && buffer[0u64] == 0x0fu8 && buffer[1u64] == 0x84u8);
+    assert_true(|ee|::patch_hosted_failure_branch(|tp|::ARCH_X86_64, @mutable buffer[..], fb_x86.patch_offset, 16u64));
+    assert_true(buffer[2u64] == 10u8 && buffer[3u64] == 0u8);
 
     // Hosted AArch64 failure branch forward patch (+3 words from branch word at offset 4 -> target 16).
-    let fb_arm: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|tp|::ARCH_AARCH64, |recipe|::FAIL_NOT_EQUAL, @mutable buf[..], 0u64);
-    assert_true(fb_arm.ok && fb_arm.patch_offset == 4u64 && fb_arm.next_pos == 8u64 && buf[0u64] == 0x40u8 && buf[3u64] == 0x54u8);
-    assert_true(|ee|::patch_hosted_failure_branch(|tp|::ARCH_AARCH64, @mutable buf[..], fb_arm.patch_offset, 16u64));
-    assert_true(buf[4u64] == 3u8 && buf[7u64] == 0x14u8);
+    let fb_arm: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|tp|::ARCH_AARCH64, |recipe|::FAIL_NOT_EQUAL, @mutable buffer[..], 0u64);
+    assert_true(fb_arm.ok && fb_arm.patch_offset == 4u64 && fb_arm.next_pos == 8u64 && buffer[0u64] == 0x40u8 && buffer[3u64] == 0x54u8);
+    assert_true(|ee|::patch_hosted_failure_branch(|tp|::ARCH_AARCH64, @mutable buffer[..], fb_arm.patch_offset, 16u64));
+    assert_true(buffer[4u64] == 3u8 && buffer[7u64] == 0x14u8);
 
     // AArch64 address + count encoding.
-    let aa: |ee|::EncodeResult = |ee|::encode_hosted_a64_address(9u8, @mutable buf[..], 0u64);
-    assert_true(aa.ok && aa.next_pos == 8u64 && buf[0u64] == 0x09u8 && buf[3u64] == 0x90u8 && buf[4u64] == 0x29u8 && buf[7u64] == 0x91u8);
+    let aa: |ee|::EncodeResult = |ee|::encode_hosted_a64_address(9u8, @mutable buffer[..], 0u64);
+    assert_true(aa.ok && aa.next_pos == 8u64 && buffer[0u64] == 0x09u8 && buffer[3u64] == 0x90u8 && buffer[4u64] == 0x29u8 && buffer[7u64] == 0x91u8);
 
-    let ac: |ee|::EncodeResult = |ee|::encode_hosted_a64_count(2u8, 0x00010002u32, @mutable buf[..], 0u64);
-    assert_true(ac.ok && ac.next_pos == 8u64 && buf[0u64] == 0x42u8 && buf[3u64] == 0xd2u8 && buf[4u64] == 0x22u8 && buf[7u64] == 0xf2u8);
+    let ac: |ee|::EncodeResult = |ee|::encode_hosted_a64_count(2u8, 0x00010002u32, @mutable buffer[..], 0u64);
+    assert_true(ac.ok && ac.next_pos == 8u64 && buffer[0u64] == 0x42u8 && buffer[3u64] == 0xd2u8 && buffer[4u64] == 0x22u8 && buffer[7u64] == 0xf2u8);
 
     // Physical stack transfer widths 8, 2, and 1; reject invalid widths and signed disp32 overflow.
-    let t8: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 32u32, destination: 16u32, width: 8u8 }, @mutable buf[..], 0u64);
-    assert_true(t8.ok && t8.next_pos == 15u64 && buf[0u64] == 0x49u8 && buf[3u64] == 32u8 && buf[7u64] == 0x48u8 && buf[11u64] == 16u8);
+    let t8: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 32u32, destination: 16u32, width: 8u8 }, @mutable buffer[..], 0u64);
+    assert_true(t8.ok && t8.next_pos == 15u64 && buffer[0u64] == 0x49u8 && buffer[3u64] == 32u8 && buffer[7u64] == 0x48u8 && buffer[11u64] == 16u8);
 
-    let t2: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 8u32, destination: 4u32, width: 2u8 }, @mutable buf[..], 0u64);
-    assert_true(t2.ok && t2.next_pos == 16u64 && buf[2u64] == 0xb7u8 && buf[8u64] == 0x66u8 && buf[12u64] == 4u8);
+    let t2: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 8u32, destination: 4u32, width: 2u8 }, @mutable buffer[..], 0u64);
+    assert_true(t2.ok && t2.next_pos == 16u64 && buffer[2u64] == 0xb7u8 && buffer[8u64] == 0x66u8 && buffer[12u64] == 4u8);
 
-    let t1: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 4u32, destination: 2u32, width: 1u8 }, @mutable buf[..], 0u64);
-    assert_true(t1.ok && t1.next_pos == 15u64 && buf[2u64] == 0xb6u8);
-    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 4u32, destination: 2u32, width: 0u8 }, @mutable buf[..], 0u64).ok);
-    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 4u32, destination: 2u32, width: 3u8 }, @mutable buf[..], 0u64).ok);
-    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 0x80000000u32, destination: 0u32, width: 8u8 }, @mutable buf[..], 0u64).ok);
-    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 0u32, destination: 0x80000000u32, width: 8u8 }, @mutable buf[..], 0u64).ok);
+    let t1: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 4u32, destination: 2u32, width: 1u8 }, @mutable buffer[..], 0u64);
+    assert_true(t1.ok && t1.next_pos == 15u64 && buffer[2u64] == 0xb6u8);
+    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 4u32, destination: 2u32, width: 0u8 }, @mutable buffer[..], 0u64).ok);
+    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 4u32, destination: 2u32, width: 3u8 }, @mutable buffer[..], 0u64).ok);
+    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 0x80000000u32, destination: 0u32, width: 8u8 }, @mutable buffer[..], 0u64).ok);
+    assert_true(!|ee|::encode_stack_transfer(|ee|::StackTransfer { source: 0u32, destination: 0x80000000u32, width: 8u8 }, @mutable buffer[..], 0u64).ok);
 }
 
 public machine test_hosted_x86_and_a64_templates()
     satisfies EntryEncodersTests::run
     crashes? Trap {
-    mutable buf: [u8; 320];
+    mutable buffer: [u8; 320];
 
     // x86-64 LinuxArgumentViews (128 bytes).
-    let lx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buf[..], 0u64);
+    let lx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buffer[..], 0u64);
     assert_true(lx.ok && lx.next_pos == 128u64);
-    assert_true(buf[0u64] == 0x48u8 && buf[1u64] == 0x8bu8 && buf[2u64] == 0x34u8 && buf[3u64] == 0x24u8);
-    assert_true(buf[121u64] == 0x0fu8 && buf[122u64] == 0x0bu8); // ud2
-    assert_true(buf[125u64] == 0x48u8 && buf[126u64] == 0x89u8 && buf[127u64] == 0xe7u8); // mov rdi, rsp
+    assert_true(buffer[0u64] == 0x48u8 && buffer[1u64] == 0x8bu8 && buffer[2u64] == 0x34u8 && buffer[3u64] == 0x24u8);
+    assert_true(buffer[121u64] == 0x0fu8 && buffer[122u64] == 0x0bu8); // ud2
+    assert_true(buffer[125u64] == 0x48u8 && buffer[126u64] == 0x89u8 && buffer[127u64] == 0xe7u8); // mov rdi, rsp
 
     // x86-64 Windows EnvironmentArgument: 31 * 5 + 16 = 171 bytes.
-    let ex: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_ENVIRONMENT_ARGUMENT, @mutable buf[..], 0u64);
+    let ex: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_ENVIRONMENT_ARGUMENT, @mutable buffer[..], 0u64);
     assert_true(ex.ok && ex.next_pos == 171u64);
-    assert_true(buf[0u64] == 0xc6u8 && buf[3u64] == 64u8 && buf[4u64] == 79u8); // 'O' at [rsp+64]
-    assert_true(buf[150u64] == 0xc6u8 && buf[153u64] == 94u8 && buf[154u64] == 0u8); // '\0' at [rsp+94]
-    assert_true(buf[165u64] == 0x41u8 && buf[166u64] == 0xb8u8 && buf[167u64] == 128u8); // mov r8d, 128
+    assert_true(buffer[0u64] == 0xc6u8 && buffer[3u64] == 64u8 && buffer[4u64] == 79u8); // 'O' at [rsp+64]
+    assert_true(buffer[150u64] == 0xc6u8 && buffer[153u64] == 94u8 && buffer[154u64] == 0u8); // '\0' at [rsp+94]
+    assert_true(buffer[165u64] == 0x41u8 && buffer[166u64] == 0xb8u8 && buffer[167u64] == 128u8); // mov r8d, 128
 
     // x86-64 LinuxExitZero & LinuxUnitExitZero (11 bytes: xor edi, edi; mov eax, 231; syscall; ud2).
-    let ez: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_LINUX_EXIT_ZERO, @mutable buf[..], 0u64);
-    assert_true(ez.ok && ez.next_pos == 11u64 && buf[0u64] == 0x31u8 && buf[1u64] == 0xffu8 && buf[2u64] == 0xb8u8 && buf[3u64] == 0xe7u8 && buf[9u64] == 0x0fu8
-        && buf[10u64] == 0x0bu8);
-    let uz: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO, @mutable buf[..], 0u64);
-    assert_true(uz.ok && uz.next_pos == 11u64 && buf[0u64] == 0x31u8 && buf[1u64] == 0xffu8 && buf[2u64] == 0xb8u8 && buf[3u64] == 0xe7u8 && buf[9u64] == 0x0fu8
-        && buf[10u64] == 0x0bu8);
+    let ez: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_LINUX_EXIT_ZERO, @mutable buffer[..], 0u64);
+    assert_true(ez.ok && ez.next_pos == 11u64 && buffer[0u64] == 0x31u8 && buffer[1u64] == 0xffu8 && buffer[2u64] == 0xb8u8 && buffer[3u64] == 0xe7u8
+        && buffer[9u64] == 0x0fu8 && buffer[10u64] == 0x0bu8);
+    let uz: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO, @mutable buffer[..], 0u64);
+    assert_true(uz.ok && uz.next_pos == 11u64 && buffer[0u64] == 0x31u8 && buffer[1u64] == 0xffu8 && buffer[2u64] == 0xb8u8 && buffer[3u64] == 0xe7u8
+        && buffer[9u64] == 0x0fu8 && buffer[10u64] == 0x0bu8);
 
     // x86-64 ObserverFailure & invalid template.
-    let fx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_OBSERVER_FAILURE, @mutable buf[..], 0u64);
-    assert_true(fx.ok && fx.next_pos == 5u64 && buf[0u64] == 0xb8u8 && buf[1u64] == 200u8);
-    assert_true(!|ee|::encode_hosted_x86_template(99u8, @mutable buf[..], 0u64).ok);
+    let fx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|recipe|::X86_TMPL_OBSERVER_FAILURE, @mutable buffer[..], 0u64);
+    assert_true(fx.ok && fx.next_pos == 5u64 && buffer[0u64] == 0xb8u8 && buffer[1u64] == 200u8);
+    assert_true(!|ee|::encode_hosted_x86_template(99u8, @mutable buffer[..], 0u64).ok);
 
     // AArch64 LinuxArgumentViews (32 words = 128 bytes).
-    let la: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|recipe|::A64_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buf[..], 0u64);
+    let la: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|recipe|::A64_TMPL_LINUX_ARGUMENT_VIEWS, @mutable buffer[..], 0u64);
     assert_true(la.ok && la.next_pos == 128u64);
-    assert_true(buf[0u64] == 0xe1u8 && buf[1u64] == 0x03u8 && buf[2u64] == 0x40u8 && buf[3u64] == 0xf9u8);
-    assert_true(buf[124u64] == 0xe0u8 && buf[125u64] == 0x03u8 && buf[126u64] == 0x00u8 && buf[127u64] == 0x91u8);
+    assert_true(buffer[0u64] == 0xe1u8 && buffer[1u64] == 0x03u8 && buffer[2u64] == 0x40u8 && buffer[3u64] == 0xf9u8);
+    assert_true(buffer[124u64] == 0xe0u8 && buffer[125u64] == 0x03u8 && buffer[126u64] == 0x00u8 && buffer[127u64] == 0x91u8);
 
     // AArch64 WindowsEnvironmentArguments: 31 * 8 + 12 = 260 bytes.
-    let ea: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|recipe|::A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS, @mutable buf[..], 0u64);
+    let ea: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|recipe|::A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS, @mutable buffer[..], 0u64);
     assert_true(ea.ok && ea.next_pos == 260u64);
     // First word: 0x5280000a | (79 << 5) = 0x528009ea -> [0xea, 0x09, 0x80, 0x52].
-    assert_true(buf[0u64] == 0xeau8 && buf[1u64] == 0x09u8 && buf[2u64] == 0x80u8 && buf[3u64] == 0x52u8);
+    assert_true(buffer[0u64] == 0xeau8 && buffer[1u64] == 0x09u8 && buffer[2u64] == 0x80u8 && buffer[3u64] == 0x52u8);
     // Last word: 0x52800002 | (128 << 5) = 0x52801002 -> [0x02, 0x10, 0x80, 0x52].
-    assert_true(buf[256u64] == 0x02u8 && buf[257u64] == 0x10u8 && buf[258u64] == 0x80u8 && buf[259u64] == 0x52u8);
+    assert_true(buffer[256u64] == 0x02u8 && buffer[257u64] == 0x10u8 && buffer[258u64] == 0x80u8 && buffer[259u64] == 0x52u8);
 
     // AArch64 WindowsOpenFileArguments (7 words = 28 bytes) & invalid template.
-    let oa: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|recipe|::A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS, @mutable buf[..], 0u64);
-    assert_true(oa.ok && oa.next_pos == 28u64 && buf[0u64] == 0xe0u8 && buf[3u64] == 0x91u8);
-    assert_true(!|ee|::encode_hosted_a64_template(99u8, @mutable buf[..], 0u64).ok);
+    let oa: |ee|::EncodeResult = |ee|::encode_hosted_a64_template(|recipe|::A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS, @mutable buffer[..], 0u64);
+    assert_true(oa.ok && oa.next_pos == 28u64 && buffer[0u64] == 0xe0u8 && buffer[3u64] == 0x91u8);
+    assert_true(!|ee|::encode_hosted_a64_template(99u8, @mutable buffer[..], 0u64).ok);
 }
 
 public machine test_encode_physical_stack_switch()
@@ -172,9 +172,16 @@ public machine test_encode_physical_stack_switch()
     mutable out: [u8; 128];
     mutable fixups: [|ee|::StackSwitchFixup; 8];
 
-    let res: |ee|::StackSwitchEncodeResult = |ee|::encode_physical_stack_switch(@transfers[..], 64u32, @bridge[..], 1u64, @mutable out[..], @mutable fixups[..]);
+    let outcome: |ee|::StackSwitchEncodeResult = |ee|::encode_physical_stack_switch(
+        @transfers[..],
+        64u32,
+        @bridge[..],
+        1u64,
+        @mutable out[..],
+        @mutable fixups[..]
+    );
     // Prologue 38 + transfers (15 + 14) + epilogue 27 + bridge 6 = 100 bytes.
-    assert_true(res.ok && res.bytes_written == 100u64 && res.fixup_count == 8u64 && res.body_call == 95u32);
+    assert_true(outcome.ok && outcome.bytes_written == 100u64 && outcome.fixup_count == 8u64 && outcome.body_call == 95u32);
     assert_true(fixups[0u64].field == 3u64 && fixups[0u64].destination == |ee|::STACK_SWITCH_DEST_SAVED_STACK);
     assert_true(fixups[1u64].field == 10u64 && fixups[1u64].destination == |ee|::STACK_SWITCH_DEST_SAVED_ACCUMULATOR);
     assert_true(fixups[2u64].field == 17u64 && fixups[2u64].destination == |ee|::STACK_SWITCH_DEST_SAVED_SCRATCH);
@@ -200,23 +207,23 @@ public machine test_encode_physical_stack_switch()
 public machine test_x86_adapter_templates()
     satisfies EntryEncodersTests::run
     crashes? Trap {
-    mutable buf: [u8; 64];
-    let t0: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_ALIGN_STACK, @mutable buf[..], 0u64);
-    assert_true(t0.ok && t0.next_pos == 4u64 && buf[0u64] == 0x48u8 && buf[3u64] == 0xf0u8);
+    mutable buffer: [u8; 64];
+    let t0: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_ALIGN_STACK, @mutable buffer[..], 0u64);
+    assert_true(t0.ok && t0.next_pos == 4u64 && buffer[0u64] == 0x48u8 && buffer[3u64] == 0xf0u8);
 
-    let t1: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_MASK_AND_TEST_IST, @mutable buf[..], 0u64);
-    assert_true(t1.ok && t1.next_pos == 5u64 && buf[0u64] == 0x83u8 && buf[2u64] == 7u8 && buf[4u64] == 0xc0u8);
+    let t1: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_MASK_AND_TEST_IST, @mutable buffer[..], 0u64);
+    assert_true(t1.ok && t1.next_pos == 5u64 && buffer[0u64] == 0x83u8 && buffer[2u64] == 7u8 && buffer[4u64] == 0xc0u8);
 
-    let t13: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_FINISH_DESC_BASE, @mutable buf[..], 0u64);
-    assert_true(t13.ok && t13.next_pos == 10u64 && buf[0u64] == 0x48u8 && buf[3u64] == 32u8 && buf[9u64] == 0xc2u8);
+    let t13: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_FINISH_DESC_BASE, @mutable buffer[..], 0u64);
+    assert_true(t13.ok && t13.next_pos == 10u64 && buffer[0u64] == 0x48u8 && buffer[3u64] == 32u8 && buffer[9u64] == 0xc2u8);
 
-    let t16: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_COMPARE_ACTIVE_ROOT, @mutable buf[..], 0u64);
-    assert_true(t16.ok && t16.next_pos == 4u64 && buf[0u64] == 0x48u8 && buf[1u64] == 0x83u8 && buf[2u64] == 0xf8u8 && buf[3u64] == 2u8);
+    let t16: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_COMPARE_ACTIVE_ROOT, @mutable buffer[..], 0u64);
+    assert_true(t16.ok && t16.next_pos == 4u64 && buffer[0u64] == 0x48u8 && buffer[1u64] == 0x83u8 && buffer[2u64] == 0xf8u8 && buffer[3u64] == 2u8);
 
-    let t17: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_COMPARE_PROVIDER, @mutable buf[..], 0u64);
-    assert_true(t17.ok && t17.next_pos == 3u64 && buf[0u64] == 0x48u8 && buf[1u64] == 0x39u8 && buf[2u64] == 0xc8u8);
+    let t17: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_COMPARE_PROVIDER, @mutable buffer[..], 0u64);
+    assert_true(t17.ok && t17.next_pos == 3u64 && buffer[0u64] == 0x48u8 && buffer[1u64] == 0x39u8 && buffer[2u64] == 0xc8u8);
 
-    assert_true(!|ee|::encode_x86_adapter_template(99u8, @mutable buf[..], 0u64).ok);
+    assert_true(!|ee|::encode_x86_adapter_template(99u8, @mutable buffer[..], 0u64).ok);
 }
 
 public machine test_encode_hosted_entry_programs()
@@ -349,14 +356,14 @@ public machine test_encode_hosted_entry_programs()
 public machine test_linux_initial_and_guarded_stacks()
     satisfies EntryEncodersTests::run
     crashes? Trap {
-    mutable buf: [u8; 104];
-    buf[0] = 42;
-    let initial: |ee|::EncodeResult = |ee|::encode_linux_stack(|tp|::ARCH_X86_64, 0, @mutable buf[..], 0);
-    assert_true(initial.ok && initial.next_pos == 0 && buf[0] == 42);
-    let mapped: |ee|::EncodeResult = |ee|::encode_linux_stack(|tp|::ARCH_X86_64, 0x1122334455660000u64, @mutable buf[..], 0);
-    assert_true(mapped.ok && mapped.next_pos == 97 && buf[0] == 0x57 && buf[8] == 0x66 && buf[13] == 0x11 && buf[96] == 0x0b);
-    let arm: |ee|::EncodeResult = |ee|::encode_linux_stack(|tp|::ARCH_AARCH64, 0x1122334455660000u64, @mutable buf[..], 0);
-    assert_true(arm.ok && arm.next_pos == 104 && buf[0] == 0xe0 && buf[8] == 0xc1 && buf[9] == 0xac && buf[17] == 0x24 && buf[103] == 0xd4);
-    assert_true(!|ee|::encode_linux_stack(|tp|::ARCH_X86_64, 65537, @mutable buf[..], 0).ok);
-    assert_true(!|ee|::encode_linux_stack(|tp|::ARCH_AARCH64, 16842752, @mutable buf[..103], 0).ok);
+    mutable buffer: [u8; 104];
+    buffer[0] = 42;
+    let initial: |ee|::EncodeResult = |ee|::encode_linux_stack(|tp|::ARCH_X86_64, 0, @mutable buffer[..], 0);
+    assert_true(initial.ok && initial.next_pos == 0 && buffer[0] == 42);
+    let mapped: |ee|::EncodeResult = |ee|::encode_linux_stack(|tp|::ARCH_X86_64, 0x1122334455660000u64, @mutable buffer[..], 0);
+    assert_true(mapped.ok && mapped.next_pos == 97 && buffer[0] == 0x57 && buffer[8] == 0x66 && buffer[13] == 0x11 && buffer[96] == 0x0b);
+    let arm: |ee|::EncodeResult = |ee|::encode_linux_stack(|tp|::ARCH_AARCH64, 0x1122334455660000u64, @mutable buffer[..], 0);
+    assert_true(arm.ok && arm.next_pos == 104 && buffer[0] == 0xe0 && buffer[8] == 0xc1 && buffer[9] == 0xac && buffer[17] == 0x24 && buffer[103] == 0xd4);
+    assert_true(!|ee|::encode_linux_stack(|tp|::ARCH_X86_64, 65537, @mutable buffer[..], 0).ok);
+    assert_true(!|ee|::encode_linux_stack(|tp|::ARCH_AARCH64, 16842752, @mutable buffer[..103], 0).ok);
 }

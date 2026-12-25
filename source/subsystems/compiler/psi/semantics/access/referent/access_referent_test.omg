@@ -337,14 +337,14 @@ public machine test_ram_correspondence_and_resident_resolution()
 
 machine fill_deep_array_chain(
     decls: @mutable [|ar|::StructuralTypeRow],
-    idx: u64
+    index: u64
 )
-    requires decls.length == 25u64 && idx <= 25u64
-    terminates by 25u64 - idx {
-    transition idx < 25u64 {
+    requires decls.length == 25u64 && index <= 25u64
+    terminates by 25u64 - index {
+    transition index < 25u64 {
         true -> {
-            let id: u64 = idx + 1u64;
-            decls[idx] = match idx < 24u64 {
+            let id: u64 = index + 1u64;
+            decls[index] = match index < 24u64 {
                 true ->
                     |ar|::StructuralTypeRow {
                         id: id,
@@ -366,7 +366,7 @@ machine fill_deep_array_chain(
                         array_len: 0u64
                     }
             };
-            fill_deep_array_chain(decls, idx + 1u64)
+            fill_deep_array_chain(decls, index + 1u64)
         },
         _ -> {}
     }

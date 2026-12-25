@@ -19,19 +19,19 @@ machine assert_true(
 }
 
 machine bytes_equal_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
-    match idx < a.length {
+    requires left_slice.length == bytes.length
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    match index < left_slice.length {
         false -> true,
         true ->
-            match a[idx] == b[idx] {
+            match left_slice[index] == bytes[index] {
                 false -> false,
-                true -> bytes_equal_loop(a, b, idx + 1u64)
+                true -> bytes_equal_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
@@ -73,18 +73,18 @@ machine ends_with(
 machine count_byte_loop(
     haystack: @[u8],
     target: u8,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= haystack.length
-    requires acc <= idx
-    terminates by haystack.length - idx {
-    match idx < haystack.length {
-        false -> acc,
+    requires index <= haystack.length
+    requires accumulator <= index
+    terminates by haystack.length - index {
+    match index < haystack.length {
+        false -> accumulator,
         true ->
-            match haystack[idx] == target {
-                true -> count_byte_loop(haystack, target, idx + 1u64, acc + 1u64),
-                false -> count_byte_loop(haystack, target, idx + 1u64, acc)
+            match haystack[index] == target {
+                true -> count_byte_loop(haystack, target, index + 1u64, accumulator + 1u64),
+                false -> count_byte_loop(haystack, target, index + 1u64, accumulator)
             }
     }
 }
@@ -167,18 +167,18 @@ public machine test_each_cause_prints_once_and_verbose_groups_by_cause()
 }
 
 machine fill_x_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            buf[idx] = 120u8;
-            fill_x_loop(buf, count, idx + 1u64)
+            buffer[index] = 120u8;
+            fill_x_loop(buffer, count, index + 1u64)
         }
     }
 }
@@ -263,74 +263,74 @@ public machine test_long_message_truncation_escaping_and_line_forgery_guard()
 
 machine append_literal_to_pool_loop(
     pool: @mutable [u8],
-    pos: u64,
-    src: @[u8],
-    idx: u64
+    position: u64,
+    source: @[u8],
+    index: u64
 ) -> u64
-    requires pos <= pool.length
-    requires src.length <= pool.length - pos
-    requires idx <= src.length
-    ensures result >= pos
+    requires position <= pool.length
+    requires source.length <= pool.length - position
+    requires index <= source.length
+    ensures result >= position
     ensures result <= pool.length
-    terminates by src.length - idx {
-    match idx < src.length {
-        false -> pos + src.length,
+    terminates by source.length - index {
+    match index < source.length {
+        false -> position + source.length,
         true -> {
-            pool[pos + idx] = src[idx];
-            append_literal_to_pool_loop(pool, pos, src, idx + 1u64)
+            pool[position + index] = source[index];
+            append_literal_to_pool_loop(pool, position, source, index + 1u64)
         }
     }
 }
 
 machine append_literal_to_pool(
     pool: @mutable [u8],
-    pos: u64,
-    src: @[u8],
-    idx: u64
+    position: u64,
+    source: @[u8],
+    index: u64
 ) -> u64
-    requires pos <= pool.length
-    requires idx == 0u64
-    ensures result >= pos
+    requires position <= pool.length
+    requires index == 0u64
+    ensures result >= position
     ensures result <= pool.length {
-    match src.length <= pool.length - pos {
-        false -> pos,
-        true -> append_literal_to_pool_loop(pool, pos, src, idx)
+    match source.length <= pool.length - position {
+        false -> position,
+        true -> append_literal_to_pool_loop(pool, position, source, index)
     }
 }
 
 machine build_20_distinct_causes_loop(
     pool: @mutable [u8],
-    pos: u64,
+    position: u64,
     rows: @mutable [|dout|::DiagnosticRow],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= 20u64
+    requires index <= 20u64
     requires rows.length >= 23u64
-    requires pos <= pool.length
+    requires position <= pool.length
     ensures result <= pool.length
-    terminates by 20u64 - idx {
-    match idx < 20u64 {
-        false -> pos,
+    terminates by 20u64 - index {
+    match index < 20u64 {
+        false -> position,
         true ->
-            match 32u64 <= pool.length - pos {
-                false -> pos,
+            match 32u64 <= pool.length - position {
+                false -> position,
                 true -> {
                     // "cause X failed on `item_NN`"
-                    let p1: u64 = append_literal_to_pool(pool, pos, "cause ", 0u64);
-                    match p1 < pool.length && 20u64 <= pool.length - (p1 + 1u64) {
-                        false -> p1,
+                    let second_param: u64 = append_literal_to_pool(pool, position, "cause ", 0u64);
+                    match second_param < pool.length && 20u64 <= pool.length - (second_param + 1u64) {
+                        false -> second_param,
                         true -> {
-                            pool[p1] = (65u64 + idx) as u8;
-                            let p2: u64 = append_literal_to_pool(pool, p1 + 1u64, " failed on `item_", 0u64);
-                            let num_res: |sum|::SummaryWriteResult = |sum|::append_u64_dec(pool, p2, idx);
+                            pool[second_param] = (65u64 + index) as u8;
+                            let p2: u64 = append_literal_to_pool(pool, second_param + 1u64, " failed on `item_", 0u64);
+                            let num_res: |sum|::SummaryWriteResult = |sum|::append_u64_dec(pool, p2, index);
                             let p3: u64 = num_res.written;
-                            match p3 < pool.length && p3 >= pos {
+                            match p3 < pool.length && p3 >= position {
                                 false -> p3,
                                 true -> {
                                     pool[p3] = 96u8;
                                     let end: u64 = p3 + 1u64;
-                                    rows[idx] = make_error_row(pos, end - pos);
-                                    build_20_distinct_causes_loop(pool, end, rows, idx + 1u64)
+                                    rows[index] = make_error_row(position, end - position);
+                                    build_20_distinct_causes_loop(pool, end, rows, index + 1u64)
                                 }
                             }
                         }
@@ -457,34 +457,34 @@ public machine test_many_distinct_causes_promote_hash_index_and_fail_closed_twin
 }
 
 machine fill_byte_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8,
-    idx: u64
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = value;
-            fill_byte_loop(buf, value, idx + 1u64)
+            buffer[index] = value;
+            fill_byte_loop(buffer, value, index + 1u64)
         }
     }
 }
 
 machine all_byte_loop(
-    buf: @[u8],
+    buffer: @[u8],
     expected: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> true,
         true ->
-            match buf[idx] == expected {
+            match buffer[index] == expected {
                 false -> false,
-                true -> all_byte_loop(buf, expected, idx + 1u64)
+                true -> all_byte_loop(buffer, expected, index + 1u64)
             }
     }
 }

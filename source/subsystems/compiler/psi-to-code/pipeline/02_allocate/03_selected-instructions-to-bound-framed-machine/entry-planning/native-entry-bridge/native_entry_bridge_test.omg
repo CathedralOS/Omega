@@ -31,16 +31,16 @@ machine has_op_kind(
     ops: @[|neb|::BridgeOpRow],
     count: u64,
     kind: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    transition idx >= count || idx >= ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition index >= count || index >= ops.length {
         true -> false,
         false ->
-            match ops[idx].op_kind == kind {
+            match ops[index].op_kind == kind {
                 true -> true,
-                false -> has_op_kind(ops, count, kind, idx + 1u64)
+                false -> has_op_kind(ops, count, kind, index + 1u64)
             }
     }
 }
@@ -157,16 +157,23 @@ public machine test_ordinary_call_return_bridge_x64_and_aarch64()
         stack_commit_granule: 4096u64
     };
     mutable ops: [|neb|::BridgeOpRow; 64];
-    let res: |neb|::BridgePlanResult = |neb|::plan_native_entry_bridge(x64_req, @internal_params[..], @inbound_params[..], @joins[..], 1u64, @mutable ops[..]);
-    assert_true(res.status == |pr|::NEB_OK);
-    assert_true(res.scratch == |pr|::REG_X86_R10);
-    assert_true(res.preserved_count == 1u64);
-    assert_true(res.fp_control_saved && res.restored_state == |pr|::ST_FLOATING_CONTROL);
+    let outcome: |neb|::BridgePlanResult = |neb|::plan_native_entry_bridge(
+        x64_req,
+        @internal_params[..],
+        @inbound_params[..],
+        @joins[..],
+        1u64,
+        @mutable ops[..]
+    );
+    assert_true(outcome.status == |pr|::NEB_OK);
+    assert_true(outcome.scratch == |pr|::REG_X86_R10);
+    assert_true(outcome.preserved_count == 1u64);
+    assert_true(outcome.fp_control_saved && outcome.restored_state == |pr|::ST_FLOATING_CONTROL);
     assert_true(ops[0u64].op_kind == |pr|::OP_FRAME_PROLOGUE);
-    assert_true(last_op_kind(@ops[..], res.op_count) == |pr|::OP_RETURN);
-    assert_true(has_op_kind(@ops[..], res.op_count, |pr|::OP_SAVE_FP_CONTROL, 0u64));
-    assert_true(has_op_kind(@ops[..], res.op_count, |pr|::OP_INSTALL_CANONICAL_FP_CONTROL, 0u64));
-    assert_true(has_op_kind(@ops[..], res.op_count, |pr|::OP_RESTORE_FP_CONTROL, 0u64));
+    assert_true(last_op_kind(@ops[..], outcome.op_count) == |pr|::OP_RETURN);
+    assert_true(has_op_kind(@ops[..], outcome.op_count, |pr|::OP_SAVE_FP_CONTROL, 0u64));
+    assert_true(has_op_kind(@ops[..], outcome.op_count, |pr|::OP_INSTALL_CANONICAL_FP_CONTROL, 0u64));
+    assert_true(has_op_kind(@ops[..], outcome.op_count, |pr|::OP_RESTORE_FP_CONTROL, 0u64));
 
     let a64_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
         arch: |pr|::ARCH_AARCH64,
@@ -330,14 +337,14 @@ public machine test_installed_interrupt_bridge_21_word_arrival_frame()
     };
     let join: |neb|::ParameterJoinSpec = |neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 };
     mutable ops: [|neb|::BridgeOpRow; 96];
-    let res: |neb|::BridgePlanResult = |neb|::plan_installed_interrupt_entry_bridge(req, plan, ack_place, ack_place, join, 1u64, @mutable ops[..]);
-    assert_true(res.status == |pr|::NEB_OK);
-    assert_true(res.local_bytes == 224u32);
-    assert_true(res.frame_bytes == 400u32);
-    assert_true(res.preserved_count == 15u64);
+    let outcome: |neb|::BridgePlanResult = |neb|::plan_installed_interrupt_entry_bridge(req, plan, ack_place, ack_place, join, 1u64, @mutable ops[..]);
+    assert_true(outcome.status == |pr|::NEB_OK);
+    assert_true(outcome.local_bytes == 224u32);
+    assert_true(outcome.frame_bytes == 400u32);
+    assert_true(outcome.preserved_count == 15u64);
     assert_true(ops[0u64].op_kind == |pr|::OP_X86_ADJUST_STACK);
     assert_true(ops[0u64].size_or_val == 16u32);
-    assert_true(last_op_kind(@ops[..], res.op_count) == |pr|::OP_INTERRUPT_RETURN);
+    assert_true(last_op_kind(@ops[..], outcome.op_count) == |pr|::OP_INTERRUPT_RETURN);
 
     let bad_active_frame: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
         canonical_geometry: true,
@@ -400,8 +407,8 @@ public machine test_installed_fatal_context_bridge_and_guards()
         anchor_gate_byte_offset: 512u32,
         table_bytes: 4096u32
     };
-    let src: |pr|::ValuePlacementSpec = empty_placement();
-    let dst: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
+    let source: |pr|::ValuePlacementSpec = empty_placement();
+    let destination: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
         class_kind: |pr|::CLASS_BORROWED,
         byte_size: 8u32,
         alignment: 8u16,
@@ -418,13 +425,13 @@ public machine test_installed_fatal_context_bridge_and_guards()
     };
     let join: |neb|::ParameterJoinSpec = |neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 };
     mutable ops: [|neb|::BridgeOpRow; 64];
-    let res: |neb|::BridgePlanResult = |neb|::plan_installed_interrupt_entry_bridge(req, fatal_plan, src, dst, join, 1u64, @mutable ops[..]);
-    assert_true(res.status == |pr|::NEB_OK);
-    assert_true(res.scratch == |pr|::REG_X86_RAX);
-    assert_true(res.address_scratch == |pr|::REG_X86_RDX);
-    assert_true(res.local_bytes == 64u32);
-    assert_true(res.frame_bytes == 262u32);
-    assert_true(last_op_kind(@ops[..], res.op_count) == |pr|::OP_X86_STOP);
+    let outcome: |neb|::BridgePlanResult = |neb|::plan_installed_interrupt_entry_bridge(req, fatal_plan, source, destination, join, 1u64, @mutable ops[..]);
+    assert_true(outcome.status == |pr|::NEB_OK);
+    assert_true(outcome.scratch == |pr|::REG_X86_RAX);
+    assert_true(outcome.address_scratch == |pr|::REG_X86_RDX);
+    assert_true(outcome.local_bytes == 64u32);
+    assert_true(outcome.frame_bytes == 262u32);
+    assert_true(last_op_kind(@ops[..], outcome.op_count) == |pr|::OP_X86_STOP);
 
     let bad_state: |pr|::InboundStateSpec = |pr|::InboundStateSpec {
         initial_arch: |pr|::ARCH_X86_64,
@@ -519,7 +526,7 @@ public machine test_installed_fatal_context_bridge_and_guards()
         anchor_gate_byte_offset: 0u32,
         table_bytes: 4096u32
     };
-    assert_true(|neb|::plan_installed_interrupt_entry_bridge(req, bad_proto_plan, src, dst, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
+    assert_true(|neb|::plan_installed_interrupt_entry_bridge(req, bad_proto_plan, source, destination, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
     let bad_fatal_frame: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
         canonical_geometry: true,
         protocol_kind: |pr|::PROTO_FATAL,
@@ -530,7 +537,7 @@ public machine test_installed_fatal_context_bridge_and_guards()
         anchor_gate_byte_offset: 512u32,
         table_bytes: 4096u32
     };
-    assert_true(|neb|::plan_installed_fatal_entry_bridge(req, bad_fatal_frame, src, dst, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
+    assert_true(|neb|::plan_installed_fatal_entry_bridge(req, bad_fatal_frame, source, destination, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
     mutable zero_granule_req: |neb|::NativeEntryBridgeRequestSpec = req;
     zero_granule_req.stack_commit_granule = 0u64;
     let ok_fatal_plan: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
@@ -543,7 +550,7 @@ public machine test_installed_fatal_context_bridge_and_guards()
         anchor_gate_byte_offset: 512u32,
         table_bytes: 4096u32
     };
-    assert_true(|neb|::plan_installed_fatal_entry_bridge(zero_granule_req, ok_fatal_plan, src, dst, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
+    assert_true(|neb|::plan_installed_fatal_entry_bridge(zero_granule_req, ok_fatal_plan, source, destination, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
 }
 
 public machine test_aligned_slot_offsets_indirect_copy_and_stack_touches()

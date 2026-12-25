@@ -1735,26 +1735,26 @@ public machine test_prepare_component_binding_and_dispatch_indexed()
     machine fill_component_tree120(
         comps: @mutable [|comp|::RuntimeComponentRecord],
         children: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires comps.length == 122u64 && children.length == 119u64 && idx <= 122u64
-        terminates by 122u64 - idx {
-        transition idx < 122u64 {
+        requires comps.length == 122u64 && children.length == 119u64 && index <= 122u64
+        terminates by 122u64 - index {
+        transition index < 122u64 {
             false -> {},
             true -> {
-                match idx == 0u64 {
+                match index == 0u64 {
                     true -> {
                         mutable outside: |comp|::RuntimeComponentRecord = component_record(1000u64, 5000u64, 0u64, 0u64);
                         outside.authority_subject = 777777u64;
                         comps[0u64] = outside;
                     },
                     false ->
-                        match idx == 1u64 {
+                        match index == 1u64 {
                             true -> {
                                 comps[1u64] = component_record(1000u64, 5000u64, 0u64, 8u64);
                             },
                             false ->
-                                match idx == 121u64 {
+                                match index == 121u64 {
                                     true -> {
                                         mutable bad_dup: |comp|::RuntimeComponentRecord = component_record(1000u64, 5000u64, 0u64, 0u64);
                                         bad_dup.authority_subject = 666666u64;
@@ -1766,44 +1766,44 @@ public machine test_prepare_component_binding_and_dispatch_indexed()
                                         //   root (k=0) has 8 children: k=1..8 at children[0..8].
                                         //   each k in 1..111 has 1 child (k + 8) at children[k + 7].
                                         //   leaves k in 112..119 have 0 children.
-                                        let k: u64 = idx - 1u64;
-                                        match k <= 8u64 {
+                                        let key: u64 = index - 1u64;
+                                        match key <= 8u64 {
                                             true -> {
-                                                children[k - 1u64] = 1000u64 + k;
+                                                children[key - 1u64] = 1000u64 + key;
                                             },
                                             false -> {}
                                         };
-                                        match k <= 111u64 {
+                                        match key <= 111u64 {
                                             true -> {
-                                                let edge_pos: u64 = k + 7u64;
-                                                children[edge_pos] = 1000u64 + k + 8u64;
-                                                comps[idx] = component_record(1000u64 + k, 5000u64 + k, edge_pos, 1u64);
+                                                let edge_pos: u64 = key + 7u64;
+                                                children[edge_pos] = 1000u64 + key + 8u64;
+                                                comps[index] = component_record(1000u64 + key, 5000u64 + key, edge_pos, 1u64);
                                             },
                                             false -> {
-                                                comps[idx] = component_record(1000u64 + k, 5000u64 + k, 0u64, 0u64);
+                                                comps[index] = component_record(1000u64 + key, 5000u64 + key, 0u64, 0u64);
                                             }
                                         };
                                     }
                                 }
                         }
                 };
-                fill_component_tree120(comps, children, idx + 1u64)
+                fill_component_tree120(comps, children, index + 1u64)
             }
         }
     }
 
     machine dirty_slots(
         slots: @mutable [|comp|::ComponentSlot],
-        idx: u64
+        index: u64
     )
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        transition idx < slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
             false -> {},
             true -> {
-                slots[idx].id = 1000;
-                slots[idx].visiting = true;
-                dirty_slots(slots, idx + 1u64)
+                slots[index].id = 1000;
+                slots[index].visiting = true;
+                dirty_slots(slots, index + 1u64)
             }
         }
     }

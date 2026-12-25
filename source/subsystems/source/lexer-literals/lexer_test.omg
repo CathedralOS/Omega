@@ -9,16 +9,16 @@ use window_scans.omg as windows;
 machine test_lex_empty(
     ts: @mutable |lex|::TokenStream
 ) -> bool8 {
-    let src: [u8; 0] = "";
-    let ok: bool8 = |lex|::lex_slice(@src[..], ts);
+    let source: [u8; 0] = "";
+    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
     ok && ts.ok && ts.count == 0
 }
 
 machine test_lex_basic(
     ts: @mutable |lex|::TokenStream
 ) -> bool8 {
-    let src: [u8; 39] = "public machine add(a: u32) -> u32 {a+1}";
-    let ok: bool8 = |lex|::lex_slice(@src[..], ts);
+    let source: [u8; 39] = "public machine add(a: u32) -> u32 {a+1}";
+    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
     ok && ts.count == 15 && ts.tokens[0].kind == |vocabulary|::TOK_EOF && ts.tokens[1].kind == |vocabulary|::TOK_PUBLIC && ts.tokens[2].kind == |vocabulary|::TOK_MACHINE
         && ts.tokens[3].kind == |vocabulary|::TOK_IDENT && ts.tokens[3].start == 15 && ts.tokens[3].len == 3 && ts.tokens[9].kind == |vocabulary|::TOK_ARROW
         && ts.tokens[14].kind == |vocabulary|::TOK_INT && ts.tokens[15].kind == |vocabulary|::TOK_RBRACE
@@ -28,8 +28,8 @@ machine test_lex_keyword_prefixes_and_retired(
     ts: @mutable |lex|::TokenStream
 ) -> bool8 {
     // Prefix collisions and retired `invariant` must all lex as TOK_IDENT.
-    let src: [u8; 33] = "machine1 let_x data_a invariant _";
-    let ok: bool8 = |lex|::lex_slice(@src[..], ts);
+    let source: [u8; 33] = "machine1 let_x data_a invariant _";
+    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
     ok && ts.count == 5 && ts.tokens[1].kind == |vocabulary|::TOK_IDENT && ts.tokens[2].kind == |vocabulary|::TOK_IDENT && ts.tokens[3].kind == |vocabulary|::TOK_IDENT
         && ts.tokens[4].kind == |vocabulary|::TOK_IDENT && ts.tokens[5].kind == |vocabulary|::TOK_IDENT
 }
@@ -38,8 +38,8 @@ machine test_lex_comments_and_ops(
     ts: @mutable |lex|::TokenStream
 ) -> bool8 {
     // Nested block comments, line comment at EOF, and multi-char ops.
-    let src: [u8; 56] = "/* a /* b */ c */ |m|::f(0..=9) == true && ok; // at eof";
-    let ok: bool8 = |lex|::lex_slice(@src[..], ts);
+    let source: [u8; 56] = "/* a /* b */ c */ |m|::f(0..=9) == true && ok; // at eof";
+    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
     ok && ts.count == 15 && ts.tokens[1].kind == |vocabulary|::TOK_PIPE && ts.tokens[4].kind == |vocabulary|::TOK_COLON2 && ts.tokens[8].kind == |vocabulary|::TOK_DOT2EQ
         && ts.tokens[11].kind == |vocabulary|::TOK_EQ2 && ts.tokens[12].kind == |vocabulary|::TOK_TRUE && ts.tokens[13].kind == |vocabulary|::TOK_AMP2
         && ts.tokens[15].kind == |vocabulary|::TOK_SEMI
@@ -64,8 +64,8 @@ machine test_lex_string_escapes(
     ts: @mutable |lex|::TokenStream
 ) -> bool8 {
     // All valid Omega escapes: \", \\, \n, \r, \t, \0, \x4A
-    let src: [u8; 18] = "\"\\\"\\\\\\n\\r\\t\\0\\x4A\"";
-    let ok: bool8 = |lex|::lex_slice(@src[..], ts);
+    let source: [u8; 18] = "\"\\\"\\\\\\n\\r\\t\\0\\x4A\"";
+    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
     ok && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_STRING
 }
 
@@ -79,7 +79,7 @@ machine test_lex_neg_whitespace_and_illegal(
     let s4: [u8; 3] = "#1?";
     let s5: [u8; 5] = [65, 66, 128, 67, 68];
     let s6: [u8; 2] = [97, 255];
-    let r1: bool8 = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 1;
+    let second_value: bool8 = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 1;
     let r2: bool8 = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 8;
     let r3: bool8 = |lex|::lex_slice(@s3[..], ts) && ts.count == 9 && ts.tokens[1].kind == |vocabulary|::TOK_AT && ts.tokens[2].kind == |vocabulary|::TOK_TICK_IDENT
         && ts.tokens[3].kind == |vocabulary|::TOK_WRITE && ts.tokens[4].kind == |vocabulary|::TOK_DOLLAR && ts.tokens[7].kind == |vocabulary|::TOK_MOVE;
@@ -87,7 +87,7 @@ machine test_lex_neg_whitespace_and_illegal(
         && ts.tokens[3].kind == |vocabulary|::TOK_QUESTION;
     let r5: bool8 = !|lex|::lex_slice(@s5[..], ts) && !ts.ok && ts.err_pos == 2;
     let r6: bool8 = !|lex|::lex_slice(@s6[..], ts) && !ts.ok && ts.err_pos == 1;
-    r1 && r2 && r3 && r4 && r5 && r6
+    second_value && r2 && r3 && r4 && r5 && r6
 }
 
 machine test_high_byte_after_ident(
@@ -98,8 +98,8 @@ machine test_high_byte_after_ident(
     terminates by 256 - byte {
     transition byte < 256 {
         true -> {
-            let src: [u8; 4] = [97, byte as u8, 97, 34];
-            let ok: bool8 = |lex|::lex_slice(@src[..], ts);
+            let source: [u8; 4] = [97, byte as u8, 97, 34];
+            let ok: bool8 = |lex|::lex_slice(@source[..], ts);
             transition !ok && !ts.ok && ts.err_pos == 1 && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_IDENT && ts.tokens[1].start == 0
                     && ts.tokens[1].len == 1 {
                 true -> test_high_byte_after_ident(ts, byte + 1),
@@ -115,16 +115,16 @@ machine test_lex_neg_unterminated(
 ) -> bool8 {
     let s1: [u8; 16] = "let s = \"hello!!";
     let s2: [u8; 18] = "data X /* /* hi */";
-    let r1: bool8 = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 8;
+    let second_value: bool8 = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 8;
     let r2: bool8 = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 7;
-    r1 && r2
+    second_value && r2
 }
 
 machine test_lex_int_radix_and_suffixes(
     ts: @mutable |lex|::TokenStream
 ) -> bool8 {
-    let src: [u8; 48] = "0xFF 0x1_0000u32 0b1010_0101u8 0o755u16 1_000u64";
-    let ok: bool8 = |lex|::lex_slice(@src[..], ts);
+    let source: [u8; 48] = "0xFF 0x1_0000u32 0b1010_0101u8 0o755u16 1_000u64";
+    let ok: bool8 = |lex|::lex_slice(@source[..], ts);
     let ok1: bool8 = ok && ts.count == 5 && ts.tokens[1].kind == |vocabulary|::TOK_INT && ts.tokens[2].kind == |vocabulary|::TOK_INT && ts.tokens[3].kind == |vocabulary|::TOK_INT
         && ts.tokens[4].kind == |vocabulary|::TOK_INT && ts.tokens[5].kind == |vocabulary|::TOK_INT;
     let w_src: [u8; 29] = "0u1 1i1 17u13 42u12 50u -52i ";
@@ -152,7 +152,7 @@ machine test_lex_neg_bad_int_literals(
     let s5: [u8; 5] = "0x_u8";
     let s6: [u8; 3] = "0u0";
     let s7: [u8; 4] = "0u08";
-    let r1: bool8 = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 0;
+    let second_value: bool8 = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 0;
     let r2: bool8 = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 0;
     let r3: bool8 = !|lex|::lex_slice(@s3[..], ts) && !ts.ok && ts.err_pos == 0;
     let r4: bool8 = !|lex|::lex_slice(@s4[..], ts) && !ts.ok && ts.err_pos == 0;
@@ -162,7 +162,7 @@ machine test_lex_neg_bad_int_literals(
     let floats: bool8 = |lex|::lex_slice("1.0f32 1e2f64", ts) && ts.count == 2 && ts.tokens[1].kind == |vocabulary|::TOK_FLOAT && ts.tokens[2].kind == |vocabulary|::TOK_FLOAT;
     let bad_suffix: bool8 = !|lex|::lex_slice("x 1f32", ts) && ts.err_pos == 2 && ts.err_len == 4 && ts.err_kind == |lex|::ERR_INTEGER_SUFFIX;
     let fresh: bool8 = |lex|::lex_slice("1u8", ts) && ts.err_len == 0 && ts.err_kind == 0;
-    r1 && r2 && r3 && r4 && r5 && r6 && r7 && floats && bad_suffix && fresh && !|lex|::lex_slice("2f64", ts) && !|lex|::lex_slice("1f32", ts)
+    second_value && r2 && r3 && r4 && r5 && r6 && r7 && floats && bad_suffix && fresh && !|lex|::lex_slice("2f64", ts) && !|lex|::lex_slice("1f32", ts)
 }
 
 machine test_lex_use_digit_components(
@@ -172,10 +172,10 @@ machine test_lex_use_digit_components(
     // while identical tokens outside `use` paths must still fail as malformed integer literals.
     let ok_src: [u8; 77] = "use pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;";
     let bad_src: [u8; 17] = "let x = 03_check;";
-    let r1: bool8 = |lex|::lex_slice(@ok_src[..], ts) && ts.ok && ts.tokens[1].kind == |vocabulary|::TOK_USE && ts.tokens[4].kind == |vocabulary|::TOK_IDENT
+    let second_value: bool8 = |lex|::lex_slice(@ok_src[..], ts) && ts.ok && ts.tokens[1].kind == |vocabulary|::TOK_USE && ts.tokens[4].kind == |vocabulary|::TOK_IDENT
         && ts.tokens[4].len == 8 && ts.tokens[6].kind == |vocabulary|::TOK_IDENT && ts.tokens[6].len == 10;
     let r2: bool8 = !|lex|::lex_slice(@bad_src[..], ts) && !ts.ok && ts.err_pos == 8;
-    r1 && r2
+    second_value && r2
 }
 
 machine test_lex_use_digit_prefixed_segments(
@@ -243,10 +243,10 @@ public machine lex_file_qualifier(
 )
     satisfies LexerTests::run
     crashes? Trap {
-    let src: @[u8] = "blocks | /* file */ blocks | ::read |blocks| + |match|::read";
+    let source: @[u8] = "blocks | /* file */ blocks | ::read |blocks| + |match|::read";
     mutable small: [|vocabulary|::Token; 128];
-    let small_res: |lex|::ScanResult = |lex|::lex_into(src, @mutable small[..]);
-    require_true(|lex|::lex_slice(src, ts) && small_res.ok);
+    let small_res: |lex|::ScanResult = |lex|::lex_into(source, @mutable small[..]);
+    require_true(|lex|::lex_slice(source, ts) && small_res.ok);
     require_true(ts.tokens[1].kind == |vocabulary|::TOK_BLOCKS && ts.tokens[3].kind == |vocabulary|::TOK_IDENT && ts.tokens[3].len == 6 && ts.tokens[8].kind == |vocabulary|::TOK_BLOCKS
         && ts.tokens[12].kind == |vocabulary|::TOK_MATCH);
     require_true(small[1].kind == |vocabulary|::TOK_BLOCKS && small[3].kind == |vocabulary|::TOK_IDENT && small[3].start == ts.tokens[3].start
@@ -292,12 +292,12 @@ public machine lex_contextual_move(
 )
     satisfies LexerTests::run
     crashes? Trap {
-    let src: @[u8] = "move (move x) move::item move $y";
-    require_true(|lex|::lex_slice(src, ts));
+    let source: @[u8] = "move (move x) move::item move $y";
+    require_true(|lex|::lex_slice(source, ts));
     require_true(ts.count == 11 && ts.tokens[1].kind == |vocabulary|::TOK_IDENT && ts.tokens[1].len == 4 && ts.tokens[3].kind == |vocabulary|::TOK_MOVE
         && ts.tokens[6].kind == |vocabulary|::TOK_IDENT && ts.tokens[9].kind == |vocabulary|::TOK_MOVE);
     mutable small: [|vocabulary|::Token; 128];
-    let small_res: |lex|::ScanResult = |lex|::lex_into(src, @mutable small[..]);
+    let small_res: |lex|::ScanResult = |lex|::lex_into(source, @mutable small[..]);
     require_true(small_res.ok);
     require_true(small_res.count == ts.count && small[1].kind == |vocabulary|::TOK_IDENT && small[3].kind == |vocabulary|::TOK_MOVE && small[6].kind == |vocabulary|::TOK_IDENT
         && small[9].kind == |vocabulary|::TOK_MOVE);
@@ -431,29 +431,29 @@ public machine lex_literal_carriers(
     require_true(|lex|::lex_slice("3.0 3.0f32 3.0f64", ts) && ts.count == 3);
 
     machine compact(
-        src: @[u8],
+        source: @[u8],
         value: u64,
         tag: u8,
         ts: @mutable |lex|::TokenStream
     )
         crashes? Trap {
-        require_true(|lex|::lex_slice(src, ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_INT);
-        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, 0, src.length);
+        require_true(|lex|::lex_slice(source, ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_INT);
+        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(source, 0, source.length);
         require_true(parsed.ok && parsed.val == value && parsed.suf_kind == tag);
     }
 
     machine wide(
-        src: @[u8],
+        source: @[u8],
         digits: u64,
         width: u64,
         negative_allowed: bool8,
         ts: @mutable |lex|::TokenStream
     )
         crashes? Trap {
-        require_true(|lex|::lex_slice(src, ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_INT);
-        let suffix: |lex|::IntegerSuffix = |lex|::integer_suffix(src, ts.tokens[1]);
-        require_true(suffix.length <= src.length && src.length - suffix.length == digits && suffix.width == width && suffix.is_signed == negative_allowed);
-        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, 0, src.length);
+        require_true(|lex|::lex_slice(source, ts) && ts.count == 1 && ts.tokens[1].kind == |vocabulary|::TOK_INT);
+        let suffix: |lex|::IntegerSuffix = |lex|::integer_suffix(source, ts.tokens[1]);
+        require_true(suffix.length <= source.length && source.length - suffix.length == digits && suffix.width == width && suffix.is_signed == negative_allowed);
+        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(source, 0, source.length);
         require_true(!parsed.ok && parsed.suf_kind == |lex|::INT_SUF_NONE);
     }
 }

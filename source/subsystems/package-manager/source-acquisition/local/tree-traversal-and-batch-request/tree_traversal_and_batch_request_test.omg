@@ -169,19 +169,19 @@ public machine test_orphan_member_parents_sorted_merge()
 machine fill_member_ids_loop(
     listed: @mutable [u64],
     closed: @mutable [u64],
-    idx: u64
+    index: u64
 )
     requires listed.length == closed.length
     requires listed.length <= 1024u64
-    requires idx <= listed.length
-    terminates by listed.length - idx {
-    transition (idx >= listed.length) {
+    requires index <= listed.length
+    terminates by listed.length - index {
+    transition (index >= listed.length) {
         true -> {},
         false -> {
-            let id: u64 = (idx + 1u64) * 100u64;
-            listed[idx] = id;
-            closed[idx] = id;
-            fill_member_ids_loop(listed, closed, idx + 1u64)
+            let id: u64 = (index + 1u64) * 100u64;
+            listed[index] = id;
+            closed[index] = id;
+            fill_member_ids_loop(listed, closed, index + 1u64)
         }
     }
 }

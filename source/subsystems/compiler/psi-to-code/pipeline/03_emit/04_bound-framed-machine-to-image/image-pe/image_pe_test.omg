@@ -42,19 +42,19 @@ machine require_true(
 }
 
 machine read_u16_le(
-    buf: @[u8],
-    pos: u64
+    buffer: @[u8],
+    position: u64
 ) -> u16
-    requires pos <= 18446744073709551613u64 && pos + 1u64 < buf.length {
-    |cb|::u16_from_le_bytes(buf[pos], buf[pos + 1u64])
+    requires position <= 18446744073709551613u64 && position + 1u64 < buffer.length {
+    |cb|::u16_from_le_bytes(buffer[position], buffer[position + 1u64])
 }
 
 machine read_u32_le(
-    buf: @[u8],
-    pos: u64
+    buffer: @[u8],
+    position: u64
 ) -> u32
-    requires pos <= 18446744073709551611u64 && pos + 3u64 < buf.length {
-    |cb|::u32_from_le_bytes(buf[pos], buf[pos + 1u64], buf[pos + 2u64], buf[pos + 3u64])
+    requires position <= 18446744073709551611u64 && position + 3u64 < buffer.length {
+    |cb|::u32_from_le_bytes(buffer[position], buffer[position + 1u64], buffer[position + 2u64], buffer[position + 3u64])
 }
 
 public machine test_pe_headers_and_dll_characteristics()
@@ -66,11 +66,11 @@ public machine test_pe_headers_and_dll_characteristics()
     require_true(|hdr|::pe_dll_characteristics(|hdr|::PE_ISA_AARCH64, false) == 320u16);
 
     // Emit DOS header (128) + PE/COFF/Optional header (264) + 1 section header (40) = 432 bytes.
-    mutable buf: [u8; 512];
-    let r_dos: |cb|::WriteResult = |hdr|::write_dos_header(@mutable buf[..], 0u64);
+    mutable buffer: [u8; 512];
+    let r_dos: |cb|::WriteResult = |hdr|::write_dos_header(@mutable buffer[..], 0u64);
     require_true(r_dos.ok && r_dos.next_pos == 128u64);
-    require_true(buf[0u64] == 77u8 && buf[1u64] == 90u8);
-    require_true(read_u32_le(@buf[..], 60u64) == 128u32);
+    require_true(buffer[0u64] == 77u8 && buffer[1u64] == 90u8);
+    require_true(read_u32_le(@buffer[..], 60u64) == 128u32);
 
     let input: |hdr|::PeHeaderInput = |hdr|::PeHeaderInput {
         isa: |hdr|::PE_ISA_AARCH64,
@@ -95,24 +95,24 @@ public machine test_pe_headers_and_dll_characteristics()
         exception_directory_rva: 8320u32,
         exception_directory_size: 24u32
     };
-    let r_pe: |cb|::WriteResult = |hdr|::write_pe_headers(@mutable buf[..], r_dos.next_pos, input);
+    let r_pe: |cb|::WriteResult = |hdr|::write_pe_headers(@mutable buffer[..], r_dos.next_pos, input);
     require_true(r_pe.ok && r_pe.next_pos == 392u64);
     // Check "PE\0\0", machine ARM64 (0xaa64), PE32+ magic (0x20b), DLL chars (0x0140), and data directories.
-    require_true(buf[128u64] == 80u8 && buf[129u64] == 69u8 && buf[130u64] == 0u8 && buf[131u64] == 0u8);
-    require_true(read_u16_le(@buf[..], 132u64) == |hdr|::IMAGE_FILE_MACHINE_ARM64);
-    require_true(read_u16_le(@buf[..], 134u64) == 3u16);
-    require_true(read_u16_le(@buf[..], 152u64) == |hdr|::PE32_PLUS_MAGIC);
-    require_true(read_u32_le(@buf[..], 168u64) == 4112u32); // entry_rva
-    require_true(read_u16_le(@buf[..], 222u64) == 320u16); // NX_COMPAT | DYNAMIC_BASE
+    require_true(buffer[128u64] == 80u8 && buffer[129u64] == 69u8 && buffer[130u64] == 0u8 && buffer[131u64] == 0u8);
+    require_true(read_u16_le(@buffer[..], 132u64) == |hdr|::IMAGE_FILE_MACHINE_ARM64);
+    require_true(read_u16_le(@buffer[..], 134u64) == 3u16);
+    require_true(read_u16_le(@buffer[..], 152u64) == |hdr|::PE32_PLUS_MAGIC);
+    require_true(read_u32_le(@buffer[..], 168u64) == 4112u32); // entry_rva
+    require_true(read_u16_le(@buffer[..], 222u64) == 320u16); // NX_COMPAT | DYNAMIC_BASE
     // Data directories start at 152 + 112 = 264.
-    require_true(read_u32_le(@buf[..], 272u64) == 8192u32 && read_u32_le(@buf[..], 276u64) == 40u32); // import
-    require_true(read_u32_le(@buf[..], 288u64) == 8320u32 && read_u32_le(@buf[..], 292u64) == 24u32); // exception
-    require_true(read_u32_le(@buf[..], 304u64) == 12288u32 && read_u32_le(@buf[..], 308u64) == 12u32); // reloc
-    require_true(read_u32_le(@buf[..], 360u64) == 8256u32 && read_u32_le(@buf[..], 364u64) == 16u32); // IAT
+    require_true(read_u32_le(@buffer[..], 272u64) == 8192u32 && read_u32_le(@buffer[..], 276u64) == 40u32); // import
+    require_true(read_u32_le(@buffer[..], 288u64) == 8320u32 && read_u32_le(@buffer[..], 292u64) == 24u32); // exception
+    require_true(read_u32_le(@buffer[..], 304u64) == 12288u32 && read_u32_le(@buffer[..], 308u64) == 12u32); // reloc
+    require_true(read_u32_le(@buffer[..], 360u64) == 8256u32 && read_u32_le(@buffer[..], 364u64) == 16u32); // IAT
 
     let text_name: [u8; 5] = [46u8, 116u8, 101u8, 120u8, 116u8]; // ".text"
     let r_sec: |cb|::WriteResult = |hdr|::write_section_header(
-        @mutable buf[..],
+        @mutable buffer[..],
         r_pe.next_pos,
         @text_name[..],
         64u32,
@@ -122,10 +122,10 @@ public machine test_pe_headers_and_dll_characteristics()
         |hdr|::SEC_CHAR_TEXT
     );
     require_true(r_sec.ok && r_sec.next_pos == 432u64);
-    require_true(buf[392u64] == 46u8 && buf[396u64] == 116u8 && buf[397u64] == 0u8);
-    require_true(read_u32_le(@buf[..], 400u64) == 64u32);
-    require_true(read_u32_le(@buf[..], 404u64) == 4096u32);
-    require_true(read_u32_le(@buf[..], 428u64) == |hdr|::SEC_CHAR_TEXT);
+    require_true(buffer[392u64] == 46u8 && buffer[396u64] == 116u8 && buffer[397u64] == 0u8);
+    require_true(read_u32_le(@buffer[..], 400u64) == 64u32);
+    require_true(read_u32_le(@buffer[..], 404u64) == 4096u32);
+    require_true(read_u32_le(@buffer[..], 428u64) == |hdr|::SEC_CHAR_TEXT);
 }
 
 public machine test_pe_section_layout_and_base_relocations()
@@ -159,8 +159,8 @@ public machine test_pe_section_layout_and_base_relocations()
     // page 0x3000 has 2 entries (even -> 12B); total = 24B. Supplied unsorted.
     mutable rvas: [u32; 3] = [12320u32, 4112u32, 12296u32]; // 0x3020, 0x1010, 0x3008
     mutable reloc_buf: [u8; 64];
-    let res: |sec|::RelocEmitResult = |sec|::build_base_relocations(@mutable rvas[..], 3u64, @mutable reloc_buf[..]);
-    require_true(res.ok && res.written == 24u64);
+    let outcome: |sec|::RelocEmitResult = |sec|::build_base_relocations(@mutable rvas[..], 3u64, @mutable reloc_buf[..]);
+    require_true(outcome.ok && outcome.written == 24u64);
     // Block 0: page = 0x1000, size = 12, entries = [0xA010, 0x0000]
     require_true(read_u32_le(@reloc_buf[..], 0u64) == 4096u32);
     require_true(read_u32_le(@reloc_buf[..], 4u64) == 12u32);
@@ -390,9 +390,9 @@ public machine test_windows_internet_provider_dll_emission()
     let make_code: [u8; 4] = [0x89u8, 0xc8u8, 0xc3u8, 0x90u8];
     let host_code: [u8; 4] = [0x89u8, 0xd0u8, 0xc3u8, 0x90u8];
     mutable out: [u8; 2048];
-    let res: |wp|::ProviderEmitResult = |wp|::emit_windows_internet_provider(@make_code[..], @host_code[..], @mutable out[..]);
+    let outcome: |wp|::ProviderEmitResult = |wp|::emit_windows_internet_provider(@make_code[..], @host_code[..], @mutable out[..]);
     // 512B headers + 512B .text + 512B .rdata = 1536B total.
-    require_true(res.ok && res.bytes_written == 1536u64 && res.rdata_file_off == 1024u64);
+    require_true(outcome.ok && outcome.bytes_written == 1536u64 && outcome.rdata_file_off == 1024u64);
     // DOS + PE + AMD64 DLL headers.
     require_true(out[0u64] == 77u8 && out[1u64] == 90u8);
     require_true(read_u32_le(@out[..], 60u64) == 128u32);
@@ -641,16 +641,16 @@ public machine test_arm64_xdata_extended_header_and_cap()
     require_true(!|epe|::emit_pe_container(bad_kind_spec, @text4[..], @empty_b[..], @empty_b[..], @empty_b[..], @mutable pe_small[..]).ok);
 
     machine fill_steps(
-        dst: @mutable [|unw|::FrameProtocolStep],
-        idx: u64,
-        val: |unw|::FrameProtocolStep
+        destination: @mutable [|unw|::FrameProtocolStep],
+        index: u64,
+        value: |unw|::FrameProtocolStep
     )
-        requires idx <= dst.length
-        terminates by dst.length - idx {
-        transition idx < dst.length {
+        requires index <= destination.length
+        terminates by destination.length - index {
+        transition index < destination.length {
             true -> {
-                dst[idx] = val;
-                fill_steps(dst, idx + 1u64, val)
+                destination[index] = value;
+                fill_steps(destination, index + 1u64, value)
             },
             _ -> done()
         }
@@ -935,7 +935,7 @@ public machine test_foreign_export_directory_emission()
     mutable out_buf: [u8; 128];
     mutable out_patches: [|sc|::DataExportPatch; 4];
 
-    let res: |sc|::EmitForeignExportResult = |sc|::emit_foreign_export_directory(
+    let outcome: |sc|::EmitForeignExportResult = |sc|::emit_foreign_export_directory(
         @dll_name[..],
         @name_pool[..],
         @exports[..],
@@ -947,10 +947,10 @@ public machine test_foreign_export_directory_emission()
         @mutable out_buf[..],
         @mutable out_patches[..]
     );
-    require_true(res.status == |sc|::EXPORT_DIR_OK);
-    require_true(res.bytes_written == 87u64);
-    require_true(res.data_patch_count == 1u64);
-    require_true(res.ordinal_base == 1u16 && res.function_count == 4u32 && res.name_count == 2u32);
+    require_true(outcome.status == |sc|::EXPORT_DIR_OK);
+    require_true(outcome.bytes_written == 87u64);
+    require_true(outcome.data_patch_count == 1u64);
+    require_true(outcome.ordinal_base == 1u16 && outcome.function_count == 4u32 && outcome.name_count == 2u32);
 
     // Check 40-byte IMAGE_EXPORT_DIRECTORY header fields.
     require_true(|cb|::u32_from_le_bytes(out_buf[12u64], out_buf[13u64], out_buf[14u64], out_buf[15u64]) == 8271u32); // dll_name_rva
@@ -1079,7 +1079,7 @@ public machine test_pe_import_table_emission_and_plan_validation()
     mutable out_iat_offsets: [u64; 3] = [0u64, 0u64, 0u64];
     mutable out_buf: [u8; 256];
 
-    let res: |imp|::PeImportTableResult = |imp|::emit_pe_import_table(
+    let outcome: |imp|::PeImportTableResult = |imp|::emit_pe_import_table(
         @pool[..],
         @specs[..],
         12288u32,
@@ -1089,12 +1089,12 @@ public machine test_pe_import_table_emission_and_plan_validation()
         @mutable out_iat_offsets[..],
         @mutable out_buf[..]
     );
-    require_true(res.status == |imp|::IMPORT_TABLE_OK);
-    require_true(res.bytes_written == 172u64);
-    require_true(res.library_count == 2u64);
-    require_true(res.import_directory_rva == 12288u32 && res.import_directory_size == 60u64);
-    require_true(res.iat_rva == 12392u32 && res.iat_size == 40u64);
-    require_true(res.iat_rva % 8u32 == 0u32);
+    require_true(outcome.status == |imp|::IMPORT_TABLE_OK);
+    require_true(outcome.bytes_written == 172u64);
+    require_true(outcome.library_count == 2u64);
+    require_true(outcome.import_directory_rva == 12288u32 && outcome.import_directory_size == 60u64);
+    require_true(outcome.iat_rva == 12392u32 && outcome.iat_size == 40u64);
+    require_true(outcome.iat_rva % 8u32 == 0u32);
 
     // IAT offsets per original import index: 0->104, 1->128, 2->112 (all 8-byte aligned).
     require_true(out_iat_offsets[0u64] == 104u64 && out_iat_offsets[1u64] == 128u64 && out_iat_offsets[2u64] == 112u64);
@@ -1283,7 +1283,7 @@ public machine test_component_export_directory_emission_and_custody_refusals()
     mutable order: [u64; 2] = [0u64, 0u64];
     mutable out_buf: [u8; 128];
     let dir_rva: u32 = 8192u32;
-    let res: |sc|::EmitComponentExportResult = |sc|::emit_component_export_directory(
+    let outcome: |sc|::EmitComponentExportResult = |sc|::emit_component_export_directory(
         @pool[..],
         @exports[..],
         64u64,
@@ -1292,7 +1292,7 @@ public machine test_component_export_directory_emission_and_custody_refusals()
         @mutable out_buf[..]
     );
     // 40 header + 8 EAT + 8 NamePtr + 4 Ordinals + 6 ("alpha\0") + 5 ("beta\0") + 20 ("omega-component.dll\0") = 91 bytes.
-    require_true(res.status == |sc|::EXPORT_DIR_OK && res.bytes_written == 91u64 && res.export_count == 2u32 && res.dll_name_rva == 8192u32 + 71u32);
+    require_true(outcome.status == |sc|::EXPORT_DIR_OK && outcome.bytes_written == 91u64 && outcome.export_count == 2u32 && outcome.dll_name_rva == 8192u32 + 71u32);
     // Header fields: dll_name_rva @ 12, ordinal_base=1 @ 16, num_functions=2 @ 20, num_names=2 @ 24,
     // functions_rva=dir+40 @ 28, names_rva=dir+48 @ 32, ordinals_rva=dir+56 @ 36.
     require_true(|cb|::u32_from_le_bytes(out_buf[12u64], out_buf[13u64], out_buf[14u64], out_buf[15u64]) == 8263u32);
@@ -1497,7 +1497,7 @@ public machine test_component_export_heapsort_large_table()
 
     mutable order: [u64; 48];
     mutable out_buf: [u8; 1024];
-    let res: |sc|::EmitComponentExportResult = |sc|::emit_component_export_directory(
+    let outcome: |sc|::EmitComponentExportResult = |sc|::emit_component_export_directory(
         @pool[..],
         @exports[..],
         1024u64,
@@ -1505,7 +1505,7 @@ public machine test_component_export_heapsort_large_table()
         @mutable order[..],
         @mutable out_buf[..]
     );
-    require_true(res.status == |sc|::EXPORT_DIR_OK && res.export_count == 48u32);
+    require_true(outcome.status == |sc|::EXPORT_DIR_OK && outcome.export_count == 48u32);
     // First sorted export is "f000" (reverse_index 0 -> symbol_offset 16 -> RVA TEXT_RVA + 16 = 4112).
     // Last sorted export is "f047" (reverse_index 47 -> symbol_offset 768 -> RVA TEXT_RVA + 768 = 4864).
     require_true(|cb|::u32_from_le_bytes(out_buf[40u64], out_buf[41u64], out_buf[42u64], out_buf[43u64]) == 4112u32);

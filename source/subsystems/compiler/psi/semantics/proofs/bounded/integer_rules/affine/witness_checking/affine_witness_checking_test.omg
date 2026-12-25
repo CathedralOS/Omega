@@ -148,17 +148,17 @@ public machine test_unbounded_order_and_full_i64_affine_fold()
         defs: @mutable [u64],
         pres: @mutable [bool8],
         lits: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires defs.length == 14u64 && pres.length == 14u64 && lits.length == 14u64 && idx <= 14u64
-        terminates by 14u64 - idx {
-        transition idx == 14u64 {
+        requires defs.length == 14u64 && pres.length == 14u64 && lits.length == 14u64 && index <= 14u64
+        terminates by 14u64 - index {
+        transition index == 14u64 {
             true -> {},
             false -> {
-                defs[idx] = (idx + 1u64) * 2u64;
-                pres[idx] = true;
-                lits[idx] = idx * 2u64 + 1u64;
-                init_defs_14(defs, pres, lits, idx + 1u64)
+                defs[index] = (index + 1u64) * 2u64;
+                pres[index] = true;
+                lits[index] = index * 2u64 + 1u64;
+                init_defs_14(defs, pres, lits, index + 1u64)
             }
         }
     }

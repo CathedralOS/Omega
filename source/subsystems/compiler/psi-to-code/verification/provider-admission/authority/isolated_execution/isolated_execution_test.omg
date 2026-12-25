@@ -298,31 +298,31 @@ public machine test_unbounded_isolated_execution_slices()
 }
 
 machine fill_reverse_imports_48(
-    src: @mutable [|ie|::ScopedImportEntry],
+    source: @mutable [|ie|::ScopedImportEntry],
     index: u64
 )
-    requires index <= 48 && src.length >= 48
+    requires index <= 48 && source.length >= 48
     terminates by 48 - index {
     transition index < 48 {
         true -> {
             // Mix targets (WASM32_WASI, WINDOWS_X64, WINDOWS_ARM64) in reverse locator order.
-            let rem: u64 = index % 3u64;
-            let tgt: u64 = match rem == 0u64 {
+            let remaining: u64 = index % 3u64;
+            let tgt: u64 = match remaining == 0u64 {
                 true -> |ie|::TARGET_WASM32_WASI,
                 _ ->
-                    match rem == 1u64 {
+                    match remaining == 1u64 {
                         true -> |ie|::TARGET_WINDOWS_X64,
                         _ -> |ie|::TARGET_WINDOWS_ARM64
                     }
             };
             let loc: u64 = 5000u64 - (index / 3u64) * 10u64;
-            src[index] = |ie|::ScopedImportEntry {
+            source[index] = |ie|::ScopedImportEntry {
                 target: tgt,
                 locator_digest: loc,
                 requires_private_fs: 1u64,
                 disposition_mask: |ie|::CLASS_FS_METADATA_QUERY
             };
-            fill_reverse_imports_48(src, index + 1u64)
+            fill_reverse_imports_48(source, index + 1u64)
         },
         _ -> {}
     }

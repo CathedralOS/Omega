@@ -504,11 +504,11 @@ public machine test_established_view_access_descriptor_and_accepts()
 public machine test_wired_all_byte_concat_and_owner_entrypoints()
     satisfies ByteConcatAndOwnerInputsTests::run
     crashes? Trap {
-    mutable op: |bc|::ConcatOperandSpec;
-    let res: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(true, true, false, true, true, 16u64, 1u64, op, op);
-    assert_true(!res.valid);
+    mutable operation: |bc|::ConcatOperandSpec;
+    let outcome: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(true, true, false, true, true, 16u64, 1u64, operation, operation);
+    assert_true(!outcome.valid);
 
     let no_steps: [u8; 0] = [];
-    let acc: |ev|::OptAccess = |ev|::narrow_reference_authority(|ev|::ACCESS_SHARED_BORROW, @no_steps[..]);
-    assert_true(acc.found && acc.access == |ev|::ACCESS_SHARED_BORROW);
+    let accumulator: |ev|::OptAccess = |ev|::narrow_reference_authority(|ev|::ACCESS_SHARED_BORROW, @no_steps[..]);
+    assert_true(accumulator.found && accumulator.access == |ev|::ACCESS_SHARED_BORROW);
 }

@@ -64,8 +64,8 @@ public machine test_positive_order_depth_and_pow2_plan()
     assert_true(|an|::positive_order_halving_depth(3u64, 10u64) == 3u64);
 
     // exp = 0 or 1 => 0 squarings; exp = 13 (1101b): 13->6->3->1 => 3 squarings, 2 odd doubles.
-    let p1: |an|::Pow2Plan = |an|::plan_pow2_binary_steps(1u64);
-    assert_true(p1.squarings == 0u64 && p1.odd_doubles == 0u64);
+    let second_param: |an|::Pow2Plan = |an|::plan_pow2_binary_steps(1u64);
+    assert_true(second_param.squarings == 0u64 && second_param.odd_doubles == 0u64);
     let p13: |an|::Pow2Plan = |an|::plan_pow2_binary_steps(13u64);
     assert_true(p13.squarings == 3u64 && p13.odd_doubles == 2u64);
 }

@@ -111,25 +111,25 @@ machine main(
         terminates?
         blocks?
         crashes? Trap {
-        let k: u32 = main.k as - |numeric_policy|::Wrapping;
-        let j: u32 = main.j as - |numeric_policy|::Wrapping;
-        transition k < main.text.length && j < main.pat.length {
-            true -> blocks? compare_in_bounds(main, k, j),
+        let key: u32 = main.k as - |numeric_policy|::Wrapping;
+        let inner_index: u32 = main.j as - |numeric_policy|::Wrapping;
+        transition key < main.text.length && inner_index < main.pat.length {
+            true -> blocks? compare_in_bounds(main, key, inner_index),
             _ -> blocks? mismatch(main)
         }
     }
 
     machine compare_in_bounds(
         main: @mutable Main,
-        k: u32,
-        j: u32
+        key: u32,
+        inner_index: u32
     )
-        requires k < main.text.length && j < main.pat.length
+        requires key < main.text.length && inner_index < main.pat.length
         terminates?
         blocks?
         crashes? Trap {
-        main.tb = (main.text as - Utf8)[k] as u8 + |numeric_policy|::Wrapping;
-        main.pb = (main.pat as - Utf8)[j] as u8 + |numeric_policy|::Wrapping;
+        main.tb = (main.text as - Utf8)[key] as u8 + |numeric_policy|::Wrapping;
+        main.pb = (main.pat as - Utf8)[inner_index] as u8 + |numeric_policy|::Wrapping;
         transition (main.tb as - |numeric_policy|::Wrapping) == (main.pb as - |numeric_policy|::Wrapping) {
             true -> blocks? adv_inner(main),
             false -> blocks? mismatch(main)

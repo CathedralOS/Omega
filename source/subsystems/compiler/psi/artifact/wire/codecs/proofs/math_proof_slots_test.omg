@@ -52,19 +52,19 @@ machine assert_ok(
 }
 
 machine setup_valid_module(
-    m: @mutable TestMpModule
+    module_entry: @mutable TestMpModule
 )
     reaches none {
-    m.identities[0] = 0u64;
-    m.identities[1] = 101u64;
-    m.identities[2] = 202u64;
-    m.identities_len = 3u64;
+    module_entry.identities[0] = 0u64;
+    module_entry.identities[1] = 101u64;
+    module_entry.identities[2] = 202u64;
+    module_entry.identities_len = 3u64;
 
-    m.carriers[0] = |mp|::MpCarrierRow { type_identity: 1u32, carrier_key_hash: 9001u64 };
-    m.carriers[1] = |mp|::MpCarrierRow { type_identity: 2u32, carrier_key_hash: 9002u64 };
-    m.carriers_len = 2u64;
+    module_entry.carriers[0] = |mp|::MpCarrierRow { type_identity: 1u32, carrier_key_hash: 9001u64 };
+    module_entry.carriers[1] = |mp|::MpCarrierRow { type_identity: 2u32, carrier_key_hash: 9002u64 };
+    module_entry.carriers_len = 2u64;
 
-    m.ops[0] = |mp|::MpOpSlotInput {
+    module_entry.ops[0] = |mp|::MpOpSlotInput {
         kind: 1u8,
         ordinal: 0u64,
         op_id: 10u64,
@@ -75,10 +75,10 @@ machine setup_valid_module(
         actuals_len: 1u32,
         formals_len: 1u32
     };
-    m.ops_len = 1u64;
+    module_entry.ops_len = 1u64;
 
     // Machine 1: block 1 (has call op 0 + conditional to blocks 2 and 3), block 2 (jump to 3), block 3 (none).
-    m.blocks[0] = |mp|::MpBlockInput {
+    module_entry.blocks[0] = |mp|::MpBlockInput {
         block_id: 1u64,
         ops_start: 0u32,
         ops_len: 1u32,
@@ -93,7 +93,7 @@ machine setup_valid_module(
         has_math_b: true,
         actuals_b: 2u32
     };
-    m.blocks[1] = |mp|::MpBlockInput {
+    module_entry.blocks[1] = |mp|::MpBlockInput {
         block_id: 2u64,
         ops_start: 0u32,
         ops_len: 0u32,
@@ -108,7 +108,7 @@ machine setup_valid_module(
         has_math_b: false,
         actuals_b: 0u32
     };
-    m.blocks[2] = |mp|::MpBlockInput {
+    module_entry.blocks[2] = |mp|::MpBlockInput {
         block_id: 3u64,
         ops_start: 0u32,
         ops_len: 0u32,
@@ -123,16 +123,16 @@ machine setup_valid_module(
         has_math_b: false,
         actuals_b: 0u32
     };
-    m.blocks_len = 3u64;
+    module_entry.blocks_len = 3u64;
 
-    m.machines[0] = |mp|::MpMachineInput {
+    module_entry.machines[0] = |mp|::MpMachineInput {
         machine_id: 1u64,
         decl_hash: 500u64,
         contract_formals_sig: 10u64,
         blocks_start: 0u32,
         blocks_len: 3u32
     };
-    m.machines_len = 1u64;
+    module_entry.machines_len = 1u64;
 }
 
 machine bind_test_modules(
@@ -642,17 +642,17 @@ public machine test_math_proof_slots_unbounded_slices()
         row_hashes: @mutable [u64],
         previous: @mutable [u64],
         buckets: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= 50u64
-        terminates by 50u64 - idx {
-        match idx >= 50u64 {
+        requires index <= 50u64
+        terminates by 50u64 - index {
+        match index >= 50u64 {
             true -> true,
             false -> {
-                let row: [u8; 8] = [2u8, idx as u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+                let row: [u8; 8] = [2u8, index as u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
                 let got: u32 = |mp|::mp_intern_term_row_slice(state, row_bytes, row_offsets, row_hashes, previous, buckets, @row[..]);
-                match got == idx as u32 {
-                    true -> intern_50_rows(state, row_bytes, row_offsets, row_hashes, previous, buckets, idx + 1u64),
+                match got == index as u32 {
+                    true -> intern_50_rows(state, row_bytes, row_offsets, row_hashes, previous, buckets, index + 1u64),
                     false -> false
                 }
             }
@@ -661,54 +661,54 @@ public machine test_math_proof_slots_unbounded_slices()
 
     machine init_ids48(
         ids: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= 48u64 && ids.length == 48u64
-        terminates by 48u64 - idx {
-        match idx >= 48u64 {
+        requires index <= 48u64 && ids.length == 48u64
+        terminates by 48u64 - index {
+        match index >= 48u64 {
             true -> {},
             false -> {
-                ids[idx] = 2000u64 - idx;
-                init_ids48(ids, idx + 1u64)
+                ids[index] = 2000u64 - index;
+                init_ids48(ids, index + 1u64)
             }
         }
     }
 
     machine init_40_carriers(
         carriers: @mutable [|mp|::MpCarrierRow],
-        idx: u64
+        index: u64
     )
-        requires idx <= 40u64 && carriers.length == 40u64
-        terminates by 40u64 - idx {
-        match idx >= 40u64 {
+        requires index <= 40u64 && carriers.length == 40u64
+        terminates by 40u64 - index {
+        match index >= 40u64 {
             true -> {},
             false -> {
-                carriers[idx] = |mp|::MpCarrierRow {
-                    type_identity: (40u64 - idx) as u32,
-                    carrier_key_hash: 9000u64 + idx
+                carriers[index] = |mp|::MpCarrierRow {
+                    type_identity: (40u64 - index) as u32,
+                    carrier_key_hash: 9000u64 + index
                 };
-                init_40_carriers(carriers, idx + 1u64)
+                init_40_carriers(carriers, index + 1u64)
             }
         }
     }
 
     machine init_20_machines(
         machines: @mutable [|mp|::MpMachineInput],
-        idx: u64
+        index: u64
     )
-        requires idx <= 20u64 && machines.length == 20u64
-        terminates by 20u64 - idx {
-        match idx >= 20u64 {
+        requires index <= 20u64 && machines.length == 20u64
+        terminates by 20u64 - index {
+        match index >= 20u64 {
             true -> {},
             false -> {
-                machines[idx] = |mp|::MpMachineInput {
-                    machine_id: 20u64 - idx,
-                    decl_hash: 500u64 + idx,
-                    contract_formals_sig: 10u64 + idx,
-                    blocks_start: (idx * 2u64) as u32,
+                machines[index] = |mp|::MpMachineInput {
+                    machine_id: 20u64 - index,
+                    decl_hash: 500u64 + index,
+                    contract_formals_sig: 10u64 + index,
+                    blocks_start: (index * 2u64) as u32,
                     blocks_len: 2u32
                 };
-                init_20_machines(machines, idx + 1u64)
+                init_20_machines(machines, index + 1u64)
             }
         }
     }
@@ -717,20 +717,20 @@ public machine test_math_proof_slots_unbounded_slices()
         blocks: @mutable [|mp|::MpBlockInput],
         actual_ops: @mutable [|mp|::MpOpSlotInput],
         expected_ops: @mutable [|mp|::MpOpSlotInput],
-        idx: u64
+        index: u64
     )
-        requires idx <= 40u64 &&
+        requires index <= 40u64 &&
         blocks.length == 40u64 && actual_ops.length == 40u64 && expected_ops.length == 40u64
-        terminates by 40u64 - idx {
-        match idx >= 40u64 {
+        terminates by 40u64 - index {
+        match index >= 40u64 {
             true -> {},
             false -> {
-                let b_id: u64 = (idx % 2u64) + 1u64;
-                blocks[idx] = |mp|::MpBlockInput {
+                let b_id: u64 = (index % 2u64) + 1u64;
+                blocks[index] = |mp|::MpBlockInput {
                     block_id: b_id,
-                    ops_start: idx as u32,
+                    ops_start: index as u32,
                     ops_len: 1u32,
-                    block_formals_sig: 100u64 + idx,
+                    block_formals_sig: 100u64 + index,
                     term_kind: |mp|::MP_TERM_NONE,
                     edge_a: 0u64,
                     target_a: 0u64,
@@ -741,20 +741,20 @@ public machine test_math_proof_slots_unbounded_slices()
                     has_math_b: false,
                     actuals_b: 0u32
                 };
-                let op: |mp|::MpOpSlotInput = |mp|::MpOpSlotInput {
+                let operation: |mp|::MpOpSlotInput = |mp|::MpOpSlotInput {
                     kind: 1u8,
-                    ordinal: idx,
-                    op_id: 1000u64 + idx,
+                    ordinal: index,
+                    op_id: 1000u64 + index,
                     callee_id: 1u64,
-                    callee_decl_hash: 700u64 + idx,
+                    callee_decl_hash: 700u64 + index,
                     has_math: true,
                     formals_sig: 55u64,
                     actuals_len: 1u32,
                     formals_len: 1u32
                 };
-                actual_ops[idx] = op;
-                expected_ops[idx] = op;
-                init_40_blocks_and_ops(blocks, actual_ops, expected_ops, idx + 1u64)
+                actual_ops[index] = operation;
+                expected_ops[index] = operation;
+                init_40_blocks_and_ops(blocks, actual_ops, expected_ops, index + 1u64)
             }
         }
     }

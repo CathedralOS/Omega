@@ -289,15 +289,15 @@ public machine test_unbounded_4200_arrival_storage()
 
     machine fill_edges_ascending(
         edges: @mutable [|arrival|::PredecessorEdge],
-        idx: u64
+        index: u64
     )
-        requires edges.length == 4199u64 && idx <= 4199u64
-        terminates by 4199u64 - idx {
-        transition idx < 4199u64 {
+        requires edges.length == 4199u64 && index <= 4199u64
+        terminates by 4199u64 - index {
+        transition index < 4199u64 {
             false -> {},
             true -> {
-                edges[idx] = |arrival|::PredecessorEdge { target: idx, source: idx + 1u64 };
-                fill_edges_ascending(edges, idx + 1u64)
+                edges[index] = |arrival|::PredecessorEdge { target: index, source: index + 1u64 };
+                fill_edges_ascending(edges, index + 1u64)
             }
         }
     }

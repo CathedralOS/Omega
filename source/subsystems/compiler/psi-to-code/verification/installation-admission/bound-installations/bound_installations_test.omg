@@ -33,23 +33,23 @@ machine require_true(
 }
 
 machine count_error_code_vectors(
-    v: u32,
-    acc: u32
+    value: u32,
+    accumulator: u32
 ) -> u32
-    requires v <= 256u32
-    requires acc <= 256u32
-    terminates by 256u32 - v {
-    transition v < 256u32 {
+    requires value <= 256u32
+    requires accumulator <= 256u32
+    terminates by 256u32 - value {
+    transition value < 256u32 {
         true ->
-            match |bi|::x86_vector_has_error_code(v) {
+            match |bi|::x86_vector_has_error_code(value) {
                 true ->
-                    match acc < 256u32 {
-                        true -> count_error_code_vectors(v + 1u32, acc + 1u32),
-                        _ -> acc
+                    match accumulator < 256u32 {
+                        true -> count_error_code_vectors(value + 1u32, accumulator + 1u32),
+                        _ -> accumulator
                     },
-                _ -> count_error_code_vectors(v + 1u32, acc)
+                _ -> count_error_code_vectors(value + 1u32, accumulator)
             },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -113,8 +113,8 @@ public machine test_vectors_installations_entries_and_stacks()
     ];
     mutable sorted: [|bi|::BoundInterruptEntry; 3];
     mutable tiny_scratch: [|bi|::BoundInterruptEntry; 0];
-    let n: u64 = |bi|::collect_installation_entries_sorted_into(@entries[..], 1u64, 10u64, @mutable tiny_scratch[..], @mutable sorted[..]);
-    require_true(n == 2u64 && sorted[0u64].application == 3u32 && sorted[1u64].application == 7u32);
+    let count: u64 = |bi|::collect_installation_entries_sorted_into(@entries[..], 1u64, 10u64, @mutable tiny_scratch[..], @mutable sorted[..]);
+    require_true(count == 2u64 && sorted[0u64].application == 3u32 && sorted[1u64].application == 7u32);
     // Undersized output buffer fails closed instead of silently truncating entries.
     require_true(|bi|::collect_installation_entries_sorted_into(@entries[..], 1u64, 10u64, @mutable tiny_scratch[..], @mutable sorted[0u64..1u64]) == |bi|::COLLECT_ENTRIES_OVERFLOW);
 
@@ -174,23 +174,23 @@ public machine test_helper_require_kind_and_refusal()
 
 machine fill_reversed_paired_48_entries(
     entries: @mutable [|bi|::BoundInterruptEntry],
-    i: u64
+    index: u64
 )
-    requires i <= 48u64 && entries.length >= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires index <= 48u64 && entries.length >= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let rev: u64 = 47u64 - i;
+            let rev: u64 = 47u64 - index;
             let app: u32 = (rev / 2u64) as u32;
-            entries[i] = |bi|::BoundInterruptEntry {
+            entries[index] = |bi|::BoundInterruptEntry {
                 machine_id: 1u64,
                 operation_id: 10u64,
-                placement_index: i,
+                placement_index: index,
                 application: app,
-                callback_function_hash: 100u64 + i,
+                callback_function_hash: 100u64 + index,
                 has_table_placements: false
             };
-            fill_reversed_paired_48_entries(entries, i + 1u64)
+            fill_reversed_paired_48_entries(entries, index + 1u64)
         },
         _ -> {}
     }
@@ -198,18 +198,18 @@ machine fill_reversed_paired_48_entries(
 
 machine check_stable_48_entries(
     sorted: @[|bi|::BoundInterruptEntry],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= 48u64 && sorted.length >= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires index <= 48u64 && sorted.length >= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let pair_idx: u64 = i / 2u64;
-            let is_second: u64 = i % 2u64;
+            let pair_idx: u64 = index / 2u64;
+            let is_second: u64 = index % 2u64;
             let expected_app: u32 = pair_idx as u32;
             let expected_placement: u64 = (46u64 - (pair_idx * 2u64)) + is_second;
-            match sorted[i].application == expected_app && sorted[i].placement_index == expected_placement {
-                true -> check_stable_48_entries(sorted, i + 1u64),
+            match sorted[index].application == expected_app && sorted[index].placement_index == expected_placement {
+                true -> check_stable_48_entries(sorted, index + 1u64),
                 _ -> false
             }
         },

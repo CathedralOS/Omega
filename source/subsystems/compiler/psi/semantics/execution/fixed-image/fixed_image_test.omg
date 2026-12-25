@@ -114,8 +114,8 @@ public machine fixed_image_selection_and_custody_test()
             member_verified: true
         }
     ];
-    let r1: |fi|::SelectionResult = |fi|::select_sealed_supply(fixed_choice, @rows_ok[..]);
-    assert_true(r1.status == |fi|::SEL_MATCHED && r1.matched_position == 1u64);
+    let second_value: |fi|::SelectionResult = |fi|::select_sealed_supply(fixed_choice, @rows_ok[..]);
+    assert_true(second_value.status == |fi|::SEL_MATCHED && second_value.matched_position == 1u64);
     mutable other_target: |fi|::ProviderChoice = fixed_choice;
     other_target.target_id = 42u64;
     assert_true(|fi|::select_sealed_supply(other_target, @rows_ok[..]).status == |fi|::SEL_ERR_FIXED_IMAGE_TARGET);
@@ -287,7 +287,7 @@ public machine test_executable_installation_and_interruption_fence()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap {
     // 1. BA1-14: AdmittedExecutable, linear CodePlacement, W^X & audience gates
-    let rec: |fi|::AdmittedExecutableRecord = |fi|::AdmittedExecutableRecord {
+    let record: |fi|::AdmittedExecutableRecord = |fi|::AdmittedExecutableRecord {
         content_digest: 11u64,
         proof_digest: 22u64,
         final_bytes_digest: 33u64,
@@ -296,11 +296,11 @@ public machine test_executable_installation_and_interruption_fence()
         sealed_by_receiver: true,
         mutated_since_admission: false
     };
-    assert_true(|fi|::qualify_admitted_executable(rec) == |fi|::EXEC_INST_OK);
-    mutable bad_rec: |fi|::AdmittedExecutableRecord = rec;
+    assert_true(|fi|::qualify_admitted_executable(record) == |fi|::EXEC_INST_OK);
+    mutable bad_rec: |fi|::AdmittedExecutableRecord = record;
     bad_rec.mutated_since_admission = true;
     assert_true(|fi|::qualify_admitted_executable(bad_rec) == |fi|::EXEC_INST_ERR_UNSEALED_OR_MUTATED);
-    bad_rec = rec;
+    bad_rec = record;
     bad_rec.sealed_by_receiver = false;
     assert_true(|fi|::qualify_admitted_executable(bad_rec) == |fi|::EXEC_INST_ERR_UNSEALED_OR_MUTATED);
 

@@ -126,7 +126,7 @@ public machine test_provider_execution_rejoin_and_port_custody()
 public machine test_direct_port_read_and_floating_control_custody()
     satisfies ProviderCustodyTests::run
     crashes? Trap {
-    let env: |pc|::DirectPortReadEnvelope = |pc|::DirectPortReadEnvelope {
+    let environment: |pc|::DirectPortReadEnvelope = |pc|::DirectPortReadEnvelope {
         architecture: |pc|::ARCH_X86_64,
         scalar_arg_count: 0u64,
         runtime_scalar_arg_count: 0u64,
@@ -159,9 +159,9 @@ public machine test_direct_port_read_and_floating_control_custody()
     let dup_ret: [|pc|::ReturnAttributionRow; 2] = [ret_row, ret_row];
     let read_bytes: [u8; 3] = [0xe4u8, 0x60u8, 0x90u8];
 
-    assert_true(|pc|::validate_direct_port_read_custody(4u64, env, @one_ret[..], @read_bytes[..], 0xc3u8, 0xc3u8, 0xc3u8));
-    assert_true(!|pc|::validate_direct_port_read_custody(4u64, env, @dup_ret[..], @read_bytes[..], 0xc3u8, 0xc3u8, 0xc3u8));
-    assert_true(!|pc|::validate_direct_port_read_custody(4u64, env, @one_ret[..], @read_bytes[..], 0xc3u8, 0xc3u8, 0x90u8));
+    assert_true(|pc|::validate_direct_port_read_custody(4u64, environment, @one_ret[..], @read_bytes[..], 0xc3u8, 0xc3u8, 0xc3u8));
+    assert_true(!|pc|::validate_direct_port_read_custody(4u64, environment, @dup_ret[..], @read_bytes[..], 0xc3u8, 0xc3u8, 0xc3u8));
+    assert_true(!|pc|::validate_direct_port_read_custody(4u64, environment, @one_ret[..], @read_bytes[..], 0xc3u8, 0xc3u8, 0x90u8));
 
     let absent_fc: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
         present: false,

@@ -36,11 +36,11 @@ machine make_const(
 }
 
 machine make_var(
-    idx: u64
+    index: u64
 ) -> |abs|::TermNode {
     |abs|::TermNode {
         kind: |abs|::TERM_VAR,
-        payload: idx,
+        payload: index,
         left: |abs|::NO_TERM,
         right: |abs|::NO_TERM
     }
@@ -105,7 +105,7 @@ public machine test_single_pass_abstraction_under_binders()
     assert_true(|abs|::mentions_with_scratch(@nodes[..], 11u64, 4u64, 9u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
     assert_true(!|abs|::mentions_with_scratch(@nodes[..], 11u64, 4u64, 10u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
 
-    let res: |abs|::ArenaWriteResult = |abs|::abstracted_with_scratch(
+    let outcome: |abs|::ArenaWriteResult = |abs|::abstracted_with_scratch(
         @mutable nodes[..],
         11u64,
         9u64,
@@ -114,8 +114,8 @@ public machine test_single_pass_abstraction_under_binders()
         @mutable walk_results[..],
         @mutable eq_stack[..]
     );
-    assert_true(res.ok);
-    let b0: u64 = res.next_len;
+    assert_true(outcome.ok);
+    let b0: u64 = outcome.next_len;
     match b0 <= 56u64 {
         false -> {
             crash Trap;
@@ -128,7 +128,7 @@ public machine test_single_pass_abstraction_under_binders()
             nodes[b0 + 3u64] = make_lam(3u64, b0 + 2u64);
             nodes[b0 + 4u64] = make_app(b0 + 3u64, 5u64);
             let total_len: u64 = b0 + 5u64;
-            assert_true(|abs|::structurally_equal_shifted_with_scratch(@nodes[..], total_len, res.handle, b0 + 4u64, 0u64, @mutable eq_stack[..]));
+            assert_true(|abs|::structurally_equal_shifted_with_scratch(@nodes[..], total_len, outcome.handle, b0 + 4u64, 0u64, @mutable eq_stack[..]));
 
             // Unchanged term fast path: f(b) has no free variables and no occurrence of f(a).
             let unch: |abs|::ArenaWriteResult = |abs|::abstracted_with_scratch(
@@ -663,16 +663,16 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
 }
 
 machine dirty_bool_buf_loop(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = true;
-            dirty_bool_buf_loop(buf, idx + 1u64)
+            buffer[index] = true;
+            dirty_bool_buf_loop(buffer, index + 1u64)
         }
     }
 }
@@ -680,32 +680,32 @@ machine dirty_bool_buf_loop(
 machine fill_apply_chain_loop(
     nodes: @mutable [|abs|::TermNode],
     fn_node: u64,
-    idx: u64,
+    index: u64,
     end_idx: u64
 )
-    requires end_idx <= nodes.length && idx >= 1u64 && idx <= end_idx
-    terminates by end_idx - idx {
-    transition idx < end_idx {
+    requires end_idx <= nodes.length && index >= 1u64 && index <= end_idx
+    terminates by end_idx - index {
+    transition index < end_idx {
         false -> {},
         true -> {
-            nodes[idx] = make_app(fn_node, idx - 1u64);
-            fill_apply_chain_loop(nodes, fn_node, idx + 1u64, end_idx)
+            nodes[index] = make_app(fn_node, index - 1u64);
+            fill_apply_chain_loop(nodes, fn_node, index + 1u64, end_idx)
         }
     }
 }
 
 machine fill_diamond_term_dag_loop(
     nodes: @mutable [|abs|::TermNode],
-    idx: u64,
+    index: u64,
     end_idx: u64
 )
-    requires end_idx <= nodes.length && idx >= 1u64 && idx <= end_idx
-    terminates by end_idx - idx {
-    transition idx < end_idx {
+    requires end_idx <= nodes.length && index >= 1u64 && index <= end_idx
+    terminates by end_idx - index {
+    transition index < end_idx {
         false -> {},
         true -> {
-            nodes[idx] = make_app(idx - 1u64, idx - 1u64);
-            fill_diamond_term_dag_loop(nodes, idx + 1u64, end_idx)
+            nodes[index] = make_app(index - 1u64, index - 1u64);
+            fill_diamond_term_dag_loop(nodes, index + 1u64, end_idx)
         }
     }
 }

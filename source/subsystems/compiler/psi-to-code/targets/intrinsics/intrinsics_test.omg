@@ -39,22 +39,22 @@ machine require_true(
 }
 
 machine digest_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    loop_eq(a, b, 0u64)
+    loop_eq(left_slice, bytes, 0u64)
 
     machine loop_eq(
-        a: [u8; 32],
-        b: [u8; 32],
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> loop_eq(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> loop_eq(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true

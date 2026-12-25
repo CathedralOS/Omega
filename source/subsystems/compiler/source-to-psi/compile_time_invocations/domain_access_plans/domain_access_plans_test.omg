@@ -1851,8 +1851,8 @@ public machine test_domain_access_plans_entrypoints_wiring()
     satisfies DomainAccessPlansTests::run
     crashes? Trap {
     assert_true(!|access_plans|::access_plans_waits_for_itself());
-    let k: |reflection|::SymbolKey = |reflection|::make_symbol_key(7u32, 1u32);
-    assert_true(|reflection|::symbol_key_equal(k, k));
+    let key: |reflection|::SymbolKey = |reflection|::make_symbol_key(7u32, 1u32);
+    assert_true(|reflection|::symbol_key_equal(key, key));
     let row: |returned_plan|::ObservationRow = |returned_plan|::empty_observation_row();
     assert_true(!|returned_plan|::observation_row_has_active_operation(row));
 }

@@ -23,33 +23,33 @@ machine assert_true(
 
 machine base_type_table(
 ) -> [|pkg|::TypeRefInfo; 16] {
-    mutable t: [|pkg|::TypeRefInfo; 16];
-    t[1u64] = |pkg|::TypeRefInfo {
+    mutable type_entry: [|pkg|::TypeRefInfo; 16];
+    type_entry[1u64] = |pkg|::TypeRefInfo {
         valid: true,
         normalized_identity: 101u64,
         is_unsized_witness: false
     };
-    t[2u64] = |pkg|::TypeRefInfo {
+    type_entry[2u64] = |pkg|::TypeRefInfo {
         valid: true,
         normalized_identity: 102u64,
         is_unsized_witness: false
     };
-    t[3u64] = |pkg|::TypeRefInfo {
+    type_entry[3u64] = |pkg|::TypeRefInfo {
         valid: true,
         normalized_identity: 103u64,
         is_unsized_witness: false
     };
-    t[4u64] = |pkg|::TypeRefInfo {
+    type_entry[4u64] = |pkg|::TypeRefInfo {
         valid: true,
         normalized_identity: 104u64,
         is_unsized_witness: false
     };
-    t[5u64] = |pkg|::TypeRefInfo {
+    type_entry[5u64] = |pkg|::TypeRefInfo {
         valid: true,
         normalized_identity: 105u64,
         is_unsized_witness: true
     };
-    t
+    type_entry
 }
 
 machine base_construction_input(
@@ -332,7 +332,7 @@ public machine test_native_providers_and_bindings()
     boundaries[1u64] = |prov|::BoundaryEntry { id: 8u64, is_machine_kind: true, source: ext_sym };
 
     mutable prepared: bool8 = false;
-    let res: |prov|::PrepareProvidersResult = |prov|::prepare_external_providers(
+    let outcome: |prov|::PrepareProvidersResult = |prov|::prepare_external_providers(
         @mutable prepared,
         @machines[..],
         3u64,
@@ -341,12 +341,12 @@ public machine test_native_providers_and_bindings()
         @boundaries[..],
         2u64
     );
-    assert_true(res.status == |prov|::prov_ok());
-    assert_true(res.row_count == 2u64);
-    assert_true(res.rows[0u64].has_boundary && res.rows[0u64].boundary_id == 8u64);
-    assert_true(!res.rows[0u64].is_fixed_image_target);
-    assert_true(res.rows[1u64].is_fixed_image_target);
-    assert_true(res.rows[1u64].service_reach_count == 1u64 && res.rows[1u64].service_reach[0u64] == 30u64);
+    assert_true(outcome.status == |prov|::prov_ok());
+    assert_true(outcome.row_count == 2u64);
+    assert_true(outcome.rows[0u64].has_boundary && outcome.rows[0u64].boundary_id == 8u64);
+    assert_true(!outcome.rows[0u64].is_fixed_image_target);
+    assert_true(outcome.rows[1u64].is_fixed_image_target);
+    assert_true(outcome.rows[1u64].service_reach_count == 1u64 && outcome.rows[1u64].service_reach[0u64] == 30u64);
 
     // Double prepare fails closed.
     let res2: |prov|::PrepareProvidersResult = |prov|::prepare_external_providers(
@@ -401,15 +401,24 @@ public machine test_provider_method_bodies_and_selection()
     let inst_a: |pkg|::SymbolKey = |pkg|::sym_key(402u32, 1u32);
     let inst_b: |pkg|::SymbolKey = |pkg|::sym_key(401u32, 1u32);
 
-    let r1: |pm|::SpecializationReceipt = base_receipt(sup_sym, inst_a, closed_a, req_sym);
+    let second_value: |pm|::SpecializationReceipt = base_receipt(sup_sym, inst_a, closed_a, req_sym);
     let r2: |pm|::SpecializationReceipt = base_receipt(sup_sym, inst_b, closed_b, req_sym);
-    mutable receipts: [|pm|::SpecializationReceipt; 8] = [r1, r1, r1, r1, r1, r1, r1, r1];
+    mutable receipts: [|pm|::SpecializationReceipt; 8] = [
+        second_value,
+        second_value,
+        second_value,
+        second_value,
+        second_value,
+        second_value,
+        second_value,
+        second_value
+    ];
     receipts[1u64] = r2;
 
     // Generic conformance method bodies sorted by closed header symbol.
     mutable out_headers: [|pkg|::SymbolKey; 8];
     mutable out_bodies: [|pkg|::SymbolKey; 8];
-    let res: |pm|::MethodBodiesSliceResult = |pm|::conformance_method_bodies_into(
+    let outcome: |pm|::MethodBodiesSliceResult = |pm|::conformance_method_bodies_into(
         true,
         false,
         |pm|::zero_sym(),
@@ -421,9 +430,9 @@ public machine test_provider_method_bodies_and_selection()
         @mutable out_headers[..],
         @mutable out_bodies[..]
     );
-    assert_true(res.status == |pm|::pm_ok());
-    assert_true(res.recorded_generic_template);
-    assert_true(res.count == 2u64);
+    assert_true(outcome.status == |pm|::pm_ok());
+    assert_true(outcome.recorded_generic_template);
+    assert_true(outcome.count == 2u64);
     assert_true(|pkg|::sym_key_eq(out_headers[0u64], closed_b));
     assert_true(|pkg|::sym_key_eq(out_bodies[0u64], inst_b));
     assert_true(|pkg|::sym_key_eq(out_headers[1u64], closed_a));
@@ -644,18 +653,18 @@ machine fill_rev_receipts(
     receipts: @mutable [|pm|::SpecializationReceipt],
     supplied: |pkg|::SymbolKey,
     required: |pkg|::SymbolKey,
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= 100u64 && count <= receipts.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 100u64 && count <= receipts.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let rev: u64 = count - idx;
+            let rev: u64 = count - index;
             let header: |pkg|::SymbolKey = |pkg|::sym_key((100u64 + rev) as u32, 1u32);
             let instance: |pkg|::SymbolKey = |pkg|::sym_key((500u64 + rev) as u32, 2u32);
-            receipts[idx] = |pm|::SpecializationReceipt {
+            receipts[index] = |pm|::SpecializationReceipt {
                 template: supplied,
                 instance: instance,
                 binding_app_valid: true,
@@ -671,7 +680,7 @@ machine fill_rev_receipts(
                 argument_count: 1u64,
                 all_bindings_match: true
             };
-            fill_rev_receipts(receipts, supplied, required, idx + 1u64, count)
+            fill_rev_receipts(receipts, supplied, required, index + 1u64, count)
         }
     }
 }
@@ -679,20 +688,20 @@ machine fill_rev_receipts(
 machine verify_sorted_method_pairs(
     headers: @[|pkg|::SymbolKey],
     bodies: @[|pkg|::SymbolKey],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= 100u64 && count <= headers.length && count <= bodies.length && idx <= count
-    terminates by count - idx
+    requires count <= 100u64 && count <= headers.length && count <= bodies.length && index <= count
+    terminates by count - index
     crashes? Trap {
-    transition idx < count {
+    transition index < count {
         false -> {},
         true -> {
-            let expected_h: |pkg|::SymbolKey = |pkg|::sym_key((101u64 + idx) as u32, 1u32);
-            let expected_b: |pkg|::SymbolKey = |pkg|::sym_key((501u64 + idx) as u32, 2u32);
-            assert_true(|pkg|::sym_key_eq(headers[idx], expected_h));
-            assert_true(|pkg|::sym_key_eq(bodies[idx], expected_b));
-            verify_sorted_method_pairs(headers, bodies, idx + 1u64, count)
+            let expected_h: |pkg|::SymbolKey = |pkg|::sym_key((101u64 + index) as u32, 1u32);
+            let expected_b: |pkg|::SymbolKey = |pkg|::sym_key((501u64 + index) as u32, 2u32);
+            assert_true(|pkg|::sym_key_eq(headers[index], expected_h));
+            assert_true(|pkg|::sym_key_eq(bodies[index], expected_b));
+            verify_sorted_method_pairs(headers, bodies, index + 1u64, count)
         }
     }
 }
@@ -839,18 +848,25 @@ public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
         st: @mutable |pkg|::RequirementTableSliceState,
         entries: @mutable [|pkg|::RequirementTableEntry],
         slots: @mutable [u32],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 96u64 && i <= n
+        requires count <= 96u64 && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let rc: u8 = |entrypoints|::requirement_table_insert_unique_slices(st, entries, slots, |pkg|::sym_key(i as u32, 3u32), 1000u64 + i, 2000u64 + i);
+                let rc: u8 = |entrypoints|::requirement_table_insert_unique_slices(
+                    st,
+                    entries,
+                    slots,
+                    |pkg|::sym_key(index as u32, 3u32),
+                    1000u64 + index,
+                    2000u64 + index
+                );
                 assert_true(rc == |pkg|::REQ_SLICE_OK);
-                insert_96_reqs(st, entries, slots, i + 1u64, n)
+                insert_96_reqs(st, entries, slots, index + 1u64, count)
             }
         }
     }
@@ -859,18 +875,18 @@ public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
         st: @|pkg|::RequirementTableSliceState,
         entries: @mutable [|pkg|::RequirementTableEntry],
         slots: @[u32],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 96u64 && i <= n
+        requires count <= 96u64 && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let got: |pkg|::RequirementTakeResult = |entrypoints|::requirement_table_take_slices(st, entries, slots, |pkg|::sym_key(i as u32, 3u32));
-                assert_true(got.found && got.owner_trait_id == 1000u64 + i && got.signature_id == 2000u64 + i);
-                take_96_reqs(st, entries, slots, i + 1u64, n)
+                let got: |pkg|::RequirementTakeResult = |entrypoints|::requirement_table_take_slices(st, entries, slots, |pkg|::sym_key(index as u32, 3u32));
+                assert_true(got.found && got.owner_trait_id == 1000u64 + index && got.signature_id == 2000u64 + index);
+                take_96_reqs(st, entries, slots, index + 1u64, count)
             }
         }
     }
@@ -879,18 +895,18 @@ public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
         st: @mutable |pkg|::VisitedHandleSliceState,
         entries: @mutable [|pkg|::SymbolKey],
         slots: @mutable [u32],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 96u64 && i <= n
+        requires count <= 96u64 && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let rc: u8 = |entrypoints|::visited_handle_set_insert_slices(st, entries, slots, |pkg|::sym_key(i as u32, 7u32));
+                let rc: u8 = |entrypoints|::visited_handle_set_insert_slices(st, entries, slots, |pkg|::sym_key(index as u32, 7u32));
                 assert_true(rc == |pkg|::REQ_SLICE_OK);
-                insert_96_visited(st, entries, slots, i + 1u64, n)
+                insert_96_visited(st, entries, slots, index + 1u64, count)
             }
         }
     }
@@ -899,17 +915,17 @@ public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
         st: @|pkg|::VisitedHandleSliceState,
         entries: @[|pkg|::SymbolKey],
         slots: @[u32],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 96u64 && i <= n
+        requires count <= 96u64 && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                assert_true(|entrypoints|::visited_handle_set_contains_slices(st, entries, slots, |pkg|::sym_key(i as u32, 7u32)));
-                verify_96_visited(st, entries, slots, i + 1u64, n)
+                assert_true(|entrypoints|::visited_handle_set_contains_slices(st, entries, slots, |pkg|::sym_key(index as u32, 7u32)));
+                verify_96_visited(st, entries, slots, index + 1u64, count)
             }
         }
     }

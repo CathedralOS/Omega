@@ -6,11 +6,11 @@ const A: i32 = SIGNED_SUM as i32;
 const B: u32 = UNSIGNED_DIFF as u32;
 
 machine check(
-    a: i32,
-    b: u32
+    left: i32,
+    right: u32
 )
     crashes? Trap {
-    transition a == 42i32 && b == 42u32 {
+    transition left == 42i32 && right == 42u32 {
         true -> done(),
         false -> bad()
     }

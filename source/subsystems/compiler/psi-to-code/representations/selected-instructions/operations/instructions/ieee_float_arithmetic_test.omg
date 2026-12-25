@@ -44,19 +44,19 @@ machine require_true(
 
 machine sweep_all_146_forms(
     bufs: @mutable IeeeFloatTestBufs,
-    idx: u64,
+    index: u64,
     trap_n: u64,
     tern_n: u64,
     bin_n: u64,
     un_n: u64
 )
-    requires idx <= 146u64
-    requires trap_n <= idx && tern_n <= idx && bin_n <= idx && un_n <= idx
+    requires index <= 146u64
+    requires trap_n <= index && tern_n <= index && bin_n <= index && un_n <= index
     crashes? Trap
-    terminates by 146u64 - idx {
-    transition idx < 146u64 {
+    terminates by 146u64 - index {
+    transition index < 146u64 {
         true -> {
-            let payload: u8 = idx as u8;
+            let payload: u8 = index as u8;
             let dec: |fp|::DecodedIeeeFloatForm = |fp|::ieee_float_form_from_payload(payload);
             require_true(dec.valid);
             require_true(|fp|::ieee_float_form_is_valid(dec.form));
@@ -83,7 +83,7 @@ machine sweep_all_146_forms(
                 true -> un_n + 1u64,
                 _ -> un_n
             };
-            sweep_all_146_forms(bufs, idx + 1u64, next_trap, next_tern, next_bin, next_un)
+            sweep_all_146_forms(bufs, index + 1u64, next_trap, next_tern, next_bin, next_un)
         },
         _ -> {
             bufs.trapping_count = trap_n;

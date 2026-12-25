@@ -43,10 +43,10 @@ machine require_true(
 
 machine empty_envelope(
 ) -> |cv|::TerminalCallableEnvelope {
-    mutable env: |cv|::TerminalCallableEnvelope;
-    env.termination_kind = |cv|::TERM_TERMINATES;
-    env.termination_premise_hash = 7u64;
-    env
+    mutable environment: |cv|::TerminalCallableEnvelope;
+    environment.termination_kind = |cv|::TERM_TERMINATES;
+    environment.termination_premise_hash = 7u64;
+    environment
 }
 
 machine base_contract(
@@ -519,52 +519,52 @@ public machine roots_test(
 
 machine fill_u32_range(
     out: @mutable [u32],
-    idx: u64,
+    index: u64,
     count: u64,
     base: u32
 )
-    requires idx <= count && count <= out.length && count <= 128u64 && base <= 100000u32
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= out.length && count <= 128u64 && base <= 100000u32
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let offset: u32 = idx as u32;
-            out[idx] = base + offset;
-            fill_u32_range(out, idx + 1u64, count, base)
+            let offset: u32 = index as u32;
+            out[index] = base + offset;
+            fill_u32_range(out, index + 1u64, count, base)
         }
     }
 }
 
 machine fill_u64_range(
     out: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64,
     base: u64
 )
-    requires idx <= count && count <= out.length && count <= 128u64 && base <= 100000u64
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= out.length && count <= 128u64 && base <= 100000u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            out[idx] = base + idx;
-            fill_u64_range(out, idx + 1u64, count, base)
+            out[index] = base + index;
+            fill_u64_range(out, index + 1u64, count, base)
         }
     }
 }
 
 machine fill_summary_rows(
     out: @mutable [|cr|::ReachableInvocationSummary],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count && count <= out.length && count <= 128u64
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= out.length && count <= 128u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let caller_u64: u64 = (idx / 2u64) + 1u64;
+            let caller_u64: u64 = (index / 2u64) + 1u64;
             let caller_id: u32 = caller_u64 as u32;
-            let slot: u64 = idx % 2u64;
+            let slot: u64 = index % 2u64;
             let site_val: u64 = match slot == 0u64 {
                 true -> 10u64,
                 false -> 20u64
@@ -573,7 +573,7 @@ machine fill_summary_rows(
                 true -> 500u32,
                 false -> (caller_u64 * 10u64 + slot) as u32
             };
-            out[idx] = |cr|::ReachableInvocationSummary {
+            out[index] = |cr|::ReachableInvocationSummary {
                 site: site_val,
                 selected_count: 70u64,
                 possibilities: |cr|::PossibilitiesSpan {
@@ -589,7 +589,7 @@ machine fill_summary_rows(
                 has_operation: true,
                 target_kind: |cr|::TARGET_CALLABLE
             };
-            fill_summary_rows(out, idx + 1u64, count)
+            fill_summary_rows(out, index + 1u64, count)
         }
     }
 }
@@ -720,20 +720,20 @@ public machine callable_reach_unbounded_test(
 
 machine fill_decl_env_summaries(
     out: @mutable [|cv|::TerminalDeclarationEnvelopeSummary],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count && count <= out.length && count <= 128u64
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= out.length && count <= 128u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
             // Put a duplicate contract id at indices 35 and 36 to test uniqueness refusal.
-            let contract_id: u32 = match idx == 36u64 {
+            let contract_id: u32 = match index == 36u64 {
                 true -> 36u32,
-                false -> (idx + 1u64) as u32
+                false -> (index + 1u64) as u32
             };
-            out[idx] = |cv|::TerminalDeclarationEnvelopeSummary {
+            out[index] = |cv|::TerminalDeclarationEnvelopeSummary {
                 envelope: |cv|::TerminalCallableEnvelopeSummary {
                     termination_premise_hash: 7u64,
                     service_reach_start: 0u32,
@@ -746,7 +746,7 @@ machine fill_decl_env_summaries(
                 },
                 contract: contract_id
             };
-            fill_decl_env_summaries(out, idx + 1u64, count)
+            fill_decl_env_summaries(out, index + 1u64, count)
         }
     }
 }

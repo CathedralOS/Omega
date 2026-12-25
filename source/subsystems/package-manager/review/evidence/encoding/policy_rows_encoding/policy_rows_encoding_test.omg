@@ -79,21 +79,21 @@ public machine test_builder_budget_acceptance_filter_and_sort()
     };
 
     // 1. Acceptance-only filtering keeps only initial=true or DomainIssuance, sorts out-of-order rows, and charges exact budgets.
-    mutable b: |pre|::RowBuilder;
-    assert_true(|pre|::builder_init(limits, 3u64, true, @mutable b) == |pre|::ERR_OK);
+    mutable builder: |pre|::RowBuilder;
+    assert_true(|pre|::builder_init(limits, 3u64, true, @mutable builder) == |pre|::ERR_OK);
     // Skipped non-acceptance row does not advance row_count or charge bytes.
-    assert_true(|pre|::builder_push(@mutable b, |pre|::KIND_PUBLIC_TRAIT, false, false, 10u64, 16u64, 64u64, 64u64, 32u64, 32u64, 5u64) == |pre|::ERR_OK);
-    assert_true(b.row_count == 0u64 && b.owned_bytes == 192u64);
+    assert_true(|pre|::builder_push(@mutable builder, |pre|::KIND_PUBLIC_TRAIT, false, false, 10u64, 16u64, 64u64, 64u64, 32u64, 32u64, 5u64) == |pre|::ERR_OK);
+    assert_true(builder.row_count == 0u64 && builder.owned_bytes == 192u64);
 
     // Retained rows pushed out of order: DomainIssuance (27), TerminalPermission (11, key 5), TerminalPermission (11, key 2).
-    assert_true(|pre|::builder_push(@mutable b, |pre|::KIND_DOMAIN_ISSUANCE, false, false, 1u64, 8u64, 40u64, 40u64, 20u64, 20u64, 3u64) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_push(@mutable b, |pre|::KIND_TERMINAL_PERMISSION, true, false, 5u64, 8u64, 40u64, 40u64, 20u64, 20u64, 4u64) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_push(@mutable b, |pre|::KIND_TERMINAL_PERMISSION, true, false, 2u64, 8u64, 40u64, 40u64, 20u64, 20u64, 2u64) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_finish(@mutable b) == |pre|::ERR_OK);
-    assert_true(b.rows[0u64].kind == |pre|::KIND_TERMINAL_PERMISSION && b.rows[0u64].key_id == 2u64 && b.rows[0u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
-    assert_true(b.rows[1u64].kind == |pre|::KIND_TERMINAL_PERMISSION && b.rows[1u64].key_id == 5u64 && b.rows[1u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
-    assert_true(b.rows[2u64].kind == |pre|::KIND_DOMAIN_ISSUANCE && b.rows[2u64].key_id == 1u64 && b.rows[2u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
-    assert_true(b.sequence_elements == 9u64 && b.owned_bytes == 192u64 + 204u64);
+    assert_true(|pre|::builder_push(@mutable builder, |pre|::KIND_DOMAIN_ISSUANCE, false, false, 1u64, 8u64, 40u64, 40u64, 20u64, 20u64, 3u64) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_push(@mutable builder, |pre|::KIND_TERMINAL_PERMISSION, true, false, 5u64, 8u64, 40u64, 40u64, 20u64, 20u64, 4u64) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_push(@mutable builder, |pre|::KIND_TERMINAL_PERMISSION, true, false, 2u64, 8u64, 40u64, 40u64, 20u64, 20u64, 2u64) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_finish(@mutable builder) == |pre|::ERR_OK);
+    assert_true(builder.rows[0u64].kind == |pre|::KIND_TERMINAL_PERMISSION && builder.rows[0u64].key_id == 2u64 && builder.rows[0u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
+    assert_true(builder.rows[1u64].kind == |pre|::KIND_TERMINAL_PERMISSION && builder.rows[1u64].key_id == 5u64 && builder.rows[1u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
+    assert_true(builder.rows[2u64].kind == |pre|::KIND_DOMAIN_ISSUANCE && builder.rows[2u64].key_id == 1u64 && builder.rows[2u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
+    assert_true(builder.sequence_elements == 9u64 && builder.owned_bytes == 192u64 + 204u64);
 
     // 2. Duplicate semantic coordinates fail closed on finish().
     mutable dup: |pre|::RowBuilder;
@@ -126,21 +126,34 @@ public machine test_builder_budget_acceptance_filter_and_sort()
 }
 
 machine push_reverse_rows(
-    b: @mutable |pre|::RowSliceBuilder,
+    builder: @mutable |pre|::RowSliceBuilder,
     rows: @mutable [|pre|::ProjectedRow],
-    idx: u64
+    index: u64
 ) -> u8
-    requires rows.length == 40u64 && b.row_count <= rows.length && idx <= 40u64
-    ensures b.row_count <= rows.length
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires rows.length == 40u64 && builder.row_count <= rows.length && index <= 40u64
+    ensures builder.row_count <= rows.length
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> |pre|::ERR_OK,
         true -> {
-            let rev_key: u64 = 39u64 - idx;
-            let err: u8 = |pre|::row_slice_builder_push(b, rows, |pre|::KIND_TERMINAL_PERMISSION, true, false, rev_key, 8u64, 20u64, 20u64, 10u64, 10u64, 2u64);
-            match err != |pre|::ERR_OK {
-                true -> err,
-                false -> push_reverse_rows(b, rows, idx + 1u64)
+            let rev_key: u64 = 39u64 - index;
+            let error: u8 = |pre|::row_slice_builder_push(
+                builder,
+                rows,
+                |pre|::KIND_TERMINAL_PERMISSION,
+                true,
+                false,
+                rev_key,
+                8u64,
+                20u64,
+                20u64,
+                10u64,
+                10u64,
+                2u64
+            );
+            match error != |pre|::ERR_OK {
+                true -> error,
+                false -> push_reverse_rows(builder, rows, index + 1u64)
             }
         }
     }
@@ -148,15 +161,15 @@ machine push_reverse_rows(
 
 machine check_sorted_40_rows(
     rows: @[|pre|::ProjectedRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires rows.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires rows.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> true,
         true ->
-            match rows[idx].kind == |pre|::KIND_TERMINAL_PERMISSION && rows[idx].key_id == idx && rows[idx].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION {
-                true -> check_sorted_40_rows(rows, idx + 1u64),
+            match rows[index].kind == |pre|::KIND_TERMINAL_PERMISSION && rows[index].key_id == index && rows[index].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION {
+                true -> check_sorted_40_rows(rows, index + 1u64),
                 false -> false
             }
     }
@@ -214,23 +227,23 @@ public machine test_unbounded_policy_row_slice_builder()
 machine push_256_reverse_rows_loop(
     sb: @mutable |pre|::RowSliceBuilder,
     rows: @mutable [|pre|::ProjectedRow],
-    idx: u64
+    index: u64
 ) -> u8
-    requires rows.length == 256u64 && idx <= 256u64 && sb.row_count <= rows.length
+    requires rows.length == 256u64 && index <= 256u64 && sb.row_count <= rows.length
     ensures sb.row_count <= rows.length
-    terminates by 256u64 - idx {
-    transition idx < 256u64 {
+    terminates by 256u64 - index {
+    transition index < 256u64 {
         false -> |pre|::ERR_OK,
         true -> {
-            let rev_key: u64 = 255u64 - idx;
+            let rev_key: u64 = 255u64 - index;
             let kind: u8 = match (rev_key % 2u64) == 0u64 {
                 true -> |pre|::KIND_PUBLIC_TRAIT,
                 false -> |pre|::KIND_PUBLIC_DATA
             };
-            let err: u8 = |pre|::row_slice_builder_push(sb, rows, kind, true, false, rev_key, 4u64, 16u64, 16u64, 8u64, 8u64, 1u64);
-            match err != |pre|::ERR_OK {
-                true -> err,
-                false -> push_256_reverse_rows_loop(sb, rows, idx + 1u64)
+            let error: u8 = |pre|::row_slice_builder_push(sb, rows, kind, true, false, rev_key, 4u64, 16u64, 16u64, 8u64, 8u64, 1u64);
+            match error != |pre|::ERR_OK {
+                true -> error,
+                false -> push_256_reverse_rows_loop(sb, rows, index + 1u64)
             }
         }
     }
@@ -238,18 +251,18 @@ machine push_256_reverse_rows_loop(
 
 machine verify_256_sorted_rows_loop(
     rows: @[|pre|::ProjectedRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires rows.length == 256u64 && idx >= 1u64 && idx <= 256u64
-    terminates by 256u64 - idx {
-    transition idx < 256u64 {
+    requires rows.length == 256u64 && index >= 1u64 && index <= 256u64
+    terminates by 256u64 - index {
+    transition index < 256u64 {
         false -> true,
         true -> {
-            let a: |pre|::ProjectedRow = rows[idx - 1u64];
-            let b: |pre|::ProjectedRow = rows[idx];
-            match a.kind < b.kind || (a.kind == b.kind && a.key_id < b.key_id) {
+            let left: |pre|::ProjectedRow = rows[index - 1u64];
+            let right: |pre|::ProjectedRow = rows[index];
+            match left.kind < right.kind || (left.kind == right.kind && left.key_id < right.key_id) {
                 false -> false,
-                true -> verify_256_sorted_rows_loop(rows, idx + 1u64)
+                true -> verify_256_sorted_rows_loop(rows, index + 1u64)
             }
         }
     }

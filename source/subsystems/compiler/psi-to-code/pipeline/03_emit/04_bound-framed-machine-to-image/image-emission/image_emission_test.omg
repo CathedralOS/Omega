@@ -72,9 +72,9 @@ public machine test_semantic_attribution_coalescing_and_overlap_rejection(
         code_offset: 0u64,
         byte_count: 4u64
     };
-    let res: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.attr_rows[..], 4u64);
-    require_ok(res.status == 0u32);
-    require_ok(res.count == 2u64);
+    let outcome: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.attr_rows[..], 4u64);
+    require_ok(outcome.status == 0u32);
+    require_ok(outcome.count == 2u64);
     require_ok(bufs.attr_rows[0u64].code_offset == 0u64);
     require_ok(bufs.attr_rows[0u64].byte_count == 12u64);
     require_ok(bufs.attr_rows[1u64].code_offset == 16u64);
@@ -196,60 +196,16 @@ public machine test_completion_receipts_and_published_entry_bytes(
     // Entry bridge bytes on AArch64: BL (0x9400_0005 -> 0x9400_0042) accepted,
     // non-BL (0x1400_0042) rejected, outside-field mutation rejected.
     let expected_bridge: [u8; 12] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        0u8,
-        0u8,
-        148u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 0u8, 0u8, 148u8, 9u8, 10u8, 11u8, 12u8
     ];
     let relocated_bl: [u8; 12] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        66u8,
-        0u8,
-        0u8,
-        148u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8
+        1u8, 2u8, 3u8, 4u8, 66u8, 0u8, 0u8, 148u8, 9u8, 10u8, 11u8, 12u8
     ];
     let relocated_not_bl: [u8; 12] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        66u8,
-        0u8,
-        0u8,
-        20u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8
+        1u8, 2u8, 3u8, 4u8, 66u8, 0u8, 0u8, 20u8, 9u8, 10u8, 11u8, 12u8
     ];
     let mutated_prefix: [u8; 12] = [
-        99u8,
-        2u8,
-        3u8,
-        4u8,
-        66u8,
-        0u8,
-        0u8,
-        148u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8
+        99u8, 2u8, 3u8, 4u8, 66u8, 0u8, 0u8, 148u8, 9u8, 10u8, 11u8, 12u8
     ];
     require_ok(|ar|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @relocated_bl[..], 4u64, true));
     require_ok(!|ar|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @relocated_not_bl[..], 4u64, true));
@@ -355,46 +311,8 @@ public machine test_final_image_validation_and_unwind_check(
 
     // Native code layout descriptor at offset 0: entry=0x401010, ptr=0x402018, count=1, region=(0x401010, 32).
     let desc_bytes: [u8; 40] = [
-        0x10u8,
-        0x10u8,
-        0x40u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0x18u8,
-        0x20u8,
-        0x40u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0x01u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0x10u8,
-        0x10u8,
-        0x40u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0x20u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0x10u8, 0x10u8, 0x40u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x18u8, 0x20u8, 0x40u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x01u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x10u8,
+        0x10u8, 0x40u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x20u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let roffs: [u64; 1] = [0x10u64];
     let rlens: [u64; 1] = [32u64];
@@ -478,25 +396,25 @@ public machine test_final_image_validation_and_unwind_check(
 }
 
 machine fit_put_u32_le(
-    buf: @mutable [u8],
-    off: u64,
-    v: u32
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u32
 )
-    requires buf.length >= 4u64 && off <= buf.length - 4u64 {
-    buf[off] = (v & 0xffu32) as u8;
-    buf[off + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
-    buf[off + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
-    buf[off + 3u64] = ((v >> 24u32) & 0xffu32) as u8;
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
+    buffer[offset] = (value & 0xffu32) as u8;
+    buffer[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
+    buffer[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
+    buffer[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
 }
 
 machine fit_put_u64_le(
-    buf: @mutable [u8],
-    off: u64,
-    v: u64
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u64
 )
-    requires buf.length >= 8u64 && off <= buf.length - 8u64 {
-    fit_put_u32_le(buf, off, (v & 0xffffffffu64) as u32);
-    fit_put_u32_le(buf, off + 4u64, ((v >> 32u64) & 0xffffffffu64) as u32);
+    requires buffer.length >= 8u64 && offset <= buffer.length - 8u64 {
+    fit_put_u32_le(buffer, offset, (value & 0xffffffffu64) as u32);
+    fit_put_u32_le(buffer, offset + 4u64, ((value >> 32u64) & 0xffffffffu64) as u32);
 }
 
 machine fit_adrp_word(
@@ -688,7 +606,7 @@ public machine test_final_image_native_code_layouts_and_inspection(
     mutable out_layouts: [|fit|::LinkedNativeCodeLayoutRecord; 2];
     mutable out_regions: [|fit|::LinkedNativeCodeRegionRecord; 4];
 
-    let res: |fit|::InspectLayoutsResult = |fit|::inspect_native_code_layouts(
+    let outcome: |fit|::InspectLayoutsResult = |fit|::inspect_native_code_layouts(
         999u64,
         999u64,
         1u64,
@@ -708,7 +626,7 @@ public machine test_final_image_native_code_layouts_and_inspection(
         @mutable out_layouts[..],
         @mutable out_regions[..]
     );
-    require_ok(res.status == |fit|::FIT_OK && res.layout_count == 1u64 && res.region_count == 2u64);
+    require_ok(outcome.status == |fit|::FIT_OK && outcome.layout_count == 1u64 && outcome.region_count == 2u64);
     require_ok(out_layouts[0u64].entry == 0x20120u64 && out_layouts[0u64].data_section_offset == 0x10u64);
     require_ok(out_layouts[0u64].machine_id == 5u64 && out_layouts[0u64].private_function_id == 42u64);
     require_ok(out_regions[0u64].base == 0x20120u64 && out_regions[0u64].length == 0x18u64);

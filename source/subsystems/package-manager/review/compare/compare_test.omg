@@ -60,10 +60,10 @@ machine assert_true(
 machine make_digest(
     seed: u8
 ) -> [u8; 32] {
-    mutable d: [u8; 32];
-    d[0u64] = seed;
-    d[31u64] = seed;
-    d
+    mutable depth: [u8; 32];
+    depth[0u64] = seed;
+    depth[31u64] = seed;
+    depth
 }
 
 machine make_row(
@@ -74,36 +74,36 @@ machine make_row(
     upd_dec: bool8,
     aud_chg: bool8
 ) -> |mrg|::AcceptanceRowRecord {
-    mutable r: |mrg|::AcceptanceRowRecord = |mrg|::empty_row();
-    r.kind_tag = kind;
-    r.key_len = 2u64;
-    r.key_bytes[0u64] = key_byte;
-    r.key_bytes[1u64] = 1u8;
-    r.canonical_bytes_len = 2u64;
-    r.canonical_bytes[0u64] = val_byte;
-    r.canonical_bytes[1u64] = 2u8;
-    r.canonical_text_len = 2u64;
-    r.canonical_text[0u64] = 65u8;
-    r.canonical_text[1u64] = val_byte;
-    r.initial_requires_decision = init_dec;
-    r.update_requires_decision = upd_dec;
-    r.audit_recommended_on_change = aud_chg;
-    r
+    mutable row: |mrg|::AcceptanceRowRecord = |mrg|::empty_row();
+    row.kind_tag = kind;
+    row.key_len = 2u64;
+    row.key_bytes[0u64] = key_byte;
+    row.key_bytes[1u64] = 1u8;
+    row.canonical_bytes_len = 2u64;
+    row.canonical_bytes[0u64] = val_byte;
+    row.canonical_bytes[1u64] = 2u8;
+    row.canonical_text_len = 2u64;
+    row.canonical_text[0u64] = 65u8;
+    row.canonical_text[1u64] = val_byte;
+    row.initial_requires_decision = init_dec;
+    row.update_requires_decision = upd_dec;
+    row.audit_recommended_on_change = aud_chg;
+    row
 }
 
 machine make_ctx(
     purpose: u8,
     target_byte: u8
 ) -> |mrg|::CheckedContextSummary {
-    mutable c: |mrg|::CheckedContextSummary = |mrg|::empty_context();
-    c.present = true;
-    c.purpose = purpose;
-    c.target_len = 4u64;
-    c.target [0u64] = target_byte;
-    c.target [1u64] = 120u8;
-    c.target [2u64] = 54u8;
-    c.target [3u64] = 52u8;
-    c
+    mutable context: |mrg|::CheckedContextSummary = |mrg|::empty_context();
+    context.present = true;
+    context.purpose = purpose;
+    context.target_len = 4u64;
+    context.target [0u64] = target_byte;
+    context.target [1u64] = 120u8;
+    context.target [2u64] = 54u8;
+    context.target [3u64] = 52u8;
+    context
 }
 
 public machine test_budget_limits_and_cumulative_charges(
@@ -380,7 +380,7 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
     assert_true(|pth|::build_bfs_paths(5u64, 0u64, @bufs.edges[0u64..4u64], @mutable bufs.budget, @mutable bufs.paths_table) == |lim|::CMP_OK);
 
     // Root path has 0 steps.
-    let r0: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
+    let first_value: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
         @bufs.paths_table,
         @bufs.pkg_digests[0u64..5u64],
         @bufs.edges[0u64..4u64],
@@ -388,7 +388,7 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
         @mutable bufs.budget,
         @mutable bufs.path_steps[..]
     );
-    assert_true(r0.status == |lim|::CMP_OK && r0.step_count == 0u64);
+    assert_true(first_value.status == |lim|::CMP_OK && first_value.step_count == 0u64);
 
     // Path to node 3 is [0 -> 1 ("a", idx 0), 1 -> 3 ("c", idx 4)].
     let r3: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
@@ -616,23 +616,23 @@ public machine test_wired_review_compare_subpackages(
 }
 
 machine is_nonzero_digest32(
-    d: @[u8; 32]
+    depth: @[u8; 32]
 ) -> bool8
     reaches none {
-    scan(d, 0u64)
+    scan(depth, 0u64)
 
     machine scan(
         bytes: @[u8; 32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= 32u64
+        requires index <= 32u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match bytes[idx] != 0u8 {
+                match bytes[index] != 0u8 {
                     true -> true,
-                    false -> scan(bytes, idx + 1u64)
+                    false -> scan(bytes, index + 1u64)
                 },
             false -> false
         }
@@ -800,7 +800,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     mutable bfs_queue: [u32; 8];
     mutable old_dep_ord: [u32; 8];
     mutable new_dep_ord: [u32; 8];
-    let res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+    let outcome: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -833,16 +833,16 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
         @mutable bufs.path_steps[..],
         @mutable bufs.replacements[..]
     );
-    assert_true(res.status == |lim|::CMP_OK);
-    assert_true(res.package_count == 3u64); // d_root, d_dep_old (removed), d_dep_new (added)
-    assert_true(res.row_change_count == 3u64); // root changed + dep_old removed + dep_new added
-    assert_true(res.replacement_count == 1u64); // "dep" alias replaced d_dep_old -> d_dep_new
-    assert_true(res.path_step_count == 2u64); // 1 step for d_dep_old + 1 step for d_dep_new
-    assert_true(res.source_subject_changed);
-    assert_true(res.summary.root_changed);
-    assert_true(res.summary.broken_root_role_contract == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
-    assert_true(res.summary.requires_decision && res.summary.audit_recommended);
-    assert_true(is_nonzero_digest32(@res.comparison_fingerprint));
+    assert_true(outcome.status == |lim|::CMP_OK);
+    assert_true(outcome.package_count == 3u64); // d_root, d_dep_old (removed), d_dep_new (added)
+    assert_true(outcome.row_change_count == 3u64); // root changed + dep_old removed + dep_new added
+    assert_true(outcome.replacement_count == 1u64); // "dep" alias replaced d_dep_old -> d_dep_new
+    assert_true(outcome.path_step_count == 2u64); // 1 step for d_dep_old + 1 step for d_dep_new
+    assert_true(outcome.source_subject_changed);
+    assert_true(outcome.summary.root_changed);
+    assert_true(outcome.summary.broken_root_role_contract == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
+    assert_true(outcome.summary.requires_decision && outcome.summary.audit_recommended);
+    assert_true(is_nonzero_digest32(@outcome.comparison_fingerprint));
     assert_true(is_nonzero_digest32(@pkgs_out[0u64].fingerprint));
     assert_true(is_nonzero_digest32(@bufs.changes[0u64].fingerprint));
     assert_true(is_nonzero_digest32(@bufs.replacements[0u64].fingerprint));
@@ -1005,39 +1005,39 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
 }
 
 machine init_eighty_digests_step(
-    idx: u64,
+    index: u64,
     digests: @mutable [[u8; 32]]
 )
-    requires 80u64 <= digests.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    requires 80u64 <= digests.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> {},
         false -> {
-            digests[idx] = make_digest((idx + 1u64) as u8);
-            init_eighty_digests_step(idx + 1u64, digests)
+            digests[index] = make_digest((index + 1u64) as u8);
+            init_eighty_digests_step(index + 1u64, digests)
         }
     }
 }
 
 machine init_eighty_edges_step(
-    idx: u64,
+    index: u64,
     edges: @mutable [|pth|::DependencyEdgeRecord]
 )
-    requires 80u64 <= edges.length && 1u64 <= idx && idx <= 78u64
-    terminates by 78u64 - idx {
-    transition idx == 78u64 {
+    requires 80u64 <= edges.length && 1u64 <= index && index <= 78u64
+    terminates by 78u64 - index {
+    transition index == 78u64 {
         true -> {},
         false -> {
             // Slot idx+1 holds chain edge idx -> idx+1 (sorted by requester_idx).
-            edges[idx + 1u64] = |pth|::DependencyEdgeRecord {
-                requester_idx: idx as u32,
+            edges[index + 1u64] = |pth|::DependencyEdgeRecord {
+                requester_idx: index as u32,
                 purpose: 0u8,
                 dependency_index: 0u64,
                 alias_len: 1u64,
                 alias: make_digest(0u8),
-                selected_idx: (idx + 1u64) as u32
+                selected_idx: (index + 1u64) as u32
             };
-            init_eighty_edges_step(idx + 1u64, edges)
+            init_eighty_edges_step(index + 1u64, edges)
         }
     }
 }
@@ -1124,7 +1124,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     assert_true(steps[38u64].requester_digest[0u64] == 39u8 && steps[38u64].target_digest[0u64] == 40u8);
 
     // Root path is 0 steps.
-    let r0: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
+    let first_value: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1134,7 +1134,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
         @mutable budget,
         @mutable steps[..]
     );
-    assert_true(r0.status == |lim|::CMP_OK && r0.step_count == 0u64);
+    assert_true(first_value.status == |lim|::CMP_OK && first_value.step_count == 0u64);
 
     // Negative twin 1: unreachable package 79 fails closed with PATH_ERR_INVALID_SOURCE_PATH.
     let r79: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
@@ -1205,27 +1205,27 @@ public machine test_wired_compare_sibling_entrypoints(
 }
 
 machine init_eighty_dep_selections_step(
-    idx: u64,
+    index: u64,
     reverse_order: bool8,
     deps: @mutable [|rep|::DependencySelectionRecord]
 )
-    requires 80u64 <= deps.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    requires 80u64 <= deps.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> {},
         false -> {
             let logical_id: u64 = match reverse_order {
-                true -> 79u64 - idx,
-                false -> idx
+                true -> 79u64 - index,
+                false -> index
             };
-            deps[idx] = |rep|::DependencySelectionRecord {
+            deps[index] = |rep|::DependencySelectionRecord {
                 requester_digest: make_digest((logical_id + 1u64) as u8),
                 purpose: 0u8,
                 alias_len: 1u64,
                 alias: make_digest(97u8),
                 selected_digest: make_digest((logical_id + 100u64) as u8)
             };
-            init_eighty_dep_selections_step(idx + 1u64, reverse_order, deps)
+            init_eighty_dep_selections_step(index + 1u64, reverse_order, deps)
         }
     }
 }
@@ -1253,7 +1253,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     let old_root: [u8; 32] = make_digest(251u8);
     let new_root: [u8; 32] = make_digest(252u8);
 
-    let res: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
+    let outcome: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
         true,
         old_root,
         new_root,
@@ -1266,7 +1266,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
         @mutable new_ord[..],
         @mutable out[..]
     );
-    assert_true(res.status == |lim|::CMP_OK && res.count == 3u64);
+    assert_true(outcome.status == |lim|::CMP_OK && outcome.count == 3u64);
     assert_true(budget.context == 320u64);
     assert_true(out[0u64].site_kind == |fp|::SITE_ROOT);
     assert_true(out[1u64].site_kind == |fp|::SITE_DEPENDENCY && out[1u64].requester_digest[0u64] == 11u8 && out[1u64].candidate_digest[0u64] == 240u8);
@@ -1346,7 +1346,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
 }
 
 machine init_eighty_compare_pkgs_step(
-    idx: u64,
+    index: u64,
     is_candidate: bool8,
     prod_ctx: |mrg|::CheckedContextSummary,
     pkgs: @mutable [|cmp|::ComparePackageInput],
@@ -1354,26 +1354,26 @@ machine init_eighty_compare_pkgs_step(
     custodies: @mutable [|prj|::CustodyHeader],
     roster: @mutable [|prj|::RosterOccurrence]
 )
-    requires 80u64 <= pkgs.length && 80u64 <= reviews.length && 80u64 <= custodies.length && 80u64 <= roster.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    requires 80u64 <= pkgs.length && 80u64 <= reviews.length && 80u64 <= custodies.length && 80u64 <= roster.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> {},
         false -> {
-            let key_seed: u8 = match is_candidate && idx == 79u64 {
+            let key_seed: u8 = match is_candidate && index == 79u64 {
                 true -> 81u8,
-                false -> (idx + 1u64) as u8
+                false -> (index + 1u64) as u8
             };
-            let res_seed: u8 = match is_candidate && idx == 79u64 {
+            let res_seed: u8 = match is_candidate && index == 79u64 {
                 true -> 201u8,
-                false -> (idx + 101u64) as u8
+                false -> (index + 101u64) as u8
             };
             let kd: [u8; 32] = make_digest(key_seed);
             let rd: [u8; 32] = make_digest(res_seed);
-            let row_cnt: u64 = match idx == 0u64 || idx == 79u64 {
+            let row_cnt: u64 = match index == 0u64 || index == 79u64 {
                 true -> 1u64,
                 false -> 0u64
             };
-            pkgs[idx] = |cmp|::ComparePackageInput {
+            pkgs[index] = |cmp|::ComparePackageInput {
                 key_digest: kd,
                 resolution_digest: rd,
                 has_product: true,
@@ -1388,7 +1388,7 @@ machine init_eighty_compare_pkgs_step(
             };
             match is_candidate {
                 true -> {
-                    reviews[idx] = |prj|::CandidateReviewHeader {
+                    reviews[index] = |prj|::CandidateReviewHeader {
                         key_digest: kd,
                         policy_owner_digest: kd,
                         resolution_digest: rd,
@@ -1397,63 +1397,63 @@ machine init_eighty_compare_pkgs_step(
                         policy_target: prod_ctx.target,
                         build_machine_id_len: 4u64
                     };
-                    custodies[idx] = |prj|::CustodyHeader { key_digest: kd, resolution_digest: rd };
-                    roster[idx] = |prj|::RosterOccurrence { key_digest: kd, purpose: |mrg|::PURPOSE_PRODUCT };
+                    custodies[index] = |prj|::CustodyHeader { key_digest: kd, resolution_digest: rd };
+                    roster[index] = |prj|::RosterOccurrence { key_digest: kd, purpose: |mrg|::PURPOSE_PRODUCT };
                 },
                 false -> {}
             };
-            init_eighty_compare_pkgs_step(idx + 1u64, is_candidate, prod_ctx, pkgs, reviews, custodies, roster)
+            init_eighty_compare_pkgs_step(index + 1u64, is_candidate, prod_ctx, pkgs, reviews, custodies, roster)
         }
     }
 }
 
 machine init_seventy_nine_star_edges_and_deps_step(
-    idx: u64,
+    index: u64,
     root_digest: [u8; 32],
     old_edges: @mutable [|pth|::DependencyEdgeRecord],
     new_edges: @mutable [|pth|::DependencyEdgeRecord],
     old_deps: @mutable [|rep|::DependencySelectionRecord],
     new_deps: @mutable [|rep|::DependencySelectionRecord]
 )
-    requires 79u64 <= old_edges.length && 79u64 <= new_edges.length && 79u64 <= old_deps.length && 79u64 <= new_deps.length && idx <= 79u64
-    terminates by 79u64 - idx {
-    transition idx == 79u64 {
+    requires 79u64 <= old_edges.length && 79u64 <= new_edges.length && 79u64 <= old_deps.length && 79u64 <= new_deps.length && index <= 79u64
+    terminates by 79u64 - index {
+    transition index == 79u64 {
         true -> {},
         false -> {
-            let child_idx: u64 = idx + 1u64;
+            let child_idx: u64 = index + 1u64;
             mutable alias_bytes: [u8; 32];
-            alias_bytes[0u64] = (65u64 + (idx / 26u64)) as u8;
-            alias_bytes[1u64] = (65u64 + (idx % 26u64)) as u8;
+            alias_bytes[0u64] = (65u64 + (index / 26u64)) as u8;
+            alias_bytes[1u64] = (65u64 + (index % 26u64)) as u8;
             let edge: |pth|::DependencyEdgeRecord = |pth|::DependencyEdgeRecord {
                 requester_idx: 0u32,
                 purpose: |mrg|::PURPOSE_PRODUCT,
-                dependency_index: idx,
+                dependency_index: index,
                 alias_len: 2u64,
                 alias: alias_bytes,
                 selected_idx: child_idx as u32
             };
-            old_edges[idx] = edge;
-            new_edges[idx] = edge;
+            old_edges[index] = edge;
+            new_edges[index] = edge;
             let old_sel: [u8; 32] = make_digest((child_idx + 1u64) as u8);
             let new_sel: [u8; 32] = match child_idx == 79u64 {
                 true -> make_digest(81u8),
                 false -> old_sel
             };
-            old_deps[idx] = |rep|::DependencySelectionRecord {
+            old_deps[index] = |rep|::DependencySelectionRecord {
                 requester_digest: root_digest,
                 purpose: |mrg|::PURPOSE_PRODUCT,
                 alias_len: 2u64,
                 alias: alias_bytes,
                 selected_digest: old_sel
             };
-            new_deps[idx] = |rep|::DependencySelectionRecord {
+            new_deps[index] = |rep|::DependencySelectionRecord {
                 requester_digest: root_digest,
                 purpose: |mrg|::PURPOSE_PRODUCT,
                 alias_len: 2u64,
                 alias: alias_bytes,
                 selected_digest: new_sel
             };
-            init_seventy_nine_star_edges_and_deps_step(idx + 1u64, root_digest, old_edges, new_edges, old_deps, new_deps)
+            init_seventy_nine_star_edges_and_deps_step(index + 1u64, root_digest, old_edges, new_edges, old_deps, new_deps)
         }
     }
 }
@@ -1524,7 +1524,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
     mutable path_steps_out: [|pth|::DependencyPathStep; 160];
 
     // 1. Positive unbounded run: 81 aligned packages, 3 row changes, 1 replacement, 158 path steps.
-    let res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+    let outcome: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -1557,14 +1557,14 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
         @mutable path_steps_out[..],
         @mutable bufs.replacements[..]
     );
-    assert_true(res.status == |lim|::CMP_OK);
-    assert_true(res.package_count == 81u64);
-    assert_true(res.row_change_count == 3u64);
-    assert_true(res.replacement_count == 1u64);
-    assert_true(res.path_step_count == 158u64);
-    assert_true(res.source_subject_changed);
-    assert_true(res.summary.requires_decision && res.summary.audit_recommended);
-    assert_true(is_nonzero_digest32(@res.comparison_fingerprint));
+    assert_true(outcome.status == |lim|::CMP_OK);
+    assert_true(outcome.package_count == 81u64);
+    assert_true(outcome.row_change_count == 3u64);
+    assert_true(outcome.replacement_count == 1u64);
+    assert_true(outcome.path_step_count == 158u64);
+    assert_true(outcome.source_subject_changed);
+    assert_true(outcome.summary.requires_decision && outcome.summary.audit_recommended);
+    assert_true(is_nonzero_digest32(@outcome.comparison_fingerprint));
     assert_true(pkgs_out[79u64].key_digest[0u64] == 80u8 && pkgs_out[79u64].has_baseline && !pkgs_out[79u64].has_candidate);
     assert_true(pkgs_out[80u64].key_digest[0u64] == 81u8 && !pkgs_out[80u64].has_baseline && pkgs_out[80u64].has_candidate);
     assert_true(bufs.replacements[0u64].baseline_digest[0u64] == 80u8 && bufs.replacements[0u64].candidate_digest[0u64] == 81u8);
@@ -1715,24 +1715,24 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
 }
 
 machine init_reverse_eighty_projection_step(
-    idx: u64,
+    index: u64,
     prod_ctx: |mrg|::CheckedContextSummary,
     reviews: @mutable [|prj|::CandidateReviewHeader],
     custodies: @mutable [|prj|::CustodyHeader],
     sorted_roster: @mutable [|prj|::RosterOccurrence],
     unsorted_roster: @mutable [|prj|::RosterOccurrence]
 )
-    requires 80u64 <= reviews.length && 80u64 <= custodies.length && 80u64 <= sorted_roster.length && 80u64 <= unsorted_roster.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    requires 80u64 <= reviews.length && 80u64 <= custodies.length && 80u64 <= sorted_roster.length && 80u64 <= unsorted_roster.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> {},
         false -> {
-            let rev_seed: u8 = (80u64 - idx) as u8;
-            let fwd_seed: u8 = (idx + 1u64) as u8;
+            let rev_seed: u8 = (80u64 - index) as u8;
+            let fwd_seed: u8 = (index + 1u64) as u8;
             let rkd: [u8; 32] = make_digest(rev_seed);
-            let rrd: [u8; 32] = make_digest((180u64 - idx) as u8);
+            let rrd: [u8; 32] = make_digest((180u64 - index) as u8);
             let fkd: [u8; 32] = make_digest(fwd_seed);
-            reviews[idx] = |prj|::CandidateReviewHeader {
+            reviews[index] = |prj|::CandidateReviewHeader {
                 key_digest: rkd,
                 policy_owner_digest: rkd,
                 resolution_digest: rrd,
@@ -1741,42 +1741,42 @@ machine init_reverse_eighty_projection_step(
                 policy_target: prod_ctx.target,
                 build_machine_id_len: 4u64
             };
-            custodies[idx] = |prj|::CustodyHeader { key_digest: rkd, resolution_digest: rrd };
-            sorted_roster[idx] = |prj|::RosterOccurrence { key_digest: fkd, purpose: |mrg|::PURPOSE_PRODUCT };
-            unsorted_roster[idx] = |prj|::RosterOccurrence { key_digest: rkd, purpose: |mrg|::PURPOSE_PRODUCT };
-            init_reverse_eighty_projection_step(idx + 1u64, prod_ctx, reviews, custodies, sorted_roster, unsorted_roster)
+            custodies[index] = |prj|::CustodyHeader { key_digest: rkd, resolution_digest: rrd };
+            sorted_roster[index] = |prj|::RosterOccurrence { key_digest: fkd, purpose: |mrg|::PURPOSE_PRODUCT };
+            unsorted_roster[index] = |prj|::RosterOccurrence { key_digest: rkd, purpose: |mrg|::PURPOSE_PRODUCT };
+            init_reverse_eighty_projection_step(index + 1u64, prod_ctx, reviews, custodies, sorted_roster, unsorted_roster)
         }
     }
 }
 
 machine verify_reverse_order_sorted_step(
     order: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires 80u64 <= order.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    requires 80u64 <= order.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> true,
         false ->
-            match order[idx] == 79u64 - idx {
-                true -> verify_reverse_order_sorted_step(order, idx + 1u64),
+            match order[index] == 79u64 - index {
+                true -> verify_reverse_order_sorted_step(order, index + 1u64),
                 false -> false
             }
     }
 }
 
 machine init_reverse_eighty_deps_step(
-    idx: u64,
+    index: u64,
     root_digest: [u8; 32],
     old_deps: @mutable [|rep|::DependencySelectionRecord],
     new_deps: @mutable [|rep|::DependencySelectionRecord]
 )
-    requires 80u64 <= old_deps.length && 80u64 <= new_deps.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    requires 80u64 <= old_deps.length && 80u64 <= new_deps.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> {},
         false -> {
-            let rev_rank: u64 = 79u64 - idx;
+            let rev_rank: u64 = 79u64 - index;
             mutable alias_bytes: [u8; 32];
             alias_bytes[0u64] = (65u64 + (rev_rank / 26u64)) as u8;
             alias_bytes[1u64] = (65u64 + (rev_rank % 26u64)) as u8;
@@ -1786,21 +1786,21 @@ machine init_reverse_eighty_deps_step(
                 true -> make_digest((rev_rank + 110u64) as u8),
                 false -> old_sel
             };
-            old_deps[idx] = |rep|::DependencySelectionRecord {
+            old_deps[index] = |rep|::DependencySelectionRecord {
                 requester_digest: root_digest,
                 purpose: |mrg|::PURPOSE_PRODUCT,
                 alias_len: 2u64,
                 alias: alias_bytes,
                 selected_digest: old_sel
             };
-            new_deps[idx] = |rep|::DependencySelectionRecord {
+            new_deps[index] = |rep|::DependencySelectionRecord {
                 requester_digest: root_digest,
                 purpose: |mrg|::PURPOSE_PRODUCT,
                 alias_len: 2u64,
                 alias: alias_bytes,
                 selected_digest: new_sel
             };
-            init_reverse_eighty_deps_step(idx + 1u64, root_digest, old_deps, new_deps)
+            init_reverse_eighty_deps_step(index + 1u64, root_digest, old_deps, new_deps)
         }
     }
 }

@@ -49,8 +49,8 @@ public machine test_unknown_contents_and_invalid_tag_8_refused()
 
     // Positive: tag 7 decodes to AnyElement.
     bufs.wire_buf[0u64] = 7u8;
-    mutable r1: |w|::WireReader = |w|::reader_new();
-    let ok_any: |inv|::ReadResolvedSegResult = |inv|::decode_resolved_path_segment(@mutable r1, @bufs.wire_buf[0u64..1u64]);
+    mutable second_value: |w|::WireReader = |w|::reader_new();
+    let ok_any: |inv|::ReadResolvedSegResult = |inv|::decode_resolved_path_segment(@mutable second_value, @bufs.wire_buf[0u64..1u64]);
     assert_check(ok_any.status == |err|::CODEC_OK && ok_any.value.tag == |inv|::RSEG_ANY_ELEMENT);
 
     // Negative: tag 8 refused with CODEC_ERR_INVALID_TAG.
@@ -69,20 +69,20 @@ public machine test_unknown_contents_and_invalid_tag_8_refused()
 }
 
 machine verify_all_prefixes_fail(
-    buf: @[u8],
+    buffer: @[u8],
     reencode_buf: @mutable [u8],
     out: @mutable |inv|::ReachableSummaryWire,
     prefix: u64,
     total_len: u64
 )
-    requires prefix <= total_len && total_len <= buf.length
+    requires prefix <= total_len && total_len <= buffer.length
     crashes? Trap
     terminates by total_len - prefix {
     transition prefix < total_len {
         true -> {
-            let st: u8 = |inv|::decode_callable_invocations_canonical(@buf[0u64..prefix], reencode_buf, out);
+            let st: u8 = |inv|::decode_callable_invocations_canonical(@buffer[0u64..prefix], reencode_buf, out);
             assert_check(st != |err|::CODEC_OK);
-            verify_all_prefixes_fail(buf, reencode_buf, out, prefix + 1u64, total_len)
+            verify_all_prefixes_fail(buffer, reencode_buf, out, prefix + 1u64, total_len)
         },
         _ -> {}
     }

@@ -34,9 +34,9 @@ public machine test_known_axes_and_operational_ceiling_relaxation()
         has_suspends: true,
         has_blocks: true
     };
-    let a: |pol|::KnownAxes = |pol|::axes_of_policy(open_reach);
-    expect_true(!|pol|::axes_is_complete(a));
-    let inter: |pol|::KnownAxes = |pol|::axes_intersect(|pol|::axes_all(), a);
+    let left: |pol|::KnownAxes = |pol|::axes_of_policy(open_reach);
+    expect_true(!|pol|::axes_is_complete(left));
+    let inter: |pol|::KnownAxes = |pol|::axes_intersect(|pol|::axes_all(), left);
     expect_true(!inter.reach && inter.invokes && inter.suspends && inter.blocks);
 
     let closed_reach: |pol|::PolicyAxes = |pol|::PolicyAxes {
@@ -239,17 +239,7 @@ public machine test_callback_downgrades_propagate_only_through_dependent_binders
     ];
     mutable first_edge: [u64; 7] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
     mutable previous: [u64; 11] = [
-        99u64,
-        99u64,
-        99u64,
-        99u64,
-        99u64,
-        99u64,
-        99u64,
-        99u64,
-        99u64,
-        99u64,
-        99u64
+        99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64
     ];
     mutable pending: [u64; 7] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
     mutable downgraded: [u8; 8] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
@@ -661,13 +651,13 @@ public machine test_service_memberships_heapsort_compaction_and_capacity()
     expect_true(oom_res.status == |mem|::MEMBERSHIP_ERR_CAPACITY);
 
     machine fill_membership_waves(
-        buf: @mutable [|mem|::AuthoredMembershipClauseRow],
-        idx: u64,
+        buffer: @mutable [|mem|::AuthoredMembershipClauseRow],
+        index: u64,
         pos_desc: u32
     )
-        requires buf.length >= 160u64 && idx <= 80u64 && pos_desc <= 80u32
-        terminates by 80u64 - idx {
-        transition idx < 80u64 && pos_desc > 0u32 {
+        requires buffer.length >= 160u64 && index <= 80u64 && pos_desc <= 80u32
+        terminates by 80u64 - index {
+        transition index < 80u64 && pos_desc > 0u32 {
             false -> {},
             true -> {
                 let row: |mem|::AuthoredMembershipClauseRow = |mem|::AuthoredMembershipClauseRow {
@@ -681,26 +671,26 @@ public machine test_service_memberships_heapsort_compaction_and_capacity()
                     projection_path_hash: 10u64,
                     domain_identity: 500u64 + (pos_desc as u64)
                 };
-                buf[idx] = row;
-                buf[80u64 + idx] = row;
-                fill_membership_waves(buf, idx + 1u64, pos_desc - 1u32)
+                buffer[index] = row;
+                buffer[80u64 + index] = row;
+                fill_membership_waves(buffer, index + 1u64, pos_desc - 1u32)
             }
         }
     }
 
     machine verify_sorted_memberships(
         rows: @[|mem|::ServiceDomainMembershipRow],
-        idx: u64,
+        index: u64,
         expected_pos: u32
     )
-        requires rows.length >= 80u64 && idx <= 80u64 && expected_pos <= 81u32
-        terminates by 80u64 - idx
+        requires rows.length >= 80u64 && index <= 80u64 && expected_pos <= 81u32
+        terminates by 80u64 - index
         crashes? Trap {
-        transition idx < 80u64 && expected_pos <= 80u32 {
+        transition index < 80u64 && expected_pos <= 80u32 {
             false -> {},
             true -> {
-                expect_true(rows[idx].subject_kind == |mem|::MEMBERSHIP_SUBJECT_INPUT && rows[idx].formal_position == expected_pos && rows[idx].domain_identity == 500u64 + (expected_pos as u64));
-                verify_sorted_memberships(rows, idx + 1u64, expected_pos + 1u32)
+                expect_true(rows[index].subject_kind == |mem|::MEMBERSHIP_SUBJECT_INPUT && rows[index].formal_position == expected_pos && rows[index].domain_identity == 500u64 + (expected_pos as u64));
+                verify_sorted_memberships(rows, index + 1u64, expected_pos + 1u32)
             }
         }
     }
@@ -736,50 +726,50 @@ public machine test_policy_union_heapsort_compaction_and_rollback()
     expect_true(tight[0u64] == 5u64 && tight[1u64] == 10u64 && tight[2u64] == 20u64 && tight[3u64] == 25u64 && tight[4u64] == 30u64 && tight[5u64] == 40u64);
 
     machine fill_evens(
-        dst: @mutable [u64],
-        idx: u64
+        destination: @mutable [u64],
+        index: u64
     )
-        requires dst.length == 80u64 && idx <= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+        requires destination.length == 80u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             false -> {},
             true -> {
-                dst[idx] = (idx + 1u64) * 2u64;
-                fill_evens(dst, idx + 1u64)
+                destination[index] = (index + 1u64) * 2u64;
+                fill_evens(destination, index + 1u64)
             }
         }
     }
 
     machine fill_dup_descending_odds(
-        dst: @mutable [u64],
+        destination: @mutable [u64],
         pair_idx: u64
     )
-        requires dst.length == 80u64 && pair_idx <= 40u64
+        requires destination.length == 80u64 && pair_idx <= 40u64
         terminates by 40u64 - pair_idx {
         transition pair_idx < 40u64 {
             false -> {},
             true -> {
                 let odd_val: u64 = ((40u64 - pair_idx) * 2u64) - 1u64;
                 let base: u64 = pair_idx * 2u64;
-                dst[base] = odd_val;
-                dst[base + 1u64] = odd_val;
-                fill_dup_descending_odds(dst, pair_idx + 1u64)
+                destination[base] = odd_val;
+                destination[base + 1u64] = odd_val;
+                fill_dup_descending_odds(destination, pair_idx + 1u64)
             }
         }
     }
 
     machine verify_1_to_80(
         vals: @[u64],
-        idx: u64
+        index: u64
     )
-        requires vals.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx
+        requires vals.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index
         crashes? Trap {
-        transition idx < 80u64 {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                expect_true(vals[idx] == idx + 1u64);
-                verify_1_to_80(vals, idx + 1u64)
+                expect_true(vals[index] == index + 1u64);
+                verify_1_to_80(vals, index + 1u64)
             }
         }
     }

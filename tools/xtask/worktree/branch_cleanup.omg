@@ -1621,7 +1621,7 @@ public machine run_cli(
             text: @[u8],
             start: u64,
             prefix_s: @[u8],
-            acc: HeadsLists
+            accumulator: HeadsLists
         ) -> HeadsLists
             requires start <= text.length
             crashes? Trap
@@ -1629,7 +1629,7 @@ public machine run_cli(
             reaches |virtual_memory|::OsPageMemory
             terminates by text.length - start {
             transition start >= text.length {
-                true -> acc,
+                true -> accumulator,
                 false -> {
                     let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
                         |bytes|::FindOutcome::Found { index } -> index,
@@ -1644,16 +1644,16 @@ public machine run_cli(
                     let trim_cr_view_6: @[u8] = @trim_cr_in_6[0..trim_cr_len_6];
                     let line: @[u8] = trim_cr_view_6;
                     let next_acc: HeadsLists = match |bytes|::find_byte_from(line, 9u8, 0u64) {
-                        |bytes|::FindOutcome::NotFound -> acc,
+                        |bytes|::FindOutcome::NotFound -> accumulator,
                         |bytes|::FindOutcome::Found { index as tab_pos_1 } ->
                             match tab_pos_1 < line.length {
-                                false -> acc,
+                                false -> accumulator,
                                 true ->
                                     match |bytes|::find_byte_from(line, 9u8, tab_pos_1 + 1u64) {
-                                        |bytes|::FindOutcome::NotFound -> acc,
+                                        |bytes|::FindOutcome::NotFound -> accumulator,
                                         |bytes|::FindOutcome::Found { index as tab_pos_2 } ->
                                             match tab_pos_1 + 1u64 <= tab_pos_2 && tab_pos_2 < line.length {
-                                                false -> acc,
+                                                false -> accumulator,
                                                 true -> {
                                                     let ref_full: @[u8] = @line[0..tab_pos_1];
                                                     let bname: @[u8] = match |bytes|::starts_with(ref_full, prefix_s) && prefix_s.length <= ref_full.length {
@@ -1661,9 +1661,9 @@ public machine run_cli(
                                                         false -> ref_full
                                                     };
                                                     match !|bytes|::slice_equal(bname, "HEAD") {
-                                                        false -> acc,
+                                                        false -> accumulator,
                                                         true -> {
-                                                            let HeadsLists { names as note_step_0, shas as string_step_0, times as tm0 } = move acc;
+                                                            let HeadsLists { names as note_step_0, shas as string_step_0, times as tm0 } = move accumulator;
                                                             let note_step_1: |slist|::DynamicStringList = match |slist|::list_push(move note_step_0, bname) {
                                                                 |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> updated_string_list,
                                                                 |slist|::StringListAppendOutcome::Failed { list as kept_list } -> kept_list
@@ -2174,20 +2174,20 @@ public machine run_cli(
                 machine find_ci_needle(
                     haystack: @[u8],
                     lower_needle: @[u8],
-                    pos: u64
+                    position: u64
                 ) -> |bytes|::FindOutcome
-                    requires pos <= haystack.length
+                    requires position <= haystack.length
                     reaches none
-                    terminates by haystack.length - pos {
+                    terminates by haystack.length - position {
                     transition lower_needle.length == 0u64 {
-                        true -> |bytes|::FindOutcome::Found { index: pos },
+                        true -> |bytes|::FindOutcome::Found { index: position },
                         false ->
-                            match pos < haystack.length && lower_needle.length <= haystack.length - pos {
+                            match position < haystack.length && lower_needle.length <= haystack.length - position {
                                 false -> |bytes|::FindOutcome::NotFound,
                                 true ->
-                                    match |bytes|::starts_with_ignore_ascii_case(@haystack[pos..haystack.length], lower_needle) {
-                                        true -> |bytes|::FindOutcome::Found { index: pos },
-                                        false -> find_ci_needle(haystack, lower_needle, pos + 1u64)
+                                    match |bytes|::starts_with_ignore_ascii_case(@haystack[position..haystack.length], lower_needle) {
+                                        true -> |bytes|::FindOutcome::Found { index: position },
+                                        false -> find_ci_needle(haystack, lower_needle, position + 1u64)
                                     }
                             }
                     }
@@ -2949,9 +2949,9 @@ public machine run_cli(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             let BranchTable { bytes as work_buffer, count as prev_count } = move table;
-            mutable rec: [u8; 56];
-            encode_row(@mutable rec[..], row);
-            transition |bytes|::buffer_append_bytes(move work_buffer, @rec[..]) {
+            mutable record: [u8; 56];
+            encode_row(@mutable record[..], row);
+            transition |bytes|::buffer_append_bytes(move work_buffer, @record[..]) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> {
                     |bytes|::buffer_release(move failed_bytes_buffer);
                     crash Trap;
@@ -2961,18 +2961,18 @@ public machine run_cli(
         }
 
         machine decode_row(
-            rec: @[u8]
+            record: @[u8]
         ) -> BranchRow
-            requires rec.length == 56u64
+            requires record.length == 56u64
             reaches none {
-            let ctime: i64 = decode_i64_pair(|byte_obs|::load_u64_le(rec, 8u64), |byte_obs|::load_u64_le(rec, 16u64));
-            let flags: u64 = |byte_obs|::load_u64_le(rec, 48u64);
+            let ctime: i64 = decode_i64_pair(|byte_obs|::load_u64_le(record, 8u64), |byte_obs|::load_u64_le(record, 16u64));
+            let flags: u64 = |byte_obs|::load_u64_le(record, 48u64);
             BranchRow {
-                orig_index: |byte_obs|::load_u64_le(rec, 0u64),
+                orig_index: |byte_obs|::load_u64_le(record, 0u64),
                 commit_time: ctime,
-                category: |byte_obs|::load_u64_le(rec, 24u64),
-                note_index: |byte_obs|::load_u64_le(rec, 32u64),
-                result_index: |byte_obs|::load_u64_le(rec, 40u64),
+                category: |byte_obs|::load_u64_le(record, 24u64),
+                note_index: |byte_obs|::load_u64_le(record, 32u64),
+                result_index: |byte_obs|::load_u64_le(record, 40u64),
                 delete: (flags & 1u64) != 0u64,
                 over_cap: (flags & 2u64) != 0u64
             }
@@ -3066,9 +3066,9 @@ public machine run_cli(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             let DoomedTable { bytes as work_buffer, count as prev_count } = move table;
-            mutable rec: [u8; 24];
-            encode_doomed(@mutable rec[..], entry);
-            transition |bytes|::buffer_append_bytes(move work_buffer, @rec[..]) {
+            mutable record: [u8; 24];
+            encode_doomed(@mutable record[..], entry);
+            transition |bytes|::buffer_append_bytes(move work_buffer, @record[..]) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> {
                     |bytes|::buffer_release(move failed_bytes_buffer);
                     crash Trap;
@@ -3078,13 +3078,13 @@ public machine run_cli(
         }
 
         machine decode_doomed(
-            rec: @[u8]
+            record: @[u8]
         ) -> DoomedIdx
-            requires rec.length == 24u64
+            requires record.length == 24u64
             reaches none {
-            let ctime: i64 = decode_i64_pair(|byte_obs|::load_u64_le(rec, 8u64), |byte_obs|::load_u64_le(rec, 16u64));
+            let ctime: i64 = decode_i64_pair(|byte_obs|::load_u64_le(record, 8u64), |byte_obs|::load_u64_le(record, 16u64));
             DoomedIdx {
-                row_pos: |byte_obs|::load_u64_le(rec, 0u64),
+                row_pos: |byte_obs|::load_u64_le(record, 0u64),
                 commit_time: ctime
             }
         }
@@ -3413,7 +3413,7 @@ public machine run_cli(
                                         let list_full_text_45: @[u8] = @list_raw_text_45[0..|bytes|::min_u64(pr_nums.text.length, list_raw_text_45.length)];
                                         let list_item_span_45: |slist|::StringSpanRange = |slist|::list_span(pr_nums, index, list_full_text_45.length);
                                         let list_item_view_45: @[u8] = @list_full_text_45[list_item_span_45.start..list_item_span_45.end];
-                                        let num: u64 = match |bytes|::parse_u64_decimal(list_item_view_45) {
+                                        let number: u64 = match |bytes|::parse_u64_decimal(list_item_view_45) {
                                             |bytes|::U64ParseOutcome::Ok { value } -> value,
                                             |bytes|::U64ParseOutcome::Invalid -> 0u64
                                         };
@@ -3421,9 +3421,9 @@ public machine run_cli(
                                         let list_full_text_46: @[u8] = @list_raw_text_46[0..|bytes|::min_u64(pr_shas.text.length, list_raw_text_46.length)];
                                         let list_item_span_46: |slist|::StringSpanRange = |slist|::list_span(pr_shas, index, list_full_text_46.length);
                                         let list_item_view_46: @[u8] = @list_full_text_46[list_item_span_46.start..list_item_span_46.end];
-                                        match |bytes|::slice_equal(list_item_view_46, bsha) && num > $match_num {
+                                        match |bytes|::slice_equal(list_item_view_46, bsha) && number > $match_num {
                                             true -> {
-                                                $match_num = num;
+                                                $match_num = number;
                                                 $match_merged = |bytes|::slice_equal(flag, "M");
                                             },
                                             false -> {}
@@ -3524,12 +3524,12 @@ public machine run_cli(
                                         let list_full_text_49: @[u8] = @list_raw_text_49[0..|bytes|::min_u64(pr_nums.text.length, list_raw_text_49.length)];
                                         let list_item_span_49: |slist|::StringSpanRange = |slist|::list_span(pr_nums, index, list_full_text_49.length);
                                         let list_item_view_49: @[u8] = @list_full_text_49[list_item_span_49.start..list_item_span_49.end];
-                                        let num: u64 = match |bytes|::parse_u64_decimal(list_item_view_49) {
+                                        let number: u64 = match |bytes|::parse_u64_decimal(list_item_view_49) {
                                             |bytes|::U64ParseOutcome::Ok { value } -> value,
                                             |bytes|::U64ParseOutcome::Invalid -> 0u64
                                         };
-                                        match num < ceiling && num > best {
-                                            true -> num,
+                                        match number < ceiling && number > best {
+                                            true -> number,
                                             false -> best
                                         }
                                     }
@@ -3645,16 +3645,16 @@ public machine run_cli(
                 rows: @mutable BranchTable,
                 names: @|slist|::DynamicStringList,
                 heap_len: u64,
-                rem: u64
+                remaining: u64
             )
                 reaches none
-                terminates by rem {
-                match rem == 0u64 {
+                terminates by remaining {
+                match remaining == 0u64 {
                     true -> {},
                     false -> {
-                        let idx: u64 = rem - 1u64;
-                        sift_down_rows(rows, names, heap_len, idx, heap_len);
-                        heapify_rows(rows, names, heap_len, idx)
+                        let index: u64 = remaining - 1u64;
+                        sift_down_rows(rows, names, heap_len, index, heap_len);
+                        heapify_rows(rows, names, heap_len, index)
                     }
                 }
             }
@@ -4524,18 +4524,18 @@ public machine run_cli(
 
             machine find_details_pos(
                 summary: @[u8],
-                pos: u64
+                position: u64
             ) -> u64
-                requires pos <= summary.length
+                requires position <= summary.length
                 ensures result <= summary.length
                 reaches none
-                terminates by summary.length - pos {
-                transition summary.length < 9u64 || pos > summary.length - 9u64 {
+                terminates by summary.length - position {
+                transition summary.length < 9u64 || position > summary.length - 9u64 {
                     true -> summary.length,
                     false ->
-                        match |bytes|::starts_with(@summary[pos..summary.length], "<details>") {
-                            true -> pos,
-                            false -> find_details_pos(summary, pos + 1u64)
+                        match |bytes|::starts_with(@summary[position..summary.length], "<details>") {
+                            true -> position,
+                            false -> find_details_pos(summary, position + 1u64)
                         }
                 }
             }
@@ -4646,13 +4646,13 @@ public machine run_cli(
                 count: u64,
                 results_list: @|slist|::DynamicStringList,
                 index: u64,
-                acc: u64
+                accumulator: u64
             ) -> u64
                 requires index <= count
                 reaches none
                 terminates by count - index {
                 transition index >= count {
-                    true -> acc,
+                    true -> accumulator,
                     false -> {
                         let row: BranchRow = row_table_get(rows, index);
                         let list_raw_text_57: @[u8] = |pages|::as_slice::<u8>(@results_list.text.run);
@@ -4663,7 +4663,7 @@ public machine run_cli(
                             true -> 1u64,
                             false -> 0u64
                         };
-                        count_deleted_ok(rows, count, results_list, index + 1u64, acc +| inc)
+                        count_deleted_ok(rows, count, results_list, index + 1u64, accumulator +| inc)
                     }
                 }
             }

@@ -273,14 +273,14 @@ machine main(
         let phase: f64 = 6.283185307179586 * index * application.thicknesses[layer as - |numeric_policy|::Wrapping] / application.wavelengths[slot as - |numeric_policy|::Wrapping];
         let cosine: f64 = |math|::cos(phase);
         let sine: f64 = |math|::sin(phase);
-        let a: f64 = application.a * cosine + application.b * index * sine;
-        let b: f64 = -application.a * sine / index + application.b * cosine;
-        let c: f64 = application.c * cosine - application.d * index * sine;
-        let d: f64 = application.c * sine / index + application.d * cosine;
-        application.a = a;
-        application.b = b;
-        application.c = c;
-        application.d = d;
+        let left: f64 = application.a * cosine + application.b * index * sine;
+        let right: f64 = -application.a * sine / index + application.b * cosine;
+        let count: f64 = application.c * cosine - application.d * index * sine;
+        let depth: f64 = application.c * sine / index + application.d * cosine;
+        application.a = left;
+        application.b = right;
+        application.c = count;
+        application.d = depth;
         application.layer = application.layer + 1;
         transition {
             _ -> multiply(application, slot)

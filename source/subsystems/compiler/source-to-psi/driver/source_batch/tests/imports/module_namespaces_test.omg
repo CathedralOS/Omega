@@ -29,11 +29,11 @@ machine check(
 machine file(
     id: u64,
     start: u64,
-    len: u64
+    length: u64
 ) -> |custody|::SourceFile {
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: len },
+        source: |custody|::TextSpan { start: start, len: length },
         ..
     }
 }

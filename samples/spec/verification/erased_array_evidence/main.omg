@@ -8,18 +8,18 @@ data Proof {
 }
 
 machine keep(
-    n: i32,
+    count: i32,
     witness [erased]: Proof
 ) -> i32 {
-    relay(witness, n, [7, 8])
+    relay(witness, count, [7, 8])
 }
 
 machine relay(
     witness [erased]: Proof,
-    n: i32,
+    count: i32,
     table [erased]: [i32; 2]
 ) -> i32 {
-    n
+    count
 }
 
 data Main {}

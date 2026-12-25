@@ -134,7 +134,7 @@ public machine test_placement_alpha_cost_and_scheduling(
             literal: 0u64
         }
     ];
-    let res: |pl|::PlacementResult = |pl|::schedule_placement(
+    let outcome: |pl|::PlacementResult = |pl|::schedule_placement(
         |selections|::opt_selections_empty(),
         3u64,
         @classes[..],
@@ -150,7 +150,7 @@ public machine test_placement_alpha_cost_and_scheduling(
         @mutable bufs.deferred[..],
         @mutable bufs.replacements[..]
     );
-    require_true(res.ok && res.order_len == 3u64);
+    require_true(outcome.ok && outcome.order_len == 3u64);
     require_true(bufs.result_order[0u64] == 1u32 && bufs.result_order[1u64] == 0u32 && bufs.result_order[2u64] == 2u32);
     require_true(!bufs.deferred[0u64] && bufs.deferred[1u64] && !bufs.deferred[2u64]);
 }

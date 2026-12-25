@@ -12,28 +12,28 @@ boundary trait Runner {
 }
 CallingRunner satisfies Runner {
     machine run(
-        f: Handler,
-        x: u32
+        field_value: Handler,
+        first_value: u32
     ) -> u32
-        requires x < 100
-        invokes f {
-        invoke f(x)
+        requires first_value < 100
+        invokes field_value {
+        invoke f(first_value)
     }
 }
 
 machine bump(
-    x: u32
+    first_value: u32
 ) -> u32
-    requires x < 100 {
-    x + 1
+    requires first_value < 100 {
+    first_value + 1
 }
 
 machine main()
     reaches Runner
     invokes Runner
     crashes? Trap {
-    let v: u32 = Runner::run(bump, 41);
-    transition v == 42 {
+    let value: u32 = Runner::run(bump, 41);
+    transition value == 42 {
         true -> done(),
         false -> bad()
     }

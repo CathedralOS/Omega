@@ -51,53 +51,53 @@ machine require_true(
 
 machine push_all_kinds(
     rows: @mutable [|obl|::ObligationRow],
-    len: u64,
-    k: u8,
+    byte_length: u64,
+    key: u8,
     point: |obl|::ProgramPoint
 ) -> u64
-    requires k <= |obl|::OBL_KIND_COUNT && len <= rows.length
+    requires key <= |obl|::OBL_KIND_COUNT && byte_length <= rows.length
     ensures result <= rows.length
-    terminates by |obl|::OBL_KIND_COUNT - k
+    terminates by |obl|::OBL_KIND_COUNT - key
     crashes? Trap {
-    transition k < |obl|::OBL_KIND_COUNT {
+    transition key < |obl|::OBL_KIND_COUNT {
         true -> {
             let row: |obl|::ObligationRow = |obl|::ObligationRow {
-                kind: k,
+                kind: key,
                 primary_id: 10u64,
                 secondary_id: 20u64,
                 aux_tag: 0u8,
                 aux_id: 0u64,
                 created_at: point
             };
-            let res: |obl|::ObligationPushSliceResult = |obl|::obligation_slice_push(rows, len, row);
-            require_true(res.id > 0u64 && res.next_len <= rows.length);
-            match res.next_len <= rows.length {
-                true -> push_all_kinds(rows, res.next_len, k + 1u8, point),
-                false -> len
+            let outcome: |obl|::ObligationPushSliceResult = |obl|::obligation_slice_push(rows, byte_length, row);
+            require_true(outcome.id > 0u64 && outcome.next_len <= rows.length);
+            match outcome.next_len <= rows.length {
+                true -> push_all_kinds(rows, outcome.next_len, key + 1u8, point),
+                false -> byte_length
             }
         },
-        _ -> len
+        _ -> byte_length
     }
 }
 
 machine count_incomplete_causes(
-    k: u8,
-    acc: u64
+    key: u8,
+    accumulator: u64
 ) -> u64
-    requires k <= |rf|::UNPROVED_CAUSE_COUNT && acc <= 7u64
-    terminates by |rf|::UNPROVED_CAUSE_COUNT - k {
-    transition k < |rf|::UNPROVED_CAUSE_COUNT {
+    requires key <= |rf|::UNPROVED_CAUSE_COUNT && accumulator <= 7u64
+    terminates by |rf|::UNPROVED_CAUSE_COUNT - key {
+    transition key < |rf|::UNPROVED_CAUSE_COUNT {
         true -> {
-            let inc: u64 = match |rf|::unproved_cause_is_incomplete(k) {
+            let inc: u64 = match |rf|::unproved_cause_is_incomplete(key) {
                 true -> 1u64,
                 _ -> 0u64
             };
-            transition acc < 7u64 {
-                true -> count_incomplete_causes(k + 1u8, acc + inc),
-                _ -> acc
+            transition accumulator < 7u64 {
+                true -> count_incomplete_causes(key + 1u8, accumulator + inc),
+                _ -> accumulator
             }
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -270,56 +270,56 @@ machine fill_crash_summaries_reverse(
     requires current_id >= min_id && min_id >= 1u64
     terminates by current_id - min_id
     crashes? Trap {
-    let res: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(state, rows, slots, current_id, current_id);
-    require_true(res.ok);
+    let outcome: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(state, rows, slots, current_id, current_id);
+    require_true(outcome.ok);
     transition current_id == min_id {
-        true -> res.state,
-        false -> fill_crash_summaries_reverse(res.state, rows, slots, current_id - 1u64, min_id)
+        true -> outcome.state,
+        false -> fill_crash_summaries_reverse(outcome.state, rows, slots, current_id - 1u64, min_id)
     }
 }
 
 machine dirty_u64_slots(
     slots: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires i <= slots.length
-    terminates by slots.length - i {
-    transition i == slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index == slots.length {
         true -> {},
         false -> {
-            slots[i] = 777777u64;
-            dirty_u64_slots(slots, i + 1u64)
+            slots[index] = 777777u64;
+            dirty_u64_slots(slots, index + 1u64)
         }
     }
 }
 
 machine push_210_obligations_slice(
     rows: @mutable [|obl|::ObligationRow],
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     pt: |obl|::ProgramPoint
 ) -> u64
-    requires i <= 210u64 && len <= rows.length
+    requires index <= 210u64 && byte_length <= rows.length
     ensures result <= rows.length
-    terminates by 210u64 - i
+    terminates by 210u64 - index
     crashes? Trap {
-    transition i == 210u64 {
-        true -> len,
+    transition index == 210u64 {
+        true -> byte_length,
         false -> {
-            let k: u8 = (i % (|obl|::OBL_KIND_COUNT as u64)) as u8;
+            let key: u8 = (index % (|obl|::OBL_KIND_COUNT as u64)) as u8;
             let row: |obl|::ObligationRow = |obl|::ObligationRow {
-                kind: k,
-                primary_id: i + 1u64,
-                secondary_id: i,
+                kind: key,
+                primary_id: index + 1u64,
+                secondary_id: index,
                 aux_tag: 0u8,
                 aux_id: 0u64,
                 created_at: pt
             };
-            let res: |obl|::ObligationPushSliceResult = |obl|::obligation_slice_push(rows, len, row);
-            require_true(res.id == i + 1u64 && res.next_len == i + 1u64);
-            match res.next_len <= rows.length {
-                true -> push_210_obligations_slice(rows, res.next_len, i + 1u64, pt),
-                false -> len
+            let outcome: |obl|::ObligationPushSliceResult = |obl|::obligation_slice_push(rows, byte_length, row);
+            require_true(outcome.id == index + 1u64 && outcome.next_len == index + 1u64);
+            match outcome.next_len <= rows.length {
+                true -> push_210_obligations_slice(rows, outcome.next_len, index + 1u64, pt),
+                false -> byte_length
             }
         }
     }
@@ -329,23 +329,23 @@ machine push_50_knowledge_slice(
     state: |kn|::MachineKnowledgeSliceState,
     body_cap: u64,
     phase: @mutable [|kn|::KnowledgeRow],
-    i: u64,
+    index: u64,
     base_sub: u64
 ) -> |kn|::MachineKnowledgeSliceState
-    requires i <= 50u64 && base_sub <= 1000000u64
-    terminates by 50u64 - i
+    requires index <= 50u64 && base_sub <= 1000000u64
+    terminates by 50u64 - index
     crashes? Trap {
-    transition i == 50u64 {
+    transition index == 50u64 {
         true -> state,
         false -> {
             let row: |kn|::KnowledgeRow = |kn|::KnowledgeRow {
                 kind: 1u8,
-                subject_id: base_sub + i,
-                proposition_id: i + 10u64
+                subject_id: base_sub + index,
+                proposition_id: index + 10u64
             };
-            let res: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(state, body_cap, phase, row);
-            require_true(res.id > 0u64);
-            push_50_knowledge_slice(res.state, body_cap, phase, i + 1u64, base_sub)
+            let outcome: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(state, body_cap, phase, row);
+            require_true(outcome.id > 0u64);
+            push_50_knowledge_slice(outcome.state, body_cap, phase, index + 1u64, base_sub)
         }
     }
 }
@@ -354,19 +354,19 @@ machine upsert_crash_slices_loop(
     state: |rf|::CrashSummarySliceState,
     rows: @mutable [|rf|::CrashSummaryRow],
     slots: @mutable [u64],
-    i: u64,
+    index: u64,
     total: u64
 ) -> |rf|::CrashSummarySliceState
-    requires i <= total && total <= 1000000u64
-    terminates by total - i
+    requires index <= total && total <= 1000000u64
+    terminates by total - index
     crashes? Trap {
-    transition i == total {
+    transition index == total {
         true -> state,
         false -> {
-            let mid: u64 = total - i;
-            let res: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(state, rows, slots, mid, mid * 3u64);
-            require_true(res.ok);
-            upsert_crash_slices_loop(res.state, rows, slots, i + 1u64, total)
+            let mid: u64 = total - index;
+            let outcome: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(state, rows, slots, mid, mid * 3u64);
+            require_true(outcome.ok);
+            upsert_crash_slices_loop(outcome.state, rows, slots, index + 1u64, total)
         }
     }
 }

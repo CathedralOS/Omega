@@ -16,11 +16,11 @@ machine lookup_symbol(
     machine check(
         alphabet: @[u8; 5],
         target: u8 in HuffmanSymbol,
-        idx: u64
+        index: u64
     ) -> u64
-        terminates by idx -> Nat::IncreasingTo(5) {
-        transition idx < 5 {
-            true -> compare(alphabet, target, idx),
+        terminates by index -> Nat::IncreasingTo(5) {
+        transition index < 5 {
+            true -> compare(alphabet, target, index),
             _ -> 5
         }
     }
@@ -28,13 +28,13 @@ machine lookup_symbol(
     machine compare(
         alphabet: @[u8; 5],
         target: u8 in HuffmanSymbol,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx < 5
-        terminates by idx -> Nat::IncreasingTo(5) {
-        transition alphabet[idx] == (target as - HuffmanSymbol) {
-            true -> idx,
-            _ -> check(alphabet, target, idx + 1)
+        requires index < 5
+        terminates by index -> Nat::IncreasingTo(5) {
+        transition alphabet[index] == (target as - HuffmanSymbol) {
+            true -> index,
+            _ -> check(alphabet, target, index + 1)
         }
     }
 }

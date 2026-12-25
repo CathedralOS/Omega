@@ -69,8 +69,8 @@ public machine test_value_type_qualification_and_storage_length_ops()
     assert_true(!|b|::qualification_is_none(q_wrap));
 
     // Record regions erased on value_type_erased; rigid refuses qualification.
-    let rec: |b|::ValueType = |b|::value_type_record(42u64, 9u64);
-    let er: |b|::ValueType = |b|::value_type_erased(rec);
+    let record: |b|::ValueType = |b|::value_type_record(42u64, 9u64);
+    let er: |b|::ValueType = |b|::value_type_erased(record);
     assert_true((er.regions == 0u64) && (er.carrier_id == 42u64));
 
     let rig: |b|::ValueType = |b|::value_type_rigid(7u64);
@@ -91,8 +91,8 @@ public machine test_signature_erased_borrowed_and_parameter_positions()
     crashes? Trap {
     mutable erased: [u64; 8];
     // Fast path: 0 erased formals.
-    let r0: |s|::PositionResult = |s|::sig_runtime_parameter_position(4u64, @erased[..], 0u64, 2u64);
-    assert_true(r0.found && (r0.position == 2u64));
+    let first_value: |s|::PositionResult = |s|::sig_runtime_parameter_position(4u64, @erased[..], 0u64, 2u64);
+    assert_true(first_value.found && (first_value.position == 2u64));
     let s0: |s|::PositionResult = |s|::sig_source_parameter_position(4u64, @erased[..], 0u64, 3u64);
     assert_true(s0.found && (s0.position == 3u64));
 
@@ -186,9 +186,9 @@ public machine test_body_and_signatures_entrypoints_wiring()
     satisfies Stage05BodyAndSignaturesTests::run
     crashes? Trap {
     let empty_set: |b|::DomainSet = |entry|::domain_set_empty();
-    let k: |b|::DomainKey = |b|::DomainKey { index: 1u64, generation: 0u64, identity: 7u64 };
-    let upd: |b|::DomainSetUpdate = |entry|::domain_set_with(empty_set, k);
-    assert_true(upd.ok && |entry|::domain_set_contains(upd.set, k));
+    let key: |b|::DomainKey = |b|::DomainKey { index: 1u64, generation: 0u64, identity: 7u64 };
+    let upd: |b|::DomainSetUpdate = |entry|::domain_set_with(empty_set, key);
+    assert_true(upd.ok && |entry|::domain_set_contains(upd.set, key));
 
     assert_true(|entry|::formal_is_place(true, false, false));
     assert_true(!|entry|::formal_is_place(true, false, true));
@@ -196,34 +196,38 @@ public machine test_body_and_signatures_entrypoints_wiring()
 
 machine fill_even_erased_32(
     erased: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires erased.length == 32u64 && i <= 32u64
-    terminates by 32u64 - i {
-    transition i < 32u64 {
+    requires erased.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         false -> {},
         true -> {
-            erased[i] = i * 2u64;
-            fill_even_erased_32(erased, i + 1u64)
+            erased[index] = index * 2u64;
+            fill_even_erased_32(erased, index + 1u64)
         }
     }
 }
 
 machine fill_16_domains_desc(
     keys: @mutable [|b|::DomainKey],
-    len: u64,
-    i: u64
+    byte_length: u64,
+    entry_index: u64
 ) -> u64
-    requires keys.length == 16u64 && i <= 16u64
-    terminates by 16u64 - i {
-    transition i < 16u64 {
-        false -> len,
+    requires keys.length == 16u64 && entry_index <= 16u64
+    terminates by 16u64 - entry_index {
+    transition entry_index < 16u64 {
+        false -> byte_length,
         true -> {
-            let k: |b|::DomainKey = |b|::DomainKey { index: 16u64 - i, generation: 1u64, identity: 100u64 + i };
-            let upd: |b|::DomainSetSliceUpdate = |entry|::domain_set_slice_with(keys, len, k);
+            let key: |b|::DomainKey = |b|::DomainKey {
+                index: 16u64 - entry_index,
+                generation: 1u64,
+                identity: 100u64 + entry_index
+            };
+            let upd: |b|::DomainSetSliceUpdate = |entry|::domain_set_slice_with(keys, byte_length, key);
             match upd.ok {
-                true -> fill_16_domains_desc(keys, upd.next_len, i + 1u64),
-                false -> len
+                true -> fill_16_domains_desc(keys, upd.next_len, entry_index + 1u64),
+                false -> byte_length
             }
         }
     }
@@ -251,8 +255,8 @@ public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
     // Runtime parameter k maps to source position 2*k + 1 in O(log E).
     mutable erased: [u64; 32];
     fill_even_erased_32(@mutable erased[..], 0u64);
-    let p0: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 0u64);
-    assert_true(p0.found && p0.position == 1u64);
+    let first_param: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 0u64);
+    assert_true(first_param.found && first_param.position == 1u64);
     let p25: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 25u64);
     assert_true(p25.found && p25.position == 51u64);
     let p31: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 31u64);
@@ -288,7 +292,7 @@ public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
     let rem_key: |b|::DomainKey = dkeys[2u64];
     let sub_ok: [|b|::DomainKey; 2] = [rem_key, dkeys[14u64]];
     assert_true(|entry|::domain_set_slice_is_subset_of(@sub_ok[..], 2u64, @dkeys[..], dlen));
-    let rem: |b|::DomainSetSliceUpdate = |entry|::domain_set_slice_without(@mutable dkeys[..], dlen, rem_key);
-    assert_true(rem.ok && rem.next_len == 15u64);
-    assert_true(!|entry|::domain_set_slice_is_subset_of(@sub_ok[..], 2u64, @dkeys[..], rem.next_len));
+    let remaining: |b|::DomainSetSliceUpdate = |entry|::domain_set_slice_without(@mutable dkeys[..], dlen, rem_key);
+    assert_true(remaining.ok && remaining.next_len == 15u64);
+    assert_true(!|entry|::domain_set_slice_is_subset_of(@sub_ok[..], 2u64, @dkeys[..], remaining.next_len));
 }

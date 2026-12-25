@@ -325,7 +325,7 @@ public machine test_owner_lifetime_match_and_fast_paths()
     require_true(r_other.status == |sob|::BIND_OK && r_other.count == 0u64);
 
     // Owner region with valid supplier binds slot 0.
-    let r1: |sob|::OwnerLifetimeRecordResult = |sob|::record_inferred_owner_lifetime_match(
+    let second_value: |sob|::OwnerLifetimeRecordResult = |sob|::record_inferred_owner_lifetime_match(
         10u64,
         10u64,
         1u64,
@@ -335,7 +335,7 @@ public machine test_owner_lifetime_match_and_fast_paths()
         @mutable bound_act[..],
         0u64
     );
-    require_true(r1.status == |sob|::BIND_OK && r1.count == 1u64 && bound_req[0u64] == 1u64 && bound_act[0u64] == 7u64);
+    require_true(second_value.status == |sob|::BIND_OK && second_value.count == 1u64 && bound_req[0u64] == 1u64 && bound_act[0u64] == 7u64);
 
     // Identical repeat deduplicates cleanly without incrementing count.
     let r_dup: |sob|::OwnerLifetimeRecordResult = |sob|::record_inferred_owner_lifetime_match(

@@ -76,8 +76,8 @@ machine verify_decomp_all_64_bits_loop(
         false -> {},
         true -> {
             let pow2: u64 = 1u64 << bit;
-            let d: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(pow2, |boc|::FLOAT_BINARY64);
-            assert_true(d.exact && d.odd_significand == 1u64 && d.trailing_zeros == bit && d.bit_length == bit + 1u64);
+            let depth: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(pow2, |boc|::FLOAT_BINARY64);
+            assert_true(depth.exact && depth.odd_significand == 1u64 && depth.trailing_zeros == bit && depth.bit_length == bit + 1u64);
             verify_decomp_all_64_bits_loop(bit + 1u64)
         }
     }

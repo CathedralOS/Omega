@@ -20,9 +20,9 @@ machine sat_local(
     requires lhs >= 10 && lhs <= 21 && rhs >= 5 && rhs <= 10 {
     let local_lhs: i64 = lhs;
     let local_rhs: i64 = rhs;
-    let a: i64 in |numeric_policy|::Wrapping = local_lhs as + |numeric_policy|::Wrapping;
-    let b: i64 in |numeric_policy|::Wrapping = local_rhs as + |numeric_policy|::Wrapping;
-    let wrap_prod: i64 in |numeric_policy|::Wrapping = a * b;
+    let left: i64 in |numeric_policy|::Wrapping = local_lhs as + |numeric_policy|::Wrapping;
+    let right: i64 in |numeric_policy|::Wrapping = local_rhs as + |numeric_policy|::Wrapping;
+    let wrap_prod: i64 in |numeric_policy|::Wrapping = left * right;
     let prod: i64 = wrap_prod as - |numeric_policy|::Wrapping;
     verify_prod(prod)
 }

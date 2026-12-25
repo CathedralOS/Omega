@@ -445,16 +445,16 @@ public machine test_arithmetic_and_operations()
         terminates by |arith|::TRAPPING_FORM_COUNT - ord {
         transition ord < |arith|::TRAPPING_FORM_COUNT {
             true -> {
-                let res: |arith|::OptTrappingForm = |arith|::trapping_form_from_ordinal(ord);
-                require_true(res.some);
-                transition res.form.operation < |arith|::TRAP_OP_COUNT && res.form.carrier < |arith|::SAT_CARRIER_COUNT {
+                let outcome: |arith|::OptTrappingForm = |arith|::trapping_form_from_ordinal(ord);
+                require_true(outcome.some);
+                transition outcome.form.operation < |arith|::TRAP_OP_COUNT && outcome.form.carrier < |arith|::SAT_CARRIER_COUNT {
                     true -> {
-                        require_true(|arith|::trapping_form_ordinal(res.form) == ord);
-                        let expected_srcs: u64 = match res.form.operation >= |arith|::TRAP_OP_CONVERT_SIGNED {
+                        require_true(|arith|::trapping_form_ordinal(outcome.form) == ord);
+                        let expected_srcs: u64 = match outcome.form.operation >= |arith|::TRAP_OP_CONVERT_SIGNED {
                             true -> 1u64,
                             _ -> 2u64
                         };
-                        require_true(|arith|::trapping_form_source_count(res.form) == expected_srcs);
+                        require_true(|arith|::trapping_form_source_count(outcome.form) == expected_srcs);
                         check_trapping_forms(ord + 1u8)
                     },
                     _ -> require_true(false)
@@ -742,38 +742,8 @@ public machine test_boundary_execution_and_realizations()
     require_true(!prov_bad.valid);
 
     let zero32: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let d1: [u8; 32] = sample_digest(1u8);
     let d2: [u8; 32] = sample_digest(2u8);
@@ -1028,8 +998,8 @@ public machine test_boundary_execution_and_realizations()
         terminates by |bnd|::IEEE_FLOAT_ARITH_OP_COUNT - ord {
         transition ord < |bnd|::IEEE_FLOAT_ARITH_OP_COUNT {
             true -> {
-                let op: |bnd|::IeeeFloatArithmeticOp = |bnd|::ieee_float_op_from_ordinal(ord);
-                require_true(|bnd|::ieee_float_op_ordinal(op) == ord);
+                let operation: |bnd|::IeeeFloatArithmeticOp = |bnd|::ieee_float_op_from_ordinal(ord);
+                require_true(|bnd|::ieee_float_op_ordinal(operation) == ord);
                 verify_all_float_ordinals(ord + 1u8)
             },
             _ -> {}
@@ -1344,9 +1314,9 @@ public machine test_fail_closed_invariants()
     require_true(!|pubf|::publication_site_ordinal(@unsorted_sites[..], |pubf|::PROV_OPERATION, 3u64).some);
 
     // Invalid operations, profiles, action kinds, storage tags, field counts, and arch/policy in fixed_activation.omg.
-    mutable buf: [u8; 128];
+    mutable buffer: [u8; 128];
     let bad_bind: |fact|::FixedActivationBinding = |fact|::FixedActivationBinding { boundary: 1u64, operation: 99u8 };
-    require_true(!|fact|::encode_binding(bad_bind, @mutable buf[..], 0u64).ok);
+    require_true(!|fact|::encode_binding(bad_bind, @mutable buffer[..], 0u64).ok);
     let zf: |fact|::FixedField = |fact|::FixedField { offset: 0u32, bytes: 0u32 };
     let zc: |fact|::FixedCase3 = |fact|::FixedCase3 { tag: 0u64, field_count: 0u8, f0: zf, f1: zf, f2: zf };
     let bad_case: |fact|::FixedCase3 = |fact|::FixedCase3 { tag: 0u64, field_count: 4u8, f0: zf, f1: zf, f2: zf };
@@ -1370,7 +1340,7 @@ public machine test_fail_closed_invariants()
         profile: |tp|::PROFILE_NONE,
         action: prep_action
     };
-    require_true(!|fact|::encode_activation_call(bad_prof_call, @mutable buf[..], 0u64).ok);
+    require_true(!|fact|::encode_activation_call(bad_prof_call, @mutable buffer[..], 0u64).ok);
     let bad_kind_action: |fact|::FixedActivationAction = |fact|::FixedActivationAction {
         kind: 99u8,
         storage: |fact|::STORAGE_FIXED,
@@ -1391,7 +1361,7 @@ public machine test_fail_closed_invariants()
         profile: |tp|::PROFILE_LINUX_X64,
         action: bad_kind_action
     };
-    require_true(!|fact|::encode_activation_call(bad_kind_call, @mutable buf[..], 0u64).ok);
+    require_true(!|fact|::encode_activation_call(bad_kind_call, @mutable buffer[..], 0u64).ok);
     let bad_stor_action: |fact|::FixedActivationAction = |fact|::FixedActivationAction {
         kind: |fact|::ACTION_PREPARE,
         storage: 99u8,
@@ -1412,7 +1382,7 @@ public machine test_fail_closed_invariants()
         profile: |tp|::PROFILE_LINUX_X64,
         action: bad_stor_action
     };
-    require_true(!|fact|::encode_activation_call(bad_stor_call, @mutable buf[..], 0u64).ok);
+    require_true(!|fact|::encode_activation_call(bad_stor_call, @mutable buffer[..], 0u64).ok);
     let bad_fc_action: |fact|::FixedActivationAction = |fact|::FixedActivationAction {
         kind: |fact|::ACTION_PREPARE,
         storage: |fact|::STORAGE_FIXED,
@@ -1433,7 +1403,7 @@ public machine test_fail_closed_invariants()
         profile: |tp|::PROFILE_LINUX_X64,
         action: bad_fc_action
     };
-    require_true(!|fact|::encode_activation_call(bad_fc_call, @mutable buf[..], 0u64).ok);
+    require_true(!|fact|::encode_activation_call(bad_fc_call, @mutable buffer[..], 0u64).ok);
     let good_param: [|fact|::FrameShapeArg; 1] = [|fact|::FrameShapeArg { class: |fact|::FRAME_VCLASS_ORDINARY, byte_size: 8u32 }];
     let bad_param: [|fact|::FrameShapeArg; 1] = [|fact|::FrameShapeArg { class: 99u8, byte_size: 8u32 }];
     require_true(!|fact|::plan_fixed_call_frame(99u8, |fact|::CALL_POLICY_SYSV, 16u32, 0u32, true, false, @good_param[..], false, good_param[0u64]).valid);
@@ -1478,24 +1448,24 @@ public machine test_fail_closed_invariants()
 }
 
 machine digests_equal(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    digests_equal_loop(a, b, 0u64)
+    digests_equal_loop(left_slice, bytes, 0u64)
 
     machine digests_equal_loop(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i >= 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index >= 32u64 {
             true -> true,
             _ -> {
-                transition a[i] != b[i] {
+                transition left_slice[index] != bytes[index] {
                     true -> false,
-                    _ -> digests_equal_loop(a, b, i + 1u64)
+                    _ -> digests_equal_loop(left_slice, bytes, index + 1u64)
                 }
             }
         }
@@ -1871,8 +1841,8 @@ public machine test_normalized_foreign_identity_codecs()
     crashes? Trap {
     let dom: [u8; 4] = [70u8, 79u8, 82u8, 71u8];
     let target_name: [u8; 5] = [108u8, 105u8, 110u8, 117u8, 120u8];
-    let p0: [u8; 4] = [108u8, 105u8, 98u8, 99u8];
-    let p1: [u8; 4] = [114u8, 101u8, 97u8, 100u8];
+    let first_param: [u8; 4] = [108u8, 105u8, 98u8, 99u8];
+    let second_param: [u8; 4] = [114u8, 101u8, 97u8, 100u8];
     let p2: [u8; 3] = [118u8, 49u8, 48u8];
     let req_id: [u8; 3] = [114u8, 101u8, 113u8];
     let fa_bytes: [u8; 2] = [1u8, 2u8];
@@ -1897,8 +1867,8 @@ public machine test_normalized_foreign_identity_codecs()
         |cfi|::MECH_IMPORT,
         @target_name[..],
         loc_elf,
-        @p0[..],
-        @p1[..],
+        @first_param[..],
+        @second_param[..],
         @p2[..],
         @req_id[..],
         0u8,
@@ -1919,8 +1889,8 @@ public machine test_normalized_foreign_identity_codecs()
         |cfi|::MECH_SYSTEM_CALL,
         @target_name[..],
         loc_elf,
-        @p0[..],
-        @p1[..],
+        @first_param[..],
+        @second_param[..],
         @p2[..],
         @req_id[..],
         0u8,
@@ -1941,8 +1911,8 @@ public machine test_normalized_foreign_identity_codecs()
         |cfi|::MECH_COMPONENT,
         @target_name[..],
         loc_ord,
-        @p0[..],
-        @p1[..],
+        @first_param[..],
+        @second_param[..],
         @p2[..],
         @req_id[..],
         0u8,
@@ -2334,38 +2304,8 @@ public machine test_wired_all_target_vocabulary_entrypoints()
     let bad_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: 255u8, sign: 0u8, bits: 64u16 };
     require_true(!|tv_ep|::tv_is_fixed_integer_word(bad_int));
     let zeros: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let nonzeros: [u8; 32] = "0123456789abcdef0123456789abcdef";
     require_true(|tv_ep|::tv_digest32_is_zero(@zeros));

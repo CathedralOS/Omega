@@ -148,10 +148,10 @@ public machine test_static_reach_terms_and_absorption()
     );
     require_true(norm_over.concrete && norm_over.parameters_length == 0u64);
 
-    let p1: |sra|::StaticReachParameter = |sra|::StaticReachParameter { owner: 1u64, parameter: 0u32, requirement: 5u64 };
+    let second_param: |sra|::StaticReachParameter = |sra|::StaticReachParameter { owner: 1u64, parameter: 0u32, requirement: 5u64 };
     let p2: |sra|::StaticReachParameter = |sra|::StaticReachParameter { owner: 1u64, parameter: 1u32, requirement: 2u64 };
-    require_true(|sra|::static_reach_param_cmp(p1, p2) < 0i8);
-    require_true(|sra|::static_reach_param_cmp(p1, p1) == 0i8);
+    require_true(|sra|::static_reach_param_cmp(second_param, p2) < 0i8);
+    require_true(|sra|::static_reach_param_cmp(second_param, second_param) == 0i8);
 }
 
 public machine test_dynamic_origin_and_task_activation()

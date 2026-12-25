@@ -112,10 +112,10 @@ public machine test_condition_selection_and_sorted_merge()
     require_true(src_cnt.ranges == 2u64 && out_r[0u64] == 1u64 && out_r[1u64] == 4u64);
 
     // Sorted merge with deduplication.
-    let a: [u64; 3] = [1u64, 3u64, 5u64];
-    let b: [u64; 3] = [2u64, 3u64, 6u64];
+    let left_slice: [u64; 3] = [1u64, 3u64, 5u64];
+    let bytes: [u64; 3] = [2u64, 3u64, 6u64];
     mutable merged: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let m_len: u64 = |cond|::merge_unique_sorted_u64(@a[..], @b[..], @mutable merged[..]);
+    let m_len: u64 = |cond|::merge_unique_sorted_u64(@left_slice[..], @bytes[..], @mutable merged[..]);
     require_true(m_len == 5u64 && merged[0u64] == 1u64 && merged[1u64] == 2u64 && merged[2u64] == 3u64 && merged[3u64] == 5u64 && merged[4u64] == 6u64
         && |cond|::contains_sorted_u64(@merged[0u64..5u64], 5u64) && !|cond|::contains_sorted_u64(@merged[0u64..5u64], 4u64));
 
@@ -130,18 +130,18 @@ public machine test_condition_selection_and_sorted_merge()
 public machine test_native_value_identity_encoding_and_discharge()
     satisfies PsiScalarApplicationsTests::run
     crashes? Trap {
-    mutable buf: [u8; 128];
-    let r0: |idb|::EncodeIdentityResult = |idb|::encode_boolean_observation(@mutable buf[..], 0u64, 1u64, true);
-    require_true(r0.ok && r0.next_offset == 10u64 && buf[8u64] == |idb|::SCALAR_VAL_BOOLEAN && buf[9u64] == 1u8);
+    mutable buffer: [u8; 128];
+    let first_value: |idb|::EncodeIdentityResult = |idb|::encode_boolean_observation(@mutable buffer[..], 0u64, 1u64, true);
+    require_true(first_value.ok && first_value.next_offset == 10u64 && buffer[8u64] == |idb|::SCALAR_VAL_BOOLEAN && buffer[9u64] == 1u8);
 
-    let r1: |idb|::EncodeIdentityResult = |idb|::encode_float32_observation(@mutable buf[..], r0.next_offset, 2u64, 1065353216u32);
-    require_true(r1.ok && r1.next_offset == 23u64 && buf[18u64] == |idb|::SCALAR_VAL_FLOAT32);
+    let second_value: |idb|::EncodeIdentityResult = |idb|::encode_float32_observation(@mutable buffer[..], first_value.next_offset, 2u64, 1065353216u32);
+    require_true(second_value.ok && second_value.next_offset == 23u64 && buffer[18u64] == |idb|::SCALAR_VAL_FLOAT32);
 
-    let r2: |idb|::EncodeIdentityResult = |idb|::encode_callable_observation(@mutable buf[..], r1.next_offset, 3u64, 10u64, 20u64);
-    require_true(r2.ok && r2.next_offset == 48u64 && buf[31u64] == |idb|::SCALAR_VAL_CALLABLE);
+    let r2: |idb|::EncodeIdentityResult = |idb|::encode_callable_observation(@mutable buffer[..], second_value.next_offset, 3u64, 10u64, 20u64);
+    require_true(r2.ok && r2.next_offset == 48u64 && buffer[31u64] == |idb|::SCALAR_VAL_CALLABLE);
 
-    let r3: |idb|::EncodeIdentityResult = |idb|::encode_undetermined_nan_observation(@mutable buf[..], r2.next_offset, 4u64, |idb|::FLOAT_FORMAT_BINARY64);
-    require_true(r3.ok && r3.next_offset == 58u64 && buf[56u64] == |idb|::SCALAR_VAL_UNDETERMINED_NAN && buf[57u64] == 1u8);
+    let r3: |idb|::EncodeIdentityResult = |idb|::encode_undetermined_nan_observation(@mutable buffer[..], r2.next_offset, 4u64, |idb|::FLOAT_FORMAT_BINARY64);
+    require_true(r3.ok && r3.next_offset == 58u64 && buffer[56u64] == |idb|::SCALAR_VAL_UNDETERMINED_NAN && buffer[57u64] == 1u8);
 
     let wide_ty: |idb|::IntegerTypeKey = |idb|::IntegerTypeKey {
         sign: |idb|::INT_SIGN_UNSIGNED,
@@ -150,12 +150,12 @@ public machine test_native_value_identity_encoding_and_discharge()
         param_id: 0u32
     };
     let words: [u64; 2] = [1u64, 2u64];
-    let r4: |idb|::EncodeIdentityResult = |idb|::encode_wide_integer_observation(@mutable buf[..], r3.next_offset, 5u64, wide_ty, false, @words[..]);
+    let r4: |idb|::EncodeIdentityResult = |idb|::encode_wide_integer_observation(@mutable buffer[..], r3.next_offset, 5u64, wide_ty, false, @words[..]);
     // 8 (app_id) + 1 (tag 7) + 4 (fixed u256) + 1 (neg) + 4 (len) + 16 (2 words) = 34 -> 58 + 34 = 92.
-    require_true(r4.ok && r4.next_offset == 92u64 && buf[66u64] == |idb|::SCALAR_VAL_WIDE_INTEGER);
+    require_true(r4.ok && r4.next_offset == 92u64 && buffer[66u64] == |idb|::SCALAR_VAL_WIDE_INTEGER);
 
     // Negative twins: unknown NaN format, integer sign, or width kind fail closed without advancing offset.
-    let r_bad_nan: |idb|::EncodeIdentityResult = |idb|::encode_undetermined_nan_observation(@mutable buf[..], r4.next_offset, 6u64, 99u8);
+    let r_bad_nan: |idb|::EncodeIdentityResult = |idb|::encode_undetermined_nan_observation(@mutable buffer[..], r4.next_offset, 6u64, 99u8);
     require_true(!r_bad_nan.ok && r_bad_nan.next_offset == r4.next_offset);
     let bad_sign_ty: |idb|::IntegerTypeKey = |idb|::IntegerTypeKey {
         sign: 99u8,
@@ -163,7 +163,14 @@ public machine test_native_value_identity_encoding_and_discharge()
         width_bits: 256u16,
         param_id: 0u32
     };
-    let r_bad_sign: |idb|::EncodeIdentityResult = |idb|::encode_wide_integer_observation(@mutable buf[..], r4.next_offset, 7u64, bad_sign_ty, false, @words[..]);
+    let r_bad_sign: |idb|::EncodeIdentityResult = |idb|::encode_wide_integer_observation(
+        @mutable buffer[..],
+        r4.next_offset,
+        7u64,
+        bad_sign_ty,
+        false,
+        @words[..]
+    );
     require_true(!r_bad_sign.ok);
     let bad_width_ty: |idb|::IntegerTypeKey = |idb|::IntegerTypeKey {
         sign: |idb|::INT_SIGN_SIGNED,
@@ -172,7 +179,7 @@ public machine test_native_value_identity_encoding_and_discharge()
         param_id: 0u32
     };
     let r_bad_width: |idb|::EncodeIdentityResult = |idb|::encode_wide_integer_observation(
-        @mutable buf[..],
+        @mutable buffer[..],
         r4.next_offset,
         8u64,
         bad_width_ty,
@@ -802,48 +809,10 @@ public machine test_adaptive_sorted_lookup_and_extend_unique()
     satisfies PsiScalarApplicationsTests::run
     crashes? Trap {
     let sorted_members: [u64; 20] = [
-        2u64,
-        4u64,
-        6u64,
-        8u64,
-        10u64,
-        12u64,
-        14u64,
-        16u64,
-        18u64,
-        20u64,
-        22u64,
-        24u64,
-        26u64,
-        28u64,
-        30u64,
-        32u64,
-        34u64,
-        36u64,
-        38u64,
-        40u64
+        2u64, 4u64, 6u64, 8u64, 10u64, 12u64, 14u64, 16u64, 18u64, 20u64, 22u64, 24u64, 26u64, 28u64, 30u64, 32u64, 34u64, 36u64, 38u64, 40u64
     ];
     let unsorted_members: [u64; 20] = [
-        40u64,
-        4u64,
-        6u64,
-        8u64,
-        10u64,
-        12u64,
-        14u64,
-        16u64,
-        18u64,
-        20u64,
-        22u64,
-        24u64,
-        26u64,
-        28u64,
-        30u64,
-        32u64,
-        34u64,
-        36u64,
-        38u64,
-        2u64
+        40u64, 4u64, 6u64, 8u64, 10u64, 12u64, 14u64, 16u64, 18u64, 20u64, 22u64, 24u64, 26u64, 28u64, 30u64, 32u64, 34u64, 36u64, 38u64, 2u64
     ];
     require_true(|cond|::is_sorted_u64(@sorted_members[..]));
     require_true(!|cond|::is_sorted_u64(@unsorted_members[..]));
@@ -915,30 +884,8 @@ public machine test_adaptive_sorted_lookup_and_extend_unique()
     require_true(|cond|::contains_u64_adaptive(@dense_one[..], 4u64) && !|cond|::contains_u64_adaptive(@dense_one[..], 0u64));
 
     mutable selected_buffer: [u64; 24] = [
-        2u64,
-        4u64,
-        6u64,
-        8u64,
-        10u64,
-        12u64,
-        14u64,
-        16u64,
-        18u64,
-        20u64,
-        22u64,
-        24u64,
-        26u64,
-        28u64,
-        30u64,
-        32u64,
-        34u64,
-        36u64,
-        38u64,
-        40u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        2u64, 4u64, 6u64, 8u64, 10u64, 12u64, 14u64, 16u64, 18u64, 20u64, 22u64, 24u64, 26u64, 28u64, 30u64, 32u64, 34u64, 36u64, 38u64, 40u64, 0u64, 0u64,
+        0u64, 0u64
     ];
     let extra_items: [u64; 7] = [4u64, 41u64, 41u64, 1u64, 2u64, 1u64, 43u64];
     let final_count: u64 = |cond|::extend_unique_u64(@mutable selected_buffer[..], 20u64, @extra_items[..]);
@@ -949,32 +896,8 @@ public machine test_adaptive_sorted_lookup_and_extend_unique()
     mutable unique_items: [u64; 32];
     mutable unique_overflow: [u64; 16];
     let sequence: [u64; 26] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64,
-        19u64,
-        20u64,
-        5u64,
-        21u64,
-        70000u64,
-        21u64,
-        70000u64,
-        69999u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 20u64, 5u64, 21u64,
+        70000u64, 21u64, 70000u64, 69999u64
     ];
     push_unique_sequence(@mutable unique_state, @mutable unique_items[..], @mutable unique_overflow[..], @sequence[..], 0u64);
     require_true(unique_state.using_seen_table && unique_state.has_overflow);
@@ -1009,7 +932,7 @@ public machine test_empty_catalog_and_unfinished_deployment_scope()
     let s_bad: [u64; 3] = [1u64, 9u64, 3u64];
     require_true(|cond|::is_sorted_u64(@s_ok[..]));
     require_true(!|cond|::is_sorted_u64(@s_bad[..]));
-    let r1: |ec|::ObservationRef = |ec|::ObservationRef {
+    let second_value: |ec|::ObservationRef = |ec|::ObservationRef {
         kind: |ec|::OBS_APPLICATION,
         application_id: 1u64,
         machine_id: 0u64,
@@ -1023,8 +946,8 @@ public machine test_empty_catalog_and_unfinished_deployment_scope()
         result_value_id: 0u64,
         scalar_type_tag: 0u8
     };
-    require_true(|ec|::obs_eq(r1, r1));
-    require_true(!|ec|::obs_eq(r1, r2));
+    require_true(|ec|::obs_eq(second_value, second_value));
+    require_true(!|ec|::obs_eq(second_value, r2));
     mutable ibuf: [u8; 16];
     let ienc: |idb|::EncodeIdentityResult = |idb|::encode_integer_type_key(
         @mutable ibuf[..],
@@ -1188,34 +1111,34 @@ public machine test_empty_catalog_and_unfinished_deployment_scope()
 }
 
 machine fill_descending_u64(
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     base: u64,
-    idx: u64
+    index: u64
 )
-    requires dst.length == 40u64 && base <= 1000u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires destination.length == 40u64 && base <= 1000u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         true -> {
-            dst[idx] = base + (40u64 - idx);
-            fill_descending_u64(dst, base, idx + 1u64)
+            destination[index] = base + (40u64 - index);
+            fill_descending_u64(destination, base, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_roots_with_dups(
-    dst: @mutable [u64],
-    idx: u64
+    destination: @mutable [u64],
+    index: u64
 )
-    requires dst.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires destination.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            dst[idx] = match idx < 20u64 {
-                true -> 100u64 + idx,
-                _ -> 100u64 + (idx - 20u64)
+            destination[index] = match index < 20u64 {
+                true -> 100u64 + index,
+                _ -> 100u64 + (index - 20u64)
             };
-            fill_roots_with_dups(dst, idx + 1u64)
+            fill_roots_with_dups(destination, index + 1u64)
         },
         _ -> {}
     }
@@ -1228,11 +1151,11 @@ machine record_twelve_results(
     inherited_has_value: @[bool8],
     reexecuted: @[bool8],
     app_idx: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= 12u64
-    terminates by 12u64 - idx {
-    transition idx < 12u64 {
+    requires index <= 12u64
+    terminates by 12u64 - index {
+    transition index < 12u64 {
         true -> {
             let rc: u8 = |obs|::record_entry_result_value(
                 header,
@@ -1241,14 +1164,14 @@ machine record_twelve_results(
                 inherited_has_value,
                 reexecuted,
                 app_idx,
-                500u64 + idx,
+                500u64 + index,
                 |sa|::SCALAR_TYPE_SIGNED_INT,
                 |sa|::SCALAR_TYPE_SIGNED_INT,
-                (idx as i64) * 10i64 - 50i64
+                (index as i64) * 10i64 - 50i64
             );
             match rc != |obs|::OBS_OK {
                 true -> rc,
-                _ -> record_twelve_results(header, apps, entry_results, inherited_has_value, reexecuted, app_idx, idx + 1u64)
+                _ -> record_twelve_results(header, apps, entry_results, inherited_has_value, reexecuted, app_idx, index + 1u64)
             }
         },
         _ -> |obs|::OBS_OK
@@ -1442,53 +1365,53 @@ public machine test_large_abi_storage_completed_conditions_and_observations()
 }
 
 machine fill_sequential_u64(
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     base: u64,
-    idx: u64
+    index: u64
 )
-    requires dst.length == 40u64 && base <= 10000u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires destination.length == 40u64 && base <= 10000u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         true -> {
-            dst[idx] = base + idx;
-            fill_sequential_u64(dst, base, idx + 1u64)
+            destination[index] = base + index;
+            fill_sequential_u64(destination, base, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_catalog40(
-    dst: @mutable [|comp|::CatalogConditionRef],
-    idx: u64
+    destination: @mutable [|comp|::CatalogConditionRef],
+    index: u64
 )
-    requires dst.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires destination.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         true -> {
-            dst[idx] = |comp|::CatalogConditionRef {
-                subject_kind: match idx == 39u64 {
+            destination[index] = |comp|::CatalogConditionRef {
+                subject_kind: match index == 39u64 {
                     true -> |cond|::SUBJECT_APPLICATION,
                     _ -> |cond|::SUBJECT_MODULE
                 },
                 application_idx: 23u64,
                 present: true
             };
-            fill_catalog40(dst, idx + 1u64)
+            fill_catalog40(destination, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_extra_targets11(
-    dst: @mutable [u64],
-    idx: u64
+    destination: @mutable [u64],
+    index: u64
 )
-    requires dst.length == 11u64 && idx <= 11u64
-    terminates by 11u64 - idx {
-    transition idx < 11u64 {
+    requires destination.length == 11u64 && index <= 11u64
+    terminates by 11u64 - index {
+    transition index < 11u64 {
         true -> {
-            dst[idx] = 200u64 + idx;
-            fill_extra_targets11(dst, idx + 1u64)
+            destination[index] = 200u64 + index;
+            fill_extra_targets11(destination, index + 1u64)
         },
         _ -> {}
     }
@@ -1507,17 +1430,17 @@ machine close_eleven_supplemental_scopes(
     cat_r: @[|comp|::CatalogConditionRef],
     cat_p: @[|comp|::CatalogConditionRef],
     sel40: @[u64],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= 11u64
-    terminates by 11u64 - idx {
-    transition idx < 11u64 {
+    requires index <= 11u64
+    terminates by 11u64 - index {
+    transition index < 11u64 {
         true -> {
             let supp_obs: |obs|::ScalarObservations = |obs|::ScalarObservations {
                 artifact_hash: 10u64,
                 custody_hash: 20u64,
                 has_target: true,
-                target_hash: 200u64 + idx,
+                target_hash: 200u64 + index,
                 has_layouts: true,
                 has_carrier_layout: false,
                 carrier_layout_hash: 0u64,
@@ -1530,7 +1453,7 @@ machine close_eleven_supplemental_scopes(
             let rc: u8 = |comp|::close_closure_scope(cl_hdr, sc_has, sc_tgt, sc_done, rd, pd, cd, @supp_obs, obs_apps, cat_c, cat_r, cat_p, sel40, sel40, sel40);
             match rc != |comp|::COMP_OK {
                 true -> rc,
-                _ -> close_eleven_supplemental_scopes(cl_hdr, sc_has, sc_tgt, sc_done, rd, pd, cd, obs_apps, cat_c, cat_r, cat_p, sel40, idx + 1u64)
+                _ -> close_eleven_supplemental_scopes(cl_hdr, sc_has, sc_tgt, sc_done, rd, pd, cd, obs_apps, cat_c, cat_r, cat_p, sel40, index + 1u64)
             }
         },
         _ -> |comp|::COMP_OK
@@ -1583,24 +1506,24 @@ machine fill_entry_specs(
 
     machine fill_known5(
         known: @mutable [|ec|::KnownObservation],
-        idx: u64
+        index: u64
     )
-        requires known.length == 5u64 && idx <= 5u64
-        terminates by 5u64 - idx {
-        transition idx < 5u64 {
+        requires known.length == 5u64 && index <= 5u64
+        terminates by 5u64 - index {
+        transition index < 5u64 {
             true -> {
-                known[idx] = |ec|::KnownObservation {
+                known[index] = |ec|::KnownObservation {
                     obs: |ec|::ObservationRef {
                         kind: |ec|::OBS_APPLICATION,
-                        application_id: 100u64 + idx,
+                        application_id: 100u64 + index,
                         machine_id: 0u64,
                         result_value_id: 0u64,
                         scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT
                     },
                     scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT,
-                    value: 10i64 + (idx as i64)
+                    value: 10i64 + (index as i64)
                 };
-                fill_known5(known, idx + 1u64)
+                fill_known5(known, index + 1u64)
             },
             _ -> {}
         }
@@ -1608,19 +1531,19 @@ machine fill_entry_specs(
 
     machine fill_observed20(
         observed: @mutable [|sa|::EntryResult],
-        idx: u64
+        index: u64
     )
-        requires observed.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx {
-        transition idx < 20u64 {
+        requires observed.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             true -> {
-                observed[idx] = |sa|::EntryResult {
+                observed[index] = |sa|::EntryResult {
                     observed: true,
-                    result_value_id: 300u64 + idx,
+                    result_value_id: 300u64 + index,
                     scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT,
-                    int_value: 20i64 + (idx as i64)
+                    int_value: 20i64 + (index as i64)
                 };
-                fill_observed20(observed, idx + 1u64)
+                fill_observed20(observed, index + 1u64)
             },
             _ -> {}
         }
@@ -1628,17 +1551,17 @@ machine fill_entry_specs(
 
     machine fill_spec0_inputs(
         spec_inputs: @mutable [|ec|::ObservationRef],
-        idx: u64
+        index: u64
     )
-        requires spec_inputs.length == 46u64 && idx <= 6u64
-        terminates by 6u64 - idx {
-        transition idx < 6u64 {
+        requires spec_inputs.length == 46u64 && index <= 6u64
+        terminates by 6u64 - index {
+        transition index < 6u64 {
             true -> {
-                spec_inputs[idx] = match idx < 5u64 {
+                spec_inputs[index] = match index < 5u64 {
                     true ->
                         |ec|::ObservationRef {
                             kind: |ec|::OBS_APPLICATION,
-                            application_id: 100u64 + idx,
+                            application_id: 100u64 + index,
                             machine_id: 0u64,
                             result_value_id: 0u64,
                             scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT
@@ -1652,7 +1575,7 @@ machine fill_entry_specs(
                             scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT
                         }
                 };
-                fill_spec0_inputs(spec_inputs, idx + 1u64)
+                fill_spec0_inputs(spec_inputs, index + 1u64)
             },
             _ -> {}
         }
@@ -1661,14 +1584,14 @@ machine fill_entry_specs(
     machine fill_local_specs(
         specs: @mutable [|ec|::ConditionSpec],
         spec_inputs: @mutable [|ec|::ObservationRef],
-        idx: u64
+        index: u64
     )
-        requires specs.length == 41u64 && spec_inputs.length == 46u64 && idx >= 1u64 && idx <= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+        requires specs.length == 41u64 && spec_inputs.length == 46u64 && index >= 1u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                let slot: u64 = 5u64 + idx;
-                let res_id: u64 = 300u64 + (idx % 20u64);
+                let slot: u64 = 5u64 + index;
+                let res_id: u64 = 300u64 + (index % 20u64);
                 spec_inputs[slot] = |ec|::ObservationRef {
                     kind: |ec|::OBS_ENTRY_RESULT,
                     application_id: 77u64,
@@ -1676,8 +1599,8 @@ machine fill_entry_specs(
                     result_value_id: res_id,
                     scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT
                 };
-                specs[idx] = |ec|::ConditionSpec {
-                    id: |ec|::ConditionId { kind: |ec|::COND_RANGE, position: idx },
+                specs[index] = |ec|::ConditionSpec {
+                    id: |ec|::ConditionId { kind: |ec|::COND_RANGE, position: index },
                     input_start: slot,
                     input_count: 1u64,
                     requirement_kind: |ec|::REQ_FIXED,
@@ -1686,7 +1609,7 @@ machine fill_entry_specs(
                     predicate_op: 0u8,
                     rhs_const: 0i64
                 };
-                fill_local_specs(specs, spec_inputs, idx + 1u64)
+                fill_local_specs(specs, spec_inputs, index + 1u64)
             },
             _ -> {}
         }

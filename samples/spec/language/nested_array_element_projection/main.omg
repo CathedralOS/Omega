@@ -7,20 +7,20 @@ data Row [copy] {
 
 machine read_and_sub(
     row: Row,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx < 4 && row.cells[idx] <= 80 {
-    let elem: u64 = row.cells[idx];
+    requires index < 4 && row.cells[index] <= 80 {
+    let elem: u64 = row.cells[index];
     let spare: u64 = 80u64 - elem;
     spare
 }
 
 machine probe(
     row: Row,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx < 4 && row.cells[idx] <= 80 {
-    read_and_sub(row, idx)
+    requires index < 4 && row.cells[index] <= 80 {
+    read_and_sub(row, index)
 }
 
 machine main()
@@ -32,11 +32,11 @@ machine main()
     }
 
     machine run(
-        r: Row
+        row: Row
     )
-        requires r.cells[2] <= 80
+        requires row.cells[2] <= 80
         crashes? Trap {
-        let spare: u64 = probe(r, 2);
+        let spare: u64 = probe(row, 2);
         transition spare == 30 {
             true -> done(),
             _ -> bad()

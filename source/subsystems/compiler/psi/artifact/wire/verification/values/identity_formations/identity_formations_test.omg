@@ -322,20 +322,20 @@ public machine test_mathematical_application_prepare()
 
 machine init_unbounded_catalog_prefix(
     sig: @mutable [|idf|::KernelDeclaration],
-    i: u64
+    index: u64
 )
-    requires sig.length == 24u64 && i <= 8u64
-    terminates by 8u64 - i {
-    transition i < 8u64 {
+    requires sig.length == 24u64 && index <= 8u64
+    terminates by 8u64 - index {
+    transition index < 8u64 {
         true -> {
-            sig[i] = |idf|::KernelDeclaration {
+            sig[index] = |idf|::KernelDeclaration {
                 level_arity: 0u64,
                 ty_term: 2u64,
                 has_body: 1u64,
                 body_term: 0u64,
-                decl_hash: 1000u64 + i
+                decl_hash: 1000u64 + index
             };
-            init_unbounded_catalog_prefix(sig, i + 1u64)
+            init_unbounded_catalog_prefix(sig, index + 1u64)
         },
         _ -> {}
     }
@@ -348,7 +348,7 @@ machine init_unbounded_catalog_rows(
     subj_origins: @mutable [|idf|::SubjectOrigin],
     sig: @mutable [|idf|::KernelDeclaration],
     terms: @mutable [|idf|::TermNode],
-    i: u64
+    index: u64
 )
     requires rows.length == 16u64
         && exp_rows.length == 16u64
@@ -356,18 +356,18 @@ machine init_unbounded_catalog_rows(
         && subj_origins.length == 16u64
         && sig.length == 24u64
         && terms.length == 40u64
-        && i <= 16u64
-    terminates by 16u64 - i {
-    transition i < 16u64 {
+        && index <= 16u64
+    terminates by 16u64 - index {
+    transition index < 16u64 {
         true -> {
-            let lam_idx: u64 = 4u64 + i;
-            let pi_idx: u64 = 20u64 + i;
-            let decl_idx: u64 = 8u64 + i;
+            let lam_idx: u64 = 4u64 + index;
+            let pi_idx: u64 = 20u64 + index;
+            let decl_idx: u64 = 8u64 + index;
             terms[lam_idx] = |idf|::TermNode {
                 kind: |idf|::TERM_LAMBDA,
                 domain_term: 0u64,
                 body_or_codomain: 3u64,
-                structural_hash: 200u64 + i,
+                structural_hash: 200u64 + index,
                 sort_valid: 1u64,
                 carrier_key: 15u64
             };
@@ -375,7 +375,7 @@ machine init_unbounded_catalog_rows(
                 kind: |idf|::TERM_PI,
                 domain_term: 0u64,
                 body_or_codomain: 2u64,
-                structural_hash: 300u64 + i,
+                structural_hash: 300u64 + index,
                 sort_valid: 1u64,
                 carrier_key: 16u64
             };
@@ -384,27 +384,27 @@ machine init_unbounded_catalog_rows(
                 ty_term: pi_idx,
                 has_body: 1u64,
                 body_term: lam_idx,
-                decl_hash: 2000u64 + i
+                decl_hash: 2000u64 + index
             };
-            subj_carriers[i] = 700u64 + i;
-            subj_origins[i] = |idf|::SubjectOrigin { start: 10u64 + i, end: 20u64 + i };
-            rows[i] = |idf|::FlatIdentityFormationRow {
+            subj_carriers[index] = 700u64 + index;
+            subj_origins[index] = |idf|::SubjectOrigin { start: 10u64 + index, end: 20u64 + index };
+            rows[index] = |idf|::FlatIdentityFormationRow {
                 declaration: decl_idx,
-                source_owner: 500u64 + i,
-                source_carrier: 600u64 + i,
-                subject_start: i as u32,
+                source_owner: 500u64 + index,
+                source_carrier: 600u64 + index,
+                subject_start: index as u32,
                 subject_count: 1u32,
-                origin_start: i as u32,
+                origin_start: index as u32,
                 origin_count: 1u32
             };
-            exp_rows[i] = |idf|::FlatExpectedFormationRow {
-                source_owner: 500u64 + i,
-                source_carrier: 600u64 + i,
+            exp_rows[index] = |idf|::FlatExpectedFormationRow {
+                source_owner: 500u64 + index,
+                source_carrier: 600u64 + index,
                 judgment_hash: 101u64 ^ 104u64 ^ 103u64,
-                subject_start: i as u32,
+                subject_start: index as u32,
                 subject_count: 1u32
             };
-            init_unbounded_catalog_rows(rows, exp_rows, subj_carriers, subj_origins, sig, terms, i + 1u64)
+            init_unbounded_catalog_rows(rows, exp_rows, subj_carriers, subj_origins, sig, terms, index + 1u64)
         },
         _ -> {}
     }
@@ -419,45 +419,45 @@ machine init_unbounded_app_tables(
     actual_carriers: @mutable [|idf|::CarrierRow],
     expected_carriers: @mutable [|idf|::CarrierRow],
     terms: @mutable [|idf|::TermNode],
-    i: u64
+    index: u64
 )
     requires args.length == 16u64 && caller.length == 16u64 && trusted_caller.length == 16u64
     requires slot_params.length == 16u64 && trusted_slot_params.length == 16u64
     requires actual_carriers.length == 16u64 && expected_carriers.length == 16u64
-    requires terms.length == 36u64 && i <= 16u64
-    terminates by 16u64 - i {
-    transition i < 16u64 {
+    requires terms.length == 36u64 && index <= 16u64
+    terminates by 16u64 - index {
+    transition index < 16u64 {
         true -> {
-            let cod_term: u64 = match i + 1u64 < 16u64 {
-                true -> i + 1u64,
+            let cod_term: u64 = match index + 1u64 < 16u64 {
+                true -> index + 1u64,
                 _ -> 32u64
             };
-            terms[i] = |idf|::TermNode {
+            terms[index] = |idf|::TermNode {
                 kind: |idf|::TERM_PI,
-                domain_term: 16u64 + i,
+                domain_term: 16u64 + index,
                 body_or_codomain: cod_term,
-                structural_hash: 10u64 + i,
+                structural_hash: 10u64 + index,
                 sort_valid: 1u64,
                 carrier_key: 0u64
             };
-            terms[16u64 + i] = |idf|::TermNode {
+            terms[16u64 + index] = |idf|::TermNode {
                 kind: |idf|::TERM_SORT,
                 domain_term: 0u64,
                 body_or_codomain: 0u64,
-                structural_hash: 50u64 + i,
+                structural_hash: 50u64 + index,
                 sort_valid: 1u64,
-                carrier_key: 500u64 + i
+                carrier_key: 500u64 + index
             };
-            caller[i] = |idf|::ErasedFormal { type_identity: 100u64 + i };
-            trusted_caller[i] = |idf|::ErasedFormal { type_identity: 100u64 + i };
-            slot_params[i] = |idf|::ScalarParam { value_id: 200u64 + i, scalar_type: 64u64 };
-            trusted_slot_params[i] = |idf|::ScalarParam { value_id: 200u64 + i, scalar_type: 64u64 };
-            actual_carriers[i] = |idf|::CarrierRow { type_identity: 100u64 + i, carrier_key: 500u64 + i };
-            expected_carriers[i] = |idf|::CarrierRow { type_identity: 100u64 + i, carrier_key: 500u64 + i };
-            args[i] = match i < 8u64 {
+            caller[index] = |idf|::ErasedFormal { type_identity: 100u64 + index };
+            trusted_caller[index] = |idf|::ErasedFormal { type_identity: 100u64 + index };
+            slot_params[index] = |idf|::ScalarParam { value_id: 200u64 + index, scalar_type: 64u64 };
+            trusted_slot_params[index] = |idf|::ScalarParam { value_id: 200u64 + index, scalar_type: 64u64 };
+            actual_carriers[index] = |idf|::CarrierRow { type_identity: 100u64 + index, carrier_key: 500u64 + index };
+            expected_carriers[index] = |idf|::CarrierRow { type_identity: 100u64 + index, carrier_key: 500u64 + index };
+            args[index] = match index < 8u64 {
                 true -> |idf|::MathArg {
                         kind: |idf|::ARG_FORMAL,
-                        formal_position: i,
+                        formal_position: index,
                         scalar_type_identity: 0u64,
                         scalar_value_id: 0u64,
                         scalar_type: 0u64
@@ -466,12 +466,12 @@ machine init_unbounded_app_tables(
                     |idf|::MathArg {
                         kind: |idf|::ARG_SCALAR,
                         formal_position: 0u64,
-                        scalar_type_identity: 100u64 + i,
-                        scalar_value_id: 200u64 + i,
+                        scalar_type_identity: 100u64 + index,
+                        scalar_value_id: 200u64 + index,
                         scalar_type: 64u64
                     }
             };
-            init_unbounded_app_tables(args, caller, trusted_caller, slot_params, trusted_slot_params, actual_carriers, expected_carriers, terms, i + 1u64)
+            init_unbounded_app_tables(args, caller, trusted_caller, slot_params, trusted_slot_params, actual_carriers, expected_carriers, terms, index + 1u64)
         },
         _ -> {}
     }
@@ -842,38 +842,38 @@ public machine test_flat_csr_subjects_over_4_and_sorted_carriers()
 
     machine init_8_binders(
         terms: @mutable [|idf|::TermNode],
-        i: u64
+        index: u64
     )
-        requires terms.length == 20u64 && i <= 8u64
-        terminates by 8u64 - i
+        requires terms.length == 20u64 && index <= 8u64
+        terminates by 8u64 - index
         reaches none {
-        transition i < 8u64 {
+        transition index < 8u64 {
             true -> {
-                let next_lam: u64 = match i == 7u64 {
+                let next_lam: u64 = match index == 7u64 {
                     true -> 3u64,
-                    false -> 4u64 + i + 1u64
+                    false -> 4u64 + index + 1u64
                 };
-                let next_pi: u64 = match i == 7u64 {
+                let next_pi: u64 = match index == 7u64 {
                     true -> 2u64,
-                    false -> 12u64 + i + 1u64
+                    false -> 12u64 + index + 1u64
                 };
-                terms[4u64 + i] = |idf|::TermNode {
+                terms[4u64 + index] = |idf|::TermNode {
                     kind: |idf|::TERM_LAMBDA,
                     domain_term: 0u64,
                     body_or_codomain: next_lam,
-                    structural_hash: 200u64 + i,
+                    structural_hash: 200u64 + index,
                     sort_valid: 1u64,
                     carrier_key: 0u64
                 };
-                terms[12u64 + i] = |idf|::TermNode {
+                terms[12u64 + index] = |idf|::TermNode {
                     kind: |idf|::TERM_PI,
                     domain_term: 0u64,
                     body_or_codomain: next_pi,
-                    structural_hash: 300u64 + i,
+                    structural_hash: 300u64 + index,
                     sort_valid: 1u64,
                     carrier_key: 0u64
                 };
-                init_8_binders(terms, i + 1u64)
+                init_8_binders(terms, index + 1u64)
             },
             false -> {}
         }
@@ -882,16 +882,16 @@ public machine test_flat_csr_subjects_over_4_and_sorted_carriers()
     machine init_8_subjects(
         carriers: @mutable [u64],
         origins: @mutable [|idf|::SubjectOrigin],
-        i: u64
+        index: u64
     )
-        requires carriers.length == 8u64 && origins.length == 8u64 && i <= 8u64
-        terminates by 8u64 - i
+        requires carriers.length == 8u64 && origins.length == 8u64 && index <= 8u64
+        terminates by 8u64 - index
         reaches none {
-        transition i < 8u64 {
+        transition index < 8u64 {
             true -> {
-                carriers[i] = 600u64 + i;
-                origins[i] = |idf|::SubjectOrigin { start: i * 10u64, end: i * 10u64 + 5u64 };
-                init_8_subjects(carriers, origins, i + 1u64)
+                carriers[index] = 600u64 + index;
+                origins[index] = |idf|::SubjectOrigin { start: index * 10u64, end: index * 10u64 + 5u64 };
+                init_8_subjects(carriers, origins, index + 1u64)
             },
             false -> {}
         }

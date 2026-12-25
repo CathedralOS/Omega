@@ -44,20 +44,20 @@ public data TimingsProfile [copy] {
 }
 
 public machine profile_clear(
-    p: @mutable TimingsProfile
+    position: @mutable TimingsProfile
 )
     terminates? {
-    p.saw_header = false;
-    p.row_count = 0;
-    p.total_stage_us = 0;
-    p.counters.present = false;
-    p.counters.kernel_verifications = 0;
-    p.counters.join_prepares = 0;
-    p.counters.join_plan_discards = 0;
-    p.counters.result_summary_evals = 0;
-    p.counters.compile_time_judgments = 0;
-    p.counters.lowered_machines = 0;
-    p.counters.total_elapsed_us = 0;
+    position.saw_header = false;
+    position.row_count = 0;
+    position.total_stage_us = 0;
+    position.counters.present = false;
+    position.counters.kernel_verifications = 0;
+    position.counters.join_prepares = 0;
+    position.counters.join_plan_discards = 0;
+    position.counters.result_summary_evals = 0;
+    position.counters.compile_time_judgments = 0;
+    position.counters.lowered_machines = 0;
+    position.counters.total_elapsed_us = 0;
 }
 
 // Parse a full captured stderr buffer from `omega --timings-tsv` into `out`.
@@ -72,60 +72,60 @@ public machine parse_stderr(
     out.saw_header && out.row_count > 0
 
     machine walk_lines(
-        buf: @[u8],
-        pos: u64,
+        buffer: @[u8],
+        position: u64,
         out: @mutable TimingsProfile
     )
-        requires pos <= buf.length
+        requires position <= buffer.length
         terminates? {
-        transition pos < buf.length {
-            true -> next_line(buf, pos, out),
+        transition position < buffer.length {
+            true -> next_line(buffer, position, out),
             false -> {}
         }
     }
 
     machine next_line(
-        buf: @[u8],
-        pos: u64,
+        buffer: @[u8],
+        position: u64,
         out: @mutable TimingsProfile
     )
-        requires pos < buf.length
+        requires position < buffer.length
         terminates? {
-        let nl: u64 = |text|::find_byte(buf, pos, 10);
-        let trimmed_end: u64 = strip_cr(buf, pos, nl);
-        process_line(@buf[pos..trimmed_end], out);
-        let next_pos: u64 = match nl < buf.length {
+        let nl: u64 = |text|::find_byte(buffer, position, 10);
+        let trimmed_end: u64 = strip_cr(buffer, position, nl);
+        process_line(@buffer[position..trimmed_end], out);
+        let next_pos: u64 = match nl < buffer.length {
             true -> nl + 1,
-            false -> buf.length
+            false -> buffer.length
         };
         transition {
-            _ -> walk_lines(buf, next_pos, out)
+            _ -> walk_lines(buffer, next_pos, out)
         }
     }
 
     machine strip_cr(
-        buf: @[u8],
+        buffer: @[u8],
         start: u64,
         end: u64
     ) -> u64
-        requires start <= end && end <= buf.length
+        requires start <= end && end <= buffer.length
         ensures result >= start && result <= end
         terminates? {
         transition end > start {
-            true -> check_cr(buf, start, end),
+            true -> check_cr(buffer, start, end),
             false -> end
         }
     }
 
     machine check_cr(
-        buf: @[u8],
+        buffer: @[u8],
         start: u64,
         end: u64
     ) -> u64
-        requires start < end && end <= buf.length
+        requires start < end && end <= buffer.length
         ensures result >= start && result <= end
         terminates? {
-        transition buf[end - 1] == 13 {
+        transition buffer[end - 1] == 13 {
             true -> (end - 1),
             false -> end
         }
@@ -200,26 +200,26 @@ machine parse_counters_line(
 
     machine walk_fields(
         line: @[u8],
-        pos: u64,
+        position: u64,
         counters: @mutable WorkCounters
     )
-        requires pos <= line.length
+        requires position <= line.length
         terminates? {
-        transition pos < line.length {
-            true -> next_field(line, pos, counters),
+        transition position < line.length {
+            true -> next_field(line, position, counters),
             false -> {}
         }
     }
 
     machine next_field(
         line: @[u8],
-        pos: u64,
+        position: u64,
         counters: @mutable WorkCounters
     )
-        requires pos < line.length
+        requires position < line.length
         terminates? {
-        let tab: u64 = |text|::find_byte(line, pos, 9);
-        apply_counter_kv(@line[pos..tab], counters);
+        let tab: u64 = |text|::find_byte(line, position, 9);
+        apply_counter_kv(@line[position..tab], counters);
         let next_pos: u64 = match tab < line.length {
             true -> tab + 1,
             false -> line.length
@@ -256,97 +256,97 @@ machine apply_counter_kv(
 
     machine store_counter(
         key: @[u8],
-        val: u64,
+        value: u64,
         counters: @mutable WorkCounters
     )
         terminates? {
         transition |text|::bytes_eq(key, "kernel_verifications") {
             true -> {
-                counters.kernel_verifications = val;
+                counters.kernel_verifications = value;
             },
-            false -> c2(key, val, counters)
+            false -> c2(key, value, counters)
         }
     }
 
     machine c2(
         key: @[u8],
-        val: u64,
+        value: u64,
         counters: @mutable WorkCounters
     )
         terminates? {
         transition |text|::bytes_eq(key, "join_prepares") {
             true -> {
-                counters.join_prepares = val;
+                counters.join_prepares = value;
             },
-            false -> c3(key, val, counters)
+            false -> c3(key, value, counters)
         }
     }
 
     machine c3(
         key: @[u8],
-        val: u64,
+        value: u64,
         counters: @mutable WorkCounters
     )
         terminates? {
         transition |text|::bytes_eq(key, "join_plan_discards") {
             true -> {
-                counters.join_plan_discards = val;
+                counters.join_plan_discards = value;
             },
-            false -> c4(key, val, counters)
+            false -> c4(key, value, counters)
         }
     }
 
     machine c4(
         key: @[u8],
-        val: u64,
+        value: u64,
         counters: @mutable WorkCounters
     )
         terminates? {
         transition |text|::bytes_eq(key, "result_summary_evals") {
             true -> {
-                counters.result_summary_evals = val;
+                counters.result_summary_evals = value;
             },
-            false -> c5(key, val, counters)
+            false -> c5(key, value, counters)
         }
     }
 
     machine c5(
         key: @[u8],
-        val: u64,
+        value: u64,
         counters: @mutable WorkCounters
     )
         terminates? {
         transition |text|::bytes_eq(key, "compile_time_judgments") {
             true -> {
-                counters.compile_time_judgments = val;
+                counters.compile_time_judgments = value;
             },
-            false -> c6(key, val, counters)
+            false -> c6(key, value, counters)
         }
     }
 
     machine c6(
         key: @[u8],
-        val: u64,
+        value: u64,
         counters: @mutable WorkCounters
     )
         terminates? {
         transition |text|::bytes_eq(key, "lowered_machines") {
             true -> {
-                counters.lowered_machines = val;
+                counters.lowered_machines = value;
             },
-            false -> c7(key, val, counters)
+            false -> c7(key, value, counters)
         }
     }
 
     machine c7(
         key: @[u8],
-        val: u64,
+        value: u64,
         counters: @mutable WorkCounters
     )
         terminates? {
         transition |text|::bytes_eq(key, "total_elapsed_us") {
             true -> {
-                counters.total_elapsed_us = val;
+                counters.total_elapsed_us = value;
             },
             false -> {}
         }
@@ -569,7 +569,7 @@ machine parse_stage_row(
 
     machine write_slot(
         out: @mutable TimingsProfile,
-        idx: u64,
+        index: u64,
         scope: @[u8],
         stage: @[u8],
         elapsed_us: u64,
@@ -579,38 +579,38 @@ machine parse_stage_row(
         out_u: @[u8],
         out_k: @[u8]
     )
-        requires idx < MAX_STAGE_ROWS
+        requires index < MAX_STAGE_ROWS
         terminates? {
-        out.rows[idx].scope_len = |text|::copy_slice_clamped(scope, @mutable out.rows[idx].scope[..]);
-        out.rows[idx].stage_len = |text|::copy_slice_clamped(stage, @mutable out.rows[idx].stage[..]);
-        out.rows[idx].elapsed_us = elapsed_us;
-        out.rows[idx].measurements = measurements;
+        out.rows[index].scope_len = |text|::copy_slice_clamped(scope, @mutable out.rows[index].scope[..]);
+        out.rows[index].stage_len = |text|::copy_slice_clamped(stage, @mutable out.rows[index].stage[..]);
+        out.rows[index].elapsed_us = elapsed_us;
+        out.rows[index].measurements = measurements;
 
         let pin: |text|::ParsedU64 = |text|::parse_u64(in_u);
         match pin.ok && !|text|::bytes_eq(in_k, "-") {
             true -> {
-                out.rows[idx].has_input = true;
-                out.rows[idx].input_units = pin.value;
-                out.rows[idx].input_kind_len = |text|::copy_slice_clamped(in_k, @mutable out.rows[idx].input_kind[..]);
+                out.rows[index].has_input = true;
+                out.rows[index].input_units = pin.value;
+                out.rows[index].input_kind_len = |text|::copy_slice_clamped(in_k, @mutable out.rows[index].input_kind[..]);
             },
             false -> {
-                out.rows[idx].has_input = false;
-                out.rows[idx].input_units = 0;
-                out.rows[idx].input_kind_len = 0;
+                out.rows[index].has_input = false;
+                out.rows[index].input_units = 0;
+                out.rows[index].input_kind_len = 0;
             }
         };
 
         let pout: |text|::ParsedU64 = |text|::parse_u64(out_u);
         match pout.ok && !|text|::bytes_eq(out_k, "-") {
             true -> {
-                out.rows[idx].has_output = true;
-                out.rows[idx].output_units = pout.value;
-                out.rows[idx].output_kind_len = |text|::copy_slice_clamped(out_k, @mutable out.rows[idx].output_kind[..]);
+                out.rows[index].has_output = true;
+                out.rows[index].output_units = pout.value;
+                out.rows[index].output_kind_len = |text|::copy_slice_clamped(out_k, @mutable out.rows[index].output_kind[..]);
             },
             false -> {
-                out.rows[idx].has_output = false;
-                out.rows[idx].output_units = 0;
-                out.rows[idx].output_kind_len = 0;
+                out.rows[index].has_output = false;
+                out.rows[index].output_units = 0;
+                out.rows[index].output_kind_len = 0;
             }
         };
 
@@ -621,6 +621,6 @@ machine parse_stage_row(
             },
             false -> {}
         };
-        out.row_count = idx + 1;
+        out.row_count = index + 1;
     }
 }

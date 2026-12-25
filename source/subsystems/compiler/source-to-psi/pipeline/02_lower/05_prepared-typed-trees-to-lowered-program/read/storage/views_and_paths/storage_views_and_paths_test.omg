@@ -850,20 +850,20 @@ public machine test_unbounded_primitive_carrier_slices()
         state: @mutable |storage_metadata_and_paths|::PrimitiveCarrierSliceState,
         ents: @mutable [|storage_metadata_and_paths|::PrimitiveCarrierEntry],
         slts: @mutable [u32],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 96u64 && i <= n
+        requires count <= 96u64 && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let k: u64 = 10u64 + i;
-                assert_true(|ep|::primitive_carrier_record_min_slices(state, ents, slts, k, 200u64 + i));
-                assert_true(|ep|::primitive_carrier_record_min_slices(state, ents, slts, k, 50u64 + i));
-                assert_true(|ep|::primitive_carrier_record_min_slices(state, ents, slts, k, 300u64 + i));
-                insert_96_carriers(state, ents, slts, i + 1u64, n)
+                let key: u64 = 10u64 + index;
+                assert_true(|ep|::primitive_carrier_record_min_slices(state, ents, slts, key, 200u64 + index));
+                assert_true(|ep|::primitive_carrier_record_min_slices(state, ents, slts, key, 50u64 + index));
+                assert_true(|ep|::primitive_carrier_record_min_slices(state, ents, slts, key, 300u64 + index));
+                insert_96_carriers(state, ents, slts, index + 1u64, count)
             }
         }
     }
@@ -872,18 +872,18 @@ public machine test_unbounded_primitive_carrier_slices()
         state: @|storage_metadata_and_paths|::PrimitiveCarrierSliceState,
         ents: @[|storage_metadata_and_paths|::PrimitiveCarrierEntry],
         slts: @[u32],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 96u64 && i <= n
+        requires count <= 96u64 && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let got: |storage_metadata_and_paths|::PrimitiveCarrierLookup = |ep|::primitive_carrier_get_slices(state, ents, slts, 10u64 + i);
-                assert_true(got.found && got.carrier_type_id == 50u64 + i);
-                verify_96_carriers(state, ents, slts, i + 1u64, n)
+                let got: |storage_metadata_and_paths|::PrimitiveCarrierLookup = |ep|::primitive_carrier_get_slices(state, ents, slts, 10u64 + index);
+                assert_true(got.found && got.carrier_type_id == 50u64 + index);
+                verify_96_carriers(state, ents, slts, index + 1u64, count)
             }
         }
     }

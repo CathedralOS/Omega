@@ -234,31 +234,31 @@ machine fill_12_lift_formals_and_args(
     args: @mutable [|lo|::LiftArgSpec],
     received: @mutable [bool8],
     class_seen: @mutable [bool8],
-    i: u64
+    index: u64
 )
     requires formals.length == 12u64 && param_entries.length == 12u64 && args.length == 12u64
-    requires received.length == 12u64 && class_seen.length == 12u64 && i <= 12u64
-    terminates by 12u64 - i {
-    transition i < 12u64 {
+    requires received.length == 12u64 && class_seen.length == 12u64 && index <= 12u64
+    terminates by 12u64 - index {
+    transition index < 12u64 {
         false -> {},
         true -> {
             // Slots 3 and 9 are quotient formals; all other 10 formals are plain values.
-            let is_q: bool8 = i == 3u64 || i == 9u64;
-            formals[i] = |lo|::LiftFormalSpec {
+            let is_q: bool8 = index == 3u64 || index == 9u64;
+            formals[index] = |lo|::LiftFormalSpec {
                 entry: match is_q {
-                    true -> 500u64 + i,
-                    false -> 100u64 + i
+                    true -> 500u64 + index,
+                    false -> 100u64 + index
                 },
                 is_quotient: is_q,
-                carrier: 100u64 + i,
+                carrier: 100u64 + index,
                 relation: 900u64
             };
-            param_entries[i] = 100u64 + i;
-            args[i] = |lo|::LiftArgSpec { is_formal: true, formal_slot: i, computed_entry: 0u64 };
+            param_entries[index] = 100u64 + index;
+            args[index] = |lo|::LiftArgSpec { is_formal: true, formal_slot: index, computed_entry: 0u64 };
             // Pre-dirty scratch buffers to verify clearing on entry.
-            received[i] = true;
-            class_seen[i] = true;
-            fill_12_lift_formals_and_args(formals, param_entries, args, received, class_seen, i + 1u64)
+            received[index] = true;
+            class_seen[index] = true;
+            fill_12_lift_formals_and_args(formals, param_entries, args, received, class_seen, index + 1u64)
         }
     }
 }
@@ -266,29 +266,29 @@ machine fill_12_lift_formals_and_args(
 machine fill_12_fuel_cases_and_arms(
     arities: @mutable [u64],
     arms: @mutable [|rf|::UnfoldingArmSpec],
-    i: u64
+    index: u64
 )
-    requires arities.length == 12u64 && arms.length == 12u64 && i <= 12u64
-    terminates by 12u64 - i {
-    transition i < 12u64 {
+    requires arities.length == 12u64 && arms.length == 12u64 && index <= 12u64
+    terminates by 12u64 - index {
+    transition index < 12u64 {
         false -> {},
         true -> {
             // Zero case at slot 8 (arity 0), succ case at slot 11 (arity 1); others arity 2.
-            arities[i] = match i == 8u64 {
+            arities[index] = match index == 8u64 {
                 true -> 0u64,
                 false ->
-                    match i == 11u64 {
+                    match index == 11u64 {
                         true -> 1u64,
                         false -> 2u64
                     }
             };
-            arms[i] = |rf|::UnfoldingArmSpec {
-                case_id: i,
+            arms[index] = |rf|::UnfoldingArmSpec {
+                case_id: index,
                 has_condition: false,
                 is_crash: false,
-                has_value_expr: i == 11u64
+                has_value_expr: index == 11u64
             };
-            fill_12_fuel_cases_and_arms(arities, arms, i + 1u64)
+            fill_12_fuel_cases_and_arms(arities, arms, index + 1u64)
         }
     }
 }

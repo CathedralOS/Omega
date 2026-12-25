@@ -209,33 +209,33 @@ public machine test_stack_cost_cohort_guards_and_parallel_policy()
 }
 
 machine fill_unbounded_demand_rows(
-    idx: u64,
+    index: u64,
     count: u64,
     rows: @mutable [|image_mod|::CallbackOccurrenceRow],
     refs: @mutable [|image_mod|::PrivateReferenceRow]
 )
-    requires idx <= count && count <= rows.length && count <= refs.length && count <= 1000u64
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count && count <= rows.length && count <= refs.length && count <= 1000u64
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
             // Reversed placement indices so producer occurrence order [0..count)
             // requires sorting newly enqueued references in O(K log K).
-            let rev_place: u64 = count - 1u64 - idx;
-            rows[idx] = |image_mod|::CallbackOccurrenceRow {
+            let rev_place: u64 = count - 1u64 - index;
+            rows[index] = |image_mod|::CallbackOccurrenceRow {
                 placement_index: rev_place,
-                terminal_operation_id: 100u64 + idx,
-                callback_function_id: 1000u64 + idx
+                terminal_operation_id: 100u64 + index,
+                callback_function_id: 1000u64 + index
             };
             // Reference in ascending placement order (which visits occurrences in descending order!).
-            refs[idx] = |image_mod|::PrivateReferenceRow {
+            refs[index] = |image_mod|::PrivateReferenceRow {
                 caller_psi_id: 99u64,
                 has_placement_index: true,
-                placement_index: idx,
+                placement_index: index,
                 callback_function_id: 1000u64 + rev_place,
                 admitted_matches_occurrence: true
             };
-            fill_unbounded_demand_rows(idx + 1u64, count, rows, refs)
+            fill_unbounded_demand_rows(index + 1u64, count, rows, refs)
         }
     }
 }

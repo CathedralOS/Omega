@@ -55,9 +55,9 @@ public machine test_sub_gap_fits_sum_twins()
         };
 
         |lpir|::begin_block_insts(@mutable program, b_sub);
-        let rem: u32 = |lpir|::append_inst(@mutable program, b_sub, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, p_len, p_off, 0u64);
+        let remaining: u32 = |lpir|::append_inst(@mutable program, b_sub, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, p_len, p_off, 0u64);
         let c25: u32 = |lpir|::append_inst(@mutable program, b_sub, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 25u64);
-        let cond_gap: u32 = |lpir|::append_inst(@mutable program, b_sub, |lpir|::OP_GE, |lowered_types|::TYPE_BOOL, rem, c25, 0u64);
+        let cond_gap: u32 = |lpir|::append_inst(@mutable program, b_sub, |lpir|::OP_GE, |lowered_types|::TYPE_BOOL, remaining, c25, 0u64);
         |lpir|::set_block_terminator(@mutable program, b_sub, |lpir|::TERM_BRANCH, cond_gap, 0u32, b_add, b_exit);
 
         |lpir|::begin_block_insts(@mutable program, b_add);
@@ -187,8 +187,8 @@ public machine test_step_const_upper_sub_margin_twins()
 
         |lpir|::begin_block_insts(@mutable program, b_cmp);
         let c1: u32 = |lpir|::append_inst(@mutable program, b_cmp, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
-        let idx1: u32 = |lpir|::append_inst(@mutable program, b_cmp, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_idx, c1, 0u64);
-        let c_lt1: u32 = |lpir|::append_inst(@mutable program, b_cmp, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, idx1, p_len, 0u64);
+        let second_index: u32 = |lpir|::append_inst(@mutable program, b_cmp, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_idx, c1, 0u64);
+        let c_lt1: u32 = |lpir|::append_inst(@mutable program, b_cmp, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, second_index, p_len, 0u64);
         |lpir|::set_block_terminator(@mutable program, b_cmp, |lpir|::TERM_BRANCH, c_lt1, 0u32, b_then, b_else);
 
         |lpir|::begin_block_insts(@mutable program, b_then);
@@ -320,8 +320,8 @@ machine run_find_case(
     let p_inp: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_PARAM, ref_ty, inp_loc, 0u32, 0u64);
     let p_tgt: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, tgt_loc, 0u32, 0u64);
     let p_idx: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, idx_loc, 0u32, 0u64);
-    let cnt: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, p_inp, 0u32, 0u64);
-    let tgt_le: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, p_tgt, cnt, 0u64);
+    let item_count: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, p_inp, 0u32, 0u64);
+    let tgt_le: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, p_tgt, item_count, 0u64);
     match mode == 1u8 {
         true -> |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_JUMP, 0u32, 0u32, b_ret_t, 0u32),
         false -> |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_BRANCH, tgt_le, 0u32, b_ret_t, b_check)
@@ -332,7 +332,7 @@ machine run_find_case(
     |lpir|::begin_block_insts(@mutable program, b_check);
     let done_rhs: u32 = match mode == 2u8 {
         true -> p_tgt,
-        false -> cnt
+        false -> item_count
     };
     let done: u32 = |lpir|::append_inst(@mutable program, b_check, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, p_idx, done_rhs, 0u64);
     |lpir|::set_block_terminator(@mutable program, b_check, |lpir|::TERM_BRANCH, done, 0u32, b_ret_idx, b_rec);
@@ -408,12 +408,12 @@ public machine test_u128_bit_and_cast_twins()
         let u128_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0u32, 128u32, 0u32);
         |lpir|::init_lowered_program(@mutable program);
         let x_loc: u32 = |lpir|::append_local(@mutable program, 1u32, u128_ty, true, false);
-        let blk: u32 = |lpir|::append_block(@mutable program);
-        let px: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_PARAM, u128_ty, x_loc, 0u32, 0u64);
-        let cm: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, u128_ty, 0u32, 0u32, mask_val);
-        let masked: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_BIT_AND, u128_ty, px, cm, 0u64);
-        let narrowed: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CAST, |lowered_types|::TYPE_U16, masked, 0u32, 0u64);
-        |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, narrowed, 0u32, 0u32, 0u32);
+        let block: u32 = |lpir|::append_block(@mutable program);
+        let px: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_PARAM, u128_ty, x_loc, 0u32, 0u64);
+        let cm: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, u128_ty, 0u32, 0u32, mask_val);
+        let masked: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_BIT_AND, u128_ty, px, cm, 0u64);
+        let narrowed: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, |lowered_types|::TYPE_U16, masked, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, narrowed, 0u32, 0u32, 0u32);
         program.machines[0u64] = |lpir|::LoweredMachine {
             sym_id: 1u32,
             spec_id: 1u32,
@@ -422,7 +422,7 @@ public machine test_u128_bit_and_cast_twins()
             local_start: 0u32,
             local_count: 1u32,
             return_type: |lowered_types|::TYPE_U16,
-            entry_block: blk,
+            entry_block: block,
             block_start: 0u32,
             block_count: 1u32,
             ..
@@ -549,8 +549,8 @@ public machine test_u128_nonzero_div_twins()
             false -> |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_JUMP, 0u32, 0u32, b_then, 0u32)
         };
         |lpir|::begin_block_insts(@mutable program, b_then);
-        let q: u32 = |lpir|::append_inst(@mutable program, b_then, |lpir|::OP_DIV, u128_ty, pn, pd, 0u64);
-        |lpir|::set_block_terminator(@mutable program, b_then, |lpir|::TERM_RETURN, q, 0u32, 0u32, 0u32);
+        let quotient: u32 = |lpir|::append_inst(@mutable program, b_then, |lpir|::OP_DIV, u128_ty, pn, pd, 0u64);
+        |lpir|::set_block_terminator(@mutable program, b_then, |lpir|::TERM_RETURN, quotient, 0u32, 0u32, 0u32);
         |lpir|::begin_block_insts(@mutable program, b_else);
         let zero: u32 = |lpir|::append_inst(@mutable program, b_else, |lpir|::OP_CONST_UINT, u128_ty, 0u32, 0u32, 0u64);
         |lpir|::set_block_terminator(@mutable program, b_else, |lpir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
@@ -659,8 +659,8 @@ public machine test_bool_guard_call_forwarding_twins()
         );
         require_ok(|lpir|::append_arg(@mutable program, win));
         require_ok(|lpir|::append_arg(@mutable program, pw_st));
-        let res: u32 = |lpir|::append_inst(@mutable program, b_wrap, |lpir|::OP_CALL, |lowered_types|::TYPE_BOOL, 2u32, 0u32, 2u64);
-        |lpir|::set_block_terminator(@mutable program, b_wrap, |lpir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+        let outcome: u32 = |lpir|::append_inst(@mutable program, b_wrap, |lpir|::OP_CALL, |lowered_types|::TYPE_BOOL, 2u32, 0u32, 2u64);
+        |lpir|::set_block_terminator(@mutable program, b_wrap, |lpir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
 
         |lpir|::begin_block_insts(@mutable program, b_cal);
         let pc_sl: u32 = |lpir|::append_inst(@mutable program, b_cal, |lpir|::OP_PARAM, ref_slice_ty, c_slice, 0u32, 0u64);
@@ -742,11 +742,11 @@ public machine test_direct_sub_const_upper_add_twins()
             }
         };
         program.guard_count = 1u64;
-        let blk: u32 = |lpir|::append_block(@mutable program);
-        let p_idx: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, idx_loc, 0u32, 0u64);
-        let c_add: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, add_const);
-        let sum: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_idx, c_add, 0u64);
-        |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
+        let block: u32 = |lpir|::append_block(@mutable program);
+        let p_idx: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, idx_loc, 0u32, 0u64);
+        let c_add: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, add_const);
+        let sum: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_idx, c_add, 0u64);
+        |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
         program.machines[0u64] = |lpir|::LoweredMachine {
             sym_id: 1u32,
             spec_id: 1u32,
@@ -755,7 +755,7 @@ public machine test_direct_sub_const_upper_add_twins()
             local_start: 0u32,
             local_count: 2u32,
             return_type: |lowered_types|::TYPE_U64,
-            entry_block: blk,
+            entry_block: block,
             block_start: 0u32,
             block_count: 1u32,
             ..
@@ -839,8 +839,8 @@ machine run_field_cast_case(
     |lpir|::set_block_terminator(@mutable program, b_then, |lpir|::TERM_RETURN, narrowed, 0u32, 0u32, 0u32);
 
     |lpir|::begin_block_insts(@mutable program, b_else);
-    let z: u32 = |lpir|::append_inst(@mutable program, b_else, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_else, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    let third_value: u32 = |lpir|::append_inst(@mutable program, b_else, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_else, |lpir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
 
     program.machines[0u64] = |lpir|::LoweredMachine {
         sym_id: 5u32,
@@ -1112,8 +1112,8 @@ public machine test_sub_const_upper_cast_twins()
         let le_top: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, p_used, c_top, 0u64);
         |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_BRANCH, le_top, 0u32, b_sub, b_else);
         |lpir|::begin_block_insts(@mutable program, b_sub);
-        let rem: u32 = |lpir|::append_inst(@mutable program, b_sub, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, c_top, p_used, 0u64);
-        let fits_rem: u32 = |lpir|::append_inst(@mutable program, b_sub, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, p_cnt, rem, 0u64);
+        let remaining: u32 = |lpir|::append_inst(@mutable program, b_sub, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, c_top, p_used, 0u64);
+        let fits_rem: u32 = |lpir|::append_inst(@mutable program, b_sub, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, p_cnt, remaining, 0u64);
         |lpir|::set_block_terminator(@mutable program, b_sub, |lpir|::TERM_BRANCH, fits_rem, 0u32, b_then, b_else);
         |lpir|::begin_block_insts(@mutable program, b_then);
         let narrowed: u32 = |lpir|::append_inst(@mutable program, b_then, |lpir|::OP_CAST, |lowered_types|::TYPE_U32, p_cnt, 0u32, 0u64);
@@ -1297,7 +1297,7 @@ public machine test_linear_relation_cast_twins()
     run_case(4294967296u64, false);
 
     machine run_case(
-        cap: u64,
+        capacity: u64,
         expect_admit: bool8
     )
         crashes? Trap {
@@ -1318,7 +1318,7 @@ public machine test_linear_relation_cast_twins()
                 left_a: |lpir|::GuardSubject { local: cnt_loc, field: 0u32, is_length: false },
                 left_b: |lpir|::GuardSubject { local: used_loc, field: 0u32, is_length: false },
                 right: |lpir|::GuardSubject { .. },
-                right_const: cap,
+                right_const: capacity,
                 equal: false
             }
         };
@@ -1628,8 +1628,8 @@ public machine test_window_field_peer_sum_twins()
         let win: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_COLLECTION_WINDOW, ref_slice_ty, p_text, p_off, p_end as u64);
         program.args[0u64] = win;
         program.arg_count = 1u32;
-        let res: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_CALL, rec_ty, 2u32, 0u32, 1u64);
-        let f0: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, res, 0u32, 0u64);
+        let outcome: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_CALL, rec_ty, 2u32, 0u32, 1u64);
+        let f0: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, outcome, 0u32, 0u64);
         let sum: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_off, f0, 0u64);
         |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
 
@@ -2396,13 +2396,13 @@ machine run_lang01_ctrl_write_case(
             let feat: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CPU_SUPPORTS, |lowered_types|::TYPE_BOOL, 0u32, 8u32, 0u64);
             |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_BRANCH, feat, 0u32, b_yes, b_no);
             |lpir|::begin_block_insts(@mutable program, b_yes);
-            let r: u32 = |lpir|::append_inst(@mutable program, b_yes, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
+            let range_value: u32 = |lpir|::append_inst(@mutable program, b_yes, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
             let a_id: u32 = |lpir|::append_inst(@mutable program, b_yes, |lpir|::OP_AUTHORED_ASSEMBLY, |lowered_types|::TYPE_UNIT, 1u32, 0u32, 0u64);
             stamp_asm_sel(@mutable program, a_id, asm_sel);
-            |lpir|::set_block_terminator(@mutable program, b_yes, |lpir|::TERM_RETURN, r, 0u32, 0u32, 0u32);
+            |lpir|::set_block_terminator(@mutable program, b_yes, |lpir|::TERM_RETURN, range_value, 0u32, 0u32, 0u32);
             |lpir|::begin_block_insts(@mutable program, b_no);
-            let z: u32 = |lpir|::append_inst(@mutable program, b_no, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b_no, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+            let third_value: u32 = |lpir|::append_inst(@mutable program, b_no, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(@mutable program, b_no, |lpir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
             3u32
         },
         1u8 -> {
@@ -2414,11 +2414,11 @@ machine run_lang01_ctrl_write_case(
             |lpir|::begin_block_insts(@mutable program, b_yes);
             let a_id: u32 = |lpir|::append_inst(@mutable program, b_yes, |lpir|::OP_AUTHORED_ASSEMBLY, |lowered_types|::TYPE_UNIT, 1u32, 0u32, 0u64);
             stamp_asm_sel(@mutable program, a_id, asm_sel);
-            let r: u32 = |lpir|::append_inst(@mutable program, b_yes, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b_yes, |lpir|::TERM_RETURN, r, 0u32, 0u32, 0u32);
+            let right_value: u32 = |lpir|::append_inst(@mutable program, b_yes, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(@mutable program, b_yes, |lpir|::TERM_RETURN, right_value, 0u32, 0u32, 0u32);
             |lpir|::begin_block_insts(@mutable program, b_no);
-            let z: u32 = |lpir|::append_inst(@mutable program, b_no, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b_no, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+            let coord_z: u32 = |lpir|::append_inst(@mutable program, b_no, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(@mutable program, b_no, |lpir|::TERM_RETURN, coord_z, 0u32, 0u32, 0u32);
             3u32
         },
         2u8 -> {
@@ -2433,11 +2433,11 @@ machine run_lang01_ctrl_write_case(
             stamp_asm_sel(@mutable program, a_id, asm_sel);
             |lpir|::set_block_terminator(@mutable program, b_mid, |lpir|::TERM_JUMP, 0u32, 0u32, b_call, 0u32);
             |lpir|::begin_block_insts(@mutable program, b_call);
-            let r: u32 = |lpir|::append_inst(@mutable program, b_call, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b_call, |lpir|::TERM_RETURN, r, 0u32, 0u32, 0u32);
+            let row: u32 = |lpir|::append_inst(@mutable program, b_call, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(@mutable program, b_call, |lpir|::TERM_RETURN, row, 0u32, 0u32, 0u32);
             |lpir|::begin_block_insts(@mutable program, b_no);
-            let z: u32 = |lpir|::append_inst(@mutable program, b_no, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b_no, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+            let zero_value: u32 = |lpir|::append_inst(@mutable program, b_no, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(@mutable program, b_no, |lpir|::TERM_RETURN, zero_value, 0u32, 0u32, 0u32);
             4u32
         },
         _ -> {
@@ -2445,8 +2445,8 @@ machine run_lang01_ctrl_write_case(
             |lpir|::begin_block_insts(@mutable program, b0);
             let a_id: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_AUTHORED_ASSEMBLY, |lowered_types|::TYPE_UNIT, 1u32, 0u32, 0u64);
             stamp_asm_sel(@mutable program, a_id, asm_sel);
-            let r: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, r, 0u32, 0u32, 0u32);
+            let remainder: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, remainder, 0u32, 0u32, 0u32);
             1u32
         }
     };
@@ -2545,8 +2545,8 @@ machine run_sub_upper_fits_sum_case(
     let sum: u32 = |lpir|::append_inst(@mutable program, b_yes, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, lhs_add, pd, 0u64);
     |lpir|::set_block_terminator(@mutable program, b_yes, |lpir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
     |lpir|::begin_block_insts(@mutable program, b_no);
-    let z: u32 = |lpir|::append_inst(@mutable program, b_no, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_no, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    let third_value: u32 = |lpir|::append_inst(@mutable program, b_no, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_no, |lpir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
     program.machines[0u64] = |lpir|::LoweredMachine {
         sym_id: 1u32,
         spec_id: 1u32,
@@ -2588,8 +2588,8 @@ machine run_div_nz_entry_range_case(
     |lpir|::begin_block_insts(@mutable program, b0);
     let pn: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, u128_ty, num_loc, 0u32, 0u64);
     let pd: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, u128_ty, den_loc, 0u32, 0u64);
-    let q: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_DIV, u128_ty, pn, pd, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, q, 0u32, 0u32, 0u32);
+    let quotient: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_DIV, u128_ty, pn, pd, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, quotient, 0u32, 0u32, 0u32);
     program.machines[0u64] = |lpir|::LoweredMachine {
         sym_id: 1u32,
         spec_id: 1u32,
@@ -2643,8 +2643,8 @@ machine run_div_nz_phi_case(
     |lpir|::set_block_terminator(@mutable program, b_f, |lpir|::TERM_JUMP, arm_f, 0u32, b_j, 0u32);
     |lpir|::begin_block_insts(@mutable program, b_j);
     let phi: u32 = |lpir|::append_inst(@mutable program, b_j, |lpir|::OP_BLOCK_PARAM, |lowered_types|::TYPE_U32, 0u32, 0u32, 0u64);
-    let q: u32 = |lpir|::append_inst(@mutable program, b_j, |lpir|::OP_DIV, |lowered_types|::TYPE_U32, pn, phi, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_j, |lpir|::TERM_RETURN, q, 0u32, 0u32, 0u32);
+    let quotient: u32 = |lpir|::append_inst(@mutable program, b_j, |lpir|::OP_DIV, |lowered_types|::TYPE_U32, pn, phi, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_j, |lpir|::TERM_RETURN, quotient, 0u32, 0u32, 0u32);
     program.machines[0u64] = |lpir|::LoweredMachine {
         sym_id: 1u32,
         spec_id: 1u32,
@@ -2701,11 +2701,11 @@ machine run_signed_div_exc_case(
     };
     |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_BRANCH, cond, 0u32, b_bad, b_ok);
     |lpir|::begin_block_insts(@mutable program, b_bad);
-    let z: u32 = |lpir|::append_inst(@mutable program, b_bad, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I64, 0u32, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_bad, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    let third_value: u32 = |lpir|::append_inst(@mutable program, b_bad, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_bad, |lpir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
     |lpir|::begin_block_insts(@mutable program, b_ok);
-    let q: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_DIV, |lowered_types|::TYPE_I64, pn, pd, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_ok, |lpir|::TERM_RETURN, q, 0u32, 0u32, 0u32);
+    let quotient: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_DIV, |lowered_types|::TYPE_I64, pn, pd, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_ok, |lpir|::TERM_RETURN, quotient, 0u32, 0u32, 0u32);
     program.machines[0u64] = |lpir|::LoweredMachine {
         sym_id: 1u32,
         spec_id: 1u32,
@@ -2887,8 +2887,8 @@ machine run_shift_sub_width_case(
     let c64: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 64u64);
     let sh: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, c64, w64, 0u64);
     let cmax: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 18446744073709551615u64);
-    let res: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_SHR, |lowered_types|::TYPE_U64, cmax, sh, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_ok, |lpir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let outcome: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_SHR, |lowered_types|::TYPE_U64, cmax, sh, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_ok, |lpir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
         @mutable program,
         |lpir|::LoweredMachine {
@@ -2919,7 +2919,7 @@ public machine test_shift_sub_width_twins()
 
 // 2. phi_shift_below_width: `let sp = match w <= cap { true -> w - 1, false -> 63 }; 1u64 << (sp as u64)` (kb_shr pattern).
 machine run_phi_shift_width_case(
-    cap: u64
+    capacity: u64
 ) -> u8 {
     mutable program: |lpir|::LoweredProgram;
     |lpir|::init_lowered_program(@mutable program);
@@ -2932,7 +2932,7 @@ machine run_phi_shift_width_case(
     let b_j: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b0);
     let pw: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U32, w_loc, 0u32, 0u64);
-    let ccap: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, cap);
+    let ccap: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, capacity);
     let le: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, pw, ccap, 0u64);
     |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_BRANCH, le, 0u32, b_t, b_f);
     |lpir|::begin_block_insts(@mutable program, b_t);
@@ -3384,11 +3384,11 @@ machine run_ne_zero_cast_roundtrip_case(
     let nar: u32 = |lpir|::append_inst(@mutable program, b_use, |lpir|::OP_CAST, |lowered_types|::TYPE_U32, masked, 0u32, 0u64);
     let wide: u32 = |lpir|::append_inst(@mutable program, b_use, |lpir|::OP_CAST, |lowered_types|::TYPE_U64, nar, 0u32, 0u64);
     let one_c: u32 = |lpir|::append_inst(@mutable program, b_use, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
-    let res: u32 = match do_rem {
+    let outcome: u32 = match do_rem {
         true -> |lpir|::append_inst(@mutable program, b_use, |lpir|::OP_MOD, |lowered_types|::TYPE_U64, p_word, wide, 0u64),
         false -> |lpir|::append_inst(@mutable program, b_use, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, wide, one_c, 0u64)
     };
-    |lpir|::set_block_terminator(@mutable program, b_use, |lpir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    |lpir|::set_block_terminator(@mutable program, b_use, |lpir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
 
     |lpir|::begin_block_insts(@mutable program, b_exit);
     let z_ret: u32 = |lpir|::append_inst(@mutable program, b_exit, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
@@ -3512,8 +3512,8 @@ machine run_window_sub_offset_postcond_case(
     |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_BRANCH, c_ge, 0u32, b_g2, b_exit);
 
     |lpir|::begin_block_insts(@mutable program, b_g2);
-    let lim: u32 = |lpir|::append_inst(@mutable program, b_g2, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, p_end, cg, 0u64);
-    let cond: u32 = |lpir|::append_inst(@mutable program, b_g2, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, p_idx, lim, 0u64);
+    let limit: u32 = |lpir|::append_inst(@mutable program, b_g2, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, p_end, cg, 0u64);
+    let cond: u32 = |lpir|::append_inst(@mutable program, b_g2, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, p_idx, limit, 0u64);
     |lpir|::set_block_terminator(@mutable program, b_g2, |lpir|::TERM_BRANCH, cond, 0u32, b_body, b_exit);
 
     |lpir|::begin_block_insts(@mutable program, b_body);
@@ -3832,19 +3832,19 @@ machine run_add_offset_chained_sub_upper_case(
     |lpir|::set_block_terminator(@mutable program, b2, |lpir|::TERM_BRANCH, c2, 0u32, b3, b_exit);
 
     |lpir|::begin_block_insts(@mutable program, b3);
-    let lim: u32 = |lpir|::append_inst(@mutable program, b3, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, p_len, cm, 0u64);
-    let c3: u32 = |lpir|::append_inst(@mutable program, b3, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, p_idx, lim, 0u64);
+    let limit: u32 = |lpir|::append_inst(@mutable program, b3, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, p_len, cm, 0u64);
+    let c3: u32 = |lpir|::append_inst(@mutable program, b3, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, p_idx, limit, 0u64);
     |lpir|::set_block_terminator(@mutable program, b3, |lpir|::TERM_BRANCH, c3, 0u32, b_body, b_exit);
 
     |lpir|::begin_block_insts(@mutable program, b_body);
     let ck: u32 = |lpir|::append_inst(@mutable program, b_body, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, inner_add);
-    let off: u32 = |lpir|::append_inst(@mutable program, b_body, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_idx, ck, 0u64);
-    let pos: u32 = |lpir|::append_inst(@mutable program, b_body, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_start, off, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_body, |lpir|::TERM_RETURN, pos, 0u32, 0u32, 0u32);
+    let offset: u32 = |lpir|::append_inst(@mutable program, b_body, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_idx, ck, 0u64);
+    let position: u32 = |lpir|::append_inst(@mutable program, b_body, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_start, offset, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_body, |lpir|::TERM_RETURN, position, 0u32, 0u32, 0u32);
 
     |lpir|::begin_block_insts(@mutable program, b_exit);
-    let z: u32 = |lpir|::append_inst(@mutable program, b_exit, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_exit, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    let third_value: u32 = |lpir|::append_inst(@mutable program, b_exit, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_exit, |lpir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
 
     _ = |lpir|::append_machine(
         @mutable program,
@@ -3960,13 +3960,13 @@ machine run_entry_cond_order_mod_case(
         false -> |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_BRANCH, p_flag, 0u32, b_exit, b_mod)
     };
     |lpir|::begin_block_insts(@mutable program, b_mod);
-    let h: u32 = |lpir|::append_inst(@mutable program, b_mod, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 7u64);
+    let handle: u32 = |lpir|::append_inst(@mutable program, b_mod, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 7u64);
     let slen: u32 = |lpir|::append_inst(@mutable program, b_mod, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, p_slots, 0u32, 0u64);
-    let rem: u32 = |lpir|::append_inst(@mutable program, b_mod, |lpir|::OP_MOD, |lowered_types|::TYPE_U64, h, slen, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_mod, |lpir|::TERM_RETURN, rem, 0u32, 0u32, 0u32);
+    let remaining: u32 = |lpir|::append_inst(@mutable program, b_mod, |lpir|::OP_MOD, |lowered_types|::TYPE_U64, handle, slen, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_mod, |lpir|::TERM_RETURN, remaining, 0u32, 0u32, 0u32);
     |lpir|::begin_block_insts(@mutable program, b_exit);
-    let z: u32 = |lpir|::append_inst(@mutable program, b_exit, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_exit, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    let third_value: u32 = |lpir|::append_inst(@mutable program, b_exit, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_exit, |lpir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
         @mutable program,
         |lpir|::LoweredMachine {
@@ -4031,14 +4031,14 @@ machine run_sub_upper_mul_case(
     let cond: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, p_slot, c4, 0u64);
     |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_BRANCH, cond, 0u32, b_lt, b_ge);
     |lpir|::begin_block_insts(@mutable program, b_lt);
-    let z: u32 = |lpir|::append_inst(@mutable program, b_lt, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_lt, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    let third_value: u32 = |lpir|::append_inst(@mutable program, b_lt, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_lt, |lpir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
     |lpir|::begin_block_insts(@mutable program, b_ge);
     let diff: u32 = |lpir|::append_inst(@mutable program, b_ge, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, p_slot, c4, 0u64);
     let c8: u32 = |lpir|::append_inst(@mutable program, b_ge, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 8u64);
     let prod: u32 = |lpir|::append_inst(@mutable program, b_ge, |lpir|::OP_MUL, |lowered_types|::TYPE_U64, diff, c8, 0u64);
-    let off: u32 = |lpir|::append_inst(@mutable program, b_ge, |lpir|::OP_CAST, |lowered_types|::TYPE_U32, prod, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_ge, |lpir|::TERM_RETURN, off, 0u32, 0u32, 0u32);
+    let offset: u32 = |lpir|::append_inst(@mutable program, b_ge, |lpir|::OP_CAST, |lowered_types|::TYPE_U32, prod, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_ge, |lpir|::TERM_RETURN, offset, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
         @mutable program,
         |lpir|::LoweredMachine {
@@ -4099,8 +4099,8 @@ machine run_all_preds_signed_div_case(
     let is_neg1: u32 = |lpir|::append_inst(@mutable program, b_chk, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, p_den, cmp_rhs, 0u64);
     |lpir|::set_block_terminator(@mutable program, b_chk, |lpir|::TERM_BRANCH, is_neg1, 0u32, b_ret, b_div);
     |lpir|::begin_block_insts(@mutable program, b_div);
-    let q: u32 = |lpir|::append_inst(@mutable program, b_div, |lpir|::OP_DIV, |lowered_types|::TYPE_I64, p_num, p_den, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_div, |lpir|::TERM_RETURN, q, 0u32, 0u32, 0u32);
+    let quotient: u32 = |lpir|::append_inst(@mutable program, b_div, |lpir|::OP_DIV, |lowered_types|::TYPE_I64, p_num, p_den, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_div, |lpir|::TERM_RETURN, quotient, 0u32, 0u32, 0u32);
     |lpir|::begin_block_insts(@mutable program, b_ret);
     |lpir|::set_block_terminator(@mutable program, b_ret, |lpir|::TERM_RETURN, c0, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
@@ -4158,8 +4158,8 @@ machine run_exact_sub_gap_case(
     let sum: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_base, p_add, 0u64);
     |lpir|::set_block_terminator(@mutable program, b_ok, |lpir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
     |lpir|::begin_block_insts(@mutable program, b_exit);
-    let z: u32 = |lpir|::append_inst(@mutable program, b_exit, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b_exit, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    let third_value: u32 = |lpir|::append_inst(@mutable program, b_exit, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_exit, |lpir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
         @mutable program,
         |lpir|::LoweredMachine {
@@ -4203,14 +4203,14 @@ machine run_upper_sum_bound_case(
     let b_f: u32 = |lpir|::append_block(@mutable program);
     let p_val: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, val_loc, 0u32, 0u64);
     let p_align: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, align_loc, 0u32, 0u64);
-    let rem: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_MOD, |lowered_types|::TYPE_U64, p_val, p_align, 0u64);
+    let remaining: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_MOD, |lowered_types|::TYPE_U64, p_val, p_align, 0u64);
     let c0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-    let is_z: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, rem, c0, 0u64);
+    let is_z: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, remaining, c0, 0u64);
     |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_BRANCH, is_z, 0u32, b_t, b_f);
     |lpir|::begin_block_insts(@mutable program, b_t);
     |lpir|::set_block_terminator(@mutable program, b_t, |lpir|::TERM_RETURN, p_val, 0u32, 0u32, 0u32);
     |lpir|::begin_block_insts(@mutable program, b_f);
-    let step: u32 = |lpir|::append_inst(@mutable program, b_f, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, p_align, rem, 0u64);
+    let step: u32 = |lpir|::append_inst(@mutable program, b_f, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, p_align, remaining, 0u64);
     let c1: u32 = |lpir|::append_inst(@mutable program, b_f, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
     let bad_step: u32 = |lpir|::append_inst(@mutable program, b_f, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, p_align, c1, 0u64);
     let addend: u32 = match use_valid_sub {
@@ -4317,7 +4317,7 @@ machine run_same_immutable_field_mod_case(
     let b0: u32 = |lpir|::append_block(@mutable program);
     let b_bad: u32 = |lpir|::append_block(@mutable program);
     let b_ok: u32 = |lpir|::append_block(@mutable program);
-    let p0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, rec_ty, p_loc, 0u32, 0u64);
+    let first_param: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, rec_ty, p_loc, 0u32, 0u64);
     let guard_fld: u32 = match use_other_field {
         true -> 0u32,
         false -> 1u32
@@ -4326,19 +4326,19 @@ machine run_same_immutable_field_mod_case(
         true -> |lowered_types|::TYPE_U32,
         false -> |lowered_types|::TYPE_U16
     };
-    let a1: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, guard_ty, p0, guard_fld, 0u64);
+    let second_arg: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, guard_ty, first_param, guard_fld, 0u64);
     let zero16: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, guard_ty, 0u32, 0u32, 0u64);
-    let is_z: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, a1, zero16, 0u64);
+    let is_z: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, second_arg, zero16, 0u64);
     |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_BRANCH, is_z, 0u32, b_bad, b_ok);
     |lpir|::begin_block_insts(@mutable program, b_bad);
     let z32: u32 = |lpir|::append_inst(@mutable program, b_bad, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, 0u64);
     |lpir|::set_block_terminator(@mutable program, b_bad, |lpir|::TERM_RETURN, z32, 0u32, 0u32, 0u32);
     |lpir|::begin_block_insts(@mutable program, b_ok);
-    let p1: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_LOAD_LOCAL, rec_ty, p_loc, 0u32, 0u64);
-    let off: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U32, p1, 0u32, 0u64);
-    let a2: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U16, p1, 1u32, 0u64);
+    let second_param: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_LOAD_LOCAL, rec_ty, p_loc, 0u32, 0u64);
+    let offset: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U32, second_param, 0u32, 0u64);
+    let a2: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U16, second_param, 1u32, 0u64);
     let a2_32: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_CAST, |lowered_types|::TYPE_U32, a2, 0u32, 0u64);
-    let rem_v: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_MOD, |lowered_types|::TYPE_U32, off, a2_32, 0u64);
+    let rem_v: u32 = |lpir|::append_inst(@mutable program, b_ok, |lpir|::OP_MOD, |lowered_types|::TYPE_U32, offset, a2_32, 0u64);
     |lpir|::set_block_terminator(@mutable program, b_ok, |lpir|::TERM_RETURN, rem_v, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
         @mutable program,

@@ -534,89 +534,89 @@ public machine test_forwarded_machine_binders_indexed_scaling_and_parity()
 
     machine fill_entries144(
         entries: @mutable [|cb|::ForwardedInput],
-        idx: u64
+        index: u64
     )
-        requires entries.length == 144u64 && idx <= 144u64
-        terminates by 144u64 - idx {
-        transition idx < 144u64 {
+        requires entries.length == 144u64 && index <= 144u64
+        terminates by 144u64 - index {
+        transition index < 144u64 {
             false -> {},
             true -> {
-                match idx < 64u64 {
+                match index < 64u64 {
                     true -> {
-                        let cp: u64 = 63u64 - idx;
-                        entries[idx] = |cb|::ForwardedInput {
+                        let cp: u64 = 63u64 - index;
+                        entries[index] = |cb|::ForwardedInput {
                             callee_pos: cp,
                             has_caller_pos: true,
                             caller_pos: 1000u64 + cp
                         };
                     },
                     false ->
-                        match idx < 128u64 {
+                        match index < 128u64 {
                             true -> {
-                                let cp: u64 = idx - 64u64;
-                                entries[idx] = |cb|::ForwardedInput {
+                                let cp: u64 = index - 64u64;
+                                entries[index] = |cb|::ForwardedInput {
                                     callee_pos: cp,
                                     has_caller_pos: true,
                                     caller_pos: 9000u64 + cp
                                 };
                             },
                             false -> {
-                                entries[idx] = |cb|::ForwardedInput { callee_pos: idx, has_caller_pos: false, caller_pos: 0u64 };
+                                entries[index] = |cb|::ForwardedInput { callee_pos: index, has_caller_pos: false, caller_pos: 0u64 };
                             }
                         }
                 };
-                fill_entries144(entries, idx + 1u64)
+                fill_entries144(entries, index + 1u64)
             }
         }
     }
 
     machine fill_asc64(
         entries: @mutable [|cb|::ForwardedInput],
-        idx: u64
+        index: u64
     )
-        requires entries.length == 64u64 && idx <= 64u64
-        terminates by 64u64 - idx {
-        transition idx < 64u64 {
+        requires entries.length == 64u64 && index <= 64u64
+        terminates by 64u64 - index {
+        transition index < 64u64 {
             false -> {},
             true -> {
-                entries[idx] = |cb|::ForwardedInput {
-                    callee_pos: idx,
+                entries[index] = |cb|::ForwardedInput {
+                    callee_pos: index,
                     has_caller_pos: true,
-                    caller_pos: 1000u64 + idx
+                    caller_pos: 1000u64 + index
                 };
-                fill_asc64(entries, idx + 1u64)
+                fill_asc64(entries, index + 1u64)
             }
         }
     }
 
     machine dirty_slots(
         slots: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        transition idx < slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
             false -> {},
             true -> {
-                slots[idx] = ((idx % 11u64) * 7u64) % 11u64;
-                dirty_slots(slots, idx + 1u64)
+                slots[index] = ((index % 11u64) * 7u64) % 11u64;
+                dirty_slots(slots, index + 1u64)
             }
         }
     }
 
     machine pairs_equal(
-        a: @[|cb|::ForwardedPair],
-        b: @[|cb|::ForwardedPair],
-        idx: u64
+        left_slice: @[|cb|::ForwardedPair],
+        bytes: @[|cb|::ForwardedPair],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx {
-        transition idx < a.length {
+        requires left_slice.length == bytes.length && index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             false -> true,
             true ->
-                match a[idx].callee_pos == b[idx].callee_pos && a[idx].caller_pos == b[idx].caller_pos {
+                match left_slice[index].callee_pos == bytes[index].callee_pos && left_slice[index].caller_pos == bytes[index].caller_pos {
                     false -> false,
-                    true -> pairs_equal(a, b, idx + 1u64)
+                    true -> pairs_equal(left_slice, bytes, index + 1u64)
                 }
         }
     }

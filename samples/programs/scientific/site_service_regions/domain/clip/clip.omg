@@ -5,22 +5,22 @@ use domain/model/model.omg;
 // changes cell ownership: points exactly on a bisector belong to both closures.
 public machine append(
     polygon: @mutable |model|::Polygon,
-    x: f64,
-    y: f64
+    first_value: f64,
+    second_value: f64
 ) -> bool8 {
     transition polygon.count < 32 {
-        true -> store(polygon, x, y),
+        true -> store(polygon, first_value, second_value),
         false -> (false)
     }
 
     machine store(
         polygon: @mutable |model|::Polygon,
-        x: f64,
-        y: f64
+        first_value: f64,
+        second_value: f64
     ) -> bool8
         requires polygon.count < 32 {
-        polygon.x[polygon.count] = x;
-        polygon.y[polygon.count] = y;
+        polygon.x[polygon.count] = first_value;
+        polygon.y[polygon.count] = second_value;
         polygon.count = polygon.count + 1;
         true
     }
@@ -29,27 +29,27 @@ public machine append(
 public machine clip(
     input: @|model|::Polygon,
     output: @mutable |model|::Polygon,
-    a: f64,
-    b: f64,
-    c: f64
+    left: f64,
+    right: f64,
+    third: f64
 ) -> bool8 {
     output.count = 0;
     transition {
-        _ -> edge(input, output, a, b, c, 0)
+        _ -> edge(input, output, left, right, third, 0)
     }
 
     machine edge(
         input: @|model|::Polygon,
         output: @mutable |model|::Polygon,
-        a: f64,
-        b: f64,
-        c: f64,
+        left: f64,
+        right: f64,
+        third: f64,
         index: u64
     ) -> bool8
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
         let count: u64 = input.count;
         transition count > 0 && count <= 32 && index < count && index < 32 {
-            true -> classify(input, output, a, b, c, index, (index + 1) % count),
+            true -> classify(input, output, left, right, third, index, (index + 1) % count),
             false -> (true)
         }
     }
@@ -57,28 +57,28 @@ public machine clip(
     machine classify(
         input: @|model|::Polygon,
         output: @mutable |model|::Polygon,
-        a: f64,
-        b: f64,
-        c: f64,
+        left: f64,
+        right: f64,
+        count: f64,
         index: u64,
         next: u64
     ) -> bool8
         requires index < 32 && next < 32
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
-        let start: f64 = a * input.x[index] + b * input.y[index] - c;
-        let finish: f64 = a * input.x[next] + b * input.y[next] - c;
+        let start: f64 = left * input.x[index] + right * input.y[index] - count;
+        let finish: f64 = left * input.x[next] + right * input.y[next] - count;
         transition (start <= 0.0) != (finish <= 0.0) {
-            true -> crossing(input, output, a, b, c, index, next, start, finish),
-            false -> endpoint(input, output, a, b, c, index, next, finish)
+            true -> crossing(input, output, left, right, count, index, next, start, finish),
+            false -> endpoint(input, output, left, right, count, index, next, finish)
         }
     }
 
     machine crossing(
         input: @|model|::Polygon,
         output: @mutable |model|::Polygon,
-        a: f64,
-        b: f64,
-        c: f64,
+        left: f64,
+        right: f64,
+        count: f64,
         index: u64,
         next: u64,
         start: f64,
@@ -87,11 +87,11 @@ public machine clip(
         requires index < 32 && next < 32
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
         let fraction: f64 = start / (start - finish);
-        let x: f64 = input.x[index] + fraction * (input.x[next] - input.x[index]);
-        let y: f64 = input.y[index] + fraction * (input.y[next] - input.y[index]);
-        let stored: bool8 = append(output, x, y);
+        let first_value: f64 = input.x[index] + fraction * (input.x[next] - input.x[index]);
+        let second_value: f64 = input.y[index] + fraction * (input.y[next] - input.y[index]);
+        let stored: bool8 = append(output, first_value, second_value);
         transition stored {
-            true -> endpoint(input, output, a, b, c, index, next, finish),
+            true -> endpoint(input, output, left, right, count, index, next, finish),
             false -> (false)
         }
     }
@@ -99,9 +99,9 @@ public machine clip(
     machine endpoint(
         input: @|model|::Polygon,
         output: @mutable |model|::Polygon,
-        a: f64,
-        b: f64,
-        c: f64,
+        left: f64,
+        right: f64,
+        count: f64,
         index: u64,
         next: u64,
         finish: f64
@@ -109,17 +109,17 @@ public machine clip(
         requires index < 32 && next < 32
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
         transition finish <= 0.0 {
-            true -> keep(input, output, a, b, c, index, next),
-            false -> edge(input, output, a, b, c, index + 1)
+            true -> keep(input, output, left, right, count, index, next),
+            false -> edge(input, output, left, right, count, index + 1)
         }
     }
 
     machine keep(
         input: @|model|::Polygon,
         output: @mutable |model|::Polygon,
-        a: f64,
-        b: f64,
-        c: f64,
+        left: f64,
+        right: f64,
+        count: f64,
         index: u64,
         next: u64
     ) -> bool8
@@ -127,7 +127,7 @@ public machine clip(
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
         let stored: bool8 = append(output, input.x[next], input.y[next]);
         transition stored {
-            true -> edge(input, output, a, b, c, index + 1),
+            true -> edge(input, output, left, right, count, index + 1),
             false -> (false)
         }
     }
@@ -197,11 +197,11 @@ public machine construct(
     )
         requires index < 8 && other < 8
         terminates? {
-        let a: f64 = 2.0 * (partition.site_x[other] - partition.site_x[index]);
-        let b: f64 = 2.0 * (partition.site_y[other] - partition.site_y[index]);
-        let c: f64 = partition.site_x[other] * partition.site_x[other] + partition.site_y[other] * partition.site_y[other] - partition.site_x[index] * partition.site_x[index] - partition.site_y[index] * partition.site_y[index];
+        let left: f64 = 2.0 * (partition.site_x[other] - partition.site_x[index]);
+        let right: f64 = 2.0 * (partition.site_y[other] - partition.site_y[index]);
+        let count: f64 = partition.site_x[other] * partition.site_x[other] + partition.site_y[other] * partition.site_y[other] - partition.site_x[index] * partition.site_x[index] - partition.site_y[index] * partition.site_y[index];
         mutable output: |model|::Polygon;
-        let success: bool8 = clip(@partition.cells[index], @mutable output, a, b, c);
+        let success: bool8 = clip(@partition.cells[index], @mutable output, left, right, count);
         partition.cells[index] = output;
         transition success {
             true -> competitor(partition, index, other + 1),

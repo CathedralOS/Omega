@@ -1271,15 +1271,15 @@ machine init_app_index_4200(
     entries: @mutable [|application_dispatch|::StoredAppKey],
     stored_args: @mutable [u64],
     query_args: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires buckets.length == 4200u64 && entries.length == 4200u64 && stored_args.length == 4200u64 && query_args.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires buckets.length == 4200u64 && entries.length == 4200u64 && stored_args.length == 4200u64 && query_args.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            buckets[idx] = |application_dispatch|::APP_BUCKET_EMPTY;
-            entries[idx] = |application_dispatch|::StoredAppKey {
+            buckets[index] = |application_dispatch|::APP_BUCKET_EMPTY;
+            entries[index] = |application_dispatch|::StoredAppKey {
                 hash: 0u64,
                 template_slot: 0u32,
                 template_gen: 0u32,
@@ -1289,36 +1289,36 @@ machine init_app_index_4200(
                 args_start: 0u32,
                 args_len: 0u32
             };
-            stored_args[idx] = idx + 10u64;
-            query_args[idx] = idx + 10u64;
-            init_app_index_4200(buckets, entries, stored_args, query_args, idx + 1u64)
+            stored_args[index] = index + 10u64;
+            query_args[index] = index + 10u64;
+            init_app_index_4200(buckets, entries, stored_args, query_args, index + 1u64)
         }
     }
 }
 
 machine init_proj_nodes_4200(
     nodes: @mutable [|argument_and_overload_substitution|::ProjectionNodeSpec],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires nodes.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            let fold_round: u32 = match idx < 2100u64 {
+            let fold_round: u32 = match index < 2100u64 {
                 true -> 1u32,
                 false ->
-                    match idx < 4100u64 {
+                    match index < 4100u64 {
                         true -> 2u32,
                         false -> 0u32
                     }
             };
-            nodes[idx] = |argument_and_overload_substitution|::ProjectionNodeSpec {
-                handle: idx as u32,
+            nodes[index] = |argument_and_overload_substitution|::ProjectionNodeSpec {
+                handle: index as u32,
                 is_projection: true,
                 folds_on_round: fold_round
             };
-            init_proj_nodes_4200(nodes, idx + 1u64)
+            init_proj_nodes_4200(nodes, index + 1u64)
         }
     }
 }
@@ -1329,20 +1329,20 @@ machine init_decl_copy_4200(
     operands: @mutable [|declaration_copy|::CopyOperandSpec],
     type_nodes: @mutable [|declaration_copy|::TypeRefNodeSpec],
     refs: @mutable [u32],
-    idx: u64
+    index: u64
 )
     requires parts.length == 4200u64
         && type_params.length == 4200u64
         && operands.length == 4200u64
         && type_nodes.length == 4200u64
         && refs.length == 4200u64
-        && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+        && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            parts[idx] = |declaration_copy|::TemplatePartSpec {
-                machine_symbol: (idx + 1u64) as u32,
+            parts[index] = |declaration_copy|::TemplatePartSpec {
+                machine_symbol: (index + 1u64) as u32,
                 is_root: true,
                 plain_interface: true,
                 witness_custody_matches: true,
@@ -1351,25 +1351,25 @@ machine init_decl_copy_4200(
                 embedded_start: 0u32,
                 embedded_len: 0u32
             };
-            type_params[idx] = (idx + 1u64) as u32;
-            operands[idx] = |declaration_copy|::CopyOperandSpec {
-                parameter_symbol: (idx + 1u64) as u32,
-                kind: match (idx % 3u64) == 0u64 {
+            type_params[index] = (index + 1u64) as u32;
+            operands[index] = |declaration_copy|::CopyOperandSpec {
+                parameter_symbol: (index + 1u64) as u32,
+                kind: match (index % 3u64) == 0u64 {
                     true -> |declaration_copy|::OPERAND_KIND_RUNTIME_VALUE,
                     false -> |declaration_copy|::OPERAND_KIND_CONFORMANCE
                 },
-                declaration_symbol: (idx + 100u64) as u32,
+                declaration_symbol: (index + 100u64) as u32,
                 has_declaration: true
             };
-            type_nodes[idx] = |declaration_copy|::TypeRefNodeSpec {
-                kind: match idx == 4199u64 {
+            type_nodes[index] = |declaration_copy|::TypeRefNodeSpec {
+                kind: match index == 4199u64 {
                     true -> |declaration_copy|::TY_NODE_COMPOUND_OR_EXPR,
                     false -> |declaration_copy|::TY_NODE_NAMED
                 },
                 child_index: |declaration_copy|::TY_CHILD_NONE
             };
-            refs[idx] = idx as u32;
-            init_decl_copy_4200(parts, type_params, operands, type_nodes, refs, idx + 1u64)
+            refs[index] = index as u32;
+            init_decl_copy_4200(parts, type_params, operands, type_nodes, refs, index + 1u64)
         }
     }
 }

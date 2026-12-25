@@ -23,9 +23,9 @@ machine check_result(
 ) {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
 
-    let s: u64 = nine();
-    let r: u64 = echo(s);
-    transition r == 4 {
+    let slice: u64 = nine();
+    let range_value: u64 = echo(slice);
+    transition range_value == 4 {
         true -> pass(main),
         _ -> fail(main)
     }

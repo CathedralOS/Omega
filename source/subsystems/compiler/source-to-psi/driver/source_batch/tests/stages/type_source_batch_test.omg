@@ -34,11 +34,11 @@ machine check(
 machine file(
     id: u64,
     start: u64,
-    len: u64
+    length: u64
 ) -> |custody|::SourceFile {
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: len },
+        source: |custody|::TextSpan { start: start, len: length },
         ..
     }
 }
@@ -281,22 +281,22 @@ public machine test_type_shared_aliases_and_independent_roots()
     ) in |type_batch|::ModuleResult::Complete);
     // Both declarations occupy statement zero. One is bound by its
     // annotation, the other after its initializer has been checked.
-    let a: u64 = bindings[0].local_syms[0] as u64;
-    let b: u64 = bindings[1].local_syms[0] as u64;
-    check(a != b && a > 0 && a <= typed.sym_types.length && b > 0 && b <= typed.sym_types.length);
-    check(typed.sym_types[a - 1] == |types|::TYPE_U64 && typed.sym_types[b - 1] == |types|::TYPE_U32);
+    let left: u64 = bindings[0].local_syms[0] as u64;
+    let right: u64 = bindings[1].local_syms[0] as u64;
+    check(left != right && left > 0 && left <= typed.sym_types.length && right > 0 && right <= typed.sym_types.length);
+    check(typed.sym_types[left - 1] == |types|::TYPE_U64 && typed.sym_types[right - 1] == |types|::TYPE_U32);
     check(symbols.local_syms[0] == |side|::SYMBOL_NONE);
     let first: u32 = bindings[0].root_syms[0];
     let second: u32 = bindings[1].root_syms[0];
     check(first > 0 && (first as u64) <= |types|::MAX_TYPED_SYMBOLS && second > 0 && (second as u64) <= |types|::MAX_TYPED_SYMBOLS);
     check(typed.sym_types[(first - 1) as u64] == |types|::TYPE_U32);
     check(typed.sym_types[(second - 1) as u64] == |types|::TYPE_U64);
-    let f: u32 = bindings[0].root_syms[1];
-    let g: u32 = bindings[1].root_syms[1];
-    check(f > 0 && (f as u64) <= |types|::MAX_TYPED_SYMBOLS && g > 0 && (g as u64) <= |types|::MAX_TYPED_SYMBOLS);
-    check(|types|::type_kind(@typed.pool, typed.sym_types[(f - 1) as u64]) == |types|::TY_KIND_MACHINE);
-    check(|types|::type_kind(@typed.pool, typed.sym_types[(g - 1) as u64]) == |types|::TY_KIND_MACHINE);
-    check(symbols.machine_name_spans[(f - 1) as u64].source_id == 0 && symbols.machine_name_spans[(g - 1) as u64].source_id == 1);
+    let field_value: u32 = bindings[0].root_syms[1];
+    let group: u32 = bindings[1].root_syms[1];
+    check(field_value > 0 && (field_value as u64) <= |types|::MAX_TYPED_SYMBOLS && group > 0 && (group as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    check(|types|::type_kind(@typed.pool, typed.sym_types[(field_value - 1) as u64]) == |types|::TY_KIND_MACHINE);
+    check(|types|::type_kind(@typed.pool, typed.sym_types[(group - 1) as u64]) == |types|::TY_KIND_MACHINE);
+    check(symbols.machine_name_spans[(field_value - 1) as u64].source_id == 0 && symbols.machine_name_spans[(group - 1) as u64].source_id == 1);
     check(output[0].source_id == 0 && output[0].generation == 5 && output[0].expr_types[0] == |types|::TYPE_U64);
     check(output[1].ranges[0].source_id == 1 && output[1].ranges[0].generation == 6 && output[1].expr_types[0] == |types|::TYPE_U32);
     check(symbols.type_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
@@ -1129,15 +1129,15 @@ public machine test_runtime_callable_uses_keep_the_alias_ceiling()
     let open_id: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Open", |side|::KIND_TYPE_ALIAS) as u64;
     let closed_id: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Closed", |side|::KIND_TYPE_ALIAS) as u64;
     let via: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "via", |side|::KIND_MACHINE);
-    let op: u64 = child(@workspace.resolved, via, "op", |side|::KIND_PARAMETER) as u64;
+    let operation: u64 = child(@workspace.resolved, via, "op", |side|::KIND_PARAMETER) as u64;
     check(open_id > 0 && open_id <= |types|::MAX_TYPED_SYMBOLS && closed_id > 0 && closed_id <= |types|::MAX_TYPED_SYMBOLS);
-    check(op > 0 && op <= |types|::MAX_TYPED_SYMBOLS);
+    check(operation > 0 && operation <= |types|::MAX_TYPED_SYMBOLS);
     check(workspace.typed.sym_types[open_id - 1] == workspace.typed.sym_types[closed_id - 1]);
     let first: |types|::CallableContract = workspace.typed.callable_contracts[open_id - 1];
     let second: |types|::CallableContract = workspace.typed.callable_contracts[closed_id - 1];
     check(first.signature != 0 && second.signature != 0 && first.signature != second.signature);
     check(!first.service_reach_is_explicit && second.service_reach_is_explicit);
-    check(workspace.typed.callable_contracts[op - 1].signature == second.signature);
+    check(workspace.typed.callable_contracts[operation - 1].signature == second.signature);
     expect(
         "data Open = machine(x: i32) -> i32; data Closed = machine(x: i32) -> i32 reaches none; machine via(op: Open, x: i32) -> i32 { x }",
         false,

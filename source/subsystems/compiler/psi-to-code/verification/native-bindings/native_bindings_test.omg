@@ -85,22 +85,22 @@ machine d32(
 }
 
 machine digests_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    scan(a, b, 0)
+    scan(left_slice, bytes, 0)
 
     machine scan(
-        x: @[u8; 32],
-        y: @[u8; 32],
-        i: u64
+        first_value: @[u8; 32],
+        second_value: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32
-        terminates by 32 - i {
-        transition i < 32 {
+        requires index <= 32
+        terminates by 32 - index {
+        transition index < 32 {
             true ->
-                match x[i] == y[i] {
-                    true -> scan(x, y, i + 1),
+                match first_value[index] == second_value[index] {
+                    true -> scan(first_value, second_value, index + 1),
                     _ -> false
                 },
             _ -> true
@@ -138,13 +138,13 @@ public machine test_bindings_digest_and_admission()
     let sup_a: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11, boundary_id: 7 }];
     let sup_b: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_FOREIGN_EXPORT, machine_id: 11, boundary_id: 0 }];
     let sup_bad: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: 99u8, machine_id: 11, boundary_id: 0 }];
-    let r1: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_a[..]);
+    let second_value: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_a[..]);
     let r1_again: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_a[..]);
     let r2: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_b[..]);
     let r_bad: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[..], @sup_bad[..]);
-    require_true(r1.ok && r1_again.ok && r2.ok && !r_bad.ok);
-    require_true(digests_eq(@r1.digest, @r1_again.digest));
-    require_true(!digests_eq(@r1.digest, @r2.digest));
+    require_true(second_value.ok && r1_again.ok && r2.ok && !r_bad.ok);
+    require_true(digests_eq(@second_value.digest, @r1_again.digest));
+    require_true(!digests_eq(@second_value.digest, @r2.digest));
 
     mutable batch: [|bd|::RetainedNativeBinding; 3] = [rows[0], rows[0], rows[0]];
     batch[1].boundary_id = 1;
@@ -1304,39 +1304,39 @@ public machine test_wired_all_native_bindings_entrypoints()
 }
 
 machine nb_init_80_call_chain_step(
-    idx: u64,
+    index: u64,
     edges: @mutable [|prov|::MachineCallEdge]
 )
-    requires 79u64 <= edges.length && idx <= 79u64
-    terminates by 79u64 - idx {
-    transition idx == 79u64 {
+    requires 79u64 <= edges.length && index <= 79u64
+    terminates by 79u64 - index {
+    transition index == 79u64 {
         true -> {},
         false -> {
             // Machine chain 0 -> 1 -> ... -> 79 (exceeding MAX_GRAPH_NODES=64).
-            edges[idx] = |prov|::MachineCallEdge {
-                caller_machine_id: idx as u32,
-                callee_machine_id: (idx + 1u64) as u32
+            edges[index] = |prov|::MachineCallEdge {
+                caller_machine_id: index as u32,
+                callee_machine_id: (index + 1u64) as u32
             };
-            nb_init_80_call_chain_step(idx + 1u64, edges)
+            nb_init_80_call_chain_step(index + 1u64, edges)
         }
     }
 }
 
 machine nb_init_80_type_chain_step(
-    idx: u64,
+    index: u64,
     edges: @mutable [|prov|::StructuralTypeEdge]
 )
-    requires 78u64 <= edges.length && idx <= 78u64
-    terminates by 78u64 - idx {
-    transition idx == 78u64 {
+    requires 78u64 <= edges.length && index <= 78u64
+    terminates by 78u64 - index {
+    transition index == 78u64 {
         true -> {},
         false -> {
             // Type chain 0 -> 1 -> ... -> 78 (carrier = 78, extent = 79 isolated).
-            edges[idx] = |prov|::StructuralTypeEdge {
-                parent_type_id: idx as u32,
-                child_type_id: (idx + 1u64) as u32
+            edges[index] = |prov|::StructuralTypeEdge {
+                parent_type_id: index as u32,
+                child_type_id: (index + 1u64) as u32
             };
-            nb_init_80_type_chain_step(idx + 1u64, edges)
+            nb_init_80_type_chain_step(index + 1u64, edges)
         }
     }
 }
@@ -1669,17 +1669,17 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     machine fill_ids_48(
         out: @mutable [|bd|::RetainedNativeBinding],
         reversed: bool8,
-        i: u64
+        index: u64
     )
-        requires out.length >= 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires out.length >= 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                out[i].boundary_id = match reversed {
-                    true -> 48u64 - i,
-                    _ -> i + 1u64
+                out[index].boundary_id = match reversed {
+                    true -> 48u64 - index,
+                    _ -> index + 1u64
                 };
-                fill_ids_48(out, reversed, i + 1u64)
+                fill_ids_48(out, reversed, index + 1u64)
             },
             _ -> {}
         }
@@ -1687,46 +1687,46 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
 
     machine fill_suppliers_48(
         out: @mutable [|bd|::EntryTableSupplier],
-        i: u64
+        index: u64
     )
-        requires out.length >= 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires out.length >= 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                let k: u64 = 24u64 - (i / 2u64);
-                let kind: u8 = match k <= 12u64 {
+                let key: u64 = 24u64 - (index / 2u64);
+                let kind: u8 = match key <= 12u64 {
                     true -> |bd|::SUPPLIER_PHYSICAL_ENTRY,
                     _ -> |bd|::SUPPLIER_FOREIGN_EXPORT
                 };
-                out[i] = |bd|::EntryTableSupplier {
+                out[index] = |bd|::EntryTableSupplier {
                     kind: kind,
-                    machine_id: k,
+                    machine_id: key,
                     boundary_id: match kind == |bd|::SUPPLIER_PHYSICAL_ENTRY {
-                        true -> k * 10u64,
+                        true -> key * 10u64,
                         _ -> 0u64
                     }
                 };
-                fill_suppliers_48(out, i + 1u64)
+                fill_suppliers_48(out, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine check_suppliers_24(
-        arr: @[|bd|::EntryTableSupplier],
-        i: u64
+        array: @[|bd|::EntryTableSupplier],
+        index: u64
     ) -> bool8
-        requires arr.length >= 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires array.length >= 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             true -> {
-                let k: u64 = i + 1u64;
-                let expected_kind: u8 = match k <= 12u64 {
+                let key: u64 = index + 1u64;
+                let expected_kind: u8 = match key <= 12u64 {
                     true -> |bd|::SUPPLIER_PHYSICAL_ENTRY,
                     _ -> |bd|::SUPPLIER_FOREIGN_EXPORT
                 };
-                match arr[i].kind == expected_kind && arr[i].machine_id == k {
-                    true -> check_suppliers_24(arr, i + 1u64),
+                match array[index].kind == expected_kind && array[index].machine_id == key {
+                    true -> check_suppliers_24(array, index + 1u64),
                     _ -> false
                 }
             },
@@ -1737,25 +1737,25 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     machine fill_opaque_48(
         out: @mutable [|bd|::OpaqueCustodyRow],
         reversed: bool8,
-        i: u64
+        index: u64
     )
-        requires out.length >= 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires out.length >= 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                let v: u64 = match reversed {
-                    true -> 48u64 - i,
-                    _ -> i + 1u64
+                let value: u64 = match reversed {
+                    true -> 48u64 - index,
+                    _ -> index + 1u64
                 };
-                out[i] = |bd|::OpaqueCustodyRow {
-                    shape_root: v as u16,
-                    report_fingerprint: v + 10u64,
-                    selected_commitment: d32((v * 3u64) as u8),
-                    conformance_commitment: d32((v * 5u64) as u8),
+                out[index] = |bd|::OpaqueCustodyRow {
+                    shape_root: value as u16,
+                    report_fingerprint: value + 10u64,
+                    selected_commitment: d32((value * 3u64) as u8),
+                    conformance_commitment: d32((value * 5u64) as u8),
                     schema_version: 1u16,
                     checked_semantic_copy: false
                 };
-                fill_opaque_48(out, reversed, i + 1u64)
+                fill_opaque_48(out, reversed, index + 1u64)
             },
             _ -> {}
         }

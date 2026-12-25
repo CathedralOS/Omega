@@ -1019,20 +1019,20 @@ public machine test_copy_of_a_full_width_record_preserves_written_and_zero_field
 
     machine add_fields(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
-        i: u64
+        index: u64
     )
-        requires i <= 64
-        terminates by 64 - i {
-        transition i < 64 {
+        requires index <= 64
+        terminates by 64 - index {
+        transition index < 64 {
             false -> {},
             true -> {
-                let name: [u8; 3] = [0x66, (48 + i / 10) as u8, (48 + i % 10) as u8];
+                let name: [u8; 3] = [0x66, (48 + index / 10) as u8, (48 + index % 10) as u8];
                 let start: u64 = |canonical_publish|::push_name_bytes(input, @name[..]);
-                input.structural_fields[i] = input.structural_fields[0];
-                input.structural_fields[i].id = 7 + i;
-                input.structural_fields[i].name_start = start;
-                input.structural_fields[i].name_len = name.length;
-                add_fields(input, i + 1)
+                input.structural_fields[index] = input.structural_fields[0];
+                input.structural_fields[index].id = 7 + index;
+                input.structural_fields[index].name_start = start;
+                input.structural_fields[index].name_len = name.length;
+                add_fields(input, index + 1)
             }
         }
     }
@@ -2092,7 +2092,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
         copy: bool8
     ) -> |places|::FieldStep {
         let count: u64 = arguments.length;
-        let op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        let operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
             kind: |structural|::OP_ESTABLISH_SCALAR_ARRAY,
             result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
             left: 1,
@@ -2112,7 +2112,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
             @mutable bufs.lf_fields[..],
             @mutable bufs.lf_homes[..],
             @mutable bufs.lf_arrays[..],
-            op,
+            operation,
             |scalar_body|::RuntimeIndex { .. },
             |abstract_ir|::SCALAR_TYPE_UNIT,
             true,
@@ -2131,7 +2131,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
                     left: 2,
                     right: 1,
                     constant: count,
-                    result: op.result,
+                    result: operation.result,
                     ..
                 };
                 |places|::lower(
@@ -2156,14 +2156,14 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
 
     machine fill(
         args: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires i <= args.length
-        terminates by args.length - i {
-        transition i < args.length {
+        requires index <= args.length
+        terminates by args.length - index {
+        transition index < args.length {
             true -> {
-                args[i] = i + 1;
-                fill(args, i + 1)
+                args[index] = index + 1;
+                fill(args, index + 1)
             },
             false -> {}
         }
@@ -3044,7 +3044,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
     mutable actual: |inputs|::Span;
     require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable actual, descriptor) == true);
     mutable values: [u32; 2];
-    mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    mutable operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1,
         kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
@@ -3062,9 +3062,9 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op
+        operation
     ));
-    op.constant = 2;
+    operation.constant = 2;
     require_ok(step(
         @bufs.publish_input.blocks.records,
         @bufs.bridge_workspace.input_program,
@@ -3074,7 +3074,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op
+        operation
     ));
     mutable at: u64;
     require_ok(|places|::call_arguments(
@@ -3093,7 +3093,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         @mutable values[..]
     ));
     require_ok(at == 0 && values[0] == 1 && values[1] == 2);
-    op.kind = |structural|::OP_RELEASE_REFERENCE;
+    operation.kind = |structural|::OP_RELEASE_REFERENCE;
     require_ok(step(
         @bufs.publish_input.blocks.records,
         @bufs.bridge_workspace.input_program,
@@ -3103,7 +3103,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op
+        operation
     ));
     require_ok(!step(
         @bufs.publish_input.blocks.records,
@@ -3114,7 +3114,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op
+        operation
     ));
     require_ok(|places|::call_arguments(
         9,
@@ -3142,7 +3142,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         fields_buf: @mutable [|places|::FieldBytes],
         homes_buf: @mutable [|places|::RecordHome],
         arrays_buf: @mutable [|places|::ArrayHome],
-        op: |scalar_body|::ScalarOperation
+        operation: |scalar_body|::ScalarOperation
     ) -> bool8
         requires zext.length == |places|::LOCAL_ZERO_EXT_CAPACITY
             && fields_buf.length == |places|::MAX_RECORD_FIELDS
@@ -3158,7 +3158,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
             fields_buf,
             homes_buf,
             arrays_buf,
-            op,
+            operation,
             |scalar_body|::RuntimeIndex { .. },
             0,
             true,
@@ -3337,7 +3337,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         2
     ));
     bufs.publish_input.blocks.records.count = 0;
-    mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    mutable operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 6,
         kind: |block_wire|::OP_ESTABLISH_REFERENCE,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
@@ -3352,7 +3352,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         projection: |inputs|::Projection { position: 2, owner_width: 2, .. },
         ..
     };
-    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable op.record_arguments, loan) == true);
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable operation.record_arguments, loan) == true);
     mutable values: [u32; 1];
     let no_values: [u64; 0] = [];
     let established: |places|::FieldStep = |places|::lower(
@@ -3363,7 +3363,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         |scalar_body|::RuntimeIndex { .. },
         0,
         true,
@@ -3375,10 +3375,10 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
     let pointer: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[4];
     require_ok(pointer.operation_kind == |abstract_ir|::ADMIT_OP_ADD && pointer.psi_operation == 6);
     mutable at: u64 = established.next_dest;
-    op.kind = |block_wire|::OP_STORE_STRUCTURAL_FIELD_VACANT;
-    op.record_arguments = |inputs|::Span { .. };
-    op.left = 3;
-    op.right = 2;
+    operation.kind = |block_wire|::OP_STORE_STRUCTURAL_FIELD_VACANT;
+    operation.record_arguments = |inputs|::Span { .. };
+    operation.left = 3;
+    operation.right = 2;
     let moved: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @no_values[..],
@@ -3387,7 +3387,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         |scalar_body|::RuntimeIndex { .. },
         0,
         true,
@@ -3415,9 +3415,9 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         @mutable values[..]
     ));
     require_ok(at == 5 && values[0] == pointer.result_value_id);
-    op.kind = |structural|::OP_RELEASE_REFERENCE;
-    op.record_arguments = |inputs|::Span { .. };
-    op.right = 0;
+    operation.kind = |structural|::OP_RELEASE_REFERENCE;
+    operation.record_arguments = |inputs|::Span { .. };
+    operation.right = 0;
     let released: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @no_values[..],
@@ -3426,7 +3426,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         |scalar_body|::RuntimeIndex { .. },
         0,
         true,
@@ -3475,7 +3475,7 @@ public machine test_stored_write_only_record_passes_one_pointer_for_all_fields(
         2
     ));
     bufs.publish_input.blocks.records.count = 0;
-    mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    mutable operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 6,
         kind: |block_wire|::OP_ESTABLISH_REFERENCE,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
@@ -3489,7 +3489,7 @@ public machine test_stored_write_only_record_passes_one_pointer_for_all_fields(
         access: |selectors|::ACCESS_WRITE_ONLY_BORROW,
         ..
     };
-    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable op.record_arguments, loan) == true);
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable operation.record_arguments, loan) == true);
     mutable values: [u32; 1];
     let no_values: [u64; 0] = [];
     let established: |places|::FieldStep = |places|::lower(
@@ -3500,7 +3500,7 @@ public machine test_stored_write_only_record_passes_one_pointer_for_all_fields(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         |scalar_body|::RuntimeIndex { .. },
         0,
         true,
@@ -3570,7 +3570,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
         2
     ));
     mutable args: [u64; 1];
-    mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    mutable operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
@@ -3587,7 +3587,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         |scalar_body|::RuntimeIndex { .. },
         0,
         true,
@@ -3596,10 +3596,10 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
         @mutable bufs.ad_ops[..]
     );
     require_ok(zero.ok && zero.next_dest == 0);
-    op.id = 4;
-    op.kind = |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
-    op.left = 1;
-    op.right = 2;
+    operation.id = 4;
+    operation.kind = |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+    operation.left = 1;
+    operation.right = 2;
     let replaced: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @args[..0],
@@ -3608,7 +3608,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         |scalar_body|::RuntimeIndex { .. },
         0,
         true,
@@ -3642,7 +3642,7 @@ public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
     locals.layout.element_sources[1] = 1;
     locals.next_register = 4;
     let args: [u64; 2] = [2, 1];
-    let op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
@@ -3659,7 +3659,7 @@ public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         |scalar_body|::RuntimeIndex { .. },
         0,
         true,
@@ -3723,7 +3723,7 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
         carrier: word,
         ..
     };
-    mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    mutable operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 10,
         kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
         left: 1,
@@ -3738,7 +3738,7 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         op_rt_1,
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
@@ -3760,7 +3760,7 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         op_rt_1,
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
@@ -3780,7 +3780,7 @@ public machine test_conditional_borrow_uses_storage_from_the_initializer(
     locals.layout.frame_required[0] = true;
     locals.next_register = 4;
     let args: [u64; 1] = [1];
-    let op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
         kind: |structural|::OP_ESTABLISH_RECORD,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
@@ -3799,7 +3799,7 @@ public machine test_conditional_borrow_uses_storage_from_the_initializer(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         |scalar_body|::RuntimeIndex { .. },
         0,
         true,
@@ -3957,7 +3957,7 @@ public machine test_array_element_loan_uses_the_materialized_home(
     locals.layout.frame_required[0] = true;
     locals.layout.array_elements[0] = |scalar_body|::unsigned_type(32);
     let arguments: [u64; 2] = [1, 2];
-    let op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         kind: |structural|::OP_ESTABLISH_SCALAR_ARRAY,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
         left: 1,
@@ -3973,7 +3973,7 @@ public machine test_array_element_loan_uses_the_materialized_home(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -4822,7 +4822,7 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
         carrier: word,
         ..
     };
-    mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    mutable operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 10,
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         left: 1,
@@ -4838,7 +4838,7 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -4862,7 +4862,7 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        op,
+        operation,
         op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,

@@ -104,24 +104,24 @@ machine main(
         terminates?
         blocks?
         crashes? Trap {
-        let o: i32 = main.o as - |numeric_policy|::Wrapping;
+        let offset: i32 = main.o as - |numeric_policy|::Wrapping;
         let o1: i32 = main.o1 as - |numeric_policy|::Wrapping;
-        transition o >= 0 && o < 21 && o1 >= 0 && o1 < 21 {
-            true -> blocks? place_write(main, o, o1),
+        transition offset >= 0 && offset < 21 && o1 >= 0 && o1 < 21 {
+            true -> blocks? place_write(main, offset, o1),
             _ -> blocks? bad(main)
         }
     }
 
     machine place_write(
         main: @mutable Main,
-        o: i32,
+        offset: i32,
         o1: i32
     )
         terminates?
         blocks?
         crashes? Trap
-        requires 0 <= o && o < 21 && 0 <= o1 && o1 < 21 {
-        main.line[o] = main.tc;
+        requires 0 <= offset && offset < 21 && 0 <= o1 && o1 < 21 {
+        main.line[offset] = main.tc;
         main.line[o1] = main.oc;
         main.col = main.col + 1;
         transition {
@@ -160,22 +160,22 @@ machine main(
         terminates?
         blocks?
         crashes? Trap {
-        let k: i32 = main.k as - |numeric_policy|::Wrapping;
-        transition k >= 0 && k < 21 {
-            true -> blocks? clear_cell(main, k),
+        let key: i32 = main.k as - |numeric_policy|::Wrapping;
+        transition key >= 0 && key < 21 {
+            true -> blocks? clear_cell(main, key),
             _ -> blocks? reset_col(main)
         }
     }
 
     machine clear_cell(
         main: @mutable Main,
-        k: i32
+        key: i32
     )
         terminates?
         blocks?
         crashes? Trap
-        requires 0 <= k && k < 21 {
-        main.line[k] = 32;
+        requires 0 <= key && key < 21 {
+        main.line[key] = 32;
         main.k = main.k + 1;
         transition {
             _ -> blocks? clear_loop(main)

@@ -19,14 +19,14 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine triangle(
-    n: u64,
-    acc: u64
+    count: u64,
+    accumulator: u64
 ) -> u64
-    requires n <= 100, acc <= 10100, acc + (n + 1) * n <= 10100
-    terminates by n {
-    transition n == 0 {
-        true -> acc,
-        false -> triangle(n - 1, acc + 2 * n)
+    requires count <= 100, accumulator <= 10100, accumulator + (count + 1) * count <= 10100
+    terminates by count {
+    transition count == 0 {
+        true -> accumulator,
+        false -> triangle(count - 1, accumulator + 2 * count)
     }
 }
 

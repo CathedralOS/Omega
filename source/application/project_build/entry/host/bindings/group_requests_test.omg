@@ -162,34 +162,34 @@ machine declare_pair(
 }
 
 machine prepare_plan(
-    b: @mutable |fixtures|::Buffers,
+    buffer: @mutable |fixtures|::Buffers,
     with_requests: bool8
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    |publish|::reset_publish_input(@mutable b.input);
-    b.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
-    let name: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::build");
-    let setting: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::SettingsRef");
-    let flag: |publish|::PublishedStructuralField = field(@mutable b.input, 61, "disabled", 0);
-    let tests: |publish|::PublishedStructuralField = field(@mutable b.input, 71, "tests", 1);
-    let private_flag: |publish|::PublishedStructuralField = field(@mutable b.input, 81, "private_filesystem", 0);
-    let inputs: |publish|::PublishedStructuralField = field(@mutable b.input, 91, "inputs", 3);
-    b.input.structural_fields[0] = flag;
-    b.input.structural_fields[1] = tests;
-    b.input.structural_fields[2] = private_flag;
-    b.input.structural_fields[3] = flag;
-    b.input.structural_fields[4] = inputs;
-    b.input.structural_field_count = 5;
-    let facet: |publish|::PublishedStructuralTypeSpec = record(@mutable b.input, 1, "pkg::Tests", 0, 1);
-    let plan: |publish|::PublishedStructuralTypeSpec = record(@mutable b.input, 2, "pkg::Plan", 1, 1);
-    let nested: |publish|::PublishedStructuralTypeSpec = record(@mutable b.input, 3, "pkg::Inputs", 2, 1);
-    let settings: |publish|::PublishedStructuralTypeSpec = record(@mutable b.input, 4, "pkg::Settings", 3, 2);
-    b.input.structural_types[0] = facet;
-    b.input.structural_types[1] = plan;
-    b.input.structural_types[2] = nested;
-    b.input.structural_types[3] = settings;
-    b.input.structural_types[4] = |publish|::PublishedStructuralTypeSpec {
+    |publish|::reset_publish_input(@mutable buffer.input);
+    buffer.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::build");
+    let setting: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::SettingsRef");
+    let flag: |publish|::PublishedStructuralField = field(@mutable buffer.input, 61, "disabled", 0);
+    let tests: |publish|::PublishedStructuralField = field(@mutable buffer.input, 71, "tests", 1);
+    let private_flag: |publish|::PublishedStructuralField = field(@mutable buffer.input, 81, "private_filesystem", 0);
+    let inputs: |publish|::PublishedStructuralField = field(@mutable buffer.input, 91, "inputs", 3);
+    buffer.input.structural_fields[0] = flag;
+    buffer.input.structural_fields[1] = tests;
+    buffer.input.structural_fields[2] = private_flag;
+    buffer.input.structural_fields[3] = flag;
+    buffer.input.structural_fields[4] = inputs;
+    buffer.input.structural_field_count = 5;
+    let facet: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 1, "pkg::Tests", 0, 1);
+    let plan: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 2, "pkg::Plan", 1, 1);
+    let nested: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 3, "pkg::Inputs", 2, 1);
+    let settings: |publish|::PublishedStructuralTypeSpec = record(@mutable buffer.input, 4, "pkg::Settings", 3, 2);
+    buffer.input.structural_types[0] = facet;
+    buffer.input.structural_types[1] = plan;
+    buffer.input.structural_types[2] = nested;
+    buffer.input.structural_types[3] = settings;
+    buffer.input.structural_types[4] = |publish|::PublishedStructuralTypeSpec {
         id: 5,
         name_start: setting,
         name_len: 16,
@@ -201,18 +201,18 @@ machine prepare_plan(
         has_target_access: true,
         ..
     };
-    b.input.structural_type_count = 5;
+    buffer.input.structural_type_count = 5;
     match with_requests {
-        true -> declare_pair(@mutable b.input),
+        true -> declare_pair(@mutable buffer.input),
         false -> {}
     };
-    check(|publish|::push_parameter_order(@mutable b.input, true));
-    check(|publish|::push_parameter_place(@mutable b.input, 0, 2, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
-    b.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
-    b.input.blocks.count = 1;
+    check(|publish|::push_parameter_order(@mutable buffer.input, true));
+    check(|publish|::push_parameter_place(@mutable buffer.input, 0, 2, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
+    buffer.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
+    buffer.input.blocks.count = 1;
     mutable key: [u8; 32];
     key[0] = 17;
-    b.input.machines[0] = |publish|::PublishedMachineSpec {
+    buffer.input.machines[0] = |publish|::PublishedMachineSpec {
         package_key: key,
         promises: |publish|::ScalarPromises { termination: true, .. },
         id: 1,
@@ -226,29 +226,29 @@ machine prepare_plan(
         structural_param_count: 1,
         ..
     };
-    b.input.machine_count = 1;
+    buffer.input.machine_count = 1;
 }
 
 machine publish_plan(
-    b: @mutable |fixtures|::Buffers,
+    buffer: @mutable |fixtures|::Buffers,
     with_requests: bool8
 ) -> |publish|::CanonicalPublishResult
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    prepare_plan(b, with_requests);
-    |publish|::publish_canonical_psiart_v4(@b.input, @mutable b.scratch, @mutable b.artifact[..])
+    prepare_plan(buffer, with_requests);
+    |publish|::publish_canonical_psiart_v4(@buffer.input, @mutable buffer.scratch, @mutable buffer.artifact[..])
 }
 
 machine invoke(
-    b: @mutable |fixtures|::Buffers,
+    buffer: @mutable |fixtures|::Buffers,
     published: |publish|::CanonicalPublishResult
 ) -> |receiver|::Invocation
     terminates?
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    check(published.ok && published.written > 0 && published.written <= b.artifact.length);
+    check(published.ok && published.written > 0 && published.written <= buffer.artifact.length);
     mutable empty: [|views|::FieldSpan; 1];
-    |fixtures|::invoke (b, published, 1, @empty[..0], "")
+    |fixtures|::invoke (buffer, published, 1, @empty[..0], "")
 }
 
 // The receiver runs without host authority when it declares no requests.
@@ -1053,45 +1053,45 @@ machine exercise(
 // mutable settings immediately. The receiver and both requests execute
 // in the same frame as the checked Build entry.
 machine publish_registration(
-    b: @mutable |fixtures|::Buffers
+    buffer: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    prepare_plan(b, true);
-    b.input.structural_fields[1].id = 2;
-    b.input.structural_types[3].multiplicity = |tags|::MULTIPLICITY_AFFINE;
-    b.input.structural_types[4].descriptor_cleanup = true;
-    b.input.path_segs[0] = |publish|::PublishedPathSeg { tag: |decl|::SEG_FIELD, u64_a: 2, .. };
-    b.input.path_seg_count = 1;
-    b.input.struct_args[0] = |publish|::PublishedStructArg {
+    prepare_plan(buffer, true);
+    buffer.input.structural_fields[1].id = 2;
+    buffer.input.structural_types[3].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    buffer.input.structural_types[4].descriptor_cleanup = true;
+    buffer.input.path_segs[0] = |publish|::PublishedPathSeg { tag: |decl|::SEG_FIELD, u64_a: 2, .. };
+    buffer.input.path_seg_count = 1;
+    buffer.input.struct_args[0] = |publish|::PublishedStructArg {
         place_id: 1,
         access: |tags|::ACCESS_SHARED_BORROW,
         seg_count: 1,
         ..
     };
-    b.input.struct_arg_count = 1;
-    b.input.struct_ops[0] = |publish|::PublishedStructOp {
+    buffer.input.struct_arg_count = 1;
+    buffer.input.struct_ops[0] = |publish|::PublishedStructOp {
         op_tag: |ops|::OP_BOUNDARY_CALL,
         result_kind: |tags|::CALL_RESULT_SCALAR,
         id_a: 7,
         count_a: 1,
         ..
     };
-    b.input.struct_op_count = 1;
-    b.input.ops[0] = |scalar|::ScalarOperation {
+    buffer.input.struct_op_count = 1;
+    buffer.input.ops[0] = |scalar|::ScalarOperation {
         id: 12,
         kind: |publish|::OP_STRUCTURAL_DISPATCH,
         result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(64) },
         ..
     };
-    b.input.op_count = 1;
-    b.input.args[0] = 1;
-    b.input.arg_count = 1;
-    let carrier: u64 = |publish|::push_structural_call(@mutable b.input, 13, 5, 8, 0, 1, true);
-    check(carrier == 2 && |publish|::release_reference(@mutable b.input, 14, carrier));
-    b.input.blocks.rows[0].op_count = 3;
-    b.input.machines[0].structural_place_count = 2;
-    |publish|::publish_source_psiart_v4(@mutable b.input, @mutable b.scratch, @mutable b.artifact[..])
+    buffer.input.op_count = 1;
+    buffer.input.args[0] = 1;
+    buffer.input.arg_count = 1;
+    let carrier: u64 = |publish|::push_structural_call(@mutable buffer.input, 13, 5, 8, 0, 1, true);
+    check(carrier == 2 && |publish|::release_reference(@mutable buffer.input, 14, carrier));
+    buffer.input.blocks.rows[0].op_count = 3;
+    buffer.input.machines[0].structural_place_count = 2;
+    |publish|::publish_source_psiart_v4(@mutable buffer.input, @mutable buffer.scratch, @mutable buffer.artifact[..])
 }
 
 public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected_sites(

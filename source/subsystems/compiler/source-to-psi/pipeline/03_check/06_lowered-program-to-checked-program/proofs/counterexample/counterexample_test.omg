@@ -27,29 +27,29 @@ public machine test_known_bits_algebra_and_shifts()
     expect(|kb|::bit_not_u64(0u64) == 0xffffffffffffffffu64);
 
     // 8-bit values: a has bit 0 = 1, bit 7 = 1 (negative when signed); b is constant 0x0F.
-    let a: |kb|::KnownBits = |kb|::KnownBits { mask: 129u64, value: 129u64, width: 8u32 };
-    let b: |kb|::KnownBits = |kb|::kb_constant(8u32, 15u64);
+    let left: |kb|::KnownBits = |kb|::KnownBits { mask: 129u64, value: 129u64, width: 8u32 };
+    let right: |kb|::KnownBits = |kb|::kb_constant(8u32, 15u64);
 
     // a & 0x0F: bits 4..7 become known 0, bit 0 is known 1.
-    let and_ab: |kb|::KnownBits = |kb|::kb_bit_and(a, b);
+    let and_ab: |kb|::KnownBits = |kb|::kb_bit_and(left, right);
     expect(and_ab.mask == 241u64 && and_ab.value == 1u64);
 
     // a | 0x0F: bits 0..3 known 1, bit 7 known 1.
-    let or_ab: |kb|::KnownBits = |kb|::kb_bit_or(a, b);
+    let or_ab: |kb|::KnownBits = |kb|::kb_bit_or(left, right);
     expect(or_ab.mask == 143u64 && or_ab.value == 143u64);
 
     // Logical right shift by 2 fills high 2 bits with 0; arithmetic right shift fills with sign bit (1).
-    let lshr: |kb|::KnownBits = |kb|::kb_shr(a, 2u32, false);
+    let lshr: |kb|::KnownBits = |kb|::kb_shr(left, 2u32, false);
     expect(lshr.mask == 224u64 && lshr.value == 32u64);
-    let ashr: |kb|::KnownBits = |kb|::kb_shr(a, 2u32, true);
+    let ashr: |kb|::KnownBits = |kb|::kb_shr(left, 2u32, true);
     expect(ashr.mask == 224u64 && ashr.value == 224u64);
 
     // Left shift by 3 fills low 3 bits with 0 and moves bit 0 to bit 3.
-    let shl: |kb|::KnownBits = |kb|::kb_shl(a, 3u32);
+    let shl: |kb|::KnownBits = |kb|::kb_shl(left, 3u32);
     expect(shl.mask == 15u64 && shl.value == 8u64);
 
     // Merging conflicting bit 0 fails closed.
-    let conflict: |kb|::MergeBitsResult = |kb|::kb_merge(a, |kb|::KnownBits { mask: 1u64, value: 0u64, width: 8u32 });
+    let conflict: |kb|::MergeBitsResult = |kb|::kb_merge(left, |kb|::KnownBits { mask: 1u64, value: 0u64, width: 8u32 });
     expect(!conflict.ok);
 }
 
@@ -1008,42 +1008,42 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
         hi_off: @mutable [u64],
         hi_edges: @mutable [u64],
         ivs: @mutable [|rg|::UnsignedInterval],
-        idx: u64
+        index: u64
     )
         requires cons.length == 299u64
         requires lo_off.length == 301u64 && lo_edges.length == 299u64
         requires hi_off.length == 301u64 && hi_edges.length == 299u64
-        requires ivs.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx == 300u64 {
+        requires ivs.length == 300u64 && index <= 300u64
+        terminates by 300u64 - index {
+        transition index == 300u64 {
             true -> {},
             false -> {
-                ivs[idx] = |rg|::UnsignedInterval { lo: 0u64, hi: 1000u64, nonempty: true };
-                match idx < 299u64 {
+                ivs[index] = |rg|::UnsignedInterval { lo: 0u64, hi: 1000u64, nonempty: true };
+                match index < 299u64 {
                     true -> {
-                        cons[idx] = |rg|::RangeConstraint {
+                        cons[index] = |rg|::RangeConstraint {
                             kind: |rg|::CONS_VAR_LE,
-                            left_var: idx,
-                            right_var: idx + 1u64,
+                            left_var: index,
+                            right_var: index + 1u64,
                             literal: 0u64
                         };
-                        lo_off[idx] = idx;
-                        lo_edges[idx] = idx;
+                        lo_off[index] = index;
+                        lo_edges[index] = index;
                     },
                     false -> {
-                        lo_off[idx] = 299u64;
+                        lo_off[index] = 299u64;
                     }
                 };
-                match idx == 0u64 {
+                match index == 0u64 {
                     true -> {
                         hi_off[0u64] = 0u64;
                     },
                     false -> {
-                        hi_off[idx] = idx - 1u64;
-                        hi_edges[idx - 1u64] = idx - 1u64;
+                        hi_off[index] = index - 1u64;
+                        hi_edges[index - 1u64] = index - 1u64;
                     }
                 };
-                init_300_range_chain(cons, lo_off, lo_edges, hi_off, hi_edges, ivs, idx + 1u64)
+                init_300_range_chain(cons, lo_off, lo_edges, hi_off, hi_edges, ivs, index + 1u64)
             }
         }
     }
@@ -1053,29 +1053,29 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
         inps: @mutable [u64],
         unr: @mutable [bool8],
         det: @mutable [bool8],
-        idx: u64
+        index: u64
     )
         requires rls.length == 299u64 && inps.length == 299u64
-        requires unr.length == 300u64 && det.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx == 300u64 {
+        requires unr.length == 300u64 && det.length == 300u64 && index <= 300u64
+        terminates by 300u64 - index {
+        transition index == 300u64 {
             true -> {},
             false -> {
-                unr[idx] = false;
-                det[idx] = idx == 0u64;
-                match idx < 299u64 {
+                unr[index] = false;
+                det[index] = index == 0u64;
+                match index < 299u64 {
                     true -> {
                         // Reverse order: rule idx defines v_{299 - idx} from v_{298 - idx}.
-                        rls[idx] = |rg|::DirectedEquationRule {
-                            subject_slot: 299u64 - idx,
-                            input_start: idx,
-                            input_end: idx + 1u64
+                        rls[index] = |rg|::DirectedEquationRule {
+                            subject_slot: 299u64 - index,
+                            input_start: index,
+                            input_end: index + 1u64
                         };
-                        inps[idx] = 298u64 - idx;
+                        inps[index] = 298u64 - index;
                     },
                     false -> {}
                 };
-                init_300_kahn(rls, inps, unr, det, idx + 1u64)
+                init_300_kahn(rls, inps, unr, det, index + 1u64)
             }
         }
     }
@@ -1088,50 +1088,50 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
         vals_out: @mutable [|kb|::KnownBits],
         nb_out: @mutable [|kb|::KnownBits],
         nt_out: @mutable [|kb|::KnownBits],
-        idx: u64
+        index: u64
     )
         requires nds.length == 302u64 && eqs_out.length == 300u64
         requires w_off.length == 301u64 && w_eqs.length == 599u64
         requires vals_out.length == 300u64 && nb_out.length == 302u64 && nt_out.length == 302u64
-        requires idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx == 300u64 {
+        requires index <= 300u64
+        terminates by 300u64 - index {
+        transition index == 300u64 {
             true -> {},
             false -> {
                 let unk: |kb|::KnownBits = |kb|::kb_unknown(64u32);
-                nds[idx] = |kb|::BitTermNode {
+                nds[index] = |kb|::BitTermNode {
                     kind: |kb|::TERM_VALUE,
                     width: 64u32,
                     const_val: 0u64,
-                    value_slot: idx,
+                    value_slot: index,
                     left_node: 0u64,
                     right_node: 0u64
                 };
-                vals_out[idx] = unk;
-                nb_out[idx] = unk;
-                nt_out[idx] = unk;
+                vals_out[index] = unk;
+                nb_out[index] = unk;
+                nt_out[index] = unk;
                 // Reverse-ordered equalities: eq[299] is v0 == 42; eq[299 - k] (k=1..299) is v_k == v_{k-1}.
-                match idx == 0u64 {
+                match index == 0u64 {
                     true -> {
                         eqs_out[299u64] = |kb|::BitEquality { left_node: 0u64, right_node: 300u64 };
                     },
                     false -> {
-                        eqs_out[299u64 - idx] = |kb|::BitEquality { left_node: idx, right_node: idx - 1u64 };
+                        eqs_out[299u64 - index] = |kb|::BitEquality { left_node: index, right_node: index - 1u64 };
                     }
                 };
                 // Value idx is watched by eq[299 - idx] (and eq[298 - idx] when idx < 299).
-                match idx < 299u64 {
+                match index < 299u64 {
                     true -> {
-                        w_off[idx] = idx * 2u64;
-                        w_eqs[idx * 2u64] = 299u64 - idx;
-                        w_eqs[(idx * 2u64) + 1u64] = 298u64 - idx;
+                        w_off[index] = index * 2u64;
+                        w_eqs[index * 2u64] = 299u64 - index;
+                        w_eqs[(index * 2u64) + 1u64] = 298u64 - index;
                     },
                     false -> {
                         w_off[299u64] = 598u64;
                         w_eqs[598u64] = 0u64;
                     }
                 };
-                init_300_known_bits(nds, eqs_out, w_off, w_eqs, vals_out, nb_out, nt_out, idx + 1u64)
+                init_300_known_bits(nds, eqs_out, w_off, w_eqs, vals_out, nb_out, nt_out, index + 1u64)
             }
         }
     }

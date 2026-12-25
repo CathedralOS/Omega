@@ -429,21 +429,21 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
     machine init_reverse_decls_and_receipts(
         d_out: @mutable [|cv|::ConstantDeclRow],
         r_out: @mutable [|cv|::EvaluationReceiptRow],
-        idx: u64
+        index: u64
     )
         reaches none
         requires d_out.length == 24u64
         requires r_out.length == 48u64
-        requires idx <= 24u64
-        terminates by 24u64 - idx {
-        match idx < 24u64 {
+        requires index <= 24u64
+        terminates by 24u64 - index {
+        match index < 24u64 {
             false -> {},
             true -> {
-                let rev: u64 = 23u64 - idx;
+                let rev: u64 = 23u64 - index;
                 let c_sym: |cv|::SymbolKey = |cv|::sym_key((100u64 + rev) as u32, 1u64);
                 let e_sym: |cv|::SymbolKey = |cv|::sym_key((500u64 + rev) as u32, 1u64);
-                let h: u64 = 1000u64 + rev;
-                d_out[idx] = |cv|::ConstantDeclRow {
+                let handle: u64 = 1000u64 + rev;
+                d_out[index] = |cv|::ConstantDeclRow {
                     symbol: c_sym,
                     is_valid_symbol: true,
                     has_eval_entry: true,
@@ -451,10 +451,10 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
                     eval_entry_symbol: e_sym,
                     has_eval_expr: true,
                     has_evaluated_value: true,
-                    evaluated_encoding_hash: h,
+                    evaluated_encoding_hash: handle,
                     materialization_matches: true
                 };
-                let r_base: u64 = idx * 2u64;
+                let r_base: u64 = index * 2u64;
                 r_out[r_base] = |cv|::EvaluationReceiptRow {
                     requester: c_sym,
                     machine: e_sym,
@@ -463,7 +463,7 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
                     source_owner_id: 7u64,
                     has_target: true,
                     target_id: 2u64,
-                    decoded_encoding_hash: h
+                    decoded_encoding_hash: handle
                 };
                 r_out[r_base + 1u64] = |cv|::EvaluationReceiptRow {
                     requester: c_sym,
@@ -473,9 +473,9 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
                     source_owner_id: 7u64,
                     has_target: true,
                     target_id: 1u64,
-                    decoded_encoding_hash: h
+                    decoded_encoding_hash: handle
                 };
-                init_reverse_decls_and_receipts(d_out, r_out, idx + 1u64)
+                init_reverse_decls_and_receipts(d_out, r_out, index + 1u64)
             }
         }
     }

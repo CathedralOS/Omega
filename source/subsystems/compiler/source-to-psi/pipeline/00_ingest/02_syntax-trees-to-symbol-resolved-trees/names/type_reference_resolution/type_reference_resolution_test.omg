@@ -181,23 +181,23 @@ public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
     satisfies Stage02TypeReferenceResolutionTests::run
     crashes? Trap {
     mutable rows: [|symbols|::SymbolNode; 8];
-    let r0: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+    let first_value: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
         @mutable rows[..],
         |symbols|::sym_rows_meta_init(),
         |symbols|::SymbolNode { kind: |kinds|::KIND_MACHINE, .. }
     );
-    assert_equal_bool(r0.ok, true);
-    let owner: |symbols|::SymbolHandle = r0.handle;
-    let r1: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+    assert_equal_bool(first_value.ok, true);
+    let owner: |symbols|::SymbolHandle = first_value.handle;
+    let second_value: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
         @mutable rows[..],
-        r0.meta,
+        first_value.meta,
         |symbols|::SymbolNode { kind: |kinds|::KIND_GENERIC_PARAM, parent: owner, .. }
     );
-    assert_equal_bool(r1.ok, true);
-    let binder: |symbols|::SymbolHandle = r1.handle;
+    assert_equal_bool(second_value.ok, true);
+    let binder: |symbols|::SymbolHandle = second_value.handle;
     let r2: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
         @mutable rows[..],
-        r1.meta,
+        second_value.meta,
         |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: owner, .. }
     );
     assert_equal_bool(r2.ok, true);
@@ -238,13 +238,13 @@ public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
 
     machine check_selection(
         rows: @[|symbols|::SymbolNode],
-        len: u64,
+        length: u64,
         generation: u32,
         selected: |symbols|::SymbolHandle,
         expected: |symbols|::SymbolHandle
     )
         crashes? Trap {
-        let actual: |symbols|::SymbolHandle = |type_reference_queries|::lookup_cleanup_machine(rows, len, generation, selected);
+        let actual: |symbols|::SymbolHandle = |type_reference_queries|::lookup_cleanup_machine(rows, length, generation, selected);
         assert_equal_u32(actual.arena_index, expected.arena_index);
         assert_equal_u32(actual.generation, expected.generation);
     }

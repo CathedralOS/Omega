@@ -128,11 +128,18 @@ public machine test_callee_save_storage_derivation()
 
     // Modified: rbx (unit 3) + xmm6 (unit 21). Group 0 at offset 0 (size 8), Group 2 aligned to 16 (size 16) -> total 32, max_align 16.
     let mod_ok: [u16; 2] = [3u16, 21u16];
-    let r1: |cs|::CalleeSaveStorageResult = |cs|::derive_callee_save_storage(@mod_ok[..], 2u64, @groups[..], 3u64, @group_units[..], @mutable out_slots[..]);
-    assert_eq_u8(r1.status, |cs|::STORAGE_OK);
-    assert_eq_u64(r1.slot_count, 2u64);
-    assert_eq_u64(r1.abstract_area_bytes, 32u64);
-    assert_eq_u64(r1.abstract_area_alignment, 16u64);
+    let second_value: |cs|::CalleeSaveStorageResult = |cs|::derive_callee_save_storage(
+        @mod_ok[..],
+        2u64,
+        @groups[..],
+        3u64,
+        @group_units[..],
+        @mutable out_slots[..]
+    );
+    assert_eq_u8(second_value.status, |cs|::STORAGE_OK);
+    assert_eq_u64(second_value.slot_count, 2u64);
+    assert_eq_u64(second_value.abstract_area_bytes, 32u64);
+    assert_eq_u64(second_value.abstract_area_alignment, 16u64);
     assert_eq_u64(out_slots[0u64].abstract_offset_bytes, 0u64);
     assert_eq_u64(out_slots[1u64].abstract_offset_bytes, 16u64);
 
@@ -272,7 +279,7 @@ public machine test_microsoft_x64_shadow_and_stack_probe()
     //    committed = 8232 > 4096 -> probe_touches = div_ceil(8232, 4096) = 3!
     let out_ok: [|fl|::OutgoingArgSlotIn; 1] = [|fl|::OutgoingArgSlotIn { slot_id: 1u64, invocation_site: 10u64, is_value_copy: false, abi_stack_byte_offset: 32u32, byte_size: 8u32, alignment: 8u32 }];
     let big_local: [|fl|::LocalSlotIn; 1] = [|fl|::LocalSlotIn { slot_id: 5u64, is_spill: false, byte_size: 8192u32, alignment: 8u32 }];
-    let r1: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+    let second_value: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
         win64,
         |fl|::POLICY_STANDARD,
         true,
@@ -288,11 +295,11 @@ public machine test_microsoft_x64_shadow_and_stack_probe()
         0u64,
         @mutable placed[..]
     );
-    assert_eq_u8(r1.status, |fl|::LAYOUT_OK);
-    assert_eq_u32(r1.outgoing_shadow_bytes, 32u32);
-    assert_eq_u64(r1.outgoing_byte_size, 40u64);
-    assert_eq_u64(r1.frame_size_bytes, 8232u64);
-    assert_eq_u32(r1.probe_touches, 3u32);
+    assert_eq_u8(second_value.status, |fl|::LAYOUT_OK);
+    assert_eq_u32(second_value.outgoing_shadow_bytes, 32u32);
+    assert_eq_u64(second_value.outgoing_byte_size, 40u64);
+    assert_eq_u64(second_value.frame_size_bytes, 8232u64);
+    assert_eq_u32(second_value.probe_touches, 3u32);
 
     // 2. Overlapping outgoing args at the same invocation site refuse LAYOUT_ERR_NON_CANONICAL.
     let out_overlap: [|fl|::OutgoingArgSlotIn; 2] = [
@@ -1046,7 +1053,7 @@ public machine test_local_alignment_padding_reuse()
     let empty_loans: [u64; 1] = [0u64];
     mutable cs: [|fl|::CalleeSaveFrameSlot; 1] = [|fl|::CalleeSaveFrameSlot { abstract_slot: 0u16, storage_view: 0u16, frame_offset_bytes: 0u64, size_bytes: 0u64, alignment_bytes: 1u64 }];
     mutable placed: [|fl|::PlacedLocalSlot; 5];
-    let res: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+    let outcome: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
         sysv,
         |fl|::POLICY_STANDARD,
         false,
@@ -1062,14 +1069,14 @@ public machine test_local_alignment_padding_reuse()
         0u64,
         @mutable placed[..]
     );
-    assert_eq_u8(res.status, |fl|::LAYOUT_OK);
+    assert_eq_u8(outcome.status, |fl|::LAYOUT_OK);
     assert_eq_u64(placed[0u64].frame_offset_bytes, 0u64);
     assert_eq_u64(placed[1u64].frame_offset_bytes, 16u64);
     assert_eq_u64(placed[2u64].frame_offset_bytes, 12u64);
     assert_eq_u64(placed[3u64].frame_offset_bytes, 32u64);
     assert_eq_u64(placed[4u64].frame_offset_bytes, 8u64);
-    assert_eq_u64(res.frame_size_bytes, 40u64);
-    match |fl|::is_frameless_leaf_layout(res) {
+    assert_eq_u64(outcome.frame_size_bytes, 40u64);
+    match |fl|::is_frameless_leaf_layout(outcome) {
         true -> {},
         false -> {
             crash Trap;

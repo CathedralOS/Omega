@@ -133,7 +133,7 @@ public machine test_trapping_integer_inputs()
         requires primitive >= 1, primitive <= 8
         terminates by 8u8 - primitive
         crashes? Trap {
-        mutable buf: [u8; 19];
+        mutable buffer: [u8; 19];
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
         let unary: bool8 = primitive == 8;
         let second: u64 = match unary {
@@ -144,21 +144,21 @@ public machine test_trapping_integer_inputs()
             true -> 10,
             false -> 18
         };
-        let op: |enc|::TrappingIntegerWire = |enc|::TrappingIntegerWire { primitive: primitive, first: 41, second: second };
-        require_ok(|enc|::encode_trapping_integer(@mutable writer, @mutable buf[..], op));
-        require_true(writer.offset == size && buf[0] == 91 && buf[1] == primitive);
+        let operation: |enc|::TrappingIntegerWire = |enc|::TrappingIntegerWire { primitive: primitive, first: 41, second: second };
+        require_ok(|enc|::encode_trapping_integer(@mutable writer, @mutable buffer[..], operation));
+        require_true(writer.offset == size && buffer[0] == 91 && buffer[1] == primitive);
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
-        let decoded: |catalog|::TrappingIntegerRead = |catalog|::decode_trapping_integer(@mutable reader, @buf[..]);
+        let decoded: |catalog|::TrappingIntegerRead = |catalog|::decode_trapping_integer(@mutable reader, @buffer[..]);
         require_ok(decoded.inputs.status);
         require_true(decoded.is_conversion == unary);
         require_true(decoded.is_shift == (primitive == 6 || primitive == 7));
         require_true(reader.offset == size && decoded.primitive == primitive && decoded.inputs.first == 41 && decoded.inputs.second == second);
         require_true(size >= 10 && size <= 18);
         reader.offset = 1;
-        require_true(|catalog|::decode_trapping_integer(@mutable reader, @buf[..size - 1]).inputs.status == |codec|::CODEC_ERR_UNEXPECTED_END);
+        require_true(|catalog|::decode_trapping_integer(@mutable reader, @buffer[..size - 1]).inputs.status == |codec|::CODEC_ERR_UNEXPECTED_END);
         reader.offset = 1;
-        buf[size - 8] = 0;
-        require_true(|catalog|::decode_trapping_integer(@mutable reader, @buf[..]).inputs.status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+        buffer[size - 8] = 0;
+        require_true(|catalog|::decode_trapping_integer(@mutable reader, @buffer[..]).inputs.status == |codec|::CODEC_ERR_ZERO_IDENTITY);
         transition primitive < 8 {
             true -> check(primitive + 1),
             false -> {}

@@ -97,7 +97,7 @@ public machine test_fixed_precolored_intervals_derivation_and_ordering(
         view: 3u16
     };
 
-    let res: |fpi|::DeriveIntervalsResult = |fpi|::derive_fixed_precolored_intervals(
+    let outcome: |fpi|::DeriveIntervalsResult = |fpi|::derive_fixed_precolored_intervals(
         @bufs.constraints[..],
         2u64,
         @bufs.frags[..],
@@ -109,8 +109,8 @@ public machine test_fixed_precolored_intervals_derivation_and_ordering(
         0u64,
         @mutable bufs.intervals[..]
     );
-    require_true(res.status == |fpi|::INTERVAL_OK);
-    require_true(res.count == 2u64);
+    require_true(outcome.status == |fpi|::INTERVAL_OK);
+    require_true(outcome.count == 2u64);
     // Entry must sort before Operand
     require_true(bufs.intervals[0u64].site_tag == |fpi|::SITE_ENTRY);
     require_true(bufs.intervals[0u64].start == 0u32);
@@ -401,7 +401,7 @@ public machine test_segment_homes_placement_avoids_stranding_and_coalesces(
     };
     bufs.affinities[0u64] = |fpsh|::AffinityEdge { lower: 0u64, upper: 2u64 };
 
-    let res: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
+    let outcome: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
         @bufs.domains[..],
         3u64,
         @bufs.cand_pool[..],
@@ -411,7 +411,7 @@ public machine test_segment_homes_placement_avoids_stranding_and_coalesces(
         @mutable bufs.assigned_flags[..],
         @mutable bufs.assigned_views[..]
     );
-    require_true(res.status == |fpsh|::HOME_OK);
+    require_true(outcome.status == |fpsh|::HOME_OK);
     // Domain 1 gets view 0 (MRV = 1); Domain 0 must get view 1 (conflicts with 1);
     // Domain 2 coalesces with Domain 0 -> gets view 1!
     require_true(bufs.assigned_views[1u64] == 0u16);
@@ -621,9 +621,9 @@ public machine test_wired_all_precolored_entrypoints(
 )
     satisfies PrecoloredTests::run
     crashes? Trap {
-    mutable c: |fpi|::FixedConstraintRow;
-    c.site_tag = 99u8;
-    let rp: |fpi|::ResolvedPoint = |entry|::precolored_resolve_point(c, @bufs.frags[..0], 0u64);
+    mutable count: |fpi|::FixedConstraintRow;
+    count.site_tag = 99u8;
+    let rp: |fpi|::ResolvedPoint = |entry|::precolored_resolve_point(count, @bufs.frags[..0], 0u64);
     require_true(rp.status == |fpi|::INTERVAL_ERR_CONSTRAINT_POINT_MISSING);
 
     require_true(|entry|::precolored_segment_placement_lowest_view(12u64) == 2u16);

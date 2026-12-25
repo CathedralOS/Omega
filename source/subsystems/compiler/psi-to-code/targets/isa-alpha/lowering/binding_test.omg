@@ -445,8 +445,8 @@ public machine test_wired_all_isa_alpha_entrypoints()
     mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
     mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
     mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
-    mutable t: |tape|::Tape;
-    t.writing = true;
+    mutable target: |tape|::Tape;
+    target.writing = true;
     mutable out: [u8; 64];
     require_true((test_iae_encode(
         @bad_prog,
@@ -483,14 +483,14 @@ public machine test_wired_all_isa_alpha_entrypoints()
         |enc|::IndirectDispatchTarget { machine_id: 5u64, address: 100u64 },
         |enc|::IndirectDispatchTarget { machine_id: 5u64, address: 200u64 }
     ];
-    require_true(!|iae|::alpha_emit_indirect_dispatch_stub(@mutable t, @mutable out[..], @bad_targets[..]));
+    require_true(!|iae|::alpha_emit_indirect_dispatch_stub(@mutable target, @mutable out[..], @bad_targets[..]));
 
     // 3. frame.omg (positive argument reg move vs fail-closed out-of-range spill slot)
     mutable func: |bound|::BoundFunctionEntry;
     func.frame_size_bytes = 16u64;
     func.spill_slot_count = 1u64;
-    require_true(|iae|::alpha_read_home(@mutable t, @mutable out[..], @func, 16u8, 0u16, 0u8));
-    require_true(!|iae|::alpha_read_home(@mutable t, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 2u16, 0u8));
+    require_true(|iae|::alpha_read_home(@mutable target, @mutable out[..], @func, 16u8, 0u16, 0u8));
+    require_true(!|iae|::alpha_read_home(@mutable target, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 2u16, 0u8));
 
     // 4. operands.omg
     let empty_code: [|ab|::AlphaInst; 0] = [];

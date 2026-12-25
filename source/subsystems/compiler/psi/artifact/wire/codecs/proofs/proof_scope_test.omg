@@ -61,78 +61,78 @@ machine assert_ok(
 }
 
 machine validate_fixture(
-    m: @mutable ProofScopeFixture
+    mask: @mutable ProofScopeFixture
 ) -> u8
     reaches none {
-    transition m.identity_len > 8u64 || m.decls_len > 8u64 || m.headers_len > 8u64 || m.sync_targets_len > 8u64 || m.pending_eval_len > 8u64 || m.rec_components_len > 8u64
-            || m.rec_members_len > 8u64 || m.rec_calls_len > 8u64 || m.callables_len > 8u64 || m.plan_symbols_len > 8u64 || m.plan_machines_len > 8u64
-            || m.plan_deps_len > 8u64 || m.plan_providers_len > 8u64 || m.graph_machines_len > 8u64 || m.graph_calls_len > 8u64 || m.graph_bindings_len > 8u64
-            || m.graph_cleanup_len > 8u64 {
+    transition mask.identity_len > 8u64 || mask.decls_len > 8u64 || mask.headers_len > 8u64 || mask.sync_targets_len > 8u64 || mask.pending_eval_len > 8u64
+            || mask.rec_components_len > 8u64 || mask.rec_members_len > 8u64 || mask.rec_calls_len > 8u64 || mask.callables_len > 8u64 || mask.plan_symbols_len > 8u64
+            || mask.plan_machines_len > 8u64 || mask.plan_deps_len > 8u64 || mask.plan_providers_len > 8u64 || mask.graph_machines_len > 8u64
+            || mask.graph_calls_len > 8u64 || mask.graph_bindings_len > 8u64 || mask.graph_cleanup_len > 8u64 {
         true -> |ps|::PS_ERR_SPAN,
         _ ->
             |ps|::ps_validate_scope_slice(
-                @m.identity_nonempty[..m.identity_len],
-                @m.decls[..m.decls_len],
-                @m.headers[..m.headers_len],
-                @m.sync_targets[..m.sync_targets_len],
-                @m.pending_eval_owners[..m.pending_eval_len],
-                @m.rec_components[..m.rec_components_len],
-                @m.rec_members[..m.rec_members_len],
-                @m.rec_calls[..m.rec_calls_len],
-                @m.callables[..m.callables_len],
-                @m.plan_symbols[..m.plan_symbols_len],
-                @m.plan_machines[..m.plan_machines_len],
-                @m.plan_deps[..m.plan_deps_len],
-                @m.plan_providers[..m.plan_providers_len],
-                @m.graph_machines[..m.graph_machines_len],
-                @m.graph_calls[..m.graph_calls_len],
-                @m.graph_bindings[..m.graph_bindings_len],
-                @m.graph_cleanup[..m.graph_cleanup_len],
-                @mutable m.decl_flags[..],
-                @mutable m.state_owners[..],
-                @mutable m.emitted_callables[..]
+                @mask.identity_nonempty[..mask.identity_len],
+                @mask.decls[..mask.decls_len],
+                @mask.headers[..mask.headers_len],
+                @mask.sync_targets[..mask.sync_targets_len],
+                @mask.pending_eval_owners[..mask.pending_eval_len],
+                @mask.rec_components[..mask.rec_components_len],
+                @mask.rec_members[..mask.rec_members_len],
+                @mask.rec_calls[..mask.rec_calls_len],
+                @mask.callables[..mask.callables_len],
+                @mask.plan_symbols[..mask.plan_symbols_len],
+                @mask.plan_machines[..mask.plan_machines_len],
+                @mask.plan_deps[..mask.plan_deps_len],
+                @mask.plan_providers[..mask.plan_providers_len],
+                @mask.graph_machines[..mask.graph_machines_len],
+                @mask.graph_calls[..mask.graph_calls_len],
+                @mask.graph_bindings[..mask.graph_bindings_len],
+                @mask.graph_cleanup[..mask.graph_cleanup_len],
+                @mutable mask.decl_flags[..],
+                @mutable mask.state_owners[..],
+                @mutable mask.emitted_callables[..]
             )
     }
 }
 
 machine setup_valid_base(
-    m: @mutable ProofScopeFixture
+    mask: @mutable ProofScopeFixture
 )
     reaches none {
     // 2 valid non-empty identities (1-based: 1 and 2).
-    m.identity_nonempty[0] = true;
-    m.identity_nonempty[1] = true;
-    m.identity_len = 2u64;
+    mask.identity_nonempty[0] = true;
+    mask.identity_nonempty[1] = true;
+    mask.identity_len = 2u64;
 
     // 4 declarations (1-based: 1, 2, 3, 4).
-    m.decls[0] = |ps|::ProofScopeDeclSpec {
+    mask.decls[0] = |ps|::ProofScopeDeclSpec {
         kind: |ps|::PS_DECL_CALLABLE,
         identity_index: 1u32,
         has_nonempty_text: true,
         callable_identity: 1u32
     };
-    m.decls[1] = |ps|::ProofScopeDeclSpec {
+    mask.decls[1] = |ps|::ProofScopeDeclSpec {
         kind: |ps|::PS_DECL_NOMINAL,
         identity_index: 1u32,
         has_nonempty_text: true,
         callable_identity: 0u32
     };
-    m.decls[2] = |ps|::ProofScopeDeclSpec {
+    mask.decls[2] = |ps|::ProofScopeDeclSpec {
         kind: |ps|::PS_DECL_NOMINAL,
         identity_index: 2u32,
         has_nonempty_text: true,
         callable_identity: 0u32
     };
-    m.decls[3] = |ps|::ProofScopeDeclSpec {
+    mask.decls[3] = |ps|::ProofScopeDeclSpec {
         kind: |ps|::PS_DECL_OPERATOR,
         identity_index: 2u32,
         has_nonempty_text: true,
         callable_identity: 0u32
     };
-    m.decls_len = 4u64;
+    mask.decls_len = 4u64;
 
     // 1 callable header for declaration 1.
-    m.headers[0] = |ps|::ProofCallableHeaderSpec {
+    mask.headers[0] = |ps|::ProofCallableHeaderSpec {
         declaration: 1u32,
         has_package: true,
         package_id: 7u32,
@@ -151,51 +151,51 @@ machine setup_valid_base(
         sync_start: 0u32,
         sync_len: 1u32
     };
-    m.headers_len = 1u64;
+    mask.headers_len = 1u64;
 
-    m.sync_targets[0] = |ps|::ProofSyncTargetSpec {
+    mask.sync_targets[0] = |ps|::ProofSyncTargetSpec {
         declaration_identity: 1u32,
         has_application: true,
         application_identity: 2u32
     };
-    m.sync_targets_len = 1u64;
+    mask.sync_targets_len = 1u64;
 
-    m.pending_eval_owners[0] = 0u32;
-    m.pending_eval_owners[1] = 2u32;
-    m.pending_eval_len = 2u64;
+    mask.pending_eval_owners[0] = 0u32;
+    mask.pending_eval_owners[1] = 2u32;
+    mask.pending_eval_len = 2u64;
 
     // 2 plan machines: decl 1 (states: [1, 3], binders: [4]) and decl 2 (states: [], binders: []).
-    m.plan_symbols[0] = 1u32;
-    m.plan_symbols[1] = 3u32;
-    m.plan_symbols[2] = 4u32;
-    m.plan_symbols_len = 3u64;
+    mask.plan_symbols[0] = 1u32;
+    mask.plan_symbols[1] = 3u32;
+    mask.plan_symbols[2] = 4u32;
+    mask.plan_symbols_len = 3u64;
 
-    m.plan_machines[0] = |ps|::ProofPlanMachineSpec {
+    mask.plan_machines[0] = |ps|::ProofPlanMachineSpec {
         machine: 1u32,
         states_start: 0u32,
         states_len: 2u32,
         binders_start: 2u32,
         binders_len: 1u32
     };
-    m.plan_machines[1] = |ps|::ProofPlanMachineSpec {
+    mask.plan_machines[1] = |ps|::ProofPlanMachineSpec {
         machine: 2u32,
         states_start: 0u32,
         states_len: 0u32,
         binders_start: 0u32,
         binders_len: 0u32
     };
-    m.plan_machines_len = 2u64;
+    mask.plan_machines_len = 2u64;
 
-    m.plan_deps[0] = 2u32;
-    m.plan_deps_len = 1u64;
-    m.plan_providers[0] = |ps|::ProofProviderCandidateSpec { requirement: 2u32, realization: 1u32 };
-    m.plan_providers_len = 1u64;
+    mask.plan_deps[0] = 2u32;
+    mask.plan_deps_len = 1u64;
+    mask.plan_providers[0] = |ps|::ProofProviderCandidateSpec { requirement: 2u32, realization: 1u32 };
+    mask.plan_providers_len = 1u64;
 
     // Call graph: machine 1 has 1 call edge targeting state 3 (which belongs to machine 1!).
-    m.graph_machines[0] = |ps|::ProofCallSummarySpec { machine: 1u32, calls_start: 0u32, calls_len: 1u32 };
-    m.graph_machines_len = 1u64;
+    mask.graph_machines[0] = |ps|::ProofCallSummarySpec { machine: 1u32, calls_start: 0u32, calls_len: 1u32 };
+    mask.graph_machines_len = 1u64;
 
-    m.graph_calls[0] = |ps|::ProofCallEdgeSpec {
+    mask.graph_calls[0] = |ps|::ProofCallEdgeSpec {
         binder: 0u32,
         callee: 3u32,
         state: 1u32,
@@ -203,42 +203,42 @@ machine setup_valid_base(
         args_start: 0u32,
         args_len: 2u32
     };
-    m.graph_calls_len = 1u64;
+    mask.graph_calls_len = 1u64;
 
-    m.graph_bindings[0] = |ps|::ProofStaticBindingSpec {
+    mask.graph_bindings[0] = |ps|::ProofStaticBindingSpec {
         parameter: 3u32,
         selected: 1u32,
         args_start: 0u32,
         args_len: 0u32
     };
-    m.graph_bindings[1] = |ps|::ProofStaticBindingSpec {
+    mask.graph_bindings[1] = |ps|::ProofStaticBindingSpec {
         parameter: 4u32,
         selected: 2u32,
         args_start: 0u32,
         args_len: 0u32
     };
-    m.graph_bindings_len = 2u64;
+    mask.graph_bindings_len = 2u64;
 
-    m.graph_cleanup[0] = 2u32;
-    m.graph_cleanup_len = 1u64;
+    mask.graph_cleanup[0] = 2u32;
+    mask.graph_cleanup_len = 1u64;
 
     // Recursive component: member [1], call (1 -> 1 at ordinal 0, resolved through state 3!).
-    m.rec_members[0] = 1u32;
-    m.rec_members_len = 1u64;
-    m.rec_calls[0] = |ps|::ProofRecursiveCallSpec { caller: 1u32, callee: 1u32, call_ordinal: 0u32 };
-    m.rec_calls_len = 1u64;
-    m.rec_components[0] = |ps|::ProofRecursiveComponentSpec {
+    mask.rec_members[0] = 1u32;
+    mask.rec_members_len = 1u64;
+    mask.rec_calls[0] = |ps|::ProofRecursiveCallSpec { caller: 1u32, callee: 1u32, call_ordinal: 0u32 };
+    mask.rec_calls_len = 1u64;
+    mask.rec_components[0] = |ps|::ProofRecursiveComponentSpec {
         members_start: 0u32,
         members_len: 1u32,
         calls_start: 0u32,
         calls_len: 1u32
     };
-    m.rec_components_len = 1u64;
+    mask.rec_components_len = 1u64;
 
     // Emitted callable associations: (1 -> 100), (2 -> 200).
-    m.callables[0] = |ps|::ProofCallableAssocSpec { present: true, declaration: 1u32, callable_key: 100u64 };
-    m.callables[1] = |ps|::ProofCallableAssocSpec { present: true, declaration: 2u32, callable_key: 200u64 };
-    m.callables_len = 2u64;
+    mask.callables[0] = |ps|::ProofCallableAssocSpec { present: true, declaration: 1u32, callable_key: 100u64 };
+    mask.callables[1] = |ps|::ProofCallableAssocSpec { present: true, declaration: 2u32, callable_key: 200u64 };
+    mask.callables_len = 2u64;
 }
 
 public machine test_proof_scope_headers_and_recursion()
@@ -535,37 +535,37 @@ public machine test_proof_scope_unbounded_slices()
     machine dirty_scratch(
         flags: @mutable [u8],
         owners: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires idx <= flags.length && flags.length == 40u64 && owners.length == 40u64
-        terminates by flags.length - idx {
-        match idx >= flags.length {
+        requires index <= flags.length && flags.length == 40u64 && owners.length == 40u64
+        terminates by flags.length - index {
+        match index >= flags.length {
             true -> {},
             false -> {
-                flags[idx] = 255u8;
-                owners[idx] = 999u32;
-                dirty_scratch(flags, owners, idx + 1u64)
+                flags[index] = 255u8;
+                owners[index] = 999u32;
+                dirty_scratch(flags, owners, index + 1u64)
             }
         }
     }
 
     machine init_20_rec_components(
         comps: @mutable [|ps|::ProofRecursiveComponentSpec],
-        idx: u64
+        index: u64
     )
-        requires idx <= comps.length && comps.length == 20u64
-        terminates by comps.length - idx {
-        match idx >= comps.length {
+        requires index <= comps.length && comps.length == 20u64
+        terminates by comps.length - index {
+        match index >= comps.length {
             true -> {},
             false -> {
-                let start: u32 = (idx * 2u64) as u32;
-                comps[idx] = |ps|::ProofRecursiveComponentSpec {
+                let start: u32 = (index * 2u64) as u32;
+                comps[index] = |ps|::ProofRecursiveComponentSpec {
                     members_start: start,
                     members_len: 2u32,
                     calls_start: start,
                     calls_len: 2u32
                 };
-                init_20_rec_components(comps, idx + 1u64)
+                init_20_rec_components(comps, index + 1u64)
             }
         }
     }
@@ -587,9 +587,9 @@ public machine test_proof_scope_unbounded_slices()
         graph_calls: @mutable [|ps|::ProofCallEdgeSpec],
         graph_bindings: @mutable [|ps|::ProofStaticBindingSpec],
         graph_cleanup: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires idx <= 40u64
+        requires index <= 40u64
             && identity_nonempty.length == 40u64
             && decls.length == 40u64
             && headers.length == 40u64
@@ -606,25 +606,25 @@ public machine test_proof_scope_unbounded_slices()
             && graph_calls.length == 40u64
             && graph_bindings.length == 40u64
             && graph_cleanup.length == 40u64
-        terminates by 40u64 - idx {
-        match idx >= 40u64 {
+        terminates by 40u64 - index {
+        match index >= 40u64 {
             true -> {},
             false -> {
-                let d: u32 = (idx + 1u64) as u32;
-                let pair_base: u32 = ((idx / 2u64) * 2u64 + 1u64) as u32;
-                let mate: u32 = match (idx % 2u64) == 0u64 {
+                let depth: u32 = (index + 1u64) as u32;
+                let pair_base: u32 = ((index / 2u64) * 2u64 + 1u64) as u32;
+                let mate: u32 = match (index % 2u64) == 0u64 {
                     true -> pair_base + 1u32,
                     false -> pair_base
                 };
-                identity_nonempty[idx] = true;
-                decls[idx] = |ps|::ProofScopeDeclSpec {
+                identity_nonempty[index] = true;
+                decls[index] = |ps|::ProofScopeDeclSpec {
                     kind: |ps|::PS_DECL_CALLABLE,
-                    identity_index: d,
+                    identity_index: depth,
                     has_nonempty_text: true,
-                    callable_identity: d
+                    callable_identity: depth
                 };
-                headers[idx] = |ps|::ProofCallableHeaderSpec {
-                    declaration: d,
+                headers[index] = |ps|::ProofCallableHeaderSpec {
+                    declaration: depth,
                     has_package: true,
                     package_id: 7u32,
                     eval_ok: true,
@@ -635,48 +635,52 @@ public machine test_proof_scope_unbounded_slices()
                     eval_selections_ok: true,
                     eval_selections_nonempty_reason: true,
                     callable_ok: true,
-                    callable_identity: d,
+                    callable_identity: depth,
                     callable_nonempty_reason: true,
                     sync_ok: true,
                     sync_nonempty_reason: true,
-                    sync_start: idx as u32,
+                    sync_start: index as u32,
                     sync_len: 1u32
                 };
-                sync_targets[idx] = |ps|::ProofSyncTargetSpec {
-                    declaration_identity: d,
+                sync_targets[index] = |ps|::ProofSyncTargetSpec {
+                    declaration_identity: depth,
                     has_application: false,
                     application_identity: 0u32
                 };
-                pending_eval_owners[idx] = d;
-                rec_members[idx] = d;
-                rec_calls[idx] = |ps|::ProofRecursiveCallSpec { caller: d, callee: mate, call_ordinal: 0u32 };
-                callables[idx] = |ps|::ProofCallableAssocSpec { present: true, declaration: d, callable_key: 5000u64 - idx };
-                plan_symbols[idx] = d;
-                plan_machines[idx] = |ps|::ProofPlanMachineSpec {
-                    machine: d,
-                    states_start: idx as u32,
+                pending_eval_owners[index] = depth;
+                rec_members[index] = depth;
+                rec_calls[index] = |ps|::ProofRecursiveCallSpec { caller: depth, callee: mate, call_ordinal: 0u32 };
+                callables[index] = |ps|::ProofCallableAssocSpec {
+                    present: true,
+                    declaration: depth,
+                    callable_key: 5000u64 - index
+                };
+                plan_symbols[index] = depth;
+                plan_machines[index] = |ps|::ProofPlanMachineSpec {
+                    machine: depth,
+                    states_start: index as u32,
                     states_len: 1u32,
-                    binders_start: idx as u32,
+                    binders_start: index as u32,
                     binders_len: 1u32
                 };
-                plan_deps[idx] = d;
-                plan_providers[idx] = |ps|::ProofProviderCandidateSpec { requirement: d, realization: mate };
-                graph_machines[idx] = |ps|::ProofCallSummarySpec { machine: d, calls_start: idx as u32, calls_len: 1u32 };
-                graph_calls[idx] = |ps|::ProofCallEdgeSpec {
+                plan_deps[index] = depth;
+                plan_providers[index] = |ps|::ProofProviderCandidateSpec { requirement: depth, realization: mate };
+                graph_machines[index] = |ps|::ProofCallSummarySpec { machine: depth, calls_start: index as u32, calls_len: 1u32 };
+                graph_calls[index] = |ps|::ProofCallEdgeSpec {
                     binder: 0u32,
                     callee: mate,
-                    state: d,
+                    state: depth,
                     operator: 0u32,
-                    args_start: idx as u32,
+                    args_start: index as u32,
                     args_len: 1u32
                 };
-                graph_bindings[idx] = |ps|::ProofStaticBindingSpec {
-                    parameter: d,
+                graph_bindings[index] = |ps|::ProofStaticBindingSpec {
+                    parameter: depth,
                     selected: mate,
                     args_start: 0u32,
                     args_len: 0u32
                 };
-                graph_cleanup[idx] = d;
+                graph_cleanup[index] = depth;
                 init_40_tables(
                     identity_nonempty,
                     decls,
@@ -694,7 +698,7 @@ public machine test_proof_scope_unbounded_slices()
                     graph_calls,
                     graph_bindings,
                     graph_cleanup,
-                    idx + 1u64
+                    index + 1u64
                 )
             }
         }

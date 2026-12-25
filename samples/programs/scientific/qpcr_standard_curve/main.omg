@@ -263,11 +263,11 @@ machine main(
     )
         requires application.index >= 0 && application.index < 8
         terminates? {
-        let x: f64 = application.logarithms[application.index as - |numeric_policy|::Wrapping] - application.mean_x;
-        let y: f64 = application.cycles[application.index as - |numeric_policy|::Wrapping] - application.mean_y;
-        application.variance_x = application.variance_x + x * x;
-        application.variance_y = application.variance_y + y * y;
-        application.covariance = application.covariance + x * y;
+        let first_value: f64 = application.logarithms[application.index as - |numeric_policy|::Wrapping] - application.mean_x;
+        let second_value: f64 = application.cycles[application.index as - |numeric_policy|::Wrapping] - application.mean_y;
+        application.variance_x = application.variance_x + first_value * first_value;
+        application.variance_y = application.variance_y + second_value * second_value;
+        application.covariance = application.covariance + first_value * second_value;
         application.index = application.index + 1;
         transition {
             _ -> moments(application)

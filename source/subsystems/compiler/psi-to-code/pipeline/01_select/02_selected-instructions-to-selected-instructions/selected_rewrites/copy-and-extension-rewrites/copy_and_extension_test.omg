@@ -814,32 +814,32 @@ public machine test_wired_all_copy_and_extension_rewrites_entrypoints(
 
 machine init_280_vregs_loop(
     vregs: @mutable [|cr|::VirtualRegister],
-    idx: u64
+    index: u64
 )
-    requires vregs.length == 280u64 && idx <= 280u64
-    terminates by 280u64 - idx {
-    transition idx < 280u64 {
+    requires vregs.length == 280u64 && index <= 280u64
+    terminates by 280u64 - index {
+    transition index < 280u64 {
         false -> {},
         true -> {
-            vregs[idx] = |cr|::VirtualRegister {
-                id: idx as u32,
-                origin_kind: match idx == 1u64 {
+            vregs[index] = |cr|::VirtualRegister {
+                id: index as u32,
+                origin_kind: match index == 1u64 {
                     true -> |cr|::ORIGIN_INSTRUCTION_RESULT,
                     false ->
-                        match idx == 2u64 {
+                        match index == 2u64 {
                             true -> |cr|::ORIGIN_INSTRUCTION_RESULT,
                             false -> |cr|::ORIGIN_OTHER
                         }
                 },
-                origin_instruction: match idx == 1u64 {
+                origin_instruction: match index == 1u64 {
                     true -> 10u32,
                     false ->
-                        match idx == 2u64 {
+                        match index == 2u64 {
                             true -> 12u32,
                             false -> 0u32
                         }
                 },
-                origin_operand: match idx == 1u64 || idx == 2u64 {
+                origin_operand: match index == 1u64 || index == 2u64 {
                     true -> 1u16,
                     false -> 0u16
                 },
@@ -849,7 +849,7 @@ machine init_280_vregs_loop(
                 scalar_type: 1u16,
                 reg_class: 0u16
             };
-            init_280_vregs_loop(vregs, idx + 1u64)
+            init_280_vregs_loop(vregs, index + 1u64)
         }
     }
 }

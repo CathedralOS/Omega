@@ -104,9 +104,9 @@ public machine validate(
     )
         requires index < 4
         terminates? {
-        let d: Disk = lab.disks[index];
-        transition d.mass >= 0.1 && d.mass <= 10.0 && d.radius >= 0.1 && d.radius <= 2.0 && d.x >= -100.0 && d.x <= 100.0 && d.y >= -100.0 && d.y <= 100.0
-                && d.vx >= -10.0 && d.vx <= 10.0 && d.vy >= -10.0 && d.vy <= 10.0 {
+        let depth: Disk = lab.disks[index];
+        transition depth.mass >= 0.1 && depth.mass <= 10.0 && depth.radius >= 0.1 && depth.radius <= 2.0 && depth.x >= -100.0 && depth.x <= 100.0
+                && depth.y >= -100.0 && depth.y <= 100.0 && depth.vx >= -10.0 && depth.vx <= 10.0 && depth.vy >= -10.0 && depth.vy <= 10.0 {
             true -> next(lab, index),
             _ -> done()
         }
@@ -155,11 +155,11 @@ public machine validate(
     )
         requires left < 4 && right < 4
         terminates? {
-        let a: Disk = lab.disks[left];
-        let b: Disk = lab.disks[right];
-        let dx: f64 = b.x - a.x;
-        let dy: f64 = b.y - a.y;
-        let radius: f64 = a.radius + b.radius;
+        let first: Disk = lab.disks[left];
+        let second: Disk = lab.disks[right];
+        let dx: f64 = second.x - first.x;
+        let dy: f64 = second.y - first.y;
+        let radius: f64 = first.radius + second.radius;
         transition dx * dx + dy * dy >= radius * radius - 0.000000001 {
             true -> next_right(lab, left, right),
             _ -> done()

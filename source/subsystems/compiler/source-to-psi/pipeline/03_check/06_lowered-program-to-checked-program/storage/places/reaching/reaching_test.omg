@@ -553,14 +553,14 @@ public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
     _ = |lat|::add_seed_supply(@mutable oob_seed_eqs[..], 0u64, |lat|::supply_boundary(99u64, 3u64), |lat|::INIT_NOT_ASKED);
     let zero_off: [u64; 2] = [0u64, 0u64];
     mutable q1: [bool8; 1];
-    mutable p1: [u64; 1];
+    mutable second_param: [u64; 1];
     let oob_val_out: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
         @mutable oob_seed_eqs[..],
         1u64,
         @zero_off[..],
         @csr_edges[0u64..0u64],
         @mutable q1[..],
-        @mutable p1[..],
+        @mutable second_param[..],
         @empty_fb[0u64..0u64],
         @value_owners[..],
         @extent_owners[..],
@@ -584,7 +584,7 @@ public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
         @zero_off[..],
         @csr_edges[0u64..0u64],
         @mutable q1[..],
-        @mutable p1[..],
+        @mutable second_param[..],
         @empty_fb[0u64..0u64],
         @oob_owners[..],
         @extent_owners[..],
@@ -608,7 +608,7 @@ public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
         @zero_off[..],
         @csr_edges[0u64..0u64],
         @mutable q1[..],
-        @mutable p1[..],
+        @mutable second_param[..],
         @bad_fb[..],
         @value_owners[..],
         @extent_owners[..],

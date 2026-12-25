@@ -205,17 +205,17 @@ machine lex_omega_for_subset(
     machine count_hashes(
         text: @[u8],
         scan_position: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires scan_position <= text.length
         reaches none
         terminates by text.length - scan_position {
         transition scan_position < text.length {
-            false -> acc,
+            false -> accumulator,
             true ->
                 match text[scan_position] == 35 {
-                    true -> count_hashes(text, scan_position + 1, acc +| 1),
-                    false -> acc
+                    true -> count_hashes(text, scan_position + 1, accumulator +| 1),
+                    false -> accumulator
                 }
         }
     }

@@ -468,12 +468,12 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
         caps: @mutable [|lr|::CapturedSupplyRow],
         dapps: @mutable [|lr|::DataImplAppRow],
         tapps: @mutable [|lr|::TraitImplAppRow],
-        idx: u64,
+        index: u64,
         app_desc: u32
     )
-        requires caps.length >= 160u64 && dapps.length >= 80u64 && tapps.length >= 80u64 && idx <= 80u64 && app_desc <= 80u32
-        terminates by 80u64 - idx {
-        transition idx < 80u64 && app_desc > 0u32 {
+        requires caps.length >= 160u64 && dapps.length >= 80u64 && tapps.length >= 80u64 && index <= 80u64 && app_desc <= 80u32
+        terminates by 80u64 - index {
+        transition index < 80u64 && app_desc > 0u32 {
             false -> {},
             true -> {
                 let sig: u64 = 1000u64 + (app_desc as u64);
@@ -483,15 +483,15 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
                     decls_start: 0u32,
                     decls_len: 1u32
                 };
-                caps[idx] = cap_row;
-                caps[80u64 + idx] = cap_row;
-                dapps[idx] = |lr|::DataImplAppRow {
+                caps[index] = cap_row;
+                caps[80u64 + index] = cap_row;
+                dapps[index] = |lr|::DataImplAppRow {
                     id: app_desc,
                     lexical_owner: 101u32,
                     supplying_application: app_desc,
                     conformance_app_sig: sig
                 };
-                tapps[idx] = |lr|::TraitImplAppRow {
+                tapps[index] = |lr|::TraitImplAppRow {
                     id: app_desc,
                     source_owner: 101u32,
                     supplying_owner: 200u32,
@@ -499,24 +499,24 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
                     scope_arg_owner: 7u32,
                     scope_app_sig: 700u64
                 };
-                fill_big_retention(caps, dapps, tapps, idx + 1u64, app_desc - 1u32)
+                fill_big_retention(caps, dapps, tapps, index + 1u64, app_desc - 1u32)
             }
         }
     }
 
     machine verify_big_supplies(
         pairs: @[|lr|::SupplyPair],
-        idx: u64,
+        index: u64,
         expected_app: u32
     )
-        requires pairs.length >= 80u64 && idx <= 80u64 && expected_app <= 81u32
-        terminates by 80u64 - idx
+        requires pairs.length >= 80u64 && index <= 80u64 && expected_app <= 81u32
+        terminates by 80u64 - index
         crashes? Trap {
-        transition idx < 80u64 && expected_app <= 80u32 {
+        transition index < 80u64 && expected_app <= 80u32 {
             false -> {},
             true -> {
-                assert_check(pairs[idx].supplying_application == expected_app && pairs[idx].conformance_app_sig == 1000u64 + (expected_app as u64));
-                verify_big_supplies(pairs, idx + 1u64, expected_app + 1u32)
+                assert_check(pairs[index].supplying_application == expected_app && pairs[index].conformance_app_sig == 1000u64 + (expected_app as u64));
+                verify_big_supplies(pairs, index + 1u64, expected_app + 1u32)
             }
         }
     }
@@ -604,30 +604,30 @@ public machine test_type_occurrences_unbounded_slices_above_64(
         cps: @mutable [|to|::DeclarationCopyRow],
         owns: @mutable [u32],
         occs: @mutable [|to|::TypeOccurrenceRow],
-        idx: u64
+        index: u64
     )
-        requires syms.length == 80u64 && cps.length == 81u64 && owns.length == 80u64 && occs.length == 82u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires syms.length == 80u64 && cps.length == 81u64 && owns.length == 80u64 && occs.length == 82u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let sym_id: u32 = (idx + 1u64) as u32;
-                let owner_desc: u32 = (80u64 - idx) as u32;
-                syms[idx] = |to|::SymbolRow {
+                let sym_id: u32 = (index + 1u64) as u32;
+                let owner_desc: u32 = (80u64 - index) as u32;
+                syms[index] = |to|::SymbolRow {
                     symbol: sym_id,
                     parent: |to|::TO_INVALID_SYM,
                     kind: |to|::TO_KIND_MACHINE
                 };
-                cps[idx] = |to|::DeclarationCopyRow {
+                cps[index] = |to|::DeclarationCopyRow {
                     symbol: sym_id,
                     kind: |to|::TO_KIND_MACHINE,
                     is_current: false,
                     header_sig: 100u64 + (sym_id as u64),
                     desc_id: 500u32 + sym_id
                 };
-                owns [idx] = owner_desc;
-                occs[idx] = |to|::TypeOccurrenceRow { lexical_owner: sym_id, occurrence_id: 1000u32 + sym_id };
-                fill_graph(syms, cps, owns, occs, idx + 1u64)
+                owns [index] = owner_desc;
+                occs[index] = |to|::TypeOccurrenceRow { lexical_owner: sym_id, occurrence_id: 1000u32 + sym_id };
+                fill_graph(syms, cps, owns, occs, index + 1u64)
             }
         }
     }

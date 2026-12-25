@@ -23,18 +23,18 @@ machine assert_true(
 public machine test_loc_set_and_arrivals()
     satisfies DescriptorLifetimesTransportTests::run
     crashes? Trap {
-    let e: |lsa|::LocSet128 = |lsa|::loc_set_empty();
-    let r1: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(e, 3u64);
-    let r2: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(r1.set, 3u64);
+    let element: |lsa|::LocSet128 = |lsa|::loc_set_empty();
+    let second_value: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(element, 3u64);
+    let r2: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(second_value.set, 3u64);
     let r3: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(r2.set, 70u64);
-    let b1: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(e, 70u64);
+    let b1: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(element, 70u64);
     let b2: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(b1.set, 99u64);
 
     let un: |lsa|::LocSetInsertResult = |lsa|::loc_set_union(r3.set, b2.set);
     let inter: |lsa|::LocSet128 = |lsa|::loc_set_intersect(r3.set, b2.set);
 
-    assert_true(|lsa|::loc_set_is_empty(e));
-    assert_true(r1.changed);
+    assert_true(|lsa|::loc_set_is_empty(element));
+    assert_true(second_value.changed);
     assert_true(!r2.changed);
     assert_true(r3.changed);
     assert_true(|lsa|::loc_set_contains(r3.set, 3u64));
@@ -135,20 +135,20 @@ public machine test_authority_transport_may_vs_must()
 public machine test_occurrence_key_and_backward_liveness()
     satisfies DescriptorLifetimesTransportTests::run
     crashes? Trap {
-    let k: u64 = |at|::occ_key(12u64, 5u64);
-    assert_true((k & 4294967295u64) == 12u64);
-    assert_true((k >> 32u64) == 5u64);
+    let key: u64 = |at|::occ_key(12u64, 5u64);
+    assert_true((key & 4294967295u64) == 12u64);
+    assert_true((key >> 32u64) == 5u64);
     assert_true(|at|::root_bit(65u64) == 2u64);
 
     // Chain: 0 -> 1 -> 2, and isolated node 3.
     // Observing node 2 marks {0, 1, 2} = 0b0111 = 7 live, leaving node 3 dead.
-    let g: |at|::PredGraph4 = |at|::PredGraph4 {
+    let group: |at|::PredGraph4 = |at|::PredGraph4 {
         p0_preds: 0u64,
         p1_preds: 1u64,
         p2_preds: 2u64,
         p3_preds: 0u64
     };
-    let live: u64 = |at|::backward_mark_live(g, 4u64);
+    let live: u64 = |at|::backward_mark_live(group, 4u64);
     assert_true(live == 7u64);
 }
 
@@ -171,18 +171,18 @@ public machine test_flat_transport_loc_table_overflow_and_captures()
     let k_missing: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 99u64, field: 7u64 };
 
     // Linear mode (<= 8 entries) + dedup
-    let r0: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(@mutable locs[..], @mutable hashes[..], 0u64, @mutable buckets[..], false, k0);
+    let first_value: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(@mutable locs[..], @mutable hashes[..], 0u64, @mutable buckets[..], false, k0);
     let r0_dup: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
         @mutable locs[..],
         @mutable hashes[..],
-        r0.next_len,
+        first_value.next_len,
         @mutable buckets[..],
-        r0.table_active,
+        first_value.table_active,
         k0
     );
-    assert_true(r0.ok && r0.id == 0u64 && r0_dup.ok && r0_dup.id == 0u64);
+    assert_true(first_value.ok && first_value.id == 0u64 && r0_dup.ok && r0_dup.id == 0u64);
     assert_true(!r0_dup.table_active);
-    let r1: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+    let second_value: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
         @mutable locs[..],
         @mutable hashes[..],
         r0_dup.next_len,
@@ -193,9 +193,9 @@ public machine test_flat_transport_loc_table_overflow_and_captures()
     let r2: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
         @mutable locs[..],
         @mutable hashes[..],
-        r1.next_len,
+        second_value.next_len,
         @mutable buckets[..],
-        r1.table_active,
+        second_value.table_active,
         k2
     );
     let r3: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
@@ -470,7 +470,7 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
     machine intern_locs(
         locs: @mutable [|fio|::TransportLocKey],
         hashes: @mutable [u64],
-        len: u64,
+        length: u64,
         buckets: @mutable [u64],
         active: bool8,
         step: u64,
@@ -480,18 +480,18 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
         terminates by limit - step
         crashes? Trap {
         transition step == limit {
-            true -> |fio|::LocInternSliceResult { ok: true, id: 0u64, next_len: len, table_active: active },
+            true -> |fio|::LocInternSliceResult { ok: true, id: 0u64, next_len: length, table_active: active },
             false -> {
-                let res: |fio|::LocInternSliceResult = |entry|::transport_loc_table_intern_slices(
+                let outcome: |fio|::LocInternSliceResult = |entry|::transport_loc_table_intern_slices(
                     locs,
                     hashes,
-                    len,
+                    length,
                     buckets,
                     active,
                     |fio|::TransportLocKey { root: step + 1u64, field: step * 10u64 }
                 );
-                assert_true(res.ok && res.id == step && res.next_len == step + 1u64);
-                intern_locs(locs, hashes, res.next_len, buckets, res.table_active, step + 1u64, limit)
+                assert_true(outcome.ok && outcome.id == step && outcome.next_len == step + 1u64);
+                intern_locs(locs, hashes, outcome.next_len, buckets, outcome.table_active, step + 1u64, limit)
             }
         }
     }
@@ -507,9 +507,9 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
         transition step == total {
             true -> step,
             false -> {
-                let b: u64 = total - step;
-                let res: |fio|::OverflowUpdateSliceResult = |entry|::transport_overflow_union_mask_slices(entries, step, b, b * 10u64, b);
-                assert_true(res.ok && res.next_len == step + 1u64);
+                let right: u64 = total - step;
+                let outcome: |fio|::OverflowUpdateSliceResult = |entry|::transport_overflow_union_mask_slices(entries, step, right, right * 10u64, right);
+                assert_true(outcome.ok && outcome.next_len == step + 1u64);
                 fill_overflows_desc(entries, step + 1u64, total)
             }
         }
@@ -526,10 +526,14 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
         transition step == total {
             true -> step,
             false -> {
-                let pos: u64 = total - step;
-                let key: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: pos, source_id: pos * 2u64, dest_id: pos * 3u64 };
-                let res: |fio|::ResidenceCaptureInsertSliceResult = |entry|::transport_residence_capture_insert_slices(entries, step, key);
-                assert_true(res.ok && res.next_len == step + 1u64);
+                let cursor_position: u64 = total - step;
+                let key: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey {
+                    position: cursor_position,
+                    source_id: cursor_position * 2u64,
+                    dest_id: cursor_position * 3u64
+                };
+                let outcome: |fio|::ResidenceCaptureInsertSliceResult = |entry|::transport_residence_capture_insert_slices(entries, step, key);
+                assert_true(outcome.ok && outcome.next_len == step + 1u64);
                 fill_captures_desc(entries, step + 1u64, total)
             }
         }

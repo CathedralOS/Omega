@@ -591,7 +591,7 @@ machine run_doctor_cmd(
                     crash Trap;
                 },
                 |bytes|::BufferCreateOutcome::Ok { buffer as err_buffer } -> {
-                    let env: [@[u8]; 3] = [
+                    let environment: [@[u8]; 3] = [
                         "GIT_TERMINAL_PROMPT=0",
                         "GIT_HTTP_LOW_SPEED_LIMIT=100",
                         "GIT_HTTP_LOW_SPEED_TIME=20"
@@ -600,7 +600,7 @@ machine run_doctor_cmd(
                         program,
                         arguments,
                         working_directory,
-                        @env[..],
+                        @environment[..],
                         30000u64,
                         move out_storage,
                         move err_buffer
@@ -915,7 +915,7 @@ machine check_rust_toolchain(
     }
 
     machine build_rustc_fail(
-        msg: @[u8],
+        message: @[u8],
         has_channel: bool8,
         channel: @[u8]
     ) -> |ceiling|::CheckEntry
@@ -930,7 +930,7 @@ machine check_rust_toolchain(
                 match |bytes|::buffer_append_bytes(move work_buffer, "rustc --version failed: ") {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed,
                     |bytes|::BufferAppendOutcome::Ok { buffer as ok1 } ->
-                        match |bytes|::buffer_append_bytes(move ok1, msg) {
+                        match |bytes|::buffer_append_bytes(move ok1, message) {
                             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed,
                             |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready
                         }

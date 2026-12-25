@@ -44,17 +44,17 @@ machine require_true(
 }
 
 machine copy_lit_loop(
-    dst: @mutable [u8; 512],
+    destination: @mutable [u8; 512],
     base: u64,
     lit: @[u8],
-    idx: u64
+    index: u64
 )
-    requires base <= 512u64, lit.length <= 512u64 - base, idx <= lit.length
-    terminates by lit.length - idx {
-    transition idx < lit.length {
+    requires base <= 512u64, lit.length <= 512u64 - base, index <= lit.length
+    terminates by lit.length - index {
+    transition index < lit.length {
         true -> {
-            dst[base + idx] = lit[idx];
-            copy_lit_loop(dst, base, lit, idx + 1u64)
+            destination[base + index] = lit[index];
+            copy_lit_loop(destination, base, lit, index + 1u64)
         },
         false -> {}
     }
@@ -140,20 +140,20 @@ machine make_name_expr(
     bufs: @mutable ProjectionBufs,
     name: @[u8]
 ) -> |pp|::ExprNode {
-    let e: |pp|::ExprNode = |pp|::empty_expr();
+    let expression: |pp|::ExprNode = |pp|::empty_expr();
     |pp|::ExprNode {
         kind: |pp|::EXPR_NAME,
         name_seg_count: 1,
         name_first: push_str(bufs, name),
         has_application: false,
-        str_val: e.str_val,
+        str_val: expression.str_val,
         str_valid_utf8: true,
-        ctor_name: e.ctor_name,
+        ctor_name: expression.ctor_name,
         field_start: 0,
         field_len: 0,
         receiver_valid: false,
         receiver_expr: 0,
-        target: e.target,
+        target: expression.target,
         target_is_static: false,
         has_machine_args: false,
         has_evidence_args: false,
@@ -167,23 +167,23 @@ machine make_name_expr(
 
 machine make_str_expr(
     bufs: @mutable ProjectionBufs,
-    val: @[u8],
+    value: @[u8],
     valid_utf8: bool8
 ) -> |pp|::ExprNode {
-    let e: |pp|::ExprNode = |pp|::empty_expr();
+    let expression: |pp|::ExprNode = |pp|::empty_expr();
     |pp|::ExprNode {
         kind: |pp|::EXPR_STRING,
         name_seg_count: 0,
-        name_first: e.name_first,
+        name_first: expression.name_first,
         has_application: false,
-        str_val: push_str(bufs, val),
+        str_val: push_str(bufs, value),
         str_valid_utf8: valid_utf8,
-        ctor_name: e.ctor_name,
+        ctor_name: expression.ctor_name,
         field_start: 0,
         field_len: 0,
         receiver_valid: false,
         receiver_expr: 0,
-        target: e.target,
+        target: expression.target,
         target_is_static: false,
         has_machine_args: false,
         has_evidence_args: false,
@@ -201,20 +201,20 @@ machine make_struct_expr(
     fstart: u64,
     flen: u64
 ) -> |pp|::ExprNode {
-    let e: |pp|::ExprNode = |pp|::empty_expr();
+    let expression: |pp|::ExprNode = |pp|::empty_expr();
     |pp|::ExprNode {
         kind: |pp|::EXPR_STRUCT,
         name_seg_count: 0,
-        name_first: e.name_first,
+        name_first: expression.name_first,
         has_application: false,
-        str_val: e.str_val,
+        str_val: expression.str_val,
         str_valid_utf8: true,
         ctor_name: push_str(bufs, ctor),
         field_start: fstart,
         field_len: flen,
         receiver_valid: false,
         receiver_expr: 0,
-        target: e.target,
+        target: expression.target,
         target_is_static: false,
         has_machine_args: false,
         has_evidence_args: false,
@@ -235,15 +235,15 @@ machine make_call_expr(
     astart: u64,
     alen: u64
 ) -> |pp|::ExprNode {
-    let e: |pp|::ExprNode = |pp|::empty_expr();
+    let expression: |pp|::ExprNode = |pp|::empty_expr();
     |pp|::ExprNode {
         kind: |pp|::EXPR_CALL,
         name_seg_count: 0,
-        name_first: e.name_first,
+        name_first: expression.name_first,
         has_application: false,
-        str_val: e.str_val,
+        str_val: expression.str_val,
         str_valid_utf8: true,
-        ctor_name: e.ctor_name,
+        ctor_name: expression.ctor_name,
         field_start: 0,
         field_len: 0,
         receiver_valid: recv_valid,
@@ -264,20 +264,20 @@ machine make_borrow_expr(
     is_exclusive: bool8,
     target: u64
 ) -> |pp|::ExprNode {
-    let e: |pp|::ExprNode = |pp|::empty_expr();
+    let expression: |pp|::ExprNode = |pp|::empty_expr();
     |pp|::ExprNode {
         kind: |pp|::EXPR_BORROW,
         name_seg_count: 0,
-        name_first: e.name_first,
+        name_first: expression.name_first,
         has_application: false,
-        str_val: e.str_val,
+        str_val: expression.str_val,
         str_valid_utf8: true,
-        ctor_name: e.ctor_name,
+        ctor_name: expression.ctor_name,
         field_start: 0,
         field_len: 0,
         receiver_valid: false,
         receiver_expr: 0,
-        target: e.target,
+        target: expression.target,
         target_is_static: false,
         has_machine_args: false,
         has_evidence_args: false,
@@ -469,7 +469,7 @@ public machine test_direct_and_aliased_rows_and_sources(
         local_is_mutable: false
     };
 
-    let res: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
+    let outcome: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -485,19 +485,23 @@ public machine test_direct_and_aliased_rows_and_sources(
         @mutable bufs.staged[..],
         @mutable bufs.projected[..]
     );
-    require_true(res.err == |pp|::PROJ_OK && res.row_count == 3u64 && res.accepted_call_count == 6u64);
-    let r0: |pp|::ProjectedRow = bufs.projected[0];
-    require_true(r0.source_kind == |pp|::SOURCE_KIND_PATH && !r0.has_alias && |pp|::span_eq_lit(@bufs.pool[..], r0.primary_span, "math"));
-    let r1: |pp|::ProjectedRow = bufs.projected[1];
-    require_true(r1.source_kind == |pp|::SOURCE_KIND_GIT && r1.has_alias && |pp|::span_eq_lit(@bufs.pool[..], r1.alias_span, "aliased_git") && |pp|::span_eq_lit(
+    require_true(outcome.err == |pp|::PROJ_OK && outcome.row_count == 3u64 && outcome.accepted_call_count == 6u64);
+    let first_value: |pp|::ProjectedRow = bufs.projected[0];
+    require_true(first_value.source_kind == |pp|::SOURCE_KIND_PATH && !first_value.has_alias && |pp|::span_eq_lit(
         @bufs.pool[..],
-        r1.primary_span,
-        "https://example/repo.git"
-    ) && |pp|::span_eq_lit(@bufs.pool[..], r1.revision_span, "v1") && r1.selection_kind == |pp|::SELECTION_NAMED && |pp|::span_eq_lit(
-        @bufs.pool[..],
-        r1.selection_package,
-        "sub-pkg"
+        first_value.primary_span,
+        "math"
     ));
+    let second_value: |pp|::ProjectedRow = bufs.projected[1];
+    require_true(second_value.source_kind == |pp|::SOURCE_KIND_GIT && second_value.has_alias && |pp|::span_eq_lit(
+        @bufs.pool[..],
+        second_value.alias_span,
+        "aliased_git"
+    ) && |pp|::span_eq_lit(@bufs.pool[..], second_value.primary_span, "https://example/repo.git") && |pp|::span_eq_lit(
+        @bufs.pool[..],
+        second_value.revision_span,
+        "v1"
+    ) && second_value.selection_kind == |pp|::SELECTION_NAMED && |pp|::span_eq_lit(@bufs.pool[..], second_value.selection_package, "sub-pkg"));
     let r2: |pp|::ProjectedRow = bufs.projected[2];
     require_true(r2.source_kind == |pp|::SOURCE_KIND_BUNDLED && !r2.has_alias && |pp|::span_eq_lit(@bufs.pool[..], r2.primary_span, "omega-core"));
 
@@ -720,16 +724,16 @@ public machine test_negative_rows_and_git_fields(
     machine fill_selection_fields(
         fields: @mutable [|pp|::StructFieldNode],
         sel_name: |pp|::TextSpan,
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires idx <= count && count <= fields.length
-        terminates by count - idx {
-        transition idx < count {
+        requires index <= count && count <= fields.length
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                fields[idx] = |pp|::StructFieldNode { name: sel_name, value_expr: 0u64 };
-                fill_selection_fields(fields, sel_name, idx + 1u64, count)
+                fields[index] = |pp|::StructFieldNode { name: sel_name, value_expr: 0u64 };
+                fill_selection_fields(fields, sel_name, index + 1u64, count)
             }
         }
     }

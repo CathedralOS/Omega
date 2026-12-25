@@ -199,7 +199,7 @@ public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
     func_insts[4].byte_offset = 8u64;
     func_insts[4].byte_width = 8u64;
 
-    let res: |dls|::DeadStorePassResult = run_stores(
+    let outcome: |dls|::DeadStorePassResult = run_stores(
         @func_slots[..],
         @mutable func_blocks[..],
         @mutable func_insts[..],
@@ -207,8 +207,8 @@ public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
         @mutable func_states[..]
     );
     let hi_mask: u64 = |dls|::byte_range_mask(8u64, 8u64);
-    assert_eq_bool(res.any_removed, true);
-    assert_eq_u64(res.removed_count, 1u64);
+    assert_eq_bool(outcome.any_removed, true);
+    assert_eq_u64(outcome.removed_count, 1u64);
     assert_eq_u64(func_states[0].live_out, hi_mask);
     assert_eq_u64(func_states[1].live_in, hi_mask);
     assert_eq_u64(func_blocks[0].inst_count, 1u64);
@@ -334,7 +334,7 @@ public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()
     func_insts[5].byte_width = 8u64;
     func_insts[5].has_obligations = true;
 
-    let res: |dls|::DeadStorePassResult = run_stores(
+    let outcome: |dls|::DeadStorePassResult = run_stores(
         @func_slots[..],
         @mutable func_blocks[..],
         @mutable func_insts[..],
@@ -342,8 +342,8 @@ public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()
         @mutable func_states[..]
     );
     // Only instruction 1 (index 0) is removed; provenance (ops=8, work=3) transfers to host instruction 10 (now at index 2).
-    assert_eq_bool(res.any_removed, true);
-    assert_eq_u64(res.removed_count, 1u64);
+    assert_eq_bool(outcome.any_removed, true);
+    assert_eq_u64(outcome.removed_count, 1u64);
     assert_eq_u64(func_blocks[0].inst_count, 5u64);
     assert_eq_u32(func_insts[2].instruction_id, 10u32);
     assert_eq_u64(func_insts[2].provenance_ops_mask, 8u64);
@@ -762,16 +762,16 @@ public machine test_dead_stores_fail_closed_on_oob_loads_and_untracked_slots()
 machine assert_u64_slices_eq(
     actual: @[u64],
     expected: @[u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= actual.length && actual.length == expected.length
-    terminates by actual.length - idx
+    requires index <= actual.length && actual.length == expected.length
+    terminates by actual.length - index
     crashes? Trap {
-    match idx >= actual.length {
+    match index >= actual.length {
         true -> {},
         false -> {
-            assert_eq_u64(actual[idx], expected[idx]);
-            assert_u64_slices_eq(actual, expected, idx + 1u64)
+            assert_eq_u64(actual[index], expected[index]);
+            assert_u64_slices_eq(actual, expected, index + 1u64)
         }
     }
 }
@@ -779,85 +779,85 @@ machine assert_u64_slices_eq(
 machine assert_work_slices_eq(
     actual: @[|prov|::WorkSettlementEntry],
     expected: @[|prov|::WorkSettlementEntry],
-    idx: u64
+    index: u64
 )
-    requires idx <= actual.length && actual.length == expected.length
-    terminates by actual.length - idx
+    requires index <= actual.length && actual.length == expected.length
+    terminates by actual.length - index
     crashes? Trap {
-    match idx >= actual.length {
+    match index >= actual.length {
         true -> {},
         false -> {
-            assert_eq_u32(actual[idx].site_kind as u32, expected[idx].site_kind as u32);
-            assert_eq_u64(actual[idx].site_id, expected[idx].site_id);
-            assert_eq_u64(actual[idx].units, expected[idx].units);
-            assert_work_slices_eq(actual, expected, idx + 1u64)
+            assert_eq_u32(actual[index].site_kind as u32, expected[index].site_kind as u32);
+            assert_eq_u64(actual[index].site_id, expected[index].site_id);
+            assert_eq_u64(actual[index].units, expected[index].units);
+            assert_work_slices_eq(actual, expected, index + 1u64)
         }
     }
 }
 
 machine copy_u64_buf(
-    src: @[u64],
-    dst: @mutable [u64],
-    len: u64,
-    idx: u64
+    source: @[u64],
+    destination: @mutable [u64],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= src.length && len <= dst.length && idx <= len
-    terminates by len - idx
+    requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
+    terminates by byte_length - index
     reaches none {
-    match idx >= len {
+    match index >= byte_length {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_u64_buf(src, dst, len, idx + 1u64)
+            destination[index] = source[index];
+            copy_u64_buf(source, destination, byte_length, index + 1u64)
         }
     }
 }
 
 machine copy_work_buf(
-    src: @[|prov|::WorkSettlementEntry],
-    dst: @mutable [|prov|::WorkSettlementEntry],
-    len: u64,
-    idx: u64
+    source: @[|prov|::WorkSettlementEntry],
+    destination: @mutable [|prov|::WorkSettlementEntry],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= src.length && len <= dst.length && idx <= len
-    terminates by len - idx
+    requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
+    terminates by byte_length - index
     reaches none {
-    match idx >= len {
+    match index >= byte_length {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_work_buf(src, dst, len, idx + 1u64)
+            destination[index] = source[index];
+            copy_work_buf(source, destination, byte_length, index + 1u64)
         }
     }
 }
 
 machine build_repeated_sources(
     count: u64,
-    pos: u64,
+    position: u64,
     op_pool: @mutable [u64],
     op_spans: @mutable [|prov|::SpanRange],
     work_pool: @mutable [|prov|::WorkSettlementEntry],
     work_spans: @mutable [|prov|::SpanRange],
     work_len: u64
 ) -> u64
-    requires count <= 64u64 && pos <= count
+    requires count <= 64u64 && position <= count
     requires count <= op_pool.length && count <= op_spans.length
     requires work_len <= 128u64 && 128u64 <= work_pool.length && count <= work_spans.length
-    requires work_len <= pos * 2u64
+    requires work_len <= position * 2u64
     ensures result <= 128u64
-    terminates by count - pos
+    terminates by count - position
     reaches none {
-    match pos >= count {
+    match position >= count {
         true -> work_len,
         false -> {
-            let identity: u64 = 1u64 + (pos * 13u64) % 37u64;
-            let units: u64 = pos + 1u64;
-            op_pool[pos] = identity;
-            op_spans[pos] = |prov|::SpanRange { start: pos, len: 1u64 };
-            match pos % 5u64 == 1u64 {
+            let identity: u64 = 1u64 + (position * 13u64) % 37u64;
+            let units: u64 = position + 1u64;
+            op_pool[position] = identity;
+            op_spans[position] = |prov|::SpanRange { start: position, len: 1u64 };
+            match position % 5u64 == 1u64 {
                 true -> {
-                    work_spans[pos] = |prov|::SpanRange { start: work_len, len: 0u64 };
-                    build_repeated_sources(count, pos + 1u64, op_pool, op_spans, work_pool, work_spans, work_len)
+                    work_spans[position] = |prov|::SpanRange { start: work_len, len: 0u64 };
+                    build_repeated_sources(count, position + 1u64, op_pool, op_spans, work_pool, work_spans, work_len)
                 },
                 false -> {
                     work_pool[work_len] = |prov|::WorkSettlementEntry {
@@ -870,8 +870,8 @@ machine build_repeated_sources(
                         site_id: identity,
                         units: 1u64
                     };
-                    work_spans[pos] = |prov|::SpanRange { start: work_len, len: 2u64 };
-                    build_repeated_sources(count, pos + 1u64, op_pool, op_spans, work_pool, work_spans, work_len + 2u64)
+                    work_spans[position] = |prov|::SpanRange { start: work_len, len: 2u64 };
+                    build_repeated_sources(count, position + 1u64, op_pool, op_spans, work_pool, work_spans, work_len + 2u64)
                 }
             }
         }
@@ -993,7 +993,7 @@ machine verify_batch_matches_single_count(
 
     machine apply_single_transfers(
         total_count: u64,
-        idx: u64,
+        index: u64,
         op_pool_ref: @[u64],
         op_spans_ref: @[|prov|::SpanRange],
         work_pool_ref: @[|prov|::WorkSettlementEntry],
@@ -1010,18 +1010,18 @@ machine verify_batch_matches_single_count(
         p_scratch: @mutable [u64],
         r_scratch: @mutable [bool8]
     ) -> [u64; 3]
-        requires total_count <= 64u64 && idx <= total_count
+        requires total_count <= 64u64 && index <= total_count
         requires total_count <= op_spans_ref.length && total_count <= work_spans_ref.length
         requires ops_len <= ops_cur.length && ops_cur.length == ops_tmp.length
         requires edges_len <= edges_cur.length && edges_cur.length == edges_tmp.length
         requires work_len <= work_cur.length && work_cur.length == work_tmp.length
-        terminates by total_count - idx
+        terminates by total_count - index
         crashes? Trap {
-        match idx >= total_count {
+        match index >= total_count {
             true -> [ops_len, edges_len, work_len],
             false -> {
-                let single_op_span: [|prov|::SpanRange; 1] = [op_spans_ref[idx]];
-                let single_work_span: [|prov|::SpanRange; 1] = [work_spans_ref[idx]];
+                let single_op_span: [|prov|::SpanRange; 1] = [op_spans_ref[index]];
+                let single_work_span: [|prov|::SpanRange; 1] = [work_spans_ref[index]];
                 let r_ops: |prov|::MergeResult = |prov|::merge_operations_transfers(
                     @ops_cur[0u64..ops_len],
                     op_pool_ref,
@@ -1046,7 +1046,7 @@ machine verify_batch_matches_single_count(
                         copy_work_buf(@work_tmp[..], work_cur, r_work.len, 0u64);
                         apply_single_transfers(
                             total_count,
-                            idx + 1u64,
+                            index + 1u64,
                             op_pool_ref,
                             op_spans_ref,
                             work_pool_ref,
@@ -1274,32 +1274,32 @@ machine verify_duplicate_newest_claims_count(
 
     machine fill_older(
         limit: u64,
-        idx: u64,
+        index: u64,
         op_p: @mutable [u64],
         op_s: @mutable [|prov|::SpanRange],
         work_p: @mutable [|prov|::WorkSettlementEntry],
         work_s: @mutable [|prov|::SpanRange]
     )
-        requires limit <= 31u64 && idx <= limit
+        requires limit <= 31u64 && index <= limit
         requires 40u64 <= op_p.length && 33u64 <= op_s.length
         requires 80u64 <= work_p.length && 33u64 <= work_s.length
-        terminates by limit - idx
+        terminates by limit - index
         reaches none {
-        match idx >= limit {
+        match index >= limit {
             true -> {},
             false -> {
-                let id: u64 = idx + 2u64;
-                op_p[idx] = id;
-                op_s[idx] = |prov|::SpanRange { start: idx, len: 1u64 };
-                let w: u64 = idx * 2u64;
-                work_p[w] = |prov|::WorkSettlementEntry {
+                let id: u64 = index + 2u64;
+                op_p[index] = id;
+                op_s[index] = |prov|::SpanRange { start: index, len: 1u64 };
+                let width: u64 = index * 2u64;
+                work_p[width] = |prov|::WorkSettlementEntry {
                     site_kind: |prov|::WORK_SITE_OPERATION,
                     site_id: id,
                     units: 1u64
                 };
-                work_p[w + 1u64] = |prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_EDGE, site_id: id, units: 1u64 };
-                work_s[idx] = |prov|::SpanRange { start: w, len: 2u64 };
-                fill_older(limit, idx + 1u64, op_p, op_s, work_p, work_s)
+                work_p[width + 1u64] = |prov|::WorkSettlementEntry { site_kind: |prov|::WORK_SITE_EDGE, site_id: id, units: 1u64 };
+                work_s[index] = |prov|::SpanRange { start: width, len: 2u64 };
+                fill_older(limit, index + 1u64, op_p, op_s, work_p, work_s)
             }
         }
     }
@@ -1514,25 +1514,25 @@ public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
 
     machine fill_large_inlined_pool(
         pool: @mutable [|prov|::InlinedObligationEntry],
-        idx: u64
+        index: u64
     )
-        requires pool.length == 24u64 && idx <= 12u64
-        terminates by 12u64 - idx
+        requires pool.length == 24u64 && index <= 12u64
+        terminates by 12u64 - index
         reaches none {
-        match idx >= 12u64 {
+        match index >= 12u64 {
             true -> {},
             false -> {
                 // Older span 0: first 6 overlap newest span 1 `(10, 0..6)`, next 6 are `(20, 6..12)`.
-                pool[idx] = |prov|::InlinedObligationEntry {
-                    machine_id: match idx < 6u64 {
+                pool[index] = |prov|::InlinedObligationEntry {
+                    machine_id: match index < 6u64 {
                         true -> 10u64,
                         false -> 20u64
                     },
-                    obligation_id: idx
+                    obligation_id: index
                 };
                 // Newest span 1: `(10, 0..12)`.
-                pool[12u64 + idx] = |prov|::InlinedObligationEntry { machine_id: 10u64, obligation_id: idx };
-                fill_large_inlined_pool(pool, idx + 1u64)
+                pool[12u64 + index] = |prov|::InlinedObligationEntry { machine_id: 10u64, obligation_id: index };
+                fill_large_inlined_pool(pool, index + 1u64)
             }
         }
     }
@@ -1544,18 +1544,18 @@ public machine test_wired_cleanup_subpackage_entrypoints()
     // licm-and-slot-analysis: hoist headroom + load hoist safety (positive + fail-closed).
     let hr: |lsa_licm|::Headroom = |cl|::licm_hoist_headroom(16u64, 4u64, 16u64, 6u64);
     require_true(hr.vec_headroom == 8u64 && hr.gpr_headroom == 4u64);
-    mutable q: |lsa_licm|::LoadHoistQuery;
-    q.root_kind = 4u8;
-    q.base_off = 0u32;
-    q.byte_offset = 8u32;
-    q.load_width = 8u32;
-    q.slot_size = 16u64;
-    require_true(|cl|::licm_load_hoist_safe(q));
-    q.is_escaped = true;
-    require_true(!|cl|::licm_load_hoist_safe(q));
-    q.is_escaped = false;
-    q.slot_size = 12u64;
-    require_true(!|cl|::licm_load_hoist_safe(q));
+    mutable quotient: |lsa_licm|::LoadHoistQuery;
+    quotient.root_kind = 4u8;
+    quotient.base_off = 0u32;
+    quotient.byte_offset = 8u32;
+    quotient.load_width = 8u32;
+    quotient.slot_size = 16u64;
+    require_true(|cl|::licm_load_hoist_safe(quotient));
+    quotient.is_escaped = true;
+    require_true(!|cl|::licm_load_hoist_safe(quotient));
+    quotient.is_escaped = false;
+    quotient.slot_size = 12u64;
+    require_true(!|cl|::licm_load_hoist_safe(quotient));
 }
 
 public machine test_vreg_locality_use_counts_and_provenance()
@@ -1612,7 +1612,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     mutable removed_flags: [bool8; 18];
 
     // 1. Positive twin: 6 dead stores in block 0 (slots 6..11) are eliminated and provenance transfers to terminator.
-    let res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores(
+    let outcome: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores(
         @slots[..],
         @mutable blocks[..],
         @mutable insts[..],
@@ -1622,7 +1622,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
         @mutable pred_sources[..],
         @mutable removed_flags[..]
     );
-    require_true(res.valid && res.any_removed && res.removed_count == 6u64 && blocks[0u64].inst_count == 6u64 && blocks[0u64].terminator_provenance_work_units == 6u64
+    require_true(outcome.valid && outcome.any_removed && outcome.removed_count == 6u64 && blocks[0u64].inst_count == 6u64 && blocks[0u64].terminator_provenance_work_units == 6u64
         && insts[0u64].slot_index == 0u64 && insts[5u64].slot_index == 5u64);
 
     // 2. Negative twin: out-of-range successor target fails closed (`!bad_res.valid`).
@@ -1654,16 +1654,16 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     require_true(!small_res.valid);
 
     machine init_slots(
-        s: @mutable [|dls|::SlotLayout],
-        i: u64
+        slice: @mutable [|dls|::SlotLayout],
+        index: u64
     )
-        requires s.length == 12u64 && i <= 12u64
-        terminates by 12u64 - i {
-        match i < 12u64 {
+        requires slice.length == 12u64 && index <= 12u64
+        terminates by 12u64 - index {
+        match index < 12u64 {
             false -> {},
             true -> {
-                s[i] = |dls|::SlotLayout { base_byte: i * 4u64, size_bytes: 4u64 };
-                init_slots(s, i + 1u64)
+                slice[index] = |dls|::SlotLayout { base_byte: index * 4u64, size_bytes: 4u64 };
+                init_slots(slice, index + 1u64)
             }
         }
     }
@@ -1671,44 +1671,44 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     machine init_blocks(
         bs: @mutable [|dls|::StoreCleanBlock],
         succs: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires bs.length == 24u64 && succs.length == 23u64 && i <= 24u64
-        terminates by 24u64 - i {
-        match i < 24u64 {
+        requires bs.length == 24u64 && succs.length == 23u64 && index <= 24u64
+        terminates by 24u64 - index {
+        match index < 24u64 {
             false -> {},
             true -> {
-                let istart: u64 = match i == 0u64 {
+                let istart: u64 = match index == 0u64 {
                     true -> 0u64,
                     false ->
-                        match i == 23u64 {
+                        match index == 23u64 {
                             true -> 12u64,
                             false -> 0u64
                         }
                 };
-                let icount: u64 = match i == 0u64 {
+                let icount: u64 = match index == 0u64 {
                     true -> 12u64,
                     false ->
-                        match i == 23u64 {
+                        match index == 23u64 {
                             true -> 6u64,
                             false -> 0u64
                         }
                 };
-                let scount: u64 = match i < 23u64 {
+                let scount: u64 = match index < 23u64 {
                     true -> 1u64,
                     false -> 0u64
                 };
-                let sstart: u64 = match i < 23u64 {
-                    true -> i,
+                let sstart: u64 = match index < 23u64 {
+                    true -> index,
                     false -> 0u64
                 };
-                match i < 23u64 {
+                match index < 23u64 {
                     true -> {
-                        succs[i] = i + 1u64;
+                        succs[index] = index + 1u64;
                     },
                     false -> {}
                 };
-                bs[i] = |dls|::StoreCleanBlock {
+                bs[index] = |dls|::StoreCleanBlock {
                     inst_start: istart,
                     inst_count: icount,
                     succ_start: sstart,
@@ -1719,26 +1719,26 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
                     terminator_provenance_ops_mask: 0u64,
                     terminator_provenance_work_units: 0u64
                 };
-                init_blocks(bs, succs, i + 1u64)
+                init_blocks(bs, succs, index + 1u64)
             }
         }
     }
 
     machine init_insts(
         ins: @mutable [|dls|::StoreCleanInstruction],
-        i: u64
+        index: u64
     )
-        requires ins.length == 18u64 && i <= 18u64
-        terminates by 18u64 - i {
-        match i < 18u64 {
+        requires ins.length == 18u64 && index <= 18u64
+        terminates by 18u64 - index {
+        match index < 18u64 {
             false -> {},
             true -> {
-                match i < 12u64 {
+                match index < 12u64 {
                     true -> {
-                        ins[i] = |dls|::StoreCleanInstruction {
-                            instruction_id: (100u64 + i) as u32,
+                        ins[index] = |dls|::StoreCleanInstruction {
+                            instruction_id: (100u64 + index) as u32,
                             kind_tag: |dls|::INST_STORE_RANGE,
-                            slot_index: i,
+                            slot_index: index,
                             byte_offset: 0u64,
                             byte_width: 4u64,
                             read_slot_index: 0u64,
@@ -1753,8 +1753,8 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
                         };
                     },
                     false -> {
-                        let sidx: u64 = i - 12u64;
-                        ins[i] = |dls|::StoreCleanInstruction {
+                        let sidx: u64 = index - 12u64;
+                        ins[index] = |dls|::StoreCleanInstruction {
                             instruction_id: (200u64 + sidx) as u32,
                             kind_tag: |dls|::INST_LOAD_RANGE,
                             slot_index: sidx,
@@ -1772,7 +1772,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
                         };
                     }
                 };
-                init_insts(ins, i + 1u64)
+                init_insts(ins, index + 1u64)
             }
         }
     }

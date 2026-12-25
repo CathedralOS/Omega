@@ -21,9 +21,9 @@ machine check_ticket(
     }
 
     machine finish(
-        t: Ticket
+        target: Ticket
     ) {
-        release(t);
+        release(target);
     }
 
     machine fail()
@@ -34,6 +34,6 @@ machine check_ticket(
 
 machine main()
     crashes? Trap {
-    let t: Ticket = Ticket { id: 7 };
-    check_ticket(t, true);
+    let target: Ticket = Ticket { id: 7 };
+    check_ticket(target, true);
 }

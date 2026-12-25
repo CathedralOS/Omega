@@ -38,22 +38,7 @@ public machine test_reaching_definitions_and_union_find_windows()
     mutable entry_masks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable queued: [bool8; 5] = [false, false, false, false, false];
     mutable queue: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     require_ok(|sl|::compute_reaching_entries(
         @last_def[..],
@@ -723,13 +708,17 @@ public machine test_runtime_spill_admission_reload_synthesis_and_streams()
         from_bits_op1_ordinal: 1u16,
         to_bits_op1_ordinal: 1u16
     };
-    let r1: |rsa|::ReloadSynthesis = |rsa|::synthesize_reload(spec_ind_conv, 8u32, 5u32, 10u32, 1u32);
-    require_ok(r1.status == |rsa|::ADM_OK && r1.next_instruction == 13u32 && r1.next_register == 4u32);
-    require_ok(r1.stream_reg_count == 3u8 && r1.stream_reg_ids[0u64] == 1u32 && r1.stream_reg_ids[1u64] == 2u32 && r1.stream_reg_ids[2u64] == 3u32);
-    require_ok(r1.stream_inst_count == 3u8 && r1.stream_inst_ids[0u64] == 10u32 && r1.stream_inst_ids[1u64] == 11u32 && r1.stream_inst_ids[2u64] == 12u32);
-    require_ok(r1.load_inst.kind == |rsa|::SYNTH_INST_LOAD64 && r1.load_inst.operand_len == 2u8 && r1.load_inst.op0 == 1u32 && r1.load_inst.op1 == 2u32);
-    require_ok(r1.convert_inst.present && r1.convert_inst.op0 == 2u32 && r1.convert_inst.op1 == 3u32);
-    require_ok(r1.reload_register.origin.kind == |rsa|::ORIGIN_INST_RESULT && r1.reload_register.origin.instruction_id == 12u32 && r1.reload_register.origin.source_value == 77u64);
+    let second_value: |rsa|::ReloadSynthesis = |rsa|::synthesize_reload(spec_ind_conv, 8u32, 5u32, 10u32, 1u32);
+    require_ok(second_value.status == |rsa|::ADM_OK && second_value.next_instruction == 13u32 && second_value.next_register == 4u32);
+    require_ok(second_value.stream_reg_count == 3u8 && second_value.stream_reg_ids[0u64] == 1u32 && second_value.stream_reg_ids[1u64] == 2u32
+        && second_value.stream_reg_ids[2u64] == 3u32);
+    require_ok(second_value.stream_inst_count == 3u8 && second_value.stream_inst_ids[0u64] == 10u32 && second_value.stream_inst_ids[1u64] == 11u32
+        && second_value.stream_inst_ids[2u64] == 12u32);
+    require_ok(second_value.load_inst.kind == |rsa|::SYNTH_INST_LOAD64 && second_value.load_inst.operand_len == 2u8 && second_value.load_inst.op0 == 1u32
+        && second_value.load_inst.op1 == 2u32);
+    require_ok(second_value.convert_inst.present && second_value.convert_inst.op0 == 2u32 && second_value.convert_inst.op1 == 3u32);
+    require_ok(second_value.reload_register.origin.kind == |rsa|::ORIGIN_INST_RESULT && second_value.reload_register.origin.instruction_id == 12u32
+        && second_value.reload_register.origin.source_value == 77u64);
 
     // 2. Direct Packed128 reload with address scratch (load_inst=20; reload_reg=5, scratch_reg=6).
     mutable spec_p128: |rsa|::SpillAdmissionSpec = spec_ind_conv;
@@ -825,15 +814,15 @@ public machine test_runtime_spill_admission_store_synthesis_and_streams()
 
 machine init_identity_parent(
     parent: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= parent.length
-    terminates by parent.length - idx {
-    transition idx < parent.length {
+    requires index <= parent.length
+    terminates by parent.length - index {
+    transition index < parent.length {
         false -> {},
         true -> {
-            parent[idx] = idx;
-            init_identity_parent(parent, idx + 1u64)
+            parent[index] = index;
+            init_identity_parent(parent, index + 1u64)
         }
     }
 }
@@ -870,18 +859,7 @@ public machine test_multiword_reaching_definitions()
     // 2. Three-word CFG: B0 (def 63) -> B2, B1 (def 130 -> word 2 bit 2) -> B2, B2 -> B3.
     let last_def3: [u32; 4] = [63u32, 130u32, |sl|::NO_DEF, |sl|::NO_DEF];
     mutable entry_words3: [u64; 12] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     require_ok(|sl|::compute_reaching_entries_multiword(
         @last_def3[..],
@@ -1077,44 +1055,44 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
 
     machine init_300_positions(
         out: @mutable [|sl|::WindowPositionEntry],
-        idx: u64
+        index: u64
     )
-        requires out.length == 301u64 && idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx == 300u64 {
+        requires out.length == 301u64 && index <= 300u64
+        terminates by 300u64 - index {
+        transition index == 300u64 {
             true -> {},
             false -> {
-                let win_id: u32 = (299u64 - idx) as u32;
-                out[idx] = |sl|::WindowPositionEntry {
+                let win_id: u32 = (299u64 - index) as u32;
+                out[index] = |sl|::WindowPositionEntry {
                     block_index: 0u32,
-                    inst_index: idx as u32,
+                    inst_index: index as u32,
                     window_index: win_id,
-                    reload_index: idx as u32
+                    reload_index: index as u32
                 };
-                init_300_positions(out, idx + 1u64)
+                init_300_positions(out, index + 1u64)
             }
         }
     }
 
     machine init_300_accesses(
         inv: @mutable [bool8],
-        acc: @mutable [|sl|::RawSlotAccessEntry],
-        idx: u64
+        accumulator: @mutable [|sl|::RawSlotAccessEntry],
+        index: u64
     )
-        requires inv.length == 300u64 && acc.length == 301u64 && idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx == 300u64 {
+        requires inv.length == 300u64 && accumulator.length == 301u64 && index <= 300u64
+        terminates by 300u64 - index {
+        transition index == 300u64 {
             true -> {},
             false -> {
-                inv[idx] = false;
-                let slot_id: u32 = (299u64 - idx) as u32;
-                acc[idx] = |sl|::RawSlotAccessEntry {
+                inv[index] = false;
+                let slot_id: u32 = (299u64 - index) as u32;
+                accumulator[index] = |sl|::RawSlotAccessEntry {
                     slot_index: slot_id,
                     block_index: 0u32,
-                    inst_index: idx as u32,
+                    inst_index: index as u32,
                     event_kind: |sl|::EVENT_NEW_LOAD
                 };
-                init_300_accesses(inv, acc, idx + 1u64)
+                init_300_accesses(inv, accumulator, index + 1u64)
             }
         }
     }

@@ -137,7 +137,7 @@ public machine test_view_backing_roots_and_field_bytes()
     mutable work_extents: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable explored: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let res: |bve|::RootResolveResult = |bve|::resolve_view_backing_roots(
+    let outcome: |bve|::RootResolveResult = |bve|::resolve_view_backing_roots(
         30u64,
         50u64,
         @views[..],
@@ -148,7 +148,7 @@ public machine test_view_backing_roots_and_field_bytes()
         @mutable work_extents[..],
         @mutable explored[..]
     );
-    assert_true(res.ok && res.count == 1u64 && roots[0u64].root_slot == 1u64 && roots[0u64].extent_val == 99u64);
+    assert_true(outcome.ok && outcome.count == 1u64 && roots[0u64].root_slot == 1u64 && roots[0u64].extent_val == 99u64);
 
     // FieldBytes: descriptor vs inline (length_offset + 8) and WriteOnlyBorrow rejection.
     let fb_desc: |bve|::FieldBytesResult = |bve|::resolve_field_bytes(

@@ -189,19 +189,19 @@ machine top(
 machine pop_val(
     main: @mutable Main
 ) -> i32 in |numeric_policy|::Wrapping {
-    let v: i32 in |numeric_policy|::Wrapping = top(main);
+    let value: i32 in |numeric_policy|::Wrapping = top(main);
     main.vm.sp = main.vm.sp - 1;
     transition {
-        _ -> (v)
+        _ -> (value)
     }
 }
 
 // Execute one opcode: multi-arm case dispatch.
 machine step(
     main: @mutable Main,
-    op: Opcode
+    operation: Opcode
 ) {
-    transition op {
+    transition operation {
         Opcode::Push { value } -> do_push(main, value),
         Opcode::Add -> do_add(main),
         Opcode::Sub -> do_sub(main),
@@ -221,9 +221,9 @@ machine step(
     machine do_add(
         main: @mutable Main
     ) {
-        let b: i32 in |numeric_policy|::Wrapping = pop_val(main);
-        let a: i32 in |numeric_policy|::Wrapping = pop_val(main);
-        let result: i32 in |numeric_policy|::Wrapping = a + b;
+        let right: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let left: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let result: i32 in |numeric_policy|::Wrapping = left + right;
         push(main, result);
     }
 
@@ -231,26 +231,26 @@ machine step(
         main: @mutable Main
     ) {
         // Sub: second - top (i.e. a - b where b was pushed last).
-        let b: i32 in |numeric_policy|::Wrapping = pop_val(main);
-        let a: i32 in |numeric_policy|::Wrapping = pop_val(main);
-        let result: i32 in |numeric_policy|::Wrapping = a - b;
+        let right: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let left: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let result: i32 in |numeric_policy|::Wrapping = left - right;
         push(main, result);
     }
 
     machine do_mul(
         main: @mutable Main
     ) {
-        let b: i32 in |numeric_policy|::Wrapping = pop_val(main);
-        let a: i32 in |numeric_policy|::Wrapping = pop_val(main);
-        let result: i32 in |numeric_policy|::Wrapping = a * b;
+        let right: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let left: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let result: i32 in |numeric_policy|::Wrapping = left * right;
         push(main, result);
     }
 
     machine do_dup(
         main: @mutable Main
     ) {
-        let v: i32 in |numeric_policy|::Wrapping = top(main);
-        push(main, v);
+        let value: i32 in |numeric_policy|::Wrapping = top(main);
+        push(main, value);
     }
 
     machine do_pop(

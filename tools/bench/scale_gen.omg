@@ -24,8 +24,8 @@ machine ensure_dir(
         blocks?
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
         terminates? {
-        let r: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir_all(path as + |paths|::Path);
-        match r {
+        let range_value: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir_all(path as + |paths|::Path);
+        match range_value {
             |fs|::UnitResult::Ok -> true,
             _ -> false
         }
@@ -52,8 +52,8 @@ machine write_file_checked(
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        let r: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, content);
-        match r {
+        let range_value: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, content);
+        match range_value {
             |fs|::UnitResult::Ok -> true,
             _ -> false
         }
@@ -77,7 +77,7 @@ public machine generate_scale_files(
     dir_path: @[u8],
     pkg_name: @[u8],
     file_count: u64,
-    buf: @mutable |text|::TextBuf
+    buffer: @mutable |text|::TextBuf
 ) -> bool8
     requires file_count == 1 || file_count == 4 || file_count == 16
     blocks?
@@ -85,7 +85,7 @@ public machine generate_scale_files(
     terminates? {
     let ok_dir: bool8 = blocks? ensure_dir(dir_path);
     transition ok_dir {
-        true -> blocks? emit_build(dir_path, pkg_name, file_count, buf),
+        true -> blocks? emit_build(dir_path, pkg_name, file_count, buffer),
         false -> false
     }
 
@@ -93,29 +93,29 @@ public machine generate_scale_files(
         dir_path: @[u8],
         pkg_name: @[u8],
         file_count: u64,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> bool8
         requires file_count == 1 || file_count == 4 || file_count == 16
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        |text|::buf_clear(buf);
+        |text|::buf_clear(buffer);
         |text|::buf_push_bytes(
-            buf,
+            buffer,
             "use main.omg as app;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \""
         );
-        |text|::buf_push_bytes(buf, pkg_name);
+        |text|::buf_push_bytes(buffer, pkg_name);
         |text|::buf_push_bytes(
-            buf,
+            buffer,
             "\" };\n    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);\n}\n"
         );
         mutable path_buf: |text|::TextBuf;
         |text|::buf_clear(@mutable path_buf);
         |text|::buf_push_bytes(@mutable path_buf, dir_path);
         |text|::buf_push_bytes(@mutable path_buf, "/build.omg");
-        let ok: bool8 = blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buf.bytes[0..buf.len]);
+        let ok: bool8 = blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buffer.bytes[0..buffer.len]);
         transition ok {
-            true -> blocks? emit_modules(dir_path, file_count, 0, buf),
+            true -> blocks? emit_modules(dir_path, file_count, 0, buffer),
             false -> false
         }
     }
@@ -124,15 +124,15 @@ public machine generate_scale_files(
         dir_path: @[u8],
         file_count: u64,
         fidx: u64,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> bool8
         requires (file_count == 1 || file_count == 4 || file_count == 16) && fidx <= file_count
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         transition fidx < file_count {
-            true -> blocks? emit_one_module(dir_path, file_count, fidx, buf),
-            false -> blocks? emit_main(dir_path, file_count, buf)
+            true -> blocks? emit_one_module(dir_path, file_count, fidx, buffer),
+            false -> blocks? emit_main(dir_path, file_count, buffer)
         }
     }
 
@@ -140,7 +140,7 @@ public machine generate_scale_files(
         dir_path: @[u8],
         file_count: u64,
         fidx: u64,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> bool8
         requires (file_count == 1 || file_count == 4 || file_count == 16) && fidx < file_count
         blocks?
@@ -148,9 +148,9 @@ public machine generate_scale_files(
         terminates? {
         let per_file: u64 = 16 / file_count;
         let base_fn: u64 = fidx * per_file;
-        |text|::buf_clear(buf);
-        |text|::buf_push_bytes(buf, "// Generated scale_files module.\n\n");
-        append_machines(buf, base_fn, 0, per_file);
+        |text|::buf_clear(buffer);
+        |text|::buf_push_bytes(buffer, "// Generated scale_files module.\n\n");
+        append_machines(buffer, base_fn, 0, per_file);
 
         mutable path_buf: |text|::TextBuf;
         |text|::buf_clear(@mutable path_buf);
@@ -158,15 +158,15 @@ public machine generate_scale_files(
         |text|::buf_push_bytes(@mutable path_buf, "/m");
         |text|::buf_push_u64(@mutable path_buf, fidx);
         |text|::buf_push_bytes(@mutable path_buf, ".omg");
-        let ok: bool8 = blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buf.bytes[0..buf.len]);
+        let ok: bool8 = blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buffer.bytes[0..buffer.len]);
         transition ok {
-            true -> blocks? emit_modules(dir_path, file_count, fidx + 1, buf),
+            true -> blocks? emit_modules(dir_path, file_count, fidx + 1, buffer),
             false -> false
         }
     }
 
     machine append_machines(
-        buf: @mutable |text|::TextBuf,
+        buffer: @mutable |text|::TextBuf,
         base_fn: u64,
         offset: u64,
         count: u64
@@ -174,13 +174,13 @@ public machine generate_scale_files(
         requires base_fn <= 16 && count <= 16 && offset <= count && base_fn + count <= 16
         terminates? {
         transition offset < count {
-            true -> step_machine(buf, base_fn, offset, count),
+            true -> step_machine(buffer, base_fn, offset, count),
             false -> {}
         }
     }
 
     machine step_machine(
-        buf: @mutable |text|::TextBuf,
+        buffer: @mutable |text|::TextBuf,
         base_fn: u64,
         offset: u64,
         count: u64
@@ -188,93 +188,93 @@ public machine generate_scale_files(
         requires base_fn <= 16 && count <= 16 && offset < count && base_fn + count <= 16
         terminates? {
         let id: u64 = base_fn + offset;
-        |text|::buf_push_bytes(buf, "public data Pair");
-        |text|::buf_push_u64(buf, id);
-        |text|::buf_push_bytes(buf, " [copy] { a: u64; b: u64; }\n\npublic machine compute_");
-        |text|::buf_push_u64(buf, id);
-        |text|::buf_push_bytes(buf, "(x: u64) -> u64\nrequires x <= 100000\nensures result <= 200050\nterminates? {\n    let p: Pair");
-        |text|::buf_push_u64(buf, id);
-        |text|::buf_push_bytes(buf, " = Pair");
-        |text|::buf_push_u64(buf, id);
-        |text|::buf_push_bytes(buf, " { a: x + ");
-        |text|::buf_push_u64(buf, id + 1);
-        |text|::buf_push_bytes(buf, ", b: x + ");
-        |text|::buf_push_u64(buf, id + 2);
-        |text|::buf_push_bytes(buf, " };\n    transition p.a > 50 {\n        true -> (p.a + p.b),\n        false -> (p.b + ");
-        |text|::buf_push_u64(buf, id);
-        |text|::buf_push_bytes(buf, ")\n    }\n}\n\n");
+        |text|::buf_push_bytes(buffer, "public data Pair");
+        |text|::buf_push_u64(buffer, id);
+        |text|::buf_push_bytes(buffer, " [copy] { a: u64; b: u64; }\n\npublic machine compute_");
+        |text|::buf_push_u64(buffer, id);
+        |text|::buf_push_bytes(buffer, "(x: u64) -> u64\nrequires x <= 100000\nensures result <= 200050\nterminates? {\n    let p: Pair");
+        |text|::buf_push_u64(buffer, id);
+        |text|::buf_push_bytes(buffer, " = Pair");
+        |text|::buf_push_u64(buffer, id);
+        |text|::buf_push_bytes(buffer, " { a: x + ");
+        |text|::buf_push_u64(buffer, id + 1);
+        |text|::buf_push_bytes(buffer, ", b: x + ");
+        |text|::buf_push_u64(buffer, id + 2);
+        |text|::buf_push_bytes(buffer, " };\n    transition p.a > 50 {\n        true -> (p.a + p.b),\n        false -> (p.b + ");
+        |text|::buf_push_u64(buffer, id);
+        |text|::buf_push_bytes(buffer, ")\n    }\n}\n\n");
         transition {
-            _ -> append_machines(buf, base_fn, offset + 1, count)
+            _ -> append_machines(buffer, base_fn, offset + 1, count)
         }
     }
 
     machine emit_main(
         dir_path: @[u8],
         file_count: u64,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> bool8
         requires file_count == 1 || file_count == 4 || file_count == 16
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        |text|::buf_clear(buf);
-        emit_uses(buf, 0, file_count);
-        |text|::buf_push_bytes(buf, "\nmachine main() terminates? {\n    mutable acc: u64 = 0;\n");
-        emit_calls(buf, 0, file_count);
-        |text|::buf_push_bytes(buf, "    let _done: bool8 = acc > 0;\n}\n");
+        |text|::buf_clear(buffer);
+        emit_uses(buffer, 0, file_count);
+        |text|::buf_push_bytes(buffer, "\nmachine main() terminates? {\n    mutable acc: u64 = 0;\n");
+        emit_calls(buffer, 0, file_count);
+        |text|::buf_push_bytes(buffer, "    let _done: bool8 = acc > 0;\n}\n");
 
         mutable path_buf: |text|::TextBuf;
         |text|::buf_clear(@mutable path_buf);
         |text|::buf_push_bytes(@mutable path_buf, dir_path);
         |text|::buf_push_bytes(@mutable path_buf, "/main.omg");
-        blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buf.bytes[0..buf.len])
+        blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buffer.bytes[0..buffer.len])
     }
 
     machine emit_uses(
-        buf: @mutable |text|::TextBuf,
-        i: u64,
+        buffer: @mutable |text|::TextBuf,
+        index: u64,
         file_count: u64
     )
-        requires file_count <= 16 && i <= file_count
+        requires file_count <= 16 && index <= file_count
         terminates? {
-        transition i < file_count {
-            true -> step_use(buf, i, file_count),
+        transition index < file_count {
+            true -> step_use(buffer, index, file_count),
             false -> {}
         }
     }
 
     machine step_use(
-        buf: @mutable |text|::TextBuf,
-        i: u64,
+        buffer: @mutable |text|::TextBuf,
+        index: u64,
         file_count: u64
     )
-        requires file_count <= 16 && i < file_count
+        requires file_count <= 16 && index < file_count
         terminates? {
-        |text|::buf_push_bytes(buf, "use m");
-        |text|::buf_push_u64(buf, i);
-        |text|::buf_push_bytes(buf, ".omg as m");
-        |text|::buf_push_u64(buf, i);
-        |text|::buf_push_bytes(buf, ";\n");
+        |text|::buf_push_bytes(buffer, "use m");
+        |text|::buf_push_u64(buffer, index);
+        |text|::buf_push_bytes(buffer, ".omg as m");
+        |text|::buf_push_u64(buffer, index);
+        |text|::buf_push_bytes(buffer, ";\n");
         transition {
-            _ -> emit_uses(buf, i + 1, file_count)
+            _ -> emit_uses(buffer, index + 1, file_count)
         }
     }
 
     machine emit_calls(
-        buf: @mutable |text|::TextBuf,
+        buffer: @mutable |text|::TextBuf,
         id: u64,
         file_count: u64
     )
         requires (file_count == 1 || file_count == 4 || file_count == 16) && id <= 16
         terminates? {
         transition id < 16 {
-            true -> step_call(buf, id, file_count),
+            true -> step_call(buffer, id, file_count),
             false -> {}
         }
     }
 
     machine step_call(
-        buf: @mutable |text|::TextBuf,
+        buffer: @mutable |text|::TextBuf,
         id: u64,
         file_count: u64
     )
@@ -282,19 +282,19 @@ public machine generate_scale_files(
         terminates? {
         let per_file: u64 = 16 / file_count;
         let mod_idx: u64 = id / per_file;
-        |text|::buf_push_bytes(buf, "    let r");
-        |text|::buf_push_u64(buf, id);
-        |text|::buf_push_bytes(buf, ": u64 = |m");
-        |text|::buf_push_u64(buf, mod_idx);
-        |text|::buf_push_bytes(buf, "|::compute_");
-        |text|::buf_push_u64(buf, id);
-        |text|::buf_push_bytes(buf, "(");
-        |text|::buf_push_u64(buf, 100 + id);
-        |text|::buf_push_bytes(buf, ");\n    acc = acc + (r");
-        |text|::buf_push_u64(buf, id);
-        |text|::buf_push_bytes(buf, " % 1000);\n");
+        |text|::buf_push_bytes(buffer, "    let r");
+        |text|::buf_push_u64(buffer, id);
+        |text|::buf_push_bytes(buffer, ": u64 = |m");
+        |text|::buf_push_u64(buffer, mod_idx);
+        |text|::buf_push_bytes(buffer, "|::compute_");
+        |text|::buf_push_u64(buffer, id);
+        |text|::buf_push_bytes(buffer, "(");
+        |text|::buf_push_u64(buffer, 100 + id);
+        |text|::buf_push_bytes(buffer, ");\n    acc = acc + (r");
+        |text|::buf_push_u64(buffer, id);
+        |text|::buf_push_bytes(buffer, " % 1000);\n");
         transition {
-            _ -> emit_calls(buf, id + 1, file_count)
+            _ -> emit_calls(buffer, id + 1, file_count)
         }
     }
 }
@@ -305,7 +305,7 @@ public machine generate_scale_joins(
     dir_path: @[u8],
     pkg_name: @[u8],
     live_count: u64,
-    buf: @mutable |text|::TextBuf
+    buffer: @mutable |text|::TextBuf
 ) -> bool8
     requires live_count == 4 || live_count == 16 || live_count == 64
     blocks?
@@ -313,7 +313,7 @@ public machine generate_scale_joins(
     terminates? {
     let ok_dir: bool8 = blocks? ensure_dir(dir_path);
     transition ok_dir {
-        true -> blocks? emit_build(dir_path, pkg_name, live_count, buf),
+        true -> blocks? emit_build(dir_path, pkg_name, live_count, buffer),
         false -> false
     }
 
@@ -321,29 +321,29 @@ public machine generate_scale_joins(
         dir_path: @[u8],
         pkg_name: @[u8],
         live_count: u64,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> bool8
         requires live_count == 4 || live_count == 16 || live_count == 64
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        |text|::buf_clear(buf);
+        |text|::buf_clear(buffer);
         |text|::buf_push_bytes(
-            buf,
+            buffer,
             "use main.omg as app;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \""
         );
-        |text|::buf_push_bytes(buf, pkg_name);
+        |text|::buf_push_bytes(buffer, pkg_name);
         |text|::buf_push_bytes(
-            buf,
+            buffer,
             "\" };\n    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);\n}\n"
         );
         mutable path_buf: |text|::TextBuf;
         |text|::buf_clear(@mutable path_buf);
         |text|::buf_push_bytes(@mutable path_buf, dir_path);
         |text|::buf_push_bytes(@mutable path_buf, "/build.omg");
-        let ok: bool8 = blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buf.bytes[0..buf.len]);
+        let ok: bool8 = blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buffer.bytes[0..buffer.len]);
         transition ok {
-            true -> blocks? emit_main(dir_path, live_count, buf),
+            true -> blocks? emit_main(dir_path, live_count, buffer),
             false -> false
         }
     }
@@ -351,30 +351,30 @@ public machine generate_scale_joins(
     machine emit_main(
         dir_path: @[u8],
         live_count: u64,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> bool8
         requires live_count == 4 || live_count == 16 || live_count == 64
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        |text|::buf_clear(buf);
+        |text|::buf_clear(buffer);
         |text|::buf_push_bytes(
-            buf,
+            buffer,
             "// Generated scale_joins workload.\n\nmachine join_kernel(flag1: bool8, flag2: bool8, base: u64) -> u64\nrequires base <= 10000\nterminates? {\n"
         );
-        emit_decls(buf, 0, live_count);
-        |text|::buf_push_bytes(buf, "    match flag1 {\n        true -> {\n");
-        emit_updates(buf, 0, live_count, 1);
-        |text|::buf_push_bytes(buf, "        },\n        false -> {\n");
-        emit_updates(buf, 0, live_count, 2);
-        |text|::buf_push_bytes(buf, "        }\n    };\n    match flag2 {\n        true -> {\n");
-        emit_updates(buf, 0, live_count, 3);
-        |text|::buf_push_bytes(buf, "        },\n        false -> {\n");
-        emit_updates(buf, 0, live_count, 1);
-        |text|::buf_push_bytes(buf, "        }\n    };\n    mutable acc: u64 = 0;\n");
-        emit_sums(buf, 0, live_count);
+        emit_decls(buffer, 0, live_count);
+        |text|::buf_push_bytes(buffer, "    match flag1 {\n        true -> {\n");
+        emit_updates(buffer, 0, live_count, 1);
+        |text|::buf_push_bytes(buffer, "        },\n        false -> {\n");
+        emit_updates(buffer, 0, live_count, 2);
+        |text|::buf_push_bytes(buffer, "        }\n    };\n    match flag2 {\n        true -> {\n");
+        emit_updates(buffer, 0, live_count, 3);
+        |text|::buf_push_bytes(buffer, "        },\n        false -> {\n");
+        emit_updates(buffer, 0, live_count, 1);
+        |text|::buf_push_bytes(buffer, "        }\n    };\n    mutable acc: u64 = 0;\n");
+        emit_sums(buffer, 0, live_count);
         |text|::buf_push_bytes(
-            buf,
+            buffer,
             "    acc\n}\n\nmachine main() terminates? {\n    let r1: u64 = join_kernel(true, false, 128);\n    let r2: u64 = join_kernel(false, true, 256);\n    let _ok: bool8 = r1 > 0 && r2 > 0;\n}\n"
         );
 
@@ -382,98 +382,98 @@ public machine generate_scale_joins(
         |text|::buf_clear(@mutable path_buf);
         |text|::buf_push_bytes(@mutable path_buf, dir_path);
         |text|::buf_push_bytes(@mutable path_buf, "/main.omg");
-        blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buf.bytes[0..buf.len])
+        blocks? write_file_checked(@path_buf.bytes[0..path_buf.len], @buffer.bytes[0..buffer.len])
     }
 
     machine emit_decls(
-        buf: @mutable |text|::TextBuf,
-        i: u64,
-        n: u64
+        buffer: @mutable |text|::TextBuf,
+        index: u64,
+        count: u64
     )
-        requires n <= 64 && i <= n
+        requires count <= 64 && index <= count
         terminates? {
-        transition i < n {
-            true -> step_decl(buf, i, n),
+        transition index < count {
+            true -> step_decl(buffer, index, count),
             false -> {}
         }
     }
 
     machine step_decl(
-        buf: @mutable |text|::TextBuf,
-        i: u64,
-        n: u64
+        buffer: @mutable |text|::TextBuf,
+        index: u64,
+        count: u64
     )
-        requires n <= 64 && i < n
+        requires count <= 64 && index < count
         terminates? {
-        |text|::buf_push_bytes(buf, "    mutable v");
-        |text|::buf_push_u64(buf, i);
-        |text|::buf_push_bytes(buf, ": u64 = base + ");
-        |text|::buf_push_u64(buf, i + 1);
-        |text|::buf_push_bytes(buf, ";\n");
+        |text|::buf_push_bytes(buffer, "    mutable v");
+        |text|::buf_push_u64(buffer, index);
+        |text|::buf_push_bytes(buffer, ": u64 = base + ");
+        |text|::buf_push_u64(buffer, index + 1);
+        |text|::buf_push_bytes(buffer, ";\n");
         transition {
-            _ -> emit_decls(buf, i + 1, n)
+            _ -> emit_decls(buffer, index + 1, count)
         }
     }
 
     machine emit_updates(
-        buf: @mutable |text|::TextBuf,
-        i: u64,
-        n: u64,
+        buffer: @mutable |text|::TextBuf,
+        index: u64,
+        count: u64,
         delta: u64
     )
-        requires n <= 64 && i <= n
+        requires count <= 64 && index <= count
         terminates? {
-        transition i < n {
-            true -> step_update(buf, i, n, delta),
+        transition index < count {
+            true -> step_update(buffer, index, count, delta),
             false -> {}
         }
     }
 
     machine step_update(
-        buf: @mutable |text|::TextBuf,
-        i: u64,
-        n: u64,
+        buffer: @mutable |text|::TextBuf,
+        index: u64,
+        count: u64,
         delta: u64
     )
-        requires n <= 64 && i < n
+        requires count <= 64 && index < count
         terminates? {
-        |text|::buf_push_bytes(buf, "            v");
-        |text|::buf_push_u64(buf, i);
-        |text|::buf_push_bytes(buf, " = (v");
-        |text|::buf_push_u64(buf, i);
-        |text|::buf_push_bytes(buf, " % 10000) + ");
-        |text|::buf_push_u64(buf, delta);
-        |text|::buf_push_bytes(buf, ";\n");
+        |text|::buf_push_bytes(buffer, "            v");
+        |text|::buf_push_u64(buffer, index);
+        |text|::buf_push_bytes(buffer, " = (v");
+        |text|::buf_push_u64(buffer, index);
+        |text|::buf_push_bytes(buffer, " % 10000) + ");
+        |text|::buf_push_u64(buffer, delta);
+        |text|::buf_push_bytes(buffer, ";\n");
         transition {
-            _ -> emit_updates(buf, i + 1, n, delta)
+            _ -> emit_updates(buffer, index + 1, count, delta)
         }
     }
 
     machine emit_sums(
-        buf: @mutable |text|::TextBuf,
-        i: u64,
-        n: u64
+        buffer: @mutable |text|::TextBuf,
+        index: u64,
+        count: u64
     )
-        requires n <= 64 && i <= n
+        requires count <= 64 && index <= count
         terminates? {
-        transition i < n {
-            true -> step_sum(buf, i, n),
+        transition index < count {
+            true -> step_sum(buffer, index, count),
             false -> {}
         }
     }
 
     machine step_sum(
-        buf: @mutable |text|::TextBuf,
-        i: u64,
-        n: u64
+        buffer: @mutable |text|::TextBuf,
+        index: u64,
+        count: u64
     )
-        requires n <= 64 && i < n
+        requires count <= 64 && index < count
         terminates? {
-        |text|::buf_push_bytes(buf, "    acc = acc + (v");
-        |text|::buf_push_u64(buf, i);
-        |text|::buf_push_bytes(buf, " % 1000);\n");
+        |text|::buf_push_bytes(buffer, "    acc = acc + (v");
+        |text|::buf_push_u64(buffer, index);
+        |text|::buf_push_bytes(buffer, " % 1000);\n");
         transition {
-            _ -> emit_sums(buf, i + 1, n)
+            _ -> emit_sums(buffer, index + 1, count)
         }
     }
 }

@@ -486,14 +486,14 @@ public machine test_empty_layout_and_checked_alignment()
 
 machine fill_unbounded_call_chain(
     edges: @mutable [|suspension|::CallEdge],
-    i: u64
+    index: u64
 )
-    requires edges.length == 79u64 && i <= 75u64
-    terminates by 75u64 - i {
-    transition i < 75u64 {
+    requires edges.length == 79u64 && index <= 75u64
+    terminates by 75u64 - index {
+    transition index < 75u64 {
         true -> {
-            edges[i] = |suspension|::CallEdge { caller: i, callee: i + 1u64 };
-            fill_unbounded_call_chain(edges, i + 1u64)
+            edges[index] = |suspension|::CallEdge { caller: index, callee: index + 1u64 };
+            fill_unbounded_call_chain(edges, index + 1u64)
         },
         _ -> {}
     }

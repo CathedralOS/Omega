@@ -146,9 +146,9 @@ public machine test_integer_leaf_paths_and_refusals()
         expected: u8
     )
         crashes? Trap {
-        mutable r: |w|::WireReader = |w|::reader_new();
+        mutable reader: |w|::WireReader = |w|::reader_new();
         mutable row: |leaf|::IntegerLeaf;
-        assert_check(|leaf|::decode_integer_leaf(@mutable r, bytes, @mutable scratch.segments[..], @mutable row) == expected);
+        assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable scratch.segments[..], @mutable row) == expected);
     }
 }
 
@@ -388,26 +388,26 @@ machine reject(
 }
 
 machine slices_equal(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length != b.length {
+    match left_slice.length != bytes.length {
         true -> false,
-        _ -> scan(a, b, 0u64)
+        _ -> scan(left_slice, bytes, 0u64)
     }
 
     machine scan(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && i <= a.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires left_slice.length == bytes.length && index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match a[i] != b[i] {
+                match left_slice[index] != bytes[index] {
                     true -> false,
-                    _ -> scan(a, b, i + 1u64)
+                    _ -> scan(left_slice, bytes, index + 1u64)
                 },
             _ -> true
         }

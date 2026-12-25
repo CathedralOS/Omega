@@ -505,18 +505,18 @@ public machine test_membership_promises_unbounded_slices()
 
     machine init_40_edges(
         edges: @mutable [|mp|::DomainEdge],
-        i: u64
+        index: u64
     )
-        requires edges.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires edges.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                edges[i] = |mp|::DomainEdge {
+                edges[index] = |mp|::DomainEdge {
                     domain_kind: |mp|::DOM_STRUCTURAL,
-                    from_id: 100u64 + i,
-                    req_id: 101u64 + i
+                    from_id: 100u64 + index,
+                    req_id: 101u64 + index
                 };
-                init_40_edges(edges, i + 1u64)
+                init_40_edges(edges, index + 1u64)
             },
             _ -> {}
         }
@@ -524,18 +524,18 @@ public machine test_membership_promises_unbounded_slices()
 
     machine init_96_candidates(
         cands: @mutable [|mp|::CandidatePromiseRow],
-        i: u64
+        index: u64
     )
-        requires cands.length == 96u64 && i <= 96u64
-        terminates by 96u64 - i {
-        transition i < 96u64 {
+        requires cands.length == 96u64 && index <= 96u64
+        terminates by 96u64 - index {
+        transition index < 96u64 {
             true -> {
                 // Descending subject_ids 79..0 for i in 0..80, plus 16 duplicates for i in 80..96
-                let sid: u64 = match i < 80u64 {
-                    true -> 79u64 - i,
-                    _ -> i - 80u64
+                let sid: u64 = match index < 80u64 {
+                    true -> 79u64 - index,
+                    _ -> index - 80u64
                 };
-                cands[i] = |mp|::CandidatePromiseRow {
+                cands[index] = |mp|::CandidatePromiseRow {
                     machine_id: 7u64,
                     is_result: false,
                     subject_kind: |mp|::SUBJ_STORAGE,
@@ -547,7 +547,7 @@ public machine test_membership_promises_unbounded_slices()
                     domain_id: 5u64,
                     from_boundary_id: 0u64
                 };
-                init_96_candidates(cands, i + 1u64)
+                init_96_candidates(cands, index + 1u64)
             },
             _ -> {}
         }
@@ -555,15 +555,15 @@ public machine test_membership_promises_unbounded_slices()
 
     machine verify_80_sorted(
         out: @[|mp|::ReturnPromise],
-        i: u64
+        index: u64
     )
-        requires out.length >= 80u64 && i <= 80u64
-        terminates by 80u64 - i
+        requires out.length >= 80u64 && index <= 80u64
+        terminates by 80u64 - index
         crashes? Trap {
-        transition i < 80u64 {
+        transition index < 80u64 {
             true -> {
-                require_true(out[i].subject_id == i);
-                verify_80_sorted(out, i + 1u64)
+                require_true(out[index].subject_id == index);
+                verify_80_sorted(out, index + 1u64)
             },
             _ -> {}
         }

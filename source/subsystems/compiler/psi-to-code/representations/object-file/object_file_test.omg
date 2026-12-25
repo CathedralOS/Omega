@@ -41,7 +41,7 @@ machine require_true(
 public machine test_target_matrix_and_symbol_names()
     satisfies ObjectFileTests::run
     crashes? Trap {
-    mutable buf: [u8; 128];
+    mutable buffer: [u8; 128];
 
     // Canonical format tags match target_profile.omg (ELF=0, MACHO=1, COFF=2, WASM_MODULE=3, WASM_COMPONENT=4).
     require_true(|tm|::FMT_ELF == 0u8 && |tm|::FMT_MACHO == 1u8 && |tm|::FMT_COFF == 2u8);
@@ -58,42 +58,42 @@ public machine test_target_matrix_and_symbol_names()
     let p_wasm: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_WASM32, |tm|::FMT_WASM_MODULE);
     require_true(p_wasm.text_section_alignment == 1u64 && p_wasm.entry_symbol == |tm|::ENTRY_START);
 
-    let w_entry: |tm|::WriteNameResult = |tm|::write_entry_symbol_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, @mutable buf[..]);
+    let w_entry: |tm|::WriteNameResult = |tm|::write_entry_symbol_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, @mutable buffer[..]);
     let exp_umain: [u8; 5] = "_main";
-    require_true(w_entry.ok && w_entry.len == 5u64 && |tm|::bytes_eq(@buf[0u64..5u64], @exp_umain[..]));
+    require_true(w_entry.ok && w_entry.len == 5u64 && |tm|::bytes_eq(@buffer[0u64..5u64], @exp_umain[..]));
 
-    let w_sect: |tm|::WriteNameResult = |tm|::write_section_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, |tm|::SECTION_TEXT, @mutable buf[..]);
+    let w_sect: |tm|::WriteNameResult = |tm|::write_section_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, |tm|::SECTION_TEXT, @mutable buffer[..]);
     let exp_msect: [u8; 13] = "__TEXT,__text";
-    require_true(w_sect.ok && w_sect.len == 13u64 && |tm|::bytes_eq(@buf[0u64..13u64], @exp_msect[..]));
+    require_true(w_sect.ok && w_sect.len == 13u64 && |tm|::bytes_eq(@buffer[0u64..13u64], @exp_msect[..]));
 
     // Unknown arch, format, or section kind must fail closed.
     let p_bad_arch: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(9u8, |tm|::FMT_ELF);
     require_true(p_bad_arch.entry_symbol == |tm|::ENTRY_INVALID && p_bad_arch.section_family == |tm|::SECT_FAMILY_INVALID && p_bad_arch.text_section_alignment == 0u64);
     let p_bad_fmt: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(|tm|::ARCH_WASM32, 9u8);
     require_true(p_bad_fmt.entry_symbol == |tm|::ENTRY_INVALID && p_bad_fmt.section_family == |tm|::SECT_FAMILY_INVALID && p_bad_fmt.text_section_alignment == 0u64);
-    require_true(!|tm|::write_entry_symbol_name(9u8, |tm|::FMT_ELF, @mutable buf[..]).ok);
-    require_true(!|tm|::write_section_name(|tm|::ARCH_AARCH64, |tm|::FMT_ELF, 9u8, @mutable buf[..]).ok);
-    require_true(!|tm|::write_section_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, 9u8, @mutable buf[..]).ok);
-    require_true(!|tm|::write_section_name(9u8, |tm|::FMT_ELF, |tm|::SECTION_TEXT, @mutable buf[..]).ok);
+    require_true(!|tm|::write_entry_symbol_name(9u8, |tm|::FMT_ELF, @mutable buffer[..]).ok);
+    require_true(!|tm|::write_section_name(|tm|::ARCH_AARCH64, |tm|::FMT_ELF, 9u8, @mutable buffer[..]).ok);
+    require_true(!|tm|::write_section_name(|tm|::ARCH_AARCH64, |tm|::FMT_MACHO, 9u8, @mutable buffer[..]).ok);
+    require_true(!|tm|::write_section_name(9u8, |tm|::FMT_ELF, |tm|::SECTION_TEXT, @mutable buffer[..]).ok);
     let dot_text: [u8; 5] = ".text";
     require_true(!|tm|::text_section_name_matches_policy(9u8, |tm|::FMT_ELF, @dot_text[..]));
 
     // The symbol retains all 32 digest bytes.
     let foreign_digest: [u8; 32] = "0123456789abcdef0123456789abcdef";
-    let w_fi: |tm|::WriteNameResult = |nm|::write_foreign_import_symbol_name(foreign_digest, @mutable buf[..]);
+    let w_fi: |tm|::WriteNameResult = |nm|::write_foreign_import_symbol_name(foreign_digest, @mutable buffer[..]);
     let exp_fi: [u8; 87] = "__omega_foreign_import_3031323334353637383961626364656630313233343536373839616263646566";
-    require_true(w_fi.ok && w_fi.len == 87u64 && |tm|::bytes_eq(@buf[0u64..87u64], @exp_fi[..]));
-    let too_short: |tm|::WriteNameResult = |nm|::write_foreign_import_symbol_name(foreign_digest, @mutable buf[0u64..86u64]);
+    require_true(w_fi.ok && w_fi.len == 87u64 && |tm|::bytes_eq(@buffer[0u64..87u64], @exp_fi[..]));
+    let too_short: |tm|::WriteNameResult = |nm|::write_foreign_import_symbol_name(foreign_digest, @mutable buffer[0u64..86u64]);
     require_true(!too_short.ok && too_short.len == 0u64);
 
     // Component import symbol spelling (`__omega_component_import_<64-hex>`).
     let digest: [u8; 32] = "00000000000000000000000000000000";
-    let w_ci: |tm|::WriteNameResult = |nm|::write_component_import_symbol_name(digest, @mutable buf[..]);
-    require_true(w_ci.ok && w_ci.len == 89u64 && buf[25u64] == 51u8 && buf[26u64] == 48u8); // '0' = 0x30 -> "30"
+    let w_ci: |tm|::WriteNameResult = |nm|::write_component_import_symbol_name(digest, @mutable buffer[..]);
+    require_true(w_ci.ok && w_ci.len == 89u64 && buffer[25u64] == 51u8 && buffer[26u64] == 48u8); // '0' = 0x30 -> "30"
 
     // Private callback symbol spelling (`__omega_callback_v1_<64-hex>_p7`).
-    let w_cb: |tm|::WriteNameResult = |nm|::write_private_callback_symbol_name(1u16, digest, 7u64, @mutable buf[..]);
-    require_true(w_cb.ok && w_cb.len == 87u64 && buf[85u64] == 112u8 && buf[86u64] == 55u8);
+    let w_cb: |tm|::WriteNameResult = |nm|::write_private_callback_symbol_name(1u16, digest, 7u64, @mutable buffer[..]);
+    require_true(w_cb.ok && w_cb.len == 87u64 && buffer[85u64] == 112u8 && buffer[86u64] == 55u8);
 
     // Fail-closed import & function symbol lookups (reject duplicates).
     let syms: [|nm|::SymbolPlanView; 2] = [

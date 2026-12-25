@@ -41,22 +41,22 @@ machine require_true(
 }
 
 machine digests_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    scan(a, b, 0)
+    scan(left_slice, bytes, 0)
 
     machine scan(
-        x: @[u8; 32],
-        y: @[u8; 32],
-        i: u64
+        first_value: @[u8; 32],
+        second_value: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32
-        terminates by 32 - i {
-        transition i < 32 {
+        requires index <= 32
+        terminates by 32 - index {
+        transition index < 32 {
             true ->
-                match x[i] == y[i] {
-                    true -> scan(x, y, i + 1),
+                match first_value[index] == second_value[index] {
+                    true -> scan(first_value, second_value, index + 1),
                     _ -> false
                 },
             _ -> true

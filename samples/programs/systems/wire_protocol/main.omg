@@ -72,13 +72,13 @@ machine main(
     blocks?
     terminates? {
     |console|::Console::write_line("wire_protocol: encodes a nested sensor packet to bytes and decodes it back");
-    let msg: SensorPacketValue = SensorPacketValue {
+    let message: SensorPacketValue = SensorPacketValue {
         header: RoomHeaderValue { room_id: 300 },
         samples: SensorReadings { values: [150, 0 - 2, 0, 0], count: 2 },
         depth: 0 - 64
     };
 
-    packet_encode(@msg, @mutable main.buffer, @mutable main.written);
+    packet_encode(@message, @mutable main.buffer, @mutable main.written);
 
     mutable decoded: SensorPacketValue = SensorPacketValue {
         header: RoomHeaderValue { room_id: 0 },
@@ -314,7 +314,9 @@ machine packet_readings(
         true -> {
             |compact_binary|::compact_packed_field::<i32>(context, info, @readings.values[0u64..readings.count]);
         },
-        false -> { context.valid = false; }
+        false -> {
+            context.valid = false;
+        }
     }
 }
 
@@ -523,15 +525,15 @@ machine packet_construct(
         room: u64,
         depth: i64,
         count: u64,
-        a: i64,
-        b: i64,
-        c: i64,
-        d: i64
+        left: i64,
+        right: i64,
+        third: i64,
+        delta: i64
     ) -> |wire|::DecodeResult<SensorPacketValue> {
-        transition room <= 4294967295u64 && count <= 4u64 && depth >= (0i64 - 2147483648i64) && depth <= 2147483647i64 && a >= (0i64 - 2147483648i64)
-                && a <= 2147483647i64 && b >= (0i64 - 2147483648i64) && b <= 2147483647i64 && c >= (0i64 - 2147483648i64) && c <= 2147483647i64
-                && d >= (0i64 - 2147483648i64) && d <= 2147483647i64 {
-            true -> create(room, depth, count, a, b, c, d),
+        transition room <= 4294967295u64 && count <= 4u64 && depth >= (0i64 - 2147483648i64) && depth <= 2147483647i64 && left >= (0i64 - 2147483648i64)
+                && left <= 2147483647i64 && right >= (0i64 - 2147483648i64) && right <= 2147483647i64 && third >= (0i64 - 2147483648i64) && third <= 2147483647i64
+                && delta >= (0i64 - 2147483648i64) && delta <= 2147483647i64 {
+            true -> create(room, depth, count, left, right, third, delta),
             false -> |wire|::DecodeResult::Invalid
         }
     }
@@ -540,28 +542,28 @@ machine packet_construct(
         room: u64,
         depth: i64,
         count: u64,
-        a: i64,
-        b: i64,
-        c: i64,
-        d: i64
+        left: i64,
+        right: i64,
+        third: i64,
+        delta: i64
     ) -> |wire|::DecodeResult<SensorPacketValue>
         requires room <= 4294967295u64
             && count <= 4u64
             && depth >= (0i64 - 2147483648i64)
             && depth <= 2147483647i64
-            && a >= (0i64 - 2147483648i64)
-            && a <= 2147483647i64
-            && b >= (0i64 - 2147483648i64)
-            && b <= 2147483647i64
-            && c >= (0i64 - 2147483648i64)
-            && c <= 2147483647i64
-            && d >= (0i64 - 2147483648i64)
-            && d <= 2147483647i64 {
+            && left >= (0i64 - 2147483648i64)
+            && left <= 2147483647i64
+            && right >= (0i64 - 2147483648i64)
+            && right <= 2147483647i64
+            && third >= (0i64 - 2147483648i64)
+            && third <= 2147483647i64
+            && delta >= (0i64 - 2147483648i64)
+            && delta <= 2147483647i64 {
         |wire|::DecodeResult::Sound {
             value: SensorPacketValue {
                 header: RoomHeaderValue { room_id: room as u32 },
                 samples: SensorReadings {
-                    values: [a as i32, b as i32, c as i32, d as i32],
+                    values: [left as i32, right as i32, third as i32, delta as i32],
                     count: count
                 },
                 depth: depth as i32

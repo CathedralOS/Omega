@@ -27,8 +27,8 @@ machine assert_true(
 machine make_shift(
     kind: u64,
     amount: u64,
-    src: u64,
-    dst: u64,
+    source: u64,
+    destination: u64,
     has_work: bool8
 ) -> |saf|::SelectedInstRow {
     |saf|::SelectedInstRow {
@@ -36,9 +36,9 @@ machine make_shift(
         alu_op: |saf|::ALU_NONE,
         shift_dir: |saf|::SHIFT_NONE,
         shift_amount: amount,
-        op0: src,
+        op0: source,
         op1: 0u64,
-        dst: dst,
+        dst: destination,
         has_op0: true,
         has_op1: false,
         has_dst: true,
@@ -54,7 +54,7 @@ machine make_alu(
     kind: u64,
     op0: u64,
     op1: u64,
-    dst: u64
+    destination: u64
 ) -> |saf|::SelectedInstRow {
     |saf|::SelectedInstRow {
         kind: kind,
@@ -63,7 +63,7 @@ machine make_alu(
         shift_amount: 0u64,
         op0: op0,
         op1: op1,
-        dst: dst,
+        dst: destination,
         has_op0: true,
         has_op1: true,
         has_dst: true,
@@ -173,7 +173,7 @@ public machine test_negative_guards_and_barriers()
         make_shift(|saf|::INST_SHIFT_LEFT_I64_IMM, 3u64, 1u64, 2u64, false),
         make_alu(|saf|::INST_WRAPPING_SUB_I64, 2u64, 0u64, 3u64)
     ];
-    let r1: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
+    let second_value: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
         true,
         @mutable sub_lhs[..],
         2u64,
@@ -186,7 +186,7 @@ public machine test_negative_guards_and_barriers()
         @mutable deleted[..],
         @mutable prefix[..]
     );
-    assert_true(r1.fused_count == 0u64 && r1.new_len == 2u64);
+    assert_true(second_value.fused_count == 0u64 && second_value.new_len == 2u64);
 
     // Negative 2: multi-use shift (extra use on v2) must NOT fuse.
     let extra_v2: [u64; 1] = [2u64];

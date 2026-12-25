@@ -291,19 +291,19 @@ public machine test_tail_conclusion_classification()
 }
 
 machine verify_chain_bitlen_and_pow2_loop(
-    k: u64
+    key: u64
 )
-    requires k <= 63u64
-    terminates by 63u64 - k
+    requires key <= 63u64
+    terminates by 63u64 - key
     crashes? Trap {
-    transition k < 63u64 {
+    transition key < 63u64 {
         false -> {},
         true -> {
-            let p: i64 = |bc|::pow2_i64(k);
-            assert_true(p == ((1u64 << k) as i64));
-            assert_true(|bc|::bit_length_nonneg(p) == k + 1u64);
-            assert_true(|bc|::bit_length_nonneg(p - 1i64) == k);
-            verify_chain_bitlen_and_pow2_loop(k + 1u64)
+            let position: i64 = |bc|::pow2_i64(key);
+            assert_true(position == ((1u64 << key) as i64));
+            assert_true(|bc|::bit_length_nonneg(position) == key + 1u64);
+            assert_true(|bc|::bit_length_nonneg(position - 1i64) == key);
+            verify_chain_bitlen_and_pow2_loop(key + 1u64)
         }
     }
 }

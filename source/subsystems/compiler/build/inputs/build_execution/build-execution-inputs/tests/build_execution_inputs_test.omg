@@ -954,14 +954,15 @@ machine find(
     sources: @|prelude|::PreparedSources,
     importer: u64,
     ordinal: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= sources.imports.length
-    terminates by sources.imports.length - i {
+    requires index <= sources.imports.length
+    terminates by sources.imports.length - index {
     transition {
-        i == sources.imports.length || i >= sources.import_count -> 0,
-        |sources|::importer(sources.imports[i]) == importer && |sources|::ordinal(sources.imports[i]) == ordinal -> |sources|::declaration(sources.imports[i]),
-        _ -> find(sources, importer, ordinal, i + 1)
+        index == sources.imports.length || index >= sources.import_count -> 0,
+        |sources|::importer(sources.imports[index]) == importer && |sources|::ordinal(sources.imports[index]) == ordinal ->
+            |sources|::declaration(sources.imports[index]),
+        _ -> find(sources, importer, ordinal, index + 1)
     }
 }
 
@@ -1264,38 +1265,38 @@ public machine test_wired_all_build_execution_inputs_entrypoints()
 }
 
 machine poison_bools_bei(
-    dst: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    destination: @mutable [bool8],
+    value: bool8,
+    index: u64
 )
-    requires idx <= dst.length
-    terminates by dst.length - idx {
-    transition idx < dst.length {
+    requires index <= destination.length
+    terminates by destination.length - index {
+    transition index < destination.length {
         true -> {
-            dst[idx] = val;
-            poison_bools_bei(dst, val, idx + 1u64)
+            destination[index] = value;
+            poison_bools_bei(destination, value, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_long_stem_bytes(
-    buf: @mutable [u8],
-    idx: u64,
-    pos: u64
+    buffer: @mutable [u8],
+    index: u64,
+    position: u64
 )
-    requires buf.length == 78u64 && idx < 200u64 && pos <= 74u64
-    terminates by 74u64 - pos {
-    transition pos < 74u64 {
+    requires buffer.length == 78u64 && index < 200u64 && position <= 74u64
+    terminates by 74u64 - position {
+    transition position < 74u64 {
         true -> {
-            buf[pos] = 97u8;
-            fill_long_stem_bytes(buf, idx, pos + 1u64)
+            buffer[position] = 97u8;
+            fill_long_stem_bytes(buffer, index, position + 1u64)
         },
         false -> {
-            buf[74u64] = 95u8;
-            buf[75u64] = ((idx / 100u64) as u8) + 48u8;
-            buf[76u64] = (((idx / 10u64) % 10u64) as u8) + 48u8;
-            buf[77u64] = ((idx % 10u64) as u8) + 48u8;
+            buffer[74u64] = 95u8;
+            buffer[75u64] = ((index / 100u64) as u8) + 48u8;
+            buffer[76u64] = (((index / 10u64) % 10u64) as u8) + 48u8;
+            buffer[77u64] = ((index % 10u64) as u8) + 48u8;
         }
     }
 }
@@ -1309,16 +1310,16 @@ machine select_many_local_imports_loop(
     packages_buf: @mutable [|authored|::PendingPackage],
     empty_pkgs: @[|dg|::PackageKeyDigest],
     empty_edges: @[|dg|::PackageDependencyEdge],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= 200u64 && idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires count <= 200u64 && index <= count
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
             mutable stem: [u8; 78];
-            fill_long_stem_bytes(@mutable stem[..], idx, 0u64);
+            fill_long_stem_bytes(@mutable stem[..], index, 0u64);
             let members: [|ids|::Identifier; 1] = [|ids|::source_name(1u32, 0u64, 0u64, 78u64)];
             let ok: bool8 = |bei_ep|::bei_select_import_slices(
                 @stem[..],
@@ -1326,7 +1327,7 @@ machine select_many_local_imports_loop(
                 1u32,
                 |ids|::ident_missing(),
                 @members[..],
-                idx,
+                index,
                 header,
                 edges_buf,
                 paths,
@@ -1340,7 +1341,8 @@ machine select_many_local_imports_loop(
             );
             transition ok {
                 false -> false,
-                true -> select_many_local_imports_loop(header, edges_buf, paths, local_paths, owners, packages_buf, empty_pkgs, empty_edges, idx + 1u64, count)
+                true ->
+                    select_many_local_imports_loop(header, edges_buf, paths, local_paths, owners, packages_buf, empty_pkgs, empty_edges, index + 1u64, count)
             }
         }
     }
@@ -1570,29 +1572,29 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
 }
 
 machine fill_short_stem_5(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length >= 5u64 && idx < 1000u64 {
-    buf[0u64] = 102u8;
-    buf[1u64] = 95u8;
-    buf[2u64] = ((idx / 100u64) as u8) + 48u8;
-    buf[3u64] = (((idx / 10u64) % 10u64) as u8) + 48u8;
-    buf[4u64] = ((idx % 10u64) as u8) + 48u8;
+    requires buffer.length >= 5u64 && index < 1000u64 {
+    buffer[0u64] = 102u8;
+    buffer[1u64] = 95u8;
+    buffer[2u64] = ((index / 100u64) as u8) + 48u8;
+    buffer[3u64] = (((index / 10u64) % 10u64) as u8) + 48u8;
+    buffer[4u64] = ((index % 10u64) as u8) + 48u8;
 }
 
 machine copy_bytes_slice_bei(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 )
-    requires idx <= src.length && dst_off <= dst.length && src.length <= dst.length - dst_off
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires index <= source.length && dst_off <= destination.length && source.length <= destination.length - dst_off
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            dst[dst_off + idx] = src[idx];
-            copy_bytes_slice_bei(dst, dst_off, src, idx + 1u64)
+            destination[dst_off + index] = source[index];
+            copy_bytes_slice_bei(destination, dst_off, source, index + 1u64)
         },
         false -> {}
     }
@@ -1606,16 +1608,16 @@ machine request_many_standalone_loop(
     owners: @mutable [u64],
     packages_buf: @mutable [|authored|::PendingPackage],
     ordinal_base: u64,
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= 100u64 && idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires count <= 100u64 && index <= count
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
             mutable stem: [u8; 5];
-            fill_short_stem_5(@mutable stem[..], idx);
+            fill_short_stem_5(@mutable stem[..], index);
             let members: [|ids|::Identifier; 1] = [|ids|::source_name(1u32, 0u64, 0u64, 5u64)];
             let ok: bool8 = |bei_ep|::bei_local_sources_request_slices(
                 @stem[..],
@@ -1623,7 +1625,7 @@ machine request_many_standalone_loop(
                 1u32,
                 |ids|::ident_missing(),
                 @members[..],
-                ordinal_base +| idx,
+                ordinal_base +| index,
                 header,
                 edges_buf,
                 paths,
@@ -1633,7 +1635,7 @@ machine request_many_standalone_loop(
             );
             transition ok {
                 false -> false,
-                true -> request_many_standalone_loop(header, edges_buf, paths, local_paths, owners, packages_buf, ordinal_base, idx + 1u64, count)
+                true -> request_many_standalone_loop(header, edges_buf, paths, local_paths, owners, packages_buf, ordinal_base, index + 1u64, count)
             }
         }
     }
@@ -1647,23 +1649,27 @@ machine populate_local_files_loop(
     req_paths: @[u8],
     has_pkg: bool8,
     pkg_key: |provenance|::PackageKeyIdentity,
-    idx: u64,
+    entry_index: u64,
     local_count: u64
 ) -> u64
-    requires used <= pool.length && idx <= local_count && local_count <= local_paths.length && files.length >= 1u64 && local_count <= files.length - 1u64
+    requires used <= pool.length
+        && entry_index <= local_count
+        && local_count <= local_paths.length
+        && files.length >= 1u64
+        && local_count <= files.length - 1u64
     ensures result <= pool.length
-    terminates by local_count - idx {
-    transition idx == local_count {
+    terminates by local_count - entry_index {
+    transition entry_index == local_count {
         true -> used,
         false -> {
-            let sp: |custody|::TextSpan = local_paths[idx];
+            let sp: |custody|::TextSpan = local_paths[entry_index];
             transition sp.start <= req_paths.length && sp.len <= req_paths.length - sp.start && used <= pool.length && sp.len <= pool.length - used {
                 false -> 0u64,
                 true -> {
                     let path_slice: @[u8] = @req_paths[sp.start..sp.start + sp.len];
                     copy_bytes_slice_bei(pool, used, path_slice, 0u64);
                     mutable row: |custody|::SourceFile;
-                    row.source_id.index = idx + 1u64;
+                    row.source_id.index = entry_index + 1u64;
                     row.origin = |custody|::SOURCE_ORIGIN_USER;
                     row.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
                     row.resolution_stratum = |custody|::STRATUM_BASE;
@@ -1671,8 +1677,8 @@ machine populate_local_files_loop(
                     row.package_identity = pkg_key;
                     row.path = |custody|::TextSpan { start: used, len: sp.len };
                     row.source = |custody|::TextSpan { start: used, len: 0u64 };
-                    files[idx + 1u64] = row;
-                    populate_local_files_loop(files, pool, used + sp.len, local_paths, req_paths, has_pkg, pkg_key, idx + 1u64, local_count)
+                    files[entry_index + 1u64] = row;
+                    populate_local_files_loop(files, pool, used + sp.len, local_paths, req_paths, has_pkg, pkg_key, entry_index + 1u64, local_count)
                 }
             }
         }
@@ -2016,30 +2022,30 @@ machine fill_build_locals_loop(
     pool: @mutable [u8],
     used: u64,
     base: u64,
-    idx: u64,
+    entry_index: u64,
     count: u64
 ) -> u64
-    requires used <= pool.length && idx <= count && count <= 1000u64 && base <= files.length && count <= files.length - base
+    requires used <= pool.length && entry_index <= count && count <= 1000u64 && base <= files.length && count <= files.length - base
     ensures result <= pool.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - entry_index {
+    transition entry_index == count {
         true -> used,
         false -> {
             transition used <= pool.length && 5u64 <= pool.length - used {
                 false -> 0u64,
                 true -> {
                     mutable stem: [u8; 5];
-                    fill_short_stem_5(@mutable stem[..], idx);
+                    fill_short_stem_5(@mutable stem[..], entry_index);
                     copy_bytes_slice_bei(pool, used, @stem[..], 0u64);
                     mutable row: |custody|::SourceFile;
-                    row.source_id.index = base + idx;
+                    row.source_id.index = base + entry_index;
                     row.origin = |custody|::SOURCE_ORIGIN_USER;
                     row.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
                     row.resolution_stratum = |custody|::STRATUM_BASE;
                     row.path = |custody|::TextSpan { start: used, len: 5u64 };
                     row.source = |custody|::TextSpan { start: used, len: 0u64 };
-                    files[base + idx] = row;
-                    fill_build_locals_loop(files, pool, used + 5u64, base, idx + 1u64, count)
+                    files[base + entry_index] = row;
+                    fill_build_locals_loop(files, pool, used + 5u64, base, entry_index + 1u64, count)
                 }
             }
         }
@@ -2048,65 +2054,65 @@ machine fill_build_locals_loop(
 
 machine fill_reverse_build_edges_loop(
     edges: @mutable [|authored|::Occurrence],
-    idx: u64
+    index: u64
 )
-    requires idx <= 140u64 && edges.length >= 140u64
-    terminates by 140u64 - idx {
-    transition idx == 140u64 {
+    requires index <= 140u64 && edges.length >= 140u64
+    terminates by 140u64 - index {
+    transition index == 140u64 {
         true -> {},
         false -> {
-            match idx < 42u64 {
+            match index < 42u64 {
                 true -> {
-                    edges[idx] = |authored|::Occurrence {
-                        importer: |authored|::Importer::Authored { source_id: |prelude|::LOCAL_BASE + (41u64 - idx) },
+                    edges[index] = |authored|::Occurrence {
+                        importer: |authored|::Importer::Authored { source_id: |prelude|::LOCAL_BASE + (41u64 - index) },
                         ordinal: 0u64,
-                        target: |authored|::Target::Local { slot: idx }
+                        target: |authored|::Target::Local { slot: index }
                     };
                 },
                 false ->
-                    match idx < 84u64 {
+                    match index < 84u64 {
                         true -> {
-                            let k: u64 = idx - 42u64;
-                            edges[idx] = |authored|::Occurrence {
-                                importer: |authored|::Importer::Authored { source_id: |prelude|::LOCAL_BASE + (41u64 - k) },
+                            let key: u64 = index - 42u64;
+                            edges[index] = |authored|::Occurrence {
+                                importer: |authored|::Importer::Authored { source_id: |prelude|::LOCAL_BASE + (41u64 - key) },
                                 ordinal: 1u64,
-                                target: |authored|::Target::Local { slot: k }
+                                target: |authored|::Target::Local { slot: key }
                             };
                         },
                         false -> {
-                            let k: u64 = idx - 84u64;
-                            edges[idx] = |authored|::Occurrence {
+                            let kind: u64 = index - 84u64;
+                            edges[index] = |authored|::Occurrence {
                                 importer: |authored|::Importer::Authored { source_id: 0u64 },
-                                ordinal: k,
-                                target: |authored|::Target::Local { slot: k % 42u64 }
+                                ordinal: kind,
+                                target: |authored|::Target::Local { slot: kind % 42u64 }
                             };
                         }
                     }
             };
-            fill_reverse_build_edges_loop(edges, idx + 1u64)
+            fill_reverse_build_edges_loop(edges, index + 1u64)
         }
     }
 }
 
 machine bindings_sorted_bei(
     rows: @[|sources|::SourceImportBinding],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx == rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
         true -> true,
         false ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> bindings_sorted_bei(rows, 1u64),
                 false -> {
-                    let prev: |sources|::SourceImportBinding = rows[idx - 1u64];
-                    let cur: |sources|::SourceImportBinding = rows[idx];
-                    let ordered: bool8 = |sources|::importer(prev) < |sources|::importer(cur) || (|sources|::importer(prev) == |sources|::importer(cur)
-                        && |sources|::ordinal(prev) < |sources|::ordinal(cur));
+                    let prev: |sources|::SourceImportBinding = rows[index - 1u64];
+                    let current: |sources|::SourceImportBinding = rows[index];
+                    let ordered: bool8 = |sources|::importer(prev) < |sources|::importer(current) || (|sources|::importer(prev) == |sources|::importer(current)
+                        && |sources|::ordinal(prev) < |sources|::ordinal(current));
                     transition ordered {
                         false -> false,
-                        true -> bindings_sorted_bei(rows, idx + 1u64)
+                        true -> bindings_sorted_bei(rows, index + 1u64)
                     }
                 }
             }
@@ -2187,9 +2193,9 @@ public machine test_prelude_and_successor_unbounded_slices()
             crash Trap;
         },
         true -> {
-            let u: u64 = fill_build_locals_loop(@mutable files[..], @mutable pool[..], seeded_used, |prelude|::LOCAL_BASE, 0u64, 42u64);
-            require_true(u == seeded_used + 210u64);
-            u
+            let unit_value: u64 = fill_build_locals_loop(@mutable files[..], @mutable pool[..], seeded_used, |prelude|::LOCAL_BASE, 0u64, 42u64);
+            require_true(unit_value == seeded_used + 210u64);
+            unit_value
         }
     };
 
@@ -2469,15 +2475,15 @@ public machine test_retain_supplied_optional_catalog_materializes_and_fails_clos
 
     machine seed_bytes(
         pool: @mutable [u8],
-        src: @[u8],
+        source: @[u8],
         index: u64
     )
-        requires index <= src.length && src.length <= pool.length
-        terminates by src.length - index {
-        transition index < src.length {
+        requires index <= source.length && source.length <= pool.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                pool[index] = src[index];
-                seed_bytes(pool, src, index + 1)
+                pool[index] = source[index];
+                seed_bytes(pool, source, index + 1)
             },
             false -> {}
         }

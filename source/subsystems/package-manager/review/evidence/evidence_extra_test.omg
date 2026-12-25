@@ -257,27 +257,27 @@ public machine test_calling_callbacks_representation_and_traits_roundtrip()
     assert_true(wire_len <= 512u64);
     let init_res: |reader|::ReaderInitResult = |reader|::reader_init(wire_len, default_limits);
     assert_true(init_res.status == |reader|::REC_OK);
-    mutable rec: |reader|::PolicyRecoveryReader = init_res.reader;
+    mutable record: |reader|::PolicyRecoveryReader = init_res.reader;
 
-    let dec_formal: |rcc|::DecodedNativeParameterOrigin = |rcc|::recover_native_parameter_origin(@mutable rec, @wire[0u64..512u64]);
+    let dec_formal: |rcc|::DecodedNativeParameterOrigin = |rcc|::recover_native_parameter_origin(@mutable record, @wire[0u64..512u64]);
     assert_true(dec_formal.status == |reader|::REC_OK && dec_formal.origin.origin_kind == |enc|::NATIVE_ORIGIN_SEMANTIC_FORMAL && dec_formal.origin.primary_ordinal == 3u32
         && dec_formal.origin.shape_or_size == 7u16);
 
-    let dec_cb: |rcc|::DecodedNativeParameterOrigin = |rcc|::recover_native_parameter_origin(@mutable rec, @wire[0u64..512u64]);
+    let dec_cb: |rcc|::DecodedNativeParameterOrigin = |rcc|::recover_native_parameter_origin(@mutable record, @wire[0u64..512u64]);
     assert_true(dec_cb.status == |reader|::REC_OK && dec_cb.origin.origin_kind == |enc|::NATIVE_ORIGIN_PRIVATE_CALLBACK && dec_cb.origin.primary_ordinal == 1u32
         && dec_cb.origin.shape_or_size == 16u16 && dec_cb.origin.alignment == 8u16);
 
-    let dec_dest: |rcc|::DecodedCallbackDestination = |rcc|::recover_callback_destination(@mutable rec, @wire[0u64..512u64]);
+    let dec_dest: |rcc|::DecodedCallbackDestination = |rcc|::recover_callback_destination(@mutable record, @wire[0u64..512u64]);
     assert_true(dec_dest.status == |reader|::REC_OK && dec_dest.destination.destination_kind == |enc|::CALLBACK_DEST_FIELD && dec_dest.destination.native_ordinal == 2u32
         && dec_dest.destination.layout_index == 5u32);
 
-    let dec_place: |rcc|::DecodedLayoutPlacement = |rcc|::recover_layout_placement(@mutable rec, @wire[0u64..512u64]);
+    let dec_place: |rcc|::DecodedLayoutPlacement = |rcc|::recover_layout_placement(@mutable record, @wire[0u64..512u64]);
     assert_true(dec_place.status == |reader|::REC_OK && dec_place.placement.placement_kind == |enc|::LAYOUT_PLACEMENT_BITS && dec_place.placement.container_width == 64u64
         && dec_place.placement.bit_width == 16u64);
 
-    let dec_opaque: |rpc|::DecodedOpaqueRepresentationHeader = |rpc|::recover_opaque_representation_header(@mutable rec, @wire[0u64..512u64]);
+    let dec_opaque: |rpc|::DecodedOpaqueRepresentationHeader = |rpc|::recover_opaque_representation_header(@mutable record, @wire[0u64..512u64]);
     assert_true(dec_opaque.status == |reader|::REC_OK && dec_opaque.header.copy_disposition_tag == |enc|::OPAQUE_COPY_CHECKED_SEMANTIC && dec_opaque.header.opaque.path_length == path_end);
-    assert_true(|reader|::reader_finish(@rec) == |reader|::REC_OK);
+    assert_true(|reader|::reader_finish(@record) == |reader|::REC_OK);
 
     // Trait parent & signed i64 wire encoding checks.
     mutable trait_writer: |enc|::PolicyBinaryWriter = |enc|::writer_new(512u64, 16u64);
@@ -495,17 +495,17 @@ public machine test_providers_locators_conformance_and_carry_roundtrip()
     let wire_len: u64 = writer.byte_offset;
     assert_true(wire_len <= 512u64);
     let init_res: |reader|::ReaderInitResult = |reader|::reader_init(wire_len, default_limits);
-    mutable rec: |reader|::PolicyRecoveryReader = init_res.reader;
+    mutable record: |reader|::PolicyRecoveryReader = init_res.reader;
 
-    let dec_loc: |rpc|::DecodedForeignLocator = |rpc|::recover_foreign_locator(@mutable rec, @wire[0u64..512u64]);
+    let dec_loc: |rpc|::DecodedForeignLocator = |rpc|::recover_foreign_locator(@mutable record, @wire[0u64..512u64]);
     assert_true(dec_loc.status == |reader|::REC_OK && dec_loc.locator.locator_kind == |epv|::FOREIGN_LOCATOR_ELF_VERSIONED && dec_loc.locator.part_three_length == 11u64);
 
-    let dec_carry: |rpc|::DecodedCarryPolicy = |rpc|::recover_carry_policy(@mutable rec, @wire[0u64..512u64]);
+    let dec_carry: |rpc|::DecodedCarryPolicy = |rpc|::recover_carry_policy(@mutable record, @wire[0u64..512u64]);
     assert_true(dec_carry.status == |reader|::REC_OK && dec_carry.policy.suspension == |epv|::CARRY_SUSPENSION_ALLOWED && dec_carry.policy.host_thread == |epv|::CARRY_HOST_THREAD_ANY);
 
-    let dec_const: |rpc|::DecodedConformanceConstArgument = |rpc|::recover_conformance_const_argument(@mutable rec, @wire[0u64..512u64]);
+    let dec_const: |rpc|::DecodedConformanceConstArgument = |rpc|::recover_conformance_const_argument(@mutable record, @wire[0u64..512u64]);
     assert_true(dec_const.status == |reader|::REC_OK && dec_const.argument_kind == |epv|::CONFORMANCE_CONST_CALLER_BINDER && dec_const.binder_identity.path_length == 5u64);
-    assert_true(|reader|::reader_finish(@rec) == |reader|::REC_OK);
+    assert_true(|reader|::reader_finish(@record) == |reader|::REC_OK);
 
     assert_true(bytes_match(|epv|::operator_spelling_name(|epv|::OPERATOR_SHIFT_RIGHT), "shift_right"));
     assert_true(|rcc|::decode_arithmetic_domain_name("Trapping").domain_tag == |reader|::ARITH_TRAPPING);
@@ -885,8 +885,8 @@ public machine test_wired_all_direct_review_evidence_modules()
     crashes? Trap {
     assert_true(|ee|::ev_dir_is_power_of_two_u64(16u64));
     assert_true(!|ee|::ev_dir_is_power_of_two_u64(12u64));
-    let w: |enc|::PolicyBinaryWriter = |ee|::ev_dir_writer_new(64u64, 8u64);
-    assert_true(w.byte_offset == 0u64);
+    let writer: |enc|::PolicyBinaryWriter = |ee|::ev_dir_writer_new(64u64, 8u64);
+    assert_true(writer.byte_offset == 0u64);
     assert_true(|ee|::ev_dir_selected_provider_policy_magic().length > 0u64);
     let rinit: |fop|::ReaderInitResult = |ee|::ev_dir_policy_reader_init(
         8u64,
@@ -909,8 +909,8 @@ public machine test_wired_all_direct_review_evidence_modules()
     let empty_lbl: [u8; 0] = [];
     assert_true(|ee|::ev_dir_label_is_valid(@valid_lbl[..]));
     assert_true(!|ee|::ev_dir_label_is_valid(@empty_lbl[..]));
-    let lim: |reader|::PackagePolicyRecoveryLimits = |ee|::ev_dir_recovery_limits_default();
-    let rec_init: |reader|::ReaderInitResult = |reader|::reader_init(33u64, lim);
+    let limit: |reader|::PackagePolicyRecoveryLimits = |ee|::ev_dir_recovery_limits_default();
+    let rec_init: |reader|::ReaderInitResult = |reader|::reader_init(33u64, limit);
     mutable rr: |reader|::PolicyRecoveryReader = rec_init.reader;
     mutable owner_bytes: [u8; 33];
     owner_bytes[0u64] = |enc|::NOMINAL_OWNER_PACKAGE;
@@ -928,8 +928,8 @@ public machine test_wired_all_direct_review_evidence_modules()
         initial_requires_decision: true,
         audit_recommended_when_present: false
     };
-    let acc: |pa|::AcceptedEntryResult = |ee|::ev_dir_policy_row_accepted_entry(row, @key_pool[..]);
-    assert_true(acc.valid);
+    let accumulator: |pa|::AcceptedEntryResult = |ee|::ev_dir_policy_row_accepted_entry(row, @key_pool[..]);
+    assert_true(accumulator.valid);
     assert_true(|ee|::ev_dir_matches_owner(0u8, 42u64, true, 42u64));
     assert_true(!|ee|::ev_dir_matches_owner(0u8, 42u64, true, 43u64));
     let guards: [|pcv|::CrashGuardSummary; 1] = [|pcv|::CrashGuardSummary { kind: |pcv|::CRASH_GUARD_TRUTH, expr_order_key: 0u64 }];
@@ -939,19 +939,19 @@ public machine test_wired_all_direct_review_evidence_modules()
 
 machine init_deep_scalar_dag_loop(
     nodes: @mutable [|rce|::StructuralScalarNode],
-    idx: u64
+    index: u64
 )
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    transition (idx >= nodes.length) {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    transition (index >= nodes.length) {
         true -> {},
         false -> {
-            let is_leaf: bool8 = idx + 1u64 == nodes.length;
+            let is_leaf: bool8 = index + 1u64 == nodes.length;
             let next_idx: u64 = match is_leaf {
                 true -> 0u64,
-                false -> idx + 1u64
+                false -> index + 1u64
             };
-            nodes[idx] = |rce|::StructuralScalarNode {
+            nodes[index] = |rce|::StructuralScalarNode {
                 node_kind: match is_leaf {
                     true -> |rce|::STRUCT_SCALAR_PARAMETER,
                     false -> |rce|::STRUCT_SCALAR_INTEGER_BINARY
@@ -967,26 +967,26 @@ machine init_deep_scalar_dag_loop(
                 path_start: 0u64,
                 path_length: 0u64
             };
-            init_deep_scalar_dag_loop(nodes, idx + 1u64)
+            init_deep_scalar_dag_loop(nodes, index + 1u64)
         }
     }
 }
 
 machine init_deep_bool_dag_loop(
     nodes: @mutable [|rce|::StructuralBooleanNode],
-    idx: u64
+    index: u64
 )
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    transition (idx >= nodes.length) {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    transition (index >= nodes.length) {
         true -> {},
         false -> {
-            let is_leaf: bool8 = idx + 1u64 == nodes.length;
+            let is_leaf: bool8 = index + 1u64 == nodes.length;
             let next_idx: u64 = match is_leaf {
                 true -> 0u64,
-                false -> idx + 1u64
+                false -> index + 1u64
             };
-            nodes[idx] = |rce|::StructuralBooleanNode {
+            nodes[index] = |rce|::StructuralBooleanNode {
                 node_kind: match is_leaf {
                     true -> |rce|::STRUCT_BOOL_CONSTANT,
                     false -> |rce|::STRUCT_BOOL_AND
@@ -999,7 +999,7 @@ machine init_deep_bool_dag_loop(
                 path_start: 0u64,
                 path_length: 0u64
             };
-            init_deep_bool_dag_loop(nodes, idx + 1u64)
+            init_deep_bool_dag_loop(nodes, index + 1u64)
         }
     }
 }
@@ -1159,29 +1159,29 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
 machine init_car_shapes_and_fields_loop(
     shapes: @mutable [|car|::BoundaryShape],
     fields: @mutable [|car|::BoundaryShapeField],
-    idx: u64
+    index: u64
 )
-    requires shapes.length == 300u64 && fields.length == 280u64 && idx <= 299u64
-    terminates by 299u64 - idx {
-    transition idx < 299u64 {
+    requires shapes.length == 300u64 && fields.length == 280u64 && index <= 299u64
+    terminates by 299u64 - index {
+    transition index < 299u64 {
         false -> {},
         true -> {
-            shapes[idx] = |car|::BoundaryShape {
+            shapes[index] = |car|::BoundaryShape {
                 class: |car|::SHAPE_INTEGER,
                 byte_size: 2u16,
                 alignment: 2u16,
                 child_or_first_field: 0u16,
                 length_or_field_count: 0u16
             };
-            match idx < 280u64 {
+            match index < 280u64 {
                 true -> {
                     // Store fields in reverse byte-offset order to exercise heapsort on 280 intervals (> 256).
-                    let rev_off: u16 = ((279u64 - idx) * 2u64) as u16;
-                    fields[idx] = |car|::BoundaryShapeField { shape: idx as u16, byte_offset: rev_off };
+                    let rev_off: u16 = ((279u64 - index) * 2u64) as u16;
+                    fields[index] = |car|::BoundaryShapeField { shape: index as u16, byte_offset: rev_off };
                 },
                 false -> {}
             };
-            init_car_shapes_and_fields_loop(shapes, fields, idx + 1u64)
+            init_car_shapes_and_fields_loop(shapes, fields, index + 1u64)
         }
     }
 }
@@ -1190,25 +1190,25 @@ machine init_car_formals_and_params_loop(
     formals: @mutable [|car|::SemanticFormalSummary],
     params: @mutable [|car|::NativeParamSummary],
     dirty_counts: @mutable [u16],
-    idx: u64
+    index: u64
 )
-    requires formals.length == 280u64 && params.length == 279u64 && dirty_counts.length == 280u64 && idx <= 280u64
-    terminates by 280u64 - idx {
-    transition idx < 280u64 {
+    requires formals.length == 280u64 && params.length == 279u64 && dirty_counts.length == 280u64 && index <= 280u64
+    terminates by 280u64 - index {
+    transition index < 280u64 {
         false -> {},
         true -> {
-            let h: u64 = 1000u64 + idx;
-            formals[idx] = |car|::SemanticFormalSummary { shape_root: idx as u16, name_hash: h };
-            dirty_counts[idx] = 99u16;
+            let handle: u64 = 1000u64 + index;
+            formals[index] = |car|::SemanticFormalSummary { shape_root: index as u16, name_hash: handle };
+            dirty_counts[index] = 99u16;
             // Formal 279 is dispatch-only; formals 0..278 map 1:1 to native params in reverse order.
-            match idx < 279u64 {
+            match index < 279u64 {
                 true -> {
-                    let rev: u64 = 278u64 - idx;
+                    let rev: u64 = 278u64 - index;
                     params[rev] = |car|::NativeParamSummary {
-                        name_hash: h,
-                        formal_or_binder_index: idx as u32,
+                        name_hash: handle,
+                        formal_or_binder_index: index as u32,
                         physical_byte_size: 2u32,
-                        shape_root: idx as u16,
+                        shape_root: index as u16,
                         byte_size: 2u16,
                         alignment: 2u16,
                         physical_alignment: 2u16,
@@ -1217,28 +1217,28 @@ machine init_car_formals_and_params_loop(
                 },
                 false -> {}
             };
-            init_car_formals_and_params_loop(formals, params, dirty_counts, idx + 1u64)
+            init_car_formals_and_params_loop(formals, params, dirty_counts, index + 1u64)
         }
     }
 }
 
 machine init_car_reverse_ranges_loop(
     ranges: @mutable [|car|::CallbackRange],
-    idx: u64
+    index: u64
 )
-    requires ranges.length == 300u64 && idx <= 300u64
-    terminates by 300u64 - idx {
-    transition idx < 300u64 {
+    requires ranges.length == 300u64 && index <= 300u64
+    terminates by 300u64 - index {
+    transition index < 300u64 {
         false -> {},
         true -> {
-            let rev: u64 = 299u64 - idx;
+            let rev: u64 = 299u64 - index;
             let ord: u32 = match rev < 150u64 {
                 true -> 0u32,
                 false -> 1u32
             };
             let start: u64 = rev * 8u64;
-            ranges[idx] = |car|::CallbackRange { native_ordinal: ord, start: start, end: start + 8u64 };
-            init_car_reverse_ranges_loop(ranges, idx + 1u64)
+            ranges[index] = |car|::CallbackRange { native_ordinal: ord, start: start, end: start + 8u64 };
+            init_car_reverse_ranges_loop(ranges, index + 1u64)
         }
     }
 }
@@ -1371,15 +1371,15 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
 
 machine init_256_borrow_paths_loop(
     hashes: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires hashes.length == 256u64 && idx <= 256u64
-    terminates by 256u64 - idx {
-    transition idx < 256u64 {
+    requires hashes.length == 256u64 && index <= 256u64
+    terminates by 256u64 - index {
+    transition index < 256u64 {
         false -> {},
         true -> {
-            hashes[idx] = (255u64 - idx) * 5u64 + 1u64;
-            init_256_borrow_paths_loop(hashes, idx + 1u64)
+            hashes[index] = (255u64 - index) * 5u64 + 1u64;
+            init_256_borrow_paths_loop(hashes, index + 1u64)
         }
     }
 }

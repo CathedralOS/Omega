@@ -8,9 +8,9 @@ data Packet {
 
 machine compute_geometry(
 ) -> u64 {
-    let s: u64 = size_of::<Packet>();
-    let a: u64 = align_of::<Packet>();
-    s - (a * 2u64)
+    let slice: u64 = size_of::<Packet>();
+    let left: u64 = align_of::<Packet>();
+    slice - (left * 2u64)
 }
 
 machine main()

@@ -174,11 +174,11 @@ public machine test_return_completion_and_opened_owner()
 public machine test_structural_return_range_frontier()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap {
-    let r0: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 1u64, path_tag: 10u64 };
-    let r1: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 1u64 };
+    let first_value: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 1u64, path_tag: 10u64 };
+    let second_value: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 1u64 };
     let r2: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 2u64 };
     let r3: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 9u64, path_tag: 7u64 };
-    let live: [|sr|::ReturnFrontierRow; 4] = [r0, r1, r2, r3];
+    let live: [|sr|::ReturnFrontierRow; 4] = [first_value, second_value, r2, r3];
 
     // Destination vacancy: empty, below-first, interior vacant, above-last vs first/interior/last occupied.
     assert_true(|sr|::destination_frontier_is_vacant_slice(@live[..], 0u64, 5u64));
@@ -192,17 +192,17 @@ public machine test_structural_return_range_frontier()
     // Out-of-range place matches empty expected with 0 rows inspected.
     let oob_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 12u64, @live[..], 0u64);
     assert_true(oob_hit.matches && oob_hit.rows_inspected == 0u64);
-    let first_exp: [|sr|::ReturnFrontierRow; 1] = [r0];
+    let first_exp: [|sr|::ReturnFrontierRow; 1] = [first_value];
     let first_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 1u64, @first_exp[..], 1u64);
     assert_true(first_hit.matches && first_hit.rows_inspected == 2u64);
 
     // Range check for place 5 inspects r1, r2, and breaks at r3 (3 rows, skipping r0).
-    let exp_ok: [|sr|::ReturnFrontierRow; 2] = [r1, r2];
+    let exp_ok: [|sr|::ReturnFrontierRow; 2] = [second_value, r2];
     let hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 5u64, @exp_ok[..], 2u64);
     assert_true(hit.matches && hit.rows_inspected == 3u64);
 
     // A short expectation fails at the second live row.
-    let exp_bad: [|sr|::ReturnFrontierRow; 1] = [r1];
+    let exp_bad: [|sr|::ReturnFrontierRow; 1] = [second_value];
     let miss: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 5u64, @exp_bad[..], 1u64);
     assert_true(!miss.matches && miss.rows_inspected == 2u64);
 
@@ -210,10 +210,19 @@ public machine test_structural_return_range_frontier()
     assert_true(gap.matches && gap.rows_inspected == 1u64);
     let truncated: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 2u64, 5u64, @exp_ok[..], 2u64);
     assert_true(!truncated.matches && truncated.rows_inspected == 1u64);
-    let reversed: [|sr|::ReturnFrontierRow; 2] = [r2, r1];
+    let reversed: [|sr|::ReturnFrontierRow; 2] = [r2, second_value];
     let wrong_path: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 5u64, @reversed[..], 2u64);
     assert_true(!wrong_path.matches && wrong_path.rows_inspected == 1u64);
-    let full: [|sr|::ReturnFrontierRow; 8] = [r0, r0, r0, r0, r0, r0, r0, r0];
+    let full: [|sr|::ReturnFrontierRow; 8] = [
+        first_value,
+        first_value,
+        first_value,
+        first_value,
+        first_value,
+        first_value,
+        first_value,
+        first_value
+    ];
     let full_ok: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@full[..], 8u64, 1u64, @full[..], 8u64);
     assert_true(full_ok.matches && full_ok.rows_inspected == 8u64);
 
@@ -353,9 +362,9 @@ public machine test_cleanup_delta_homes_frontier_and_commit()
     let d1_repeat: |cd|::FrontierMutationResult = |cd|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
     assert_true(!d1_repeat.changed && d1_repeat.new_delta_count == 1u64);
 
-    let a1: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 20u64);
-    assert_true(a1.changed && a1.new_delta_count == 2u64);
-    delta_count = a1.new_delta_count;
+    let second_arg: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 20u64);
+    assert_true(second_arg.changed && second_arg.new_delta_count == 2u64);
+    delta_count = second_arg.new_delta_count;
 
     // Adding an already-present base entry is a no-op.
     let a_dup_base: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 10u64);
@@ -699,51 +708,51 @@ public machine test_terminators_unbounded_slices_over_8_entries()
 
 machine fill_reverse_dup_exit_sites(
     sites: @mutable [|td|::ExternalCompletionSite],
-    idx: u64
+    index: u64
 )
-    requires idx <= 48u64 && sites.length >= 48u64
-    terminates by 48u64 - idx {
-    match idx < 48u64 {
+    requires index <= 48u64 && sites.length >= 48u64
+    terminates by 48u64 - index {
+    match index < 48u64 {
         false -> {},
         true -> {
             // 3 copies of 16 distinct demands in reverse order (boundary 25 down to 10, kind alternating 1/2).
-            let mod16: u64 = idx % 16u64;
+            let mod16: u64 = index % 16u64;
             let rev_rank: u64 = 15u64 - mod16;
             let boundary: u64 = 10u64 + (rev_rank / 2u64);
             let kind: u8 = match rev_rank % 2u64 == 0u64 {
                 true -> 1u8,
                 false -> 2u8
             };
-            sites[idx] = |td|::ExternalCompletionSite {
+            sites[index] = |td|::ExternalCompletionSite {
                 boundary_id: boundary,
                 reachable_from_entry: true,
                 completion_kind: kind,
                 public_requirement_boundary: boundary,
                 installed_supply_kind: |td|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
             };
-            fill_reverse_dup_exit_sites(sites, idx + 1u64)
+            fill_reverse_dup_exit_sites(sites, index + 1u64)
         }
     }
 }
 
 machine verify_16_sorted_demands(
     demands: @[|td|::ExternalCompletionDemand],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 16u64 && demands.length >= 16u64
-    terminates by 16u64 - idx {
-    match idx < 16u64 {
+    requires index <= 16u64 && demands.length >= 16u64
+    terminates by 16u64 - index {
+    match index < 16u64 {
         false -> true,
         true -> {
-            let expected_boundary: u64 = 10u64 + (idx / 2u64);
-            let expected_kind: u8 = match idx % 2u64 == 0u64 {
+            let expected_boundary: u64 = 10u64 + (index / 2u64);
+            let expected_kind: u8 = match index % 2u64 == 0u64 {
                 true -> 1u8,
                 false -> 2u8
             };
-            let d: |td|::ExternalCompletionDemand = demands[idx];
-            match d.boundary_id == expected_boundary && d.completion_kind == expected_kind {
+            let depth: |td|::ExternalCompletionDemand = demands[index];
+            match depth.boundary_id == expected_boundary && depth.completion_kind == expected_kind {
                 false -> false,
-                true -> verify_16_sorted_demands(demands, idx + 1u64)
+                true -> verify_16_sorted_demands(demands, index + 1u64)
             }
         }
     }

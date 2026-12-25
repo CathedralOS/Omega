@@ -16,14 +16,14 @@ public WindowsGuiProvider satisfies |app|::Gui {
         class_name: [u8; 7],
         title: [u8; 13],
         style: u32,
-        x: i32,
-        y: i32,
+        first_value: i32,
+        second_value: i32,
         width: i32,
         height: i32
     ) -> |appkit|::Window
         requires title[12] == 0
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        let handle: u64 = |windows_gui_host|::WindowsGuiHost::window_create(@class_name[..], @title[..], style, x, y, width, height);
+        let handle: u64 = |windows_gui_host|::WindowsGuiHost::window_create(@class_name[..], @title[..], style, first_value, second_value, width, height);
         |appkit|::Window { window: handle, .. }
     }
 
@@ -162,8 +162,8 @@ public MacosGuiProvider satisfies |app|::Gui {
         class_name: [u8; 7],
         title: [u8; 13],
         style: u32,
-        x: i32,
-        y: i32,
+        first_value: i32,
+        second_value: i32,
         width: i32,
         height: i32
     ) -> |appkit|::Window
@@ -171,7 +171,7 @@ public MacosGuiProvider satisfies |app|::Gui {
         reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         // The sample specifies an outer size with a 16 by 39 pixel frame.
         transition width > 16 && height > 39 {
-            true -> |appkit|::open::<13>(@title, x, y, width - 16, height - 39, true),
+            true -> |appkit|::open::<13>(@title, first_value, second_value, width - 16, height - 39, true),
             false -> |appkit|::Window { .. }
         }
     }

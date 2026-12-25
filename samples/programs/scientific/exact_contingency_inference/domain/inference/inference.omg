@@ -82,10 +82,10 @@ public machine analyze(
     ) -> |tables|::Inference
         requires first < 9 && second < 9
         terminates? {
-        let a: u64 in |numeric_policy|::Wrapping = first as + |numeric_policy|::Wrapping;
-        let b: u64 in |numeric_policy|::Wrapping = second as + |numeric_policy|::Wrapping;
-        transition a + b <= model.rows[0] && a <= model.columns[0] && b <= model.columns[1] {
-            true -> construct(model, result, first, second, a, b),
+        let left: u64 in |numeric_policy|::Wrapping = first as + |numeric_policy|::Wrapping;
+        let right: u64 in |numeric_policy|::Wrapping = second as + |numeric_policy|::Wrapping;
+        transition left + right <= model.rows[0] && left <= model.columns[0] && right <= model.columns[1] {
+            true -> construct(model, result, first, second, left, right),
             false -> inner(model, result, first, second + 1)
         }
     }
@@ -95,15 +95,30 @@ public machine analyze(
         result: |tables|::Inference,
         first: u64,
         second: u64,
-        a: u64 in |numeric_policy|::Wrapping,
-        b: u64 in |numeric_policy|::Wrapping
+        left: u64 in |numeric_policy|::Wrapping,
+        right: u64 in |numeric_policy|::Wrapping
     ) -> |tables|::Inference
         requires first < 9 && second < 9
         terminates? {
-        let c: u64 in |numeric_policy|::Wrapping = model.rows[0] - a - b;
-        transition c <= model.columns[2] {
+        let count: u64 in |numeric_policy|::Wrapping = model.rows[0] - left - right;
+        transition count <= model.columns[2] {
             true ->
-                evaluate(model, result, first, second, |tables|::Table { cells: [a, b, c, model.columns[0] - a, model.columns[1] - b, model.columns[2] - c] }),
+                evaluate(
+                    model,
+                    result,
+                    first,
+                    second,
+                    |tables|::Table {
+                        cells: [
+                            left,
+                            right,
+                            count,
+                            model.columns[0] - left,
+                            model.columns[1] - right,
+                            model.columns[2] - count
+                        ]
+                    }
+                ),
             false -> inner(model, result, first, second + 1)
         }
     }

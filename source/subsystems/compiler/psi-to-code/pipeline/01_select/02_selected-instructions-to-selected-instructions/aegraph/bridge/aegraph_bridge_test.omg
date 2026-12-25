@@ -441,7 +441,7 @@ machine run_check_arm64_direct_inputs(
     ws: @mutable VisitsFixture
 ) -> |va|::ArmInputsSummary {
     mutable sc: u64 = ws.scalar_count;
-    let res: |va|::ArmInputsSummary = |va|::check_arm64_direct_inputs_slice(
+    let outcome: |va|::ArmInputsSummary = |va|::check_arm64_direct_inputs_slice(
         final_snapshot,
         call_inputs,
         inputs_start,
@@ -457,7 +457,7 @@ machine run_check_arm64_direct_inputs(
         @mutable sc
     );
     ws.scalar_count = sc;
-    res
+    outcome
 }
 
 machine run_bind_visit(
@@ -474,7 +474,7 @@ machine run_bind_visit(
     ws: @mutable VisitsFixture
 ) -> |va|::VisitBindResult {
     mutable sc: u64 = 0u64;
-    let res: |va|::VisitBindResult = |va|::bind_visit_slice(
+    let outcome: |va|::VisitBindResult = |va|::bind_visit_slice(
         is_aarch64,
         final_snapshot,
         is_bypass,
@@ -493,7 +493,7 @@ machine run_bind_visit(
         @mutable ws.seen_blocks[..]
     );
     ws.scalar_count = sc;
-    res
+    outcome
 }
 
 public data TestBufs {
@@ -568,7 +568,7 @@ machine mk_bridge_inst(
     kind: u8,
     op0: u32,
     op1: u32,
-    dst: u32,
+    destination: u32,
     use_count: u8,
     has_dst: bool8,
     cmp_imm: u64,
@@ -583,7 +583,7 @@ machine mk_bridge_inst(
         op0: op0,
         op1: op1,
         op2: |rp|::NONE_U32,
-        dst: dst,
+        dst: destination,
         use_count: use_count,
         has_dst: has_dst,
         cmp_imm: cmp_imm,
@@ -595,48 +595,48 @@ machine mk_bridge_inst(
 }
 
 machine zero_u8_buf(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 ) -> u64
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx >= buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[idx] = 0u8;
-            zero_u8_buf(buf, idx + 1u64)
+            buffer[index] = 0u8;
+            zero_u8_buf(buffer, index + 1u64)
         }
     }
 }
 
 machine fill_u32_buf(
-    buf: @mutable [u32],
-    val: u32,
-    idx: u64
+    buffer: @mutable [u32],
+    value: u32,
+    index: u64
 ) -> u64
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx >= buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[idx] = val;
-            fill_u32_buf(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u32_buf(buffer, value, index + 1u64)
         }
     }
 }
 
 machine fill_u64_buf(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 ) -> u64
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx >= buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[idx] = val;
-            fill_u64_buf(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u64_buf(buffer, value, index + 1u64)
         }
     }
 }
@@ -5823,29 +5823,29 @@ machine verify_extract_shifts_loop(
 }
 
 machine verify_three_bit_concrete_y_loop(
-    x: u64,
+    first_value: u64,
     zb: u64,
     ob: u64,
-    y: u64,
-    acc: |kb|::KnownBits
+    second_value: u64,
+    accumulator: |kb|::KnownBits
 ) -> |kb|::KnownBits
-    requires y <= 8u64
-    terminates by 8u64 - y {
-    match y < 8u64 {
+    requires second_value <= 8u64
+    terminates by 8u64 - second_value {
+    match second_value < 8u64 {
         true -> {
-            let next_acc: |kb|::KnownBits = match (y & zb) == 0u64 && (y & ob) == ob {
+            let next_acc: |kb|::KnownBits = match (second_value & zb) == 0u64 && (second_value & ob) == ob {
                 true -> {
-                    let sum: u64 = x +% y;
+                    let sum: u64 = first_value +% second_value;
                     |kb|::KnownBits {
-                        known_zeros: acc.known_zeros & (sum ^ |kb|::ALL_ONES_U64),
-                        known_ones: acc.known_ones & sum
+                        known_zeros: accumulator.known_zeros & (sum ^ |kb|::ALL_ONES_U64),
+                        known_ones: accumulator.known_ones & sum
                     }
                 },
-                false -> acc
+                false -> accumulator
             };
-            verify_three_bit_concrete_y_loop(x, zb, ob, y + 1u64, next_acc)
+            verify_three_bit_concrete_y_loop(first_value, zb, ob, second_value + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -5854,20 +5854,20 @@ machine verify_three_bit_concrete_x_loop(
     oa: u64,
     zb: u64,
     ob: u64,
-    x: u64,
-    acc: |kb|::KnownBits
+    first_value: u64,
+    accumulator: |kb|::KnownBits
 ) -> |kb|::KnownBits
-    requires x <= 8u64
-    terminates by 8u64 - x {
-    match x < 8u64 {
+    requires first_value <= 8u64
+    terminates by 8u64 - first_value {
+    match first_value < 8u64 {
         true -> {
-            let next_acc: |kb|::KnownBits = match (x & za) == 0u64 && (x & oa) == oa {
-                true -> verify_three_bit_concrete_y_loop(x, zb, ob, 0u64, acc),
-                false -> acc
+            let next_acc: |kb|::KnownBits = match (first_value & za) == 0u64 && (first_value & oa) == oa {
+                true -> verify_three_bit_concrete_y_loop(first_value, zb, ob, 0u64, accumulator),
+                false -> accumulator
             };
-            verify_three_bit_concrete_x_loop(za, oa, zb, ob, x + 1u64, next_acc)
+            verify_three_bit_concrete_x_loop(za, oa, zb, ob, first_value + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -7070,9 +7070,9 @@ machine encode_bytes_to_hex_loop(
                     match out_hi < out_hex.length && out_lo < out_hex.length {
                         false -> byte_cursor,
                         true -> {
-                            let b: u8 = raw_bytes[byte_cursor];
-                            out_hex[out_hi] = encode_nibble_ascii((b >> 4u8) & 15u8);
-                            out_hex[out_lo] = encode_nibble_ascii(b & 15u8);
+                            let byte: u8 = raw_bytes[byte_cursor];
+                            out_hex[out_hi] = encode_nibble_ascii((byte >> 4u8) & 15u8);
+                            out_hex[out_lo] = encode_nibble_ascii(byte & 15u8);
                             encode_bytes_to_hex_loop(raw_bytes, byte_cursor + 1u64, byte_limit, out_hex)
                         }
                     }
@@ -7707,7 +7707,7 @@ public machine test_byte_capture_and_dag_profile(
     ext_valid[5u64] = 1u8;
     let live_out_positions: [u64; 4] = [2u64, 7u64, 10u64, 15u64];
 
-    let cap: |bcp|::CaptureRecordSummary = run_record_capture_graph(
+    let capacity: |bcp|::CaptureRecordSummary = run_record_capture_graph(
         @roots[..],
         @schedule[..],
         @nodes[..],
@@ -7718,8 +7718,8 @@ public machine test_byte_capture_and_dag_profile(
         @live_out_positions[..],
         @mutable bufs.capture_ws
     );
-    require_true(cap.status == |bcp|::CAPTURE_STATUS_OK && cap.output_count == 2u64 && cap.interned_class_count == 3u64 && cap.emitted_alt_count == 4u64
-        && cap.leaf_count == 1u64 && cap.all_eligible);
+    require_true(capacity.status == |bcp|::CAPTURE_STATUS_OK && capacity.output_count == 2u64 && capacity.interned_class_count == 3u64 && capacity.emitted_alt_count == 4u64
+        && capacity.leaf_count == 1u64 && capacity.all_eligible);
     // Root 3 (canon 2) -> alpha 0, root 0 -> alpha 1, child class 1 -> alpha 2.
     require_true(bufs.capture_ws.output_alpha_ids[0u64] == 0u32 && bufs.capture_ws.output_alpha_ids[1u64] == 1u32);
     // In alpha 0 (class 2): node 13 (key 100) sorts at pos 0, node 12 (key 200, chosen) sorts at pos 1.
@@ -9562,9 +9562,9 @@ public machine test_aegraph_schedule_audit_and_replay(
     require_true(!|pa|::is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
 
     // 3. analysis/algebra_values
-    let z: |av|::Signed128 = |av|::s128_zero();
+    let third_value: |av|::Signed128 = |av|::s128_zero();
     let v42: |av|::Signed128 = |av|::s128_from_u64(42u64);
-    require_true(z.high == 0u64 && z.low == 0u64 && v42.high == 0u64 && v42.low == 42u64);
+    require_true(third_value.high == 0u64 && third_value.low == 0u64 && v42.high == 0u64 && v42.low == 42u64);
 
     // 4. analysis/flow_dominance
     let empty_flow_cmp: |fd|::FlowComparisonInput = |fd|::FlowComparisonInput {
@@ -9735,25 +9735,25 @@ machine init_flow_80_blocks_loop(
     blocks: @mutable [|fd|::FlowBlockSpec],
     guards: @mutable [|fd|::FlowUnsignedGuard],
     block_starts: @mutable [u64],
-    idx: u64
+    index: u64
 )
     requires
     blocks.length == 80u64
     requires guards.length == 80u64
     requires block_starts.length == 81u64
-    requires idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {
             block_starts[80u64] = 162u64;
         },
         true -> {
-            let start: u64 = match idx == 0u64 {
+            let start: u64 = match index == 0u64 {
                 true -> 0u64,
-                false -> 2u64 * idx + 2u64
+                false -> 2u64 * index + 2u64
             };
-            block_starts[idx] = start;
-            guards[idx] = |fd|::FlowUnsignedGuard {
+            block_starts[index] = start;
+            guards[index] = |fd|::FlowUnsignedGuard {
                 valid: false,
                 source: 0u64,
                 upper_inclusive: 0u64,
@@ -9761,15 +9761,15 @@ machine init_flow_80_blocks_loop(
                 taken_less: false,
                 unsigned: false
             };
-            let succ_count: u8 = match idx < 78u64 {
+            let succ_count: u8 = match index < 78u64 {
                 true -> 1u8,
                 false -> 0u8
             };
-            let succ0: u64 = match idx < 78u64 {
-                true -> idx + 1u64,
+            let succ0: u64 = match index < 78u64 {
+                true -> index + 1u64,
                 false -> 0u64
             };
-            blocks[idx] = |fd|::FlowBlockSpec {
+            blocks[index] = |fd|::FlowBlockSpec {
                 succ_count: succ_count,
                 succ0: succ0,
                 succ1: 0u64,
@@ -9780,22 +9780,22 @@ machine init_flow_80_blocks_loop(
                 test_taken_less: false,
                 test_unsigned: false
             };
-            init_flow_80_blocks_loop(blocks, guards, block_starts, idx + 1u64)
+            init_flow_80_blocks_loop(blocks, guards, block_starts, index + 1u64)
         }
     }
 }
 
 machine init_flow_162_rows_loop(
     rows: @mutable [|fd|::SumRowInfo],
-    idx: u64
+    index: u64
 )
     requires rows.length == 162u64
-    requires idx <= 162u64
-    terminates by 162u64 - idx {
-    transition idx < 162u64 {
+    requires index <= 162u64
+    terminates by 162u64 - index {
+    transition index < 162u64 {
         false -> {},
         true -> {
-            rows[idx] = |fd|::SumRowInfo {
+            rows[index] = |fd|::SumRowInfo {
                 op_kind: |fd|::SUM_OP_OTHER,
                 read_count: 0u8,
                 read0: 0u64,
@@ -9804,7 +9804,7 @@ machine init_flow_162_rows_loop(
                 write0: 0u64,
                 imm_u64: 0u64
             };
-            init_flow_162_rows_loop(rows, idx + 1u64)
+            init_flow_162_rows_loop(rows, index + 1u64)
         }
     }
 }
@@ -9917,7 +9917,7 @@ public machine test_flow_dominance_across_eighty_blocks(
 
     // Block 78 row 158: decrement `v2 = v0 - 7`; row 159 (not terminator -> wait: 158 is non-terminator in [158..160)).
     // Also test `ExactAddI64` at row 158 (`v3 = v0 + v1`) in block 78.
-    let regs: [|fd|::SumRegInfo; 4] = [
+    let registers: [|fd|::SumRegInfo; 4] = [
         |fd|::SumRegInfo {
             integer: true,
             unsigned_word: true,
@@ -9974,7 +9974,7 @@ public machine test_flow_dominance_across_eighty_blocks(
         @blocks[..],
         @block_starts[..],
         @rows[..],
-        @regs[..],
+        @registers[..],
         78u64,
         0u64,
         1u64,
@@ -10000,7 +10000,7 @@ public machine test_flow_dominance_across_eighty_blocks(
         @guards[..],
         @block_starts[..],
         @rows[..],
-        @regs[..],
+        @registers[..],
         @empty_kept[..],
         add_site,
         |fd|::FLOW_FLAGS_X86,
@@ -10020,7 +10020,7 @@ public machine test_flow_dominance_across_eighty_blocks(
         @guards[..],
         @block_starts[..],
         @rows[..],
-        @regs[..],
+        @registers[..],
         @empty_kept[..],
         add_site,
         |fd|::FLOW_FLAGS_X86,
@@ -10112,15 +10112,15 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
     machine fill_48_capture_nodes(
         nodes: @mutable [|bcp|::CaptureNode],
         alt_indices: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= 48u64 && nodes.length == 48u64 && alt_indices.length == 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires index <= 48u64 && nodes.length == 48u64 && alt_indices.length == 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             false -> {},
             true -> {
-                let rank: u64 = ((47u64 - idx) * 7u64 + 13u64) % 48u64;
-                nodes[idx] = |bcp|::CaptureNode {
+                let rank: u64 = ((47u64 - index) * 7u64 + 13u64) % 48u64;
+                nodes[index] = |bcp|::CaptureNode {
                     class_id: 0u32,
                     node_id: (100u64 + rank) as u32,
                     is_external: false,
@@ -10135,8 +10135,8 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
                     child1: 0u32,
                     child2: 0u32
                 };
-                alt_indices[idx] = idx;
-                fill_48_capture_nodes(nodes, alt_indices, idx + 1u64)
+                alt_indices[index] = index;
+                fill_48_capture_nodes(nodes, alt_indices, index + 1u64)
             }
         }
     }
@@ -10144,52 +10144,52 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
     machine verify_48_capture_nodes(
         nodes: @[|bcp|::CaptureNode],
         alt_indices: @[u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= 48u64 && nodes.length == 48u64 && alt_indices.length == 48u64
-        terminates by 48u64 - idx
+        requires index <= 48u64 && nodes.length == 48u64 && alt_indices.length == 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             false -> {},
             true -> {
-                let ni: u64 = alt_indices[idx];
+                let ni: u64 = alt_indices[index];
                 match ni < 48u64 {
-                    true -> require_true(nodes[ni].node_id == ((100u64 + idx) as u32)),
+                    true -> require_true(nodes[ni].node_id == ((100u64 + index) as u32)),
                     false -> require_true(false)
                 };
-                verify_48_capture_nodes(nodes, alt_indices, idx + 1u64)
+                verify_48_capture_nodes(nodes, alt_indices, index + 1u64)
             }
         }
     }
 
     machine fill_48_zeros(
         zeros: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires idx <= 48u64 && zeros.length == 52u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires index <= 48u64 && zeros.length == 52u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             false -> {},
             true -> {
-                let rank: u64 = ((47u64 - idx) * 7u64 + 11u64) % 48u64;
-                zeros[idx] = (500u64 + rank) as u32;
-                fill_48_zeros(zeros, idx + 1u64)
+                let rank: u64 = ((47u64 - index) * 7u64 + 11u64) % 48u64;
+                zeros[index] = (500u64 + rank) as u32;
+                fill_48_zeros(zeros, index + 1u64)
             }
         }
     }
 
     machine verify_48_zeros(
         zeros: @[u32],
-        idx: u64
+        index: u64
     )
-        requires idx <= 48u64 && zeros.length == 52u64
-        terminates by 48u64 - idx
+        requires index <= 48u64 && zeros.length == 52u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             false -> {},
             true -> {
-                require_true(zeros[idx] == ((500u64 + idx) as u32));
-                verify_48_zeros(zeros, idx + 1u64)
+                require_true(zeros[index] == ((500u64 + index) as u32));
+                verify_48_zeros(zeros, index + 1u64)
             }
         }
     }
@@ -10306,7 +10306,7 @@ public machine test_known_bits_postorder_and_capacity(
     mutable equivs: [|kb|::KnownBitsEquiv; 160];
     mutable unions: [|kb|::KnownBitsUnion; 160];
 
-    let res: |kb|::KnownBitsResult = |kb|::collect_known_bits(
+    let outcome: |kb|::KnownBitsResult = |kb|::collect_known_bits(
         @classes[..],
         @nodes[..],
         @canon[..],
@@ -10315,7 +10315,7 @@ public machine test_known_bits_postorder_and_capacity(
         @mutable equivs[..],
         @mutable unions[..]
     );
-    require_true(res.ok && !res.overflowed && res.visited == 80u64 && res.equiv_count == 152u64 && res.union_count == 152u64);
+    require_true(outcome.ok && !outcome.overflowed && outcome.visited == 80u64 && outcome.equiv_count == 152u64 && outcome.union_count == 152u64);
     require_true(facts[79u64].known_ones == 0x0Fu64);
     require_true(equivs[151u64].class_id == 79u32 && equivs[151u64].op_kind == |kb|::KB_OP_OR);
     require_true(unions[151u64].class_id == 79u32 && unions[151u64].target_class == 1u32);
@@ -10411,14 +10411,14 @@ public machine test_known_bits_postorder_and_capacity(
         out_classes: @mutable [|kb|::KnownBitsClassInfo],
         out_nodes: @mutable [|kb|::KnownBitsNode],
         out_canon: @mutable [u32],
-        c: u64
+        count: u64
     )
-        requires out_classes.length == 80u64 && out_nodes.length == 308u64 && out_canon.length == 80u64 && c >= 4u64 && c <= 80u64
-        terminates by 80u64 - c {
-        transition c < 80u64 {
+        requires out_classes.length == 80u64 && out_nodes.length == 308u64 && out_canon.length == 80u64 && count >= 4u64 && count <= 80u64
+        terminates by 80u64 - count {
+        transition count < 80u64 {
             false -> {},
             true -> {
-                let base: u64 = 4u64 + (c - 4u64) * 4u64;
+                let base: u64 = 4u64 + (count - 4u64) * 4u64;
                 out_nodes[base] = |kb|::KnownBitsNode {
                     op_kind: |kb|::KB_OP_ADD,
                     child_count: 2u8,
@@ -10459,7 +10459,7 @@ public machine test_known_bits_postorder_and_capacity(
                     shift_amount: 0u8,
                     bit_width: 8u8
                 };
-                out_classes[c] = |kb|::KnownBitsClassInfo {
+                out_classes[count] = |kb|::KnownBitsClassInfo {
                     nodes_start: base as u32,
                     nodes_len: 4u32,
                     has_value_range: false,
@@ -10469,8 +10469,8 @@ public machine test_known_bits_postorder_and_capacity(
                     range_max: 0u64,
                     has_const_val: false
                 };
-                out_canon[c] = c as u32;
-                fill_76_classes(out_classes, out_nodes, out_canon, c + 1u64)
+                out_canon[count] = count as u32;
+                fill_76_classes(out_classes, out_nodes, out_canon, count + 1u64)
             }
         }
     }
@@ -10627,57 +10627,81 @@ public machine test_copy_transfer_replay_unbounded_slices(
 
     machine fill_orig_copies(
         out_orig: @mutable [|ctr|::TransferInstRow],
-        idx: u64
+        index: u64
     )
-        requires out_orig.length == 72u64 && idx >= 2u64 && idx <= 71u64
-        terminates by 71u64 - idx {
-        transition idx < 71u64 {
+        requires out_orig.length == 72u64 && index >= 2u64 && index <= 71u64
+        terminates by 71u64 - index {
+        transition index < 71u64 {
             false -> {},
             true -> {
-                out_orig[idx] = mk_xfer_inst((idx + 1u64) as u32, |ctr|::XINST_COPY_I64, 1u8, 2u32, 0u32, (10u64 + idx) as u32, 1u32, 0u64, 0u8, 3u32, false);
-                fill_orig_copies(out_orig, idx + 1u64)
-            }
-        }
-    }
-
-    machine fill_ret_copies(
-        out_ret: @mutable [|ctr|::TransferInstRow],
-        idx: u64
-    )
-        requires out_ret.length == 71u64 && idx >= 1u64 && idx <= 71u64
-        terminates by 71u64 - idx {
-        transition idx < 71u64 {
-            false -> {},
-            true -> {
-                out_ret[idx] = mk_xfer_inst((idx + 1u64) as u32, |ctr|::XINST_COPY_I64, 1u8, 10u32, 0u32, (10u64 + idx) as u32, 0u32, 0u64, 0u8, 3u32, false);
-                fill_ret_copies(out_ret, idx + 1u64)
-            }
-        }
-    }
-
-    machine fill_copy_chain70(
-        out_chain: @mutable [|ctr|::TransferInstRow],
-        idx: u64
-    )
-        requires out_chain.length == 70u64 && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx < 70u64 {
-            false -> {},
-            true -> {
-                out_chain[idx] = mk_xfer_inst(
-                    (idx + 1u64) as u32,
+                out_orig[index] = mk_xfer_inst(
+                    (index + 1u64) as u32,
                     |ctr|::XINST_COPY_I64,
                     1u8,
-                    idx as u32,
+                    2u32,
                     0u32,
-                    (idx + 1u64) as u32,
+                    (10u64 + index) as u32,
                     1u32,
                     0u64,
                     0u8,
                     3u32,
                     false
                 );
-                fill_copy_chain70(out_chain, idx + 1u64)
+                fill_orig_copies(out_orig, index + 1u64)
+            }
+        }
+    }
+
+    machine fill_ret_copies(
+        out_ret: @mutable [|ctr|::TransferInstRow],
+        index: u64
+    )
+        requires out_ret.length == 71u64 && index >= 1u64 && index <= 71u64
+        terminates by 71u64 - index {
+        transition index < 71u64 {
+            false -> {},
+            true -> {
+                out_ret[index] = mk_xfer_inst(
+                    (index + 1u64) as u32,
+                    |ctr|::XINST_COPY_I64,
+                    1u8,
+                    10u32,
+                    0u32,
+                    (10u64 + index) as u32,
+                    0u32,
+                    0u64,
+                    0u8,
+                    3u32,
+                    false
+                );
+                fill_ret_copies(out_ret, index + 1u64)
+            }
+        }
+    }
+
+    machine fill_copy_chain70(
+        out_chain: @mutable [|ctr|::TransferInstRow],
+        index: u64
+    )
+        requires out_chain.length == 70u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
+            false -> {},
+            true -> {
+                out_chain[index] = mk_xfer_inst(
+                    (index + 1u64) as u32,
+                    |ctr|::XINST_COPY_I64,
+                    1u8,
+                    index as u32,
+                    0u32,
+                    (index + 1u64) as u32,
+                    1u32,
+                    0u64,
+                    0u8,
+                    3u32,
+                    false
+                );
+                fill_copy_chain70(out_chain, index + 1u64)
             }
         }
     }
@@ -10878,30 +10902,30 @@ public machine test_shared_literal_group_unbounded_slices(
 
     machine fill_group_orig(
         out_orig: @mutable [|slg|::GroupInstRow],
-        idx: u64
+        index: u64
     )
-        requires out_orig.length == 71u64 && idx >= 2u64 && idx <= 71u64
-        terminates by 71u64 - idx {
-        transition idx < 71u64 {
+        requires out_orig.length == 71u64 && index >= 2u64 && index <= 71u64
+        terminates by 71u64 - index {
+        transition index < 71u64 {
             false -> {},
             true -> {
-                out_orig[idx] = mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 2u32, 0u32, (10u64 + idx) as u32, 1u32, 0u64, 0u8, 3u32, false);
-                fill_group_orig(out_orig, idx + 1u64)
+                out_orig[index] = mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 2u32, 0u32, (10u64 + index) as u32, 1u32, 0u64, 0u8, 3u32, false);
+                fill_group_orig(out_orig, index + 1u64)
             }
         }
     }
 
     machine fill_group_ret(
         out_ret: @mutable [|slg|::GroupInstRow],
-        idx: u64
+        index: u64
     )
-        requires out_ret.length == 71u64 && idx >= 1u64 && idx <= 71u64
-        terminates by 71u64 - idx {
-        transition idx < 71u64 {
+        requires out_ret.length == 71u64 && index >= 1u64 && index <= 71u64
+        terminates by 71u64 - index {
+        transition index < 71u64 {
             false -> {},
             true -> {
-                out_ret[idx] = mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 10u32, 0u32, (10u64 + idx) as u32, 0u32, 0u64, 0u8, 3u32, false);
-                fill_group_ret(out_ret, idx + 1u64)
+                out_ret[index] = mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 10u32, 0u32, (10u64 + index) as u32, 0u32, 0u64, 0u8, 3u32, false);
+                fill_group_ret(out_ret, index + 1u64)
             }
         }
     }
@@ -11087,55 +11111,55 @@ public machine test_replay_audit_unbounded_slices(
         out_outputs: @mutable [|ra|::FunctionObservationRecord],
         out_vvals: @mutable [|ra|::ScalarObservation],
         out_ovals: @mutable [|ra|::ScalarObservation],
-        idx: u64
+        index: u64
     )
         requires out_plans.length == 70u64
             && out_visits.length == 70u64
             && out_outputs.length == 70u64
             && out_vvals.length == 70u64
             && out_ovals.length == 70u64
-            && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx < 70u64 {
+            && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                let rev: u64 = 69u64 - idx;
+                let rev: u64 = 69u64 - index;
                 let owner_ser: u64 = rev * 10u64 + 1u64;
                 let visit_ser: u64 = owner_ser + 2u64;
                 let out_ser: u64 = owner_ser + 5u64;
-                out_plans[idx] = |ra|::StagePlanRecord {
+                out_plans[index] = |ra|::StagePlanRecord {
                     serial: out_ser,
                     owner: owner_ser,
                     target_index: 0u64,
                     function_count: 1u64
                 };
-                out_visits[idx] = |ra|::FunctionObservationRecord {
+                out_visits[index] = |ra|::FunctionObservationRecord {
                     serial: visit_ser,
                     machine_id: 100u64 + rev,
                     target_index: 0u64,
-                    values_start: idx,
+                    values_start: index,
                     values_len: 1u64
                 };
-                out_outputs[idx] = |ra|::FunctionObservationRecord {
+                out_outputs[index] = |ra|::FunctionObservationRecord {
                     serial: out_ser,
                     machine_id: 100u64 + rev,
                     target_index: 0u64,
-                    values_start: idx,
+                    values_start: index,
                     values_len: 1u64
                 };
-                out_vvals[idx] = |ra|::ScalarObservation {
+                out_vvals[index] = |ra|::ScalarObservation {
                     origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
                     has_literal: true,
                     literal_word: 7000u64 + rev,
                     crossed_block: false
                 };
-                out_ovals[idx] = |ra|::ScalarObservation {
+                out_ovals[index] = |ra|::ScalarObservation {
                     origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
                     has_literal: true,
                     literal_word: 7000u64 + rev,
                     crossed_block: false
                 };
-                fill_output_audit_70(out_plans, out_visits, out_outputs, out_vvals, out_ovals, idx + 1u64)
+                fill_output_audit_70(out_plans, out_visits, out_outputs, out_vvals, out_ovals, index + 1u64)
             }
         }
     }
@@ -11147,7 +11171,7 @@ public machine test_replay_audit_unbounded_slices(
         out_vhops: @mutable [|ra|::InlineHop],
         out_outputs: @mutable [|ra|::ContractRecord],
         out_ohops: @mutable [|ra|::InlineHop],
-        idx: u64
+        index: u64
     )
         requires out_passes.length == 70u64
             && out_inputs.length == 70u64
@@ -11155,18 +11179,18 @@ public machine test_replay_audit_unbounded_slices(
             && out_vhops.length == 70u64
             && out_outputs.length == 70u64
             && out_ohops.length == 70u64
-            && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx < 70u64 {
+            && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                let rev: u64 = 69u64 - idx;
+                let rev: u64 = 69u64 - index;
                 let next_rev: u64 = (rev + 1u64) % 70u64;
                 let mach: u64 = 100u64 + rev;
                 let callee: u64 = 100u64 + next_rev;
                 let visit_ser: u64 = 10u64 + rev;
-                out_passes[idx] = |ra|::VisitPassRecord { target_index: 0u64, serial: visit_ser, machine_id: mach };
-                out_inputs[idx] = |ra|::ContractRecord {
+                out_passes[index] = |ra|::VisitPassRecord { target_index: 0u64, serial: visit_ser, machine_id: mach };
+                out_inputs[index] = |ra|::ContractRecord {
                     serial: 1u64,
                     machine_id: mach,
                     instruction_id: rev as u32,
@@ -11182,9 +11206,9 @@ public machine test_replay_audit_unbounded_slices(
                     payload_hash_lo: 1000u64 + rev,
                     payload_hash_hi: 2000u64 + rev
                 };
-                out_vhops[idx] = |ra|::InlineHop { callee_machine: callee, operation_id: next_rev };
-                out_ohops[idx] = |ra|::InlineHop { callee_machine: callee, operation_id: next_rev };
-                out_visits[idx] = |ra|::ContractRecord {
+                out_vhops[index] = |ra|::InlineHop { callee_machine: callee, operation_id: next_rev };
+                out_ohops[index] = |ra|::InlineHop { callee_machine: callee, operation_id: next_rev };
+                out_visits[index] = |ra|::ContractRecord {
                     serial: visit_ser,
                     machine_id: mach,
                     instruction_id: rev as u32,
@@ -11193,14 +11217,14 @@ public machine test_replay_audit_unbounded_slices(
                     root_site_kind: |ra|::SITE_KIND_OPERATION,
                     root_owner_id: rev,
                     root_extra: 0u32,
-                    path_start: idx,
+                    path_start: index,
                     path_len: 1u64,
                     target_kind: |ra|::TARGET_KIND_MACHINE,
                     target_id: callee,
                     payload_hash_lo: 1000u64 + next_rev,
                     payload_hash_hi: 2000u64 + next_rev
                 };
-                out_outputs[idx] = |ra|::ContractRecord {
+                out_outputs[index] = |ra|::ContractRecord {
                     serial: 200u64,
                     machine_id: mach,
                     instruction_id: rev as u32,
@@ -11209,14 +11233,14 @@ public machine test_replay_audit_unbounded_slices(
                     root_site_kind: |ra|::SITE_KIND_OPERATION,
                     root_owner_id: rev,
                     root_extra: 0u32,
-                    path_start: idx,
+                    path_start: index,
                     path_len: 1u64,
                     target_kind: |ra|::TARGET_KIND_MACHINE,
                     target_id: callee,
                     payload_hash_lo: 1000u64 + next_rev,
                     payload_hash_hi: 2000u64 + next_rev
                 };
-                fill_origin_audit_70(out_passes, out_inputs, out_visits, out_vhops, out_outputs, out_ohops, idx + 1u64)
+                fill_origin_audit_70(out_passes, out_inputs, out_visits, out_vhops, out_outputs, out_ohops, index + 1u64)
             }
         }
     }
@@ -11346,9 +11370,9 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
     // from dominating block 0 literal 0xBEEFu64 to call in block 69.
     mutable blocks: [|fd|::FlowBlockSpec; 70];
     mutable block_starts: [u64; 71];
-    mutable regs: [|sc|::ShiftRegisterInfo; 70];
+    mutable registers: [|sc|::ShiftRegisterInfo; 70];
     mutable rows: [|sc|::ShiftRegionRow; 140];
-    fill_call_literal_chain_70(@mutable blocks[..], @mutable block_starts[..], @mutable regs[..], @mutable rows[..], 0u64);
+    fill_call_literal_chain_70(@mutable blocks[..], @mutable block_starts[..], @mutable registers[..], @mutable rows[..], 0u64);
     block_starts[70u64] = 140u64;
 
     mutable seen: [bool8; 70];
@@ -11358,7 +11382,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         70u64,
         @blocks[..],
         @block_starts[..],
-        @regs[..],
+        @registers[..],
         @rows[..],
         139u64,
         68u64,
@@ -11373,7 +11397,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         70u64,
         @blocks[..],
         @block_starts[..],
-        @regs[..],
+        @registers[..],
         @rows[..],
         139u64,
         68u64,
@@ -11388,7 +11412,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         70u64,
         @blocks[..],
         @block_starts[..],
-        @regs[..],
+        @registers[..],
         @rows[..],
         139u64,
         68u64,
@@ -11429,22 +11453,22 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         out_starts: @mutable [u64],
         out_regs: @mutable [|sc|::ShiftRegisterInfo],
         out_rows: @mutable [|sc|::ShiftRegionRow],
-        blk: u64
+        block: u64
     )
-        requires out_blocks.length == 70u64 && out_starts.length == 71u64 && out_regs.length == 70u64 && out_rows.length == 140u64 && blk <= 70u64
-        terminates by 70u64 - blk {
-        transition blk < 70u64 {
+        requires out_blocks.length == 70u64 && out_starts.length == 71u64 && out_regs.length == 70u64 && out_rows.length == 140u64 && block <= 70u64
+        terminates by 70u64 - block {
+        transition block < 70u64 {
             false -> {},
             true -> {
-                let next_blk: u64 = match blk < 69u64 {
-                    true -> blk + 1u64,
+                let next_blk: u64 = match block < 69u64 {
+                    true -> block + 1u64,
                     false -> 69u64
                 };
-                let succ_cnt: u8 = match blk < 69u64 {
+                let succ_cnt: u8 = match block < 69u64 {
                     true -> 1u8,
                     false -> 0u8
                 };
-                out_blocks[blk] = |fd|::FlowBlockSpec {
+                out_blocks[block] = |fd|::FlowBlockSpec {
                     succ_count: succ_cnt,
                     succ0: next_blk,
                     succ1: 0u64,
@@ -11455,10 +11479,10 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
                     test_taken_less: false,
                     test_unsigned: false
                 };
-                let row0: u64 = blk * 2u64;
+                let row0: u64 = block * 2u64;
                 let row1: u64 = row0 + 1u64;
-                out_starts[blk] = row0;
-                match blk == 0u64 {
+                out_starts[block] = row0;
+                match block == 0u64 {
                     true -> {
                         out_rows[row0] = |sc|::ShiftRegionRow {
                             row_kind: |sc|::SHIFT_ROW_MATERIALIZE_LITERAL,
@@ -11484,13 +11508,13 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
                         out_rows[row0] = |sc|::ShiftRegionRow {
                             row_kind: |sc|::SHIFT_ROW_COPY_I64,
                             read_count: 1u8,
-                            read0: blk - 1u64,
+                            read0: block - 1u64,
                             write_count: 1u8,
-                            write0: blk,
+                            write0: block,
                             shift_or_width: 0u32,
                             has_op_ref: false
                         };
-                        out_regs[blk] = |sc|::ShiftRegisterInfo {
+                        out_regs[block] = |sc|::ShiftRegisterInfo {
                             is_integer: true,
                             reg_class: 0u16,
                             definition_count: 1u32,
@@ -11511,7 +11535,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
                     shift_or_width: 0u32,
                     has_op_ref: false
                 };
-                fill_call_literal_chain_70(out_blocks, out_starts, out_regs, out_rows, blk + 1u64)
+                fill_call_literal_chain_70(out_blocks, out_starts, out_regs, out_rows, block + 1u64)
             }
         }
     }
@@ -11658,7 +11682,7 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
         out_locs: @mutable [|va|::ArmArgumentLocation],
         out_oprows: @mutable [|va|::VisitOperandRow],
         out_regs: @mutable [|va|::VisitRegisterMeta],
-        idx: u64
+        index: u64
     )
         requires out_sites.length == 140u64
             && out_calls.length == 70u64
@@ -11667,21 +11691,21 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
             && out_locs.length == 70u64
             && out_oprows.length == 140u64
             && out_regs.length == 70u64
-            && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx < 70u64 {
+            && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                let s0: u64 = idx * 2u64;
+                let s0: u64 = index * 2u64;
                 let s1: u64 = s0 + 1u64;
                 let call_inst_id: u32 = (200u64 + s0) as u32;
                 let term_inst_id: u32 = (200u64 + s1) as u32;
-                let blk_id: u32 = (10u64 + idx) as u32;
+                let blk_id: u32 = (10u64 + index) as u32;
                 out_sites[s0] = |va|::VisitSiteRow {
                     site_kind: |va|::SITE_KIND_BARRIER,
                     instruction_id: call_inst_id,
                     op_count: 1u8,
-                    op0: 100u64 + idx
+                    op0: 100u64 + index
                 };
                 out_sites[s1] = |va|::VisitSiteRow {
                     site_kind: |va|::SITE_KIND_TERMINATOR,
@@ -11689,48 +11713,48 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
                     op_count: 0u8,
                     op0: 0u64
                 };
-                out_calls[idx] = |va|::VisitCall {
+                out_calls[index] = |va|::VisitCall {
                     is_terminator: false,
                     block_id: blk_id,
                     instruction_id: call_inst_id,
                     op_count: 1u8,
-                    op0: 100u64 + idx,
+                    op0: 100u64 + index,
                     opcode_tag: 7u8,
                     target_kind: |va|::TARGET_KIND_MACHINE,
-                    target_id: 500u64 + idx,
+                    target_id: 500u64 + index,
                     reads_hash: 11u64,
                     writes_hash: 22u64,
                     references_hash: 33u64,
                     declarations_hash: 44u64,
-                    inputs_start: idx as u32,
+                    inputs_start: index as u32,
                     inputs_len: 1u32
                 };
-                out_contracts[idx] = |va|::VisitContract {
+                out_contracts[index] = |va|::VisitContract {
                     instruction_id: call_inst_id,
                     target_kind: |va|::TARGET_KIND_MACHINE,
-                    target_id: 500u64 + idx,
-                    locs_start: idx as u32,
+                    target_id: 500u64 + index,
+                    locs_start: index as u32,
                     locs_len: 1u32
                 };
-                out_inputs[idx] = |va|::VisitInputView {
-                    register_id: idx as u32,
+                out_inputs[index] = |va|::VisitInputView {
+                    register_id: index as u32,
                     has_fixed: true,
                     fixed_class: 0u32,
                     fixed_view: 0u32
                 };
-                out_locs[idx] = |va|::ArmArgumentLocation {
+                out_locs[index] = |va|::ArmArgumentLocation {
                     location_kind: |va|::ARM_LOC_REGISTER,
                     bank_kind: |va|::ARM_BANK_X,
                     register_number: 0u32,
                     has_scalar_source: true,
-                    source_value: 900u64 + idx,
+                    source_value: 900u64 + index,
                     source_scalar_tag: 5u32
                 };
                 out_oprows[s0] = |va|::VisitOperandRow {
                     is_call_opcode: true,
                     opcode_tag: 7u8,
                     target_kind: |va|::TARGET_KIND_MACHINE,
-                    target_id: 500u64 + idx,
+                    target_id: 500u64 + index,
                     reads_hash: 11u64,
                     writes_hash: 22u64,
                     references_hash: 33u64,
@@ -11746,15 +11770,15 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
                     references_hash: 0u64,
                     declarations_hash: 0u64
                 };
-                out_regs[idx] = |va|::VisitRegisterMeta {
-                    register_id: idx as u32,
+                out_regs[index] = |va|::VisitRegisterMeta {
+                    register_id: index as u32,
                     class_id: 0u32,
                     scalar_tag: 5u32,
                     origin_kind: |va|::VISIT_ORIGIN_INSTRUCTION_RESULT,
-                    origin_instruction: (1000u64 + idx) as u32,
-                    origin_source_value: 900u64 + idx
+                    origin_instruction: (1000u64 + index) as u32,
+                    origin_source_value: 900u64 + index
                 };
-                fill_visit_blocks_70(out_sites, out_calls, out_contracts, out_inputs, out_locs, out_oprows, out_regs, idx + 1u64)
+                fill_visit_blocks_70(out_sites, out_calls, out_contracts, out_inputs, out_locs, out_oprows, out_regs, index + 1u64)
             }
         }
     }
@@ -11890,18 +11914,18 @@ public machine test_bindings_and_arguments_unbounded_slices(
         out_reg_ops: @mutable [u64],
         out_ret: @mutable [|ba|::RetainedPlacementRow],
         out_ret_ops: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires out_region.length == 70u64 && out_reg_ops.length == 70u64 && out_ret.length == 70u64 && out_ret_ops.length == 104u64 && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx < 70u64 {
+        requires out_region.length == 70u64 && out_reg_ops.length == 70u64 && out_ret.length == 70u64 && out_ret_ops.length == 104u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                let op_val: u64 = 5000u64 + (69u64 - idx);
-                out_reg_ops[idx] = op_val;
-                out_ret_ops[idx] = op_val;
-                out_region[idx] = |ba|::BindingSite {
-                    instruction_id: (100u64 + idx) as u32,
+                let op_val: u64 = 5000u64 + (69u64 - index);
+                out_reg_ops[index] = op_val;
+                out_ret_ops[index] = op_val;
+                out_region[index] = |ba|::BindingSite {
+                    instruction_id: (100u64 + index) as u32,
                     kind: |ba|::BIND_SITE_OTHER,
                     shift_amount: 0u8,
                     compare_imm: 0i64,
@@ -11909,11 +11933,11 @@ public machine test_bindings_and_arguments_unbounded_slices(
                     read0: 0u32,
                     read1: 0u32,
                     write_count: 1u8,
-                    write0: idx as u32,
-                    operation_start: idx as u32,
+                    write0: index as u32,
+                    operation_start: index as u32,
                     operation_len: 1u32
                 };
-                match idx == 0u64 {
+                match index == 0u64 {
                     true -> {
                         out_ret[0u64] = |ba|::RetainedPlacementRow {
                             instruction_id: 100u32,
@@ -11924,46 +11948,46 @@ public machine test_bindings_and_arguments_unbounded_slices(
                         };
                     },
                     false ->
-                        match idx < 35u64 {
+                        match index < 35u64 {
                             true -> {
-                                let own_pos: u64 = 69u64 + idx;
+                                let own_pos: u64 = 69u64 + index;
                                 out_ret_ops[own_pos] = op_val;
-                                out_ret[idx] = |ba|::RetainedPlacementRow {
-                                    instruction_id: (100u64 + idx) as u32,
+                                out_ret[index] = |ba|::RetainedPlacementRow {
+                                    instruction_id: (100u64 + index) as u32,
                                     is_copy: false,
-                                    destination_register: idx as u32,
+                                    destination_register: index as u32,
                                     operation_start: own_pos as u32,
                                     operation_len: 1u32
                                 };
                             },
                             false -> {
-                                out_ret[idx] = |ba|::RetainedPlacementRow {
-                                    instruction_id: (300u64 + idx) as u32,
+                                out_ret[index] = |ba|::RetainedPlacementRow {
+                                    instruction_id: (300u64 + index) as u32,
                                     is_copy: true,
-                                    destination_register: (200u64 + idx) as u32,
+                                    destination_register: (200u64 + index) as u32,
                                     operation_start: 0u32,
                                     operation_len: 0u32
                                 };
                             }
                         }
                 };
-                fill_placement_70(out_region, out_reg_ops, out_ret, out_ret_ops, idx + 1u64)
+                fill_placement_70(out_region, out_reg_ops, out_ret, out_ret_ops, index + 1u64)
             }
         }
     }
 
     machine bump_scratch_rows(
         rows: @mutable [|ba|::RetainedPlacementRow],
-        idx: u64
+        index: u64
     )
-        requires rows.length == 70u64 && idx >= 35u64 && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx < 70u64 {
+        requires rows.length == 70u64 && index >= 35u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                rows[idx].instruction_id = (500u64 + idx) as u32;
-                rows[idx].destination_register = (400u64 + idx) as u32;
-                bump_scratch_rows(rows, idx + 1u64)
+                rows[index].instruction_id = (500u64 + index) as u32;
+                rows[index].destination_register = (400u64 + index) as u32;
+                bump_scratch_rows(rows, index + 1u64)
             }
         }
     }
@@ -11971,14 +11995,14 @@ public machine test_bindings_and_arguments_unbounded_slices(
     machine fill_carrier_chain_71(
         out_regs: @mutable [|ba|::BindingRegister],
         out_rows: @mutable [|ba|::BindingSite],
-        idx: u64
+        index: u64
     )
-        requires out_regs.length == 71u64 && out_rows.length == 71u64 && idx <= 71u64
-        terminates by 71u64 - idx {
-        transition idx < 71u64 {
+        requires out_regs.length == 71u64 && out_rows.length == 71u64 && index <= 71u64
+        terminates by 71u64 - index {
+        transition index < 71u64 {
             false -> {},
             true -> {
-                match idx == 0u64 {
+                match index == 0u64 {
                     true -> {
                         out_regs[0u64] = |ba|::BindingRegister {
                             class_id: 0u16,
@@ -12011,7 +12035,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
                         };
                     },
                     false -> {
-                        let is_mask: bool8 = idx == 70u64;
+                        let is_mask: bool8 = index == 70u64;
                         let uwidth: u8 = match is_mask {
                             true -> 8u8,
                             false -> 0u8
@@ -12020,7 +12044,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
                             true -> |ba|::BIND_SITE_ZERO_EXTEND_OR_MASK,
                             false -> |ba|::BIND_SITE_COPY_I64
                         };
-                        out_regs[idx] = |ba|::BindingRegister {
+                        out_regs[index] = |ba|::BindingRegister {
                             class_id: 0u16,
                             is_unsigned_vector: false,
                             definition_count: 1u32,
@@ -12028,30 +12052,30 @@ public machine test_bindings_and_arguments_unbounded_slices(
                             has_literal: false,
                             literal_bits: 0u64,
                             has_copy: !is_mask,
-                            copy_source: (idx - 1u64) as u32,
+                            copy_source: (index - 1u64) as u32,
                             unsigned_width: uwidth,
                             has_producer: true,
-                            producer_index: idx as u32,
+                            producer_index: index as u32,
                             has_entry_range: false,
                             entry_min: |av|::s128_zero(),
                             entry_max: |av|::s128_zero()
                         };
-                        out_rows[idx] = |ba|::BindingSite {
-                            instruction_id: (idx + 1u64) as u32,
+                        out_rows[index] = |ba|::BindingSite {
+                            instruction_id: (index + 1u64) as u32,
                             kind: skind,
                             shift_amount: 0u8,
                             compare_imm: 0i64,
                             read_count: 1u8,
-                            read0: (idx - 1u64) as u32,
+                            read0: (index - 1u64) as u32,
                             read1: 0u32,
                             write_count: 1u8,
-                            write0: idx as u32,
+                            write0: index as u32,
                             operation_start: 0u32,
                             operation_len: 0u32
                         };
                     }
                 };
-                fill_carrier_chain_71(out_regs, out_rows, idx + 1u64)
+                fill_carrier_chain_71(out_regs, out_rows, index + 1u64)
             }
         }
     }
@@ -12095,7 +12119,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
     mutable leaf_vregs: [u32; 40];
     mutable sorted_alts: [u64; 52];
 
-    let cap: |bcp|::CaptureRecordSummary = |bcp|::record_capture_graph_slice(
+    let capacity: |bcp|::CaptureRecordSummary = |bcp|::record_capture_graph_slice(
         @roots[..],
         @schedule[..],
         @nodes[..],
@@ -12113,8 +12137,8 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
         @mutable leaf_vregs[..],
         @mutable sorted_alts[..]
     );
-    require_true(cap.status == |bcp|::CAPTURE_STATUS_OK && cap.output_count == 40u64 && cap.interned_class_count == 70u64 && cap.emitted_alt_count == 121u64
-        && cap.leaf_count == 40u64 && cap.all_eligible);
+    require_true(capacity.status == |bcp|::CAPTURE_STATUS_OK && capacity.output_count == 40u64 && capacity.interned_class_count == 70u64 && capacity.emitted_alt_count == 121u64
+        && capacity.leaf_count == 40u64 && capacity.all_eligible);
     // Root 0 is class 69: chosen node 100 has largest sort key (1000) among 52 alts -> sorted pos 51.
     require_true(output_alphas[0u64] == 0u32 && output_alphas[39u64] == 39u32 && decisions[0u64] == 51u32);
     // First leaf visited is root 39 (class 39, ext vreg 39, last_use=79): all 40 live_outs [0,2..78] < 79.
@@ -12332,7 +12356,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
         out_ext_use: @mutable [u64],
         out_ext_val: @mutable [u8],
         out_live: @mutable [u64],
-        idx: u64
+        index: u64
     )
         requires out_roots.length == 40u64
             && out_sched.length == 70u64
@@ -12343,46 +12367,46 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
             && out_ext_use.length == 40u64
             && out_ext_val.length == 40u64
             && out_live.length == 40u64
-            && idx <= 121u64
-        terminates by 121u64 - idx {
-        transition idx < 121u64 {
+            && index <= 121u64
+        terminates by 121u64 - index {
+        transition index < 121u64 {
             false -> {},
             true -> {
-                match idx < 40u64 {
+                match index < 40u64 {
                     true -> {
-                        out_roots[idx] = (69u64 - idx) as u32;
-                        out_ext_use[idx] = idx + idx + 1u64;
-                        out_ext_val[idx] = 1u8;
-                        out_live[idx] = idx + idx;
+                        out_roots[index] = (69u64 - index) as u32;
+                        out_ext_use[index] = index + index + 1u64;
+                        out_ext_val[index] = 1u8;
+                        out_live[index] = index + index;
                     },
                     false -> {}
                 };
-                match idx < 70u64 {
+                match index < 70u64 {
                     true -> {
-                        out_sched[idx] = idx as u32;
-                        out_canon[idx] = idx as u32;
-                        let best_id: u32 = match idx == 69u64 {
+                        out_sched[index] = index as u32;
+                        out_canon[index] = index as u32;
+                        let best_id: u32 = match index == 69u64 {
                             true -> 100u32,
-                            false -> idx as u32
+                            false -> index as u32
                         };
-                        let tbest_id: u32 = match idx == 69u64 {
+                        let tbest_id: u32 = match index == 69u64 {
                             true -> 101u32,
-                            false -> idx as u32
+                            false -> index as u32
                         };
-                        out_plan[idx] = best_id;
-                        out_tree[idx] = tbest_id;
+                        out_plan[index] = best_id;
+                        out_tree[index] = tbest_id;
                     },
                     false -> {}
                 };
-                match idx < 40u64 {
+                match index < 40u64 {
                     true -> {
-                        out_nodes[idx] = |bcp|::CaptureNode {
-                            class_id: idx as u32,
-                            node_id: idx as u32,
+                        out_nodes[index] = |bcp|::CaptureNode {
+                            class_id: index as u32,
+                            node_id: index as u32,
                             is_external: true,
-                            external_vreg: idx as u32,
+                            external_vreg: index as u32,
                             emittable: true,
-                            shape_sort_key: idx,
+                            shape_sort_key: index,
                             latency: 0u32,
                             has_byte_cost: true,
                             byte_cost: 0u32,
@@ -12393,35 +12417,35 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                         };
                     },
                     false ->
-                        match idx < 69u64 {
+                        match index < 69u64 {
                             true -> {
-                                let c_count: u8 = match idx == 68u64 {
+                                let c_count: u8 = match index == 68u64 {
                                     true -> 2u8,
                                     false -> 1u8
                                 };
-                                out_nodes[idx] = |bcp|::CaptureNode {
-                                    class_id: idx as u32,
-                                    node_id: idx as u32,
+                                out_nodes[index] = |bcp|::CaptureNode {
+                                    class_id: index as u32,
+                                    node_id: index as u32,
                                     is_external: false,
                                     external_vreg: 0u32,
                                     emittable: true,
-                                    shape_sort_key: idx,
+                                    shape_sort_key: index,
                                     latency: 1u32,
                                     has_byte_cost: true,
                                     byte_cost: 4u32,
                                     child_count: c_count,
-                                    child0: (idx - 40u64) as u32,
+                                    child0: (index - 40u64) as u32,
                                     child1: 40u32,
                                     child2: 0u32
                                 };
                             },
                             false -> {
-                                let alt_i: u64 = idx - 69u64;
+                                let alt_i: u64 = index - 69u64;
                                 let lat: u32 = match alt_i == 0u64 {
                                     true -> 2u32,
                                     false -> 5u32
                                 };
-                                out_nodes[idx] = |bcp|::CaptureNode {
+                                out_nodes[index] = |bcp|::CaptureNode {
                                     class_id: 69u32,
                                     node_id: (100u64 + alt_i) as u32,
                                     is_external: false,
@@ -12439,7 +12463,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                             }
                         }
                 };
-                fill_capture_70(out_roots, out_sched, out_canon, out_plan, out_tree, out_nodes, out_ext_use, out_ext_val, out_live, idx + 1u64)
+                fill_capture_70(out_roots, out_sched, out_canon, out_plan, out_tree, out_nodes, out_ext_use, out_ext_val, out_live, index + 1u64)
             }
         }
     }
@@ -12448,18 +12472,18 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
         out_insts: @mutable [|bcp|::ProfileBlockInst],
         out_defs: @mutable [u32],
         out_edge_args: @mutable [u8],
-        idx: u64
+        index: u64
     )
-        requires out_insts.length == 70u64 && out_defs.length == 70u64 && out_edge_args.length == 70u64 && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx < 70u64 {
+        requires out_insts.length == 70u64 && out_defs.length == 70u64 && out_edge_args.length == 70u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                out_defs[idx] = 1u32;
-                out_edge_args[idx] = 0u8;
-                match idx == 69u64 {
+                out_defs[index] = 1u32;
+                out_edge_args[index] = 0u8;
+                match index == 69u64 {
                     true -> {
-                        out_insts[idx] = |bcp|::ProfileBlockInst {
+                        out_insts[index] = |bcp|::ProfileBlockInst {
                             inst_id: 69u32,
                             is_select: false,
                             is_call: true,
@@ -12474,30 +12498,30 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
                         };
                     },
                     false -> {
-                        let rcnt: u8 = match idx == 0u64 {
+                        let rcnt: u8 = match index == 0u64 {
                             true -> 0u8,
                             false -> 1u8
                         };
-                        let r0: u32 = match idx == 0u64 {
+                        let first_value: u32 = match index == 0u64 {
                             true -> 0u32,
-                            false -> (idx - 1u64) as u32
+                            false -> (index - 1u64) as u32
                         };
-                        out_insts[idx] = |bcp|::ProfileBlockInst {
-                            inst_id: idx as u32,
+                        out_insts[index] = |bcp|::ProfileBlockInst {
+                            inst_id: index as u32,
                             is_select: false,
                             is_call: false,
                             has_implicit: false,
                             has_constrained: false,
                             has_def: true,
-                            def_vreg: idx as u32,
+                            def_vreg: index as u32,
                             read_count: rcnt,
-                            read0: r0,
+                            read0: first_value,
                             read1: 0u32,
                             read2: 0u32
                         };
                     }
                 };
-                fill_block_profile_70(out_insts, out_defs, out_edge_args, idx + 1u64)
+                fill_block_profile_70(out_insts, out_defs, out_edge_args, index + 1u64)
             }
         }
     }
@@ -12701,7 +12725,7 @@ public machine test_packed_isolated_replay_unbounded_slices(
         out_classes: @mutable [|pir|::MixedGraphClass],
         out_forms: @mutable [|pir|::MixedGraphForm],
         out_picks: @mutable [u32],
-        idx: u64
+        index: u64
     )
         requires out_orig.length == 71u64
             && out_ret.length == 71u64
@@ -12710,32 +12734,88 @@ public machine test_packed_isolated_replay_unbounded_slices(
             && out_classes.length == 71u64
             && out_forms.length == 71u64
             && out_picks.length == 71u64
-            && idx <= 71u64
-        terminates by 71u64 - idx {
-        transition idx < 71u64 {
+            && index <= 71u64
+        terminates by 71u64 - index {
+        transition index < 71u64 {
             false -> {},
             true -> {
-                out_classes[idx] = |pir|::MixedGraphClass { rank: 0u32, forms_start: idx as u32, forms_len: 1u32 };
-                out_picks[idx] = 0u32;
-                out_roots[idx] = idx as u32;
-                match idx < 70u64 {
+                out_classes[index] = |pir|::MixedGraphClass { rank: 0u32, forms_start: index as u32, forms_len: 1u32 };
+                out_picks[index] = 0u32;
+                out_roots[index] = index as u32;
+                match index < 70u64 {
                     true -> {
-                        let src_reg: u32 = (100u64 + idx) as u32;
-                        let dst_reg: u32 = (200u64 + idx) as u32;
-                        let iid: u32 = (1000u64 + idx) as u32;
-                        out_orig[idx] = mk_mix_row(idx as u32, iid, |pir|::MIX_OP_PACKED_COPY, 1u8, src_reg, 0u32, 2u16, dst_reg, 1u32, 0u64, 4u32, false, 0u32);
-                        out_ret[idx] = mk_mix_row(idx as u32, iid, |pir|::MIX_OP_PACKED_COPY, 1u8, src_reg, 0u32, 2u16, dst_reg, 0u32, 0u64, 4u32, false, 0u32);
-                        out_demands[idx] = dst_reg;
-                        out_forms[idx] = mk_mix_input(|pir|::MIX_OP_VECTOR_INPUT, src_reg);
+                        let src_reg: u32 = (100u64 + index) as u32;
+                        let dst_reg: u32 = (200u64 + index) as u32;
+                        let iid: u32 = (1000u64 + index) as u32;
+                        out_orig[index] = mk_mix_row(
+                            index as u32,
+                            iid,
+                            |pir|::MIX_OP_PACKED_COPY,
+                            1u8,
+                            src_reg,
+                            0u32,
+                            2u16,
+                            dst_reg,
+                            1u32,
+                            0u64,
+                            4u32,
+                            false,
+                            0u32
+                        );
+                        out_ret[index] = mk_mix_row(
+                            index as u32,
+                            iid,
+                            |pir|::MIX_OP_PACKED_COPY,
+                            1u8,
+                            src_reg,
+                            0u32,
+                            2u16,
+                            dst_reg,
+                            0u32,
+                            0u64,
+                            4u32,
+                            false,
+                            0u32
+                        );
+                        out_demands[index] = dst_reg;
+                        out_forms[index] = mk_mix_input(|pir|::MIX_OP_VECTOR_INPUT, src_reg);
                     },
                     false -> {
-                        out_orig[idx] = mk_mix_row(70u32, 2000u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 500u32, 1u32, 42u64, 4u32, false, 0u32);
-                        out_ret[idx] = mk_mix_row(70u32, 2000u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 500u32, 0u32, 42u64, 4u32, false, 0u32);
-                        out_demands[idx] = 500u32;
-                        out_forms[idx] = mk_mix_form(|pir|::MIX_OP_MATERIALIZE_I64, 42u64, 4u32, 1u32, 0u8, 0u32, 0u32);
+                        out_orig[index] = mk_mix_row(
+                            70u32,
+                            2000u32,
+                            |pir|::MIX_OP_MATERIALIZE_I64,
+                            0u8,
+                            0u32,
+                            0u32,
+                            0u16,
+                            500u32,
+                            1u32,
+                            42u64,
+                            4u32,
+                            false,
+                            0u32
+                        );
+                        out_ret[index] = mk_mix_row(
+                            70u32,
+                            2000u32,
+                            |pir|::MIX_OP_MATERIALIZE_I64,
+                            0u8,
+                            0u32,
+                            0u32,
+                            0u16,
+                            500u32,
+                            0u32,
+                            42u64,
+                            4u32,
+                            false,
+                            0u32
+                        );
+                        out_demands[index] = 500u32;
+                        out_forms[index] = mk_mix_form(|pir|::MIX_OP_MATERIALIZE_I64, 42u64, 4u32, 1u32, 0u8, 0u32, 0u32);
                     }
                 };
-                fill_packed_copies_71(out_orig, out_ret, out_demands, out_roots, out_classes, out_forms, out_picks, idx + 1u64)
+                fill_packed_copies_71(out_orig, out_ret, out_demands, out_roots, out_classes, out_forms, out_picks, index + 1u64)
             }
         }
     }
@@ -12745,20 +12825,20 @@ public machine test_packed_isolated_replay_unbounded_slices(
         out_ret: @mutable [|pir|::MixedInstRow],
         out_demands: @mutable [u32],
         out_roots: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires out_orig.length == 71u64 && out_ret.length == 71u64 && out_demands.length == 71u64 && out_roots.length == 71u64 && idx <= 71u64
-        terminates by 71u64 - idx {
-        transition idx < 71u64 {
+        requires out_orig.length == 71u64 && out_ret.length == 71u64 && out_demands.length == 71u64 && out_roots.length == 71u64 && index <= 71u64
+        terminates by 71u64 - index {
+        transition index < 71u64 {
             false -> {},
             true -> {
-                match idx < 70u64 {
+                match index < 70u64 {
                     true -> {
-                        let dst_orig: u32 = (369u64 - idx) as u32;
-                        let dst_ret: u32 = (300u64 + idx) as u32;
-                        out_orig[idx] = mk_mix_row(
+                        let dst_orig: u32 = (369u64 - index) as u32;
+                        let dst_ret: u32 = (300u64 + index) as u32;
+                        out_orig[index] = mk_mix_row(
                             0u32,
-                            (3000u64 + idx) as u32,
+                            (3000u64 + index) as u32,
                             |pir|::MIX_OP_PACKED_ZERO,
                             0u8,
                             0u32,
@@ -12771,9 +12851,9 @@ public machine test_packed_isolated_replay_unbounded_slices(
                             false,
                             0u32
                         );
-                        out_ret[idx] = mk_mix_row(
+                        out_ret[index] = mk_mix_row(
                             0u32,
-                            (3069u64 - idx) as u32,
+                            (3069u64 - index) as u32,
                             |pir|::MIX_OP_PACKED_ZERO,
                             0u8,
                             0u32,
@@ -12786,17 +12866,31 @@ public machine test_packed_isolated_replay_unbounded_slices(
                             false,
                             0u32
                         );
-                        out_demands[idx] = dst_orig;
-                        out_roots[idx] = 0u32;
+                        out_demands[index] = dst_orig;
+                        out_roots[index] = 0u32;
                     },
                     false -> {
-                        out_orig[idx] = mk_mix_row(1u32, 4000u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 500u32, 1u32, 42u64, 5u32, false, 0u32);
-                        out_ret[idx] = mk_mix_row(1u32, 4000u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 500u32, 0u32, 42u64, 5u32, false, 0u32);
-                        out_demands[idx] = 500u32;
-                        out_roots[idx] = 1u32;
+                        out_orig[index] = mk_mix_row(
+                            1u32,
+                            4000u32,
+                            |pir|::MIX_OP_MATERIALIZE_I64,
+                            0u8,
+                            0u32,
+                            0u32,
+                            0u16,
+                            500u32,
+                            1u32,
+                            42u64,
+                            5u32,
+                            false,
+                            0u32
+                        );
+                        out_ret[index] = mk_mix_row(1u32, 4000u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 500u32, 0u32, 42u64, 5u32, false, 0u32);
+                        out_demands[index] = 500u32;
+                        out_roots[index] = 1u32;
                     }
                 };
-                fill_packed_zeros_71(out_orig, out_ret, out_demands, out_roots, idx + 1u64)
+                fill_packed_zeros_71(out_orig, out_ret, out_demands, out_roots, index + 1u64)
             }
         }
     }
@@ -13268,7 +13362,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         out_forms: @mutable [|prr|::PackedGraphForm],
         out_picks: @mutable [u32],
         out_roots: @mutable [u32],
-        idx: u64
+        index: u64
     )
         requires out_orig.length == 70u64
             && out_ret.length == 70u64
@@ -13276,56 +13370,56 @@ public machine test_packed_regions_replay_unbounded_slices(
             && out_forms.length == 71u64
             && out_picks.length == 71u64
             && out_roots.length == 70u64
-            && idx <= 71u64
-        terminates by 71u64 - idx {
-        transition idx < 71u64 {
+            && index <= 71u64
+        terminates by 71u64 - index {
+        transition index < 71u64 {
             false -> {},
             true -> {
-                out_classes[idx] = |prr|::PackedGraphClass { forms_start: idx as u32, forms_len: 1u32 };
-                out_picks[idx] = 0u32;
-                match idx == 0u64 {
+                out_classes[index] = |prr|::PackedGraphClass { forms_start: index as u32, forms_len: 1u32 };
+                out_picks[index] = 0u32;
+                match index == 0u64 {
                     true -> {
                         out_forms[0u64] = mk_preg_form(|prr|::PROW_INPUT_VECTOR, 0u16, 0u32, 0u32, 0u8, 0u32, 0u32);
                     },
                     false -> {
-                        out_forms[idx] = mk_preg_form(|prr|::PROW_PACKED_ADD_U32X4, 0u16, 4u32, 2u32, 2u8, 0u32, (idx - 1u64) as u32);
+                        out_forms[index] = mk_preg_form(|prr|::PROW_PACKED_ADD_U32X4, 0u16, 4u32, 2u32, 2u8, 0u32, (index - 1u64) as u32);
                     }
                 };
-                match idx < 70u64 {
+                match index < 70u64 {
                     true -> {
-                        let uses: u32 = match idx == 69u64 {
+                        let uses: u32 = match index == 69u64 {
                             true -> 1u32,
                             false -> 2u32
                         };
-                        out_orig[idx] = mk_preg_row(
-                            (100u64 + idx) as u32,
+                        out_orig[index] = mk_preg_row(
+                            (100u64 + index) as u32,
                             |prr|::PROW_PACKED_ADD_U32X4,
                             2u8,
-                            idx as u32,
+                            index as u32,
                             0u32,
                             5u16,
-                            (idx + 1u64) as u32,
+                            (index + 1u64) as u32,
                             uses,
                             0u16,
                             4u32
                         );
-                        out_ret[idx] = mk_preg_row(
-                            (100u64 + idx) as u32,
+                        out_ret[index] = mk_preg_row(
+                            (100u64 + index) as u32,
                             |prr|::PROW_PACKED_ADD_U32X4,
                             2u8,
                             0u32,
-                            idx as u32,
+                            index as u32,
                             5u16,
-                            (idx + 1u64) as u32,
+                            (index + 1u64) as u32,
                             0u32,
                             0u16,
                             4u32
                         );
-                        out_roots[idx] = (idx + 1u64) as u32;
+                        out_roots[index] = (index + 1u64) as u32;
                     },
                     false -> {}
                 };
-                fill_direct_lanes_70(out_orig, out_ret, out_classes, out_forms, out_picks, out_roots, idx + 1u64)
+                fill_direct_lanes_70(out_orig, out_ret, out_classes, out_forms, out_picks, out_roots, index + 1u64)
             }
         }
     }
@@ -13340,7 +13434,7 @@ public machine test_packed_regions_replay_unbounded_slices(
         out_roots: @mutable [u32],
         out_leaves: @mutable [u32],
         out_cutoffs: @mutable [u64],
-        idx: u64
+        index: u64
     )
         requires out_prems.length == 70u64
             && out_orig.length == 70u64
@@ -13351,24 +13445,46 @@ public machine test_packed_regions_replay_unbounded_slices(
             && out_roots.length == 70u64
             && out_leaves.length == 70u64
             && out_cutoffs.length == 70u64
-            && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx < 70u64 {
+            && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                let bits: u16 = (100u64 + idx) as u16;
-                out_prems[idx] = |prr|::PackedPremiseLiteral { source_reg: idx as u32, bits: bits };
-                out_orig[idx] = mk_preg_row((1000u64 + idx) as u32, |prr|::PROW_COPY_I64, 1u8, idx as u32, 0u32, 0u16, (200u64 + idx) as u32, 1u32, 0u16, 4u32);
-                out_ret[idx] = mk_preg_row((1000u64 + idx) as u32, |prr|::PROW_COPY_I64, 1u8, idx as u32, 0u32, 0u16, (200u64 + idx) as u32, 0u32, 0u16, 4u32);
-                let f_base: u64 = idx + idx;
-                out_classes[idx] = |prr|::PackedGraphClass { forms_start: f_base as u32, forms_len: 2u32 };
+                let bits: u16 = (100u64 + index) as u16;
+                out_prems[index] = |prr|::PackedPremiseLiteral { source_reg: index as u32, bits: bits };
+                out_orig[index] = mk_preg_row(
+                    (1000u64 + index) as u32,
+                    |prr|::PROW_COPY_I64,
+                    1u8,
+                    index as u32,
+                    0u32,
+                    0u16,
+                    (200u64 + index) as u32,
+                    1u32,
+                    0u16,
+                    4u32
+                );
+                out_ret[index] = mk_preg_row(
+                    (1000u64 + index) as u32,
+                    |prr|::PROW_COPY_I64,
+                    1u8,
+                    index as u32,
+                    0u32,
+                    0u16,
+                    (200u64 + index) as u32,
+                    0u32,
+                    0u16,
+                    4u32
+                );
+                let f_base: u64 = index + index;
+                out_classes[index] = |prr|::PackedGraphClass { forms_start: f_base as u32, forms_len: 2u32 };
                 out_forms[f_base] = mk_preg_form(|prr|::PROW_MATERIALIZE_U16, bits, 4u32, 1u32, 0u8, 0u32, 0u32);
                 out_forms[f_base + 1u64] = mk_preg_form(|prr|::PROW_INPUT_SCALAR, 0u16, 0u32, 0u32, 0u8, 0u32, 0u32);
-                out_picks[idx] = 1u32;
-                out_roots[idx] = idx as u32;
-                out_leaves[idx] = idx as u32;
-                out_cutoffs[idx] = idx;
-                fill_literal_transfers_70(out_prems, out_orig, out_ret, out_classes, out_forms, out_picks, out_roots, out_leaves, out_cutoffs, idx + 1u64)
+                out_picks[index] = 1u32;
+                out_roots[index] = index as u32;
+                out_leaves[index] = index as u32;
+                out_cutoffs[index] = index;
+                fill_literal_transfers_70(out_prems, out_orig, out_ret, out_classes, out_forms, out_picks, out_roots, out_leaves, out_cutoffs, index + 1u64)
             }
         }
     }
@@ -13421,8 +13537,8 @@ machine test_algebra_values_bitops_heapsort_and_bounds_inner(
     let one_s128: |av|::Signed128 = |av|::s128_from_u64(1u64);
     mutable x_ids: [u32; 10];
     build_10_unit_inputs(alg_ws, one_s128, @mutable x_ids[..], 0u64);
-    let p1: |av|::AlgebraValueResult = |av|::algebra_product(alg_ws, x_ids[0u64], x_ids[1u64]);
-    let p2: |av|::AlgebraValueResult = |av|::algebra_product(alg_ws, p1.value_id, p1.value_id);
+    let second_param: |av|::AlgebraValueResult = |av|::algebra_product(alg_ws, x_ids[0u64], x_ids[1u64]);
+    let p2: |av|::AlgebraValueResult = |av|::algebra_product(alg_ws, second_param.value_id, second_param.value_id);
     let p4: |av|::AlgebraValueResult = |av|::algebra_product(alg_ws, p2.value_id, p2.value_id);
     let p8: |av|::AlgebraValueResult = |av|::algebra_product(alg_ws, p4.value_id, p4.value_id);
     let a01: |av|::AlgebraValueResult = |av|::algebra_sum(alg_ws, x_ids[2u64], x_ids[3u64]);
@@ -13445,16 +13561,16 @@ machine test_algebra_values_bitops_heapsort_and_bounds_inner(
     // The final product fits even though multiplying x by itself first
     // would overflow signed 128-bit arithmetic. Both y and z equal zero.
     |av|::algebra_reset(alg_ws);
-    let x: |av|::AlgebraValueResult = |av|::algebra_input(alg_ws, 0);
-    let y: |av|::AlgebraValueResult = |av|::algebra_input(alg_ws, 1);
-    let z: |av|::AlgebraValueResult = |av|::algebra_input(alg_ws, 2);
+    let first_value: |av|::AlgebraValueResult = |av|::algebra_input(alg_ws, 0);
+    let second_value: |av|::AlgebraValueResult = |av|::algebra_input(alg_ws, 1);
+    let third_value: |av|::AlgebraValueResult = |av|::algebra_input(alg_ws, 2);
     let zero_iv: |av|::Signed128 = |av|::s128_zero();
     let big: |av|::Signed128 = |av|::s128_from_u64(0xFFFFFFFFFFFFFFFFu64);
     require_true(|av|::algebra_add_range(alg_ws, 0, big, big));
     require_true(|av|::algebra_add_range(alg_ws, 1, zero_iv, zero_iv));
     require_true(|av|::algebra_add_range(alg_ws, 2, zero_iv, zero_iv));
-    let square: |av|::AlgebraValueResult = |av|::algebra_product(alg_ws, x.value_id, x.value_id);
-    let sum_yz: |av|::AlgebraValueResult = |av|::algebra_sum(alg_ws, y.value_id, z.value_id);
+    let square: |av|::AlgebraValueResult = |av|::algebra_product(alg_ws, first_value.value_id, first_value.value_id);
+    let sum_yz: |av|::AlgebraValueResult = |av|::algebra_sum(alg_ws, second_value.value_id, third_value.value_id);
     let cancelled: |av|::AlgebraValueResult = |av|::algebra_product(alg_ws, square.value_id, sum_yz.value_id);
     require_true(square.status == |av|::ALG_STATUS_OK && sum_yz.status == |av|::ALG_STATUS_OK && cancelled.status == |av|::ALG_STATUS_OK);
     require_true(!|av|::algebra_bounds(alg_ws, square.value_id).valid);
@@ -13483,25 +13599,25 @@ machine test_algebra_values_bitops_heapsort_and_bounds_inner(
 
     machine build_12_sym_sums(
         ws: @mutable |av|::AlgebraWorkspace,
-        idx: u64,
+        index: u64,
         rev_acc: @mutable u32,
         fwd_acc: @mutable u32
     )
-        requires idx <= 12u64
-        terminates by 12u64 - idx
+        requires index <= 12u64
+        terminates by 12u64 - index
         crashes? Trap {
-        transition idx < 12u64 {
+        transition index < 12u64 {
             false -> {},
             true -> {
-                let f_in: |av|::AlgebraValueResult = |av|::algebra_input(ws, idx as u32);
-                let r_in: |av|::AlgebraValueResult = |av|::algebra_input(ws, (11u64 - idx) as u32);
+                let f_in: |av|::AlgebraValueResult = |av|::algebra_input(ws, index as u32);
+                let r_in: |av|::AlgebraValueResult = |av|::algebra_input(ws, (11u64 - index) as u32);
                 require_true(f_in.status == |av|::ALG_STATUS_OK && r_in.status == |av|::ALG_STATUS_OK);
                 let next_f: |av|::AlgebraValueResult = |av|::algebra_sum(ws, $fwd_acc, f_in.value_id);
                 let next_r: |av|::AlgebraValueResult = |av|::algebra_sum(ws, $rev_acc, r_in.value_id);
                 require_true(next_f.status == |av|::ALG_STATUS_OK && next_r.status == |av|::ALG_STATUS_OK);
                 $fwd_acc = next_f.value_id;
                 $rev_acc = next_r.value_id;
-                build_12_sym_sums(ws, idx + 1u64, rev_acc, fwd_acc)
+                build_12_sym_sums(ws, index + 1u64, rev_acc, fwd_acc)
             }
         }
     }
@@ -13510,19 +13626,19 @@ machine test_algebra_values_bitops_heapsort_and_bounds_inner(
         ws: @mutable |av|::AlgebraWorkspace,
         one_s128: |av|::Signed128,
         out_ids: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires out_ids.length == 10u64 && idx <= 10u64
-        terminates by 10u64 - idx
+        requires out_ids.length == 10u64 && index <= 10u64
+        terminates by 10u64 - index
         crashes? Trap {
-        transition idx < 10u64 {
+        transition index < 10u64 {
             false -> {},
             true -> {
-                let inp: |av|::AlgebraValueResult = |av|::algebra_input(ws, idx as u32);
+                let inp: |av|::AlgebraValueResult = |av|::algebra_input(ws, index as u32);
                 require_true(inp.status == |av|::ALG_STATUS_OK);
-                require_true(|av|::algebra_add_range(ws, idx as u32, |av|::s128_zero(), one_s128));
-                out_ids[idx] = inp.value_id;
-                build_10_unit_inputs(ws, one_s128, out_ids, idx + 1u64)
+                require_true(|av|::algebra_add_range(ws, index as u32, |av|::s128_zero(), one_s128));
+                out_ids[index] = inp.value_id;
+                build_10_unit_inputs(ws, one_s128, out_ids, index + 1u64)
             }
         }
     }

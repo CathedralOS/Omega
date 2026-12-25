@@ -11,12 +11,12 @@ machine verify_shifted(
 }
 
 machine compute_local(
-    val: i8,
+    value: i8,
     shift: u32
 ) -> i32
-    requires val >= 100i8 && val <= 104i8 && shift == 2u32 {
-    let s: i8 = val >> shift;
-    let shifted: i8 = s;
+    requires value >= 100i8 && value <= 104i8 && shift == 2u32 {
+    let slice: i8 = value >> shift;
+    let shifted: i8 = slice;
     verify_shifted(shifted)
 }
 

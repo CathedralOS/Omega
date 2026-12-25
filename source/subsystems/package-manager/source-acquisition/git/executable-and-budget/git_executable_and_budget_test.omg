@@ -122,16 +122,16 @@ public machine test_primary_git_launchability_and_windows_git_exe()
 }
 
 machine fill_long_unix_basename_24_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition (idx >= 24u64) {
+    requires buffer.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition (index >= 24u64) {
         true -> {},
         false -> {
-            buf[idx] = 103u8; // 'g'
-            fill_long_unix_basename_24_loop(buf, idx + 1u64)
+            buffer[index] = 103u8; // 'g'
+            fill_long_unix_basename_24_loop(buffer, index + 1u64)
         }
     }
 }

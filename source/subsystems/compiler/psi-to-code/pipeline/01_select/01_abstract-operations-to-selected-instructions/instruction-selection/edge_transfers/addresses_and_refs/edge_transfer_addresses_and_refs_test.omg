@@ -88,8 +88,8 @@ public machine test_address_stores_and_instruction_counts()
         destination_slot: 0u64
     };
     mutable out_ops: [|et|::AddressStoreOp; 4] = [zero_op, zero_op, zero_op, zero_op];
-    let n: u64 = |et|::plan_address_stores(@bindings[..], @mutable out_ops[..]);
-    assert_true(n == 3u64);
+    let count: u64 = |et|::plan_address_stores(@bindings[..], @mutable out_ops[..]);
+    assert_true(count == 3u64);
     assert_true(out_ops[0u64].ptr_op == |et|::PTR_OP_FRAME_ADDRESS);
     assert_true(out_ops[0u64].has_local_access);
     assert_true(out_ops[0u64].access_byte_count == 24u64);

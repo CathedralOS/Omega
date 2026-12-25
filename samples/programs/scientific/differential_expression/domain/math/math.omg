@@ -26,16 +26,16 @@ public machine logarithm(
     }
 
     machine series(
-        z: f64,
+        third_value: f64,
         offset: f64
     ) -> f64 {
         transition {
-            _ -> term(z, z * z, z, 1.0, 0.0, offset, 24)
+            _ -> term(third_value, third_value * third_value, third_value, 1.0, 0.0, offset, 24)
         }
     }
 
     machine term(
-        z: f64,
+        third_value: f64,
         square: f64,
         power: f64,
         divisor: f64,
@@ -46,7 +46,7 @@ public machine logarithm(
         terminates by remaining {
         let next: f64 = sum + power / divisor;
         transition remaining > 0 {
-            true -> term(z, square, power * square, divisor + 2.0, next, offset, remaining - 1),
+            true -> term(third_value, square, power * square, divisor + 2.0, next, offset, remaining - 1),
             false -> (offset + 2.0 * next)
         }
     }
@@ -79,13 +79,13 @@ public machine exponential(
     machine square(
         value: f64
     ) -> f64 {
-        let a: f64 = value * value;
-        let b: f64 = a * a;
-        let c: f64 = b * b;
-        let d: f64 = c * c;
-        let e: f64 = d * d;
-        let f: f64 = e * e;
-        f * f
+        let left: f64 = value * value;
+        let right: f64 = left * left;
+        let count: f64 = right * right;
+        let depth: f64 = count * count;
+        let entry: f64 = depth * depth;
+        let field_value: f64 = entry * entry;
+        field_value * field_value
     }
 }
 
@@ -100,9 +100,9 @@ machine magnitude(
 
 // Abramowitz-Stegun 7.1.26: absolute normal-tail error < 1.5e-7.
 public machine probability(
-    z: f64
+    third_value: f64
 ) -> f64 {
-    let absolute: f64 = magnitude(z);
+    let absolute: f64 = magnitude(third_value);
     transition absolute > 12.0 {
         true -> 0.0,
         false -> tail(absolute)
@@ -111,10 +111,10 @@ public machine probability(
     machine tail(
         absolute: f64
     ) -> f64 {
-        let x: f64 = absolute / 1.4142135623730951;
-        let t: f64 = 1.0 / (1.0 + 0.3275911 * x);
-        let polynomial: f64 = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
-        polynomial * exponential(0.0 - x * x)
+        let first_value: f64 = absolute / 1.4142135623730951;
+        let target: f64 = 1.0 / (1.0 + 0.3275911 * first_value);
+        let polynomial: f64 = (((((1.061405429 * target -1.453152027) * target) + 1.421413741) * target -0.284496736) * target + 0.254829592) * target;
+        polynomial * exponential(0.0 - first_value * first_value)
     }
 }
 
@@ -128,10 +128,10 @@ public machine log_one_plus(
     }
 
     machine series(
-        z: f64
+        third_value: f64
     ) -> f64 {
         transition {
-            _ -> term(z * z, z, 1.0, 0.0, 24)
+            _ -> term(third_value * third_value, third_value, 1.0, 0.0, 24)
         }
     }
 

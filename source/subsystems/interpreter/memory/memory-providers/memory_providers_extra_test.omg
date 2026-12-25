@@ -1762,7 +1762,7 @@ public machine test_memory_providers_fail_closed_invariants()
     assert_true(|prof|::complete_resource_profile_call(captured.pending, 500u64, 98u64, @mutable completed[..]) == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
     assert_true(|prof|::complete_resource_profile_call(captured.pending, 500u64, 99u64, @mutable completed[..]) == |prof|::PROFILE_OK);
     assert_true(|prof|::complete_resource_profile_call(captured.pending, 501u64, 99u64, @mutable completed[0u64..1u64]) == |prof|::PROFILE_ERR_CAPACITY);
-    let reg: |prof|::ResourceRegion = |prof|::ResourceRegion {
+    let register: |prof|::ResourceRegion = |prof|::ResourceRegion {
         offset: 0u64,
         length: 8u64,
         peer: |prof|::PEER_EXCLUSIVE,
@@ -1771,7 +1771,7 @@ public machine test_memory_providers_fail_closed_invariants()
         atomic: |prof|::empty_atomic_capability_header(),
         reach_service_count: 0u64
     };
-    let regs: [|prof|::ResourceRegion; 1] = [reg];
+    let registers: [|prof|::ResourceRegion; 1] = [register];
     let lc_req: |prof|::LifecycleProfileRequest = |prof|::LifecycleProfileRequest {
         operation_kind: |prof|::LIFECYCLE_OP_VIEW,
         owner_kind: |life|::OWNER_EXTENT,
@@ -1792,11 +1792,11 @@ public machine test_memory_providers_fail_closed_invariants()
         descriptor_is_live: true,
         geometry_matches: true
     };
-    assert_true(|prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[1u64..17u64], @regs[..]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
-    assert_true(|prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[..], @regs[..]).status == |prof|::PROFILE_OK);
+    assert_true(|prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[1u64..17u64], @registers[..]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+    assert_true(|prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[..], @registers[..]).status == |prof|::PROFILE_OK);
     mutable bad_op_req: |prof|::LifecycleProfileRequest = lc_req;
     bad_op_req.operation_kind = 99u8;
-    assert_true(|prof|::validate_lifecycle_profile(bad_op_req, @storage_domains[..], @completed[..], @regs[..]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+    assert_true(|prof|::validate_lifecycle_profile(bad_op_req, @storage_domains[..], @completed[..], @registers[..]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 
     // 3. Resident fields: invalid span counts, shared-borrow write/take bypass, non-byte transfer width,
     //    scalar/footprint mismatch, and unknown enum tags all fail closed.
@@ -1805,10 +1805,10 @@ public machine test_memory_providers_fail_closed_invariants()
     mutable holes: [|resident|::SegmentSpan; 2];
     mutable hole_data: [|resident|::PathSegment; 16];
     mutable scratch: [|resident|::PathSegment; 16];
-    let p1: [|resident|::PathSegment; 1] = [seg];
+    let second_param: [|resident|::PathSegment; 1] = [seg];
     let malformed: |resident|::FlatSegmentSpansState = |resident|::FlatSegmentSpansState { span_count: 3u64, segment_count: 0u64 };
-    assert_true(|resident|::prepare_occupancy_change(malformed, @holes[..], @hole_data[..], @p1[..], |resident|::ACCESSOR_READ).status == |resident|::RESIDENT_ERR_MALFORMED);
-    assert_true(|resident|::prepare_occupancy_change(empty_vac, @holes[..], @hole_data[..], @p1[..], 99u8).status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(|resident|::prepare_occupancy_change(malformed, @holes[..], @hole_data[..], @second_param[..], |resident|::ACCESSOR_READ).status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(|resident|::prepare_occupancy_change(empty_vac, @holes[..], @hole_data[..], @second_param[..], 99u8).status == |resident|::RESIDENT_ERR_MALFORMED);
 
     let allocs: [|storage|::AllocationSlotMeta; 8] = make_alloc_table_two(
         |storage|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 16u64 },
@@ -1842,14 +1842,14 @@ public machine test_memory_providers_fail_closed_invariants()
         region_projection_authorized: true,
         stable_supply_authorized: true
     };
-    assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @p1[..], base_win).status == |resident|::RESIDENT_ERR_ACCESS_REF);
+    assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @second_param[..], base_win).status == |resident|::RESIDENT_ERR_ACCESS_REF);
     mutable bad_bits_win: |resident|::ResidentFieldWindowRequest = base_win;
     bad_bits_win.source_access = |life|::ACCESS_MUTABLE_BORROW;
     bad_bits_win.region_transfer_width_bits = 12u16;
-    assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @p1[..], bad_bits_win).status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @second_param[..], bad_bits_win).status == |resident|::RESIDENT_ERR_MALFORMED);
     mutable bad_acc_win: |resident|::ResidentFieldWindowRequest = base_win;
     bad_acc_win.accessor_kind = 99u8;
-    assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @p1[..], bad_acc_win).status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @second_param[..], bad_acc_win).status == |resident|::RESIDENT_ERR_MALFORMED);
 
     let scalar_header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
     mutable scalar_bytes: [u8; 16] = [
@@ -1898,7 +1898,7 @@ public machine test_memory_providers_fail_closed_invariants()
         @mutable holes[..],
         @mutable hole_data[..],
         @mutable scratch[..],
-        @p1[..],
+        @second_param[..],
         base_scalar
     ).status == |resident|::RESIDENT_ERR_ACCESS_REF);
     mutable bad_width_scalar: |resident|::ProviderScalarFieldRequest = base_scalar;
@@ -1916,7 +1916,7 @@ public machine test_memory_providers_fail_closed_invariants()
         @mutable holes[..],
         @mutable hole_data[..],
         @mutable scratch[..],
-        @p1[..],
+        @second_param[..],
         bad_width_scalar
     ).status == |resident|::RESIDENT_ERR_MALFORMED);
     mutable bad_content_scalar: |resident|::ProviderScalarFieldRequest = base_scalar;
@@ -1933,7 +1933,7 @@ public machine test_memory_providers_fail_closed_invariants()
         @mutable holes[..],
         @mutable hole_data[..],
         @mutable scratch[..],
-        @p1[..],
+        @second_param[..],
         bad_content_scalar
     ).status == |resident|::RESIDENT_ERR_MALFORMED);
     mutable bad_obs_scalar: |resident|::ProviderScalarFieldRequest = base_scalar;
@@ -1950,7 +1950,7 @@ public machine test_memory_providers_fail_closed_invariants()
         @mutable holes[..],
         @mutable hole_data[..],
         @mutable scratch[..],
-        @p1[..],
+        @second_param[..],
         bad_obs_scalar
     ).status == |resident|::RESIDENT_ERR_MALFORMED);
 

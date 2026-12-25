@@ -59,7 +59,7 @@ public machine test_installation_assumptions_and_duplicate_refusal()
             installation_op_id: 200u32
         }
     ];
-    let r0: |ii|::ValidateResult = |ii|::validate_installation_environment_inputs(
+    let first_value: |ii|::ValidateResult = |ii|::validate_installation_environment_inputs(
         777u64,
         3u32,
         10u32,
@@ -69,9 +69,9 @@ public machine test_installation_assumptions_and_duplicate_refusal()
         @mutable boot_keys[..],
         @mutable deliv_keys[..]
     );
-    assert_true(r0.code == |ii|::OK);
-    assert_true(r0.bootstrap_count == 2u64);
-    assert_true(r0.delivery_count == 1u64);
+    assert_true(first_value.code == |ii|::OK);
+    assert_true(first_value.bootstrap_count == 2u64);
+    assert_true(first_value.delivery_count == 1u64);
 
     // 2. Duplicate same-kind (Bootstrap, entry=10, op=100) must be refused.
     let dup_rows: [|ii|::InstallationAssumptionRow; 2] = [
@@ -216,7 +216,7 @@ public machine test_installation_inputs_heapsort_and_presorted_bsearch()
     ];
     mutable boot_keys: [|ii|::KeyPair; 4];
     mutable deliv_keys: [|ii|::KeyPair; 4];
-    let r: |ii|::ValidateResult = |ii|::validate_installation_environment_inputs(
+    let range_value: |ii|::ValidateResult = |ii|::validate_installation_environment_inputs(
         99u64,
         1u32,
         10u32,
@@ -226,7 +226,7 @@ public machine test_installation_inputs_heapsort_and_presorted_bsearch()
         @mutable boot_keys[..],
         @mutable deliv_keys[..]
     );
-    assert_true(r.code == |ii|::OK && r.bootstrap_count == 3u64 && r.delivery_count == 1u64);
+    assert_true(range_value.code == |ii|::OK && range_value.bootstrap_count == 3u64 && range_value.delivery_count == 1u64);
     assert_true(boot_keys[0u64].entry_id == 20u32 && boot_keys[0u64].installation_id == 100u32);
     assert_true(boot_keys[1u64].entry_id == 20u32 && boot_keys[1u64].installation_id == 200u32);
     assert_true(boot_keys[2u64].entry_id == 40u32 && boot_keys[2u64].installation_id == 300u32);

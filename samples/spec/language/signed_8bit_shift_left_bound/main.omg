@@ -2,10 +2,10 @@
 // Expected exit: 0
 
 machine verify_i8_shifted(
-    s: i8
+    slice: i8
 ) -> i32
-    requires s >= 100i8 && s <= 100i8 {
-    let diff: i8 = s - 100i8;
+    requires slice >= 100i8 && slice <= 100i8 {
+    let diff: i8 = slice - 100i8;
     transition diff == 0i8 {
         true -> 0i32,
         _ -> 1i32
@@ -13,10 +13,10 @@ machine verify_i8_shifted(
 }
 
 machine exercise(
-    val: i8
+    value: i8
 ) -> i32
-    requires val >= 25i8 && val <= 25i8 {
-    let shifted: i8 = val << 2u32;
+    requires value >= 25i8 && value <= 25i8 {
+    let shifted: i8 = value << 2u32;
     verify_i8_shifted(shifted)
 }
 

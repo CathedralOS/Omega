@@ -170,7 +170,7 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
         case_tag_size: 4u64,
         case_tag_alignment: 4u64
     };
-    let z: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow {
+    let third_value: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow {
         kind: |rf|::TYPE_KIND_UNIT,
         value_bits: 0,
         planned_size: 0u64,
@@ -192,8 +192,8 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_PRIMITIVE_INT,
             value_bits: 8,
-            planned_size: z.planned_size,
-            planned_alignment: z.planned_alignment,
+            planned_size: third_value.planned_size,
+            planned_alignment: third_value.planned_alignment,
             referee_checked_shape_data: false,
             array_elem_type: 0u64,
             array_len: 0u64,
@@ -207,8 +207,8 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
         |rf|::ReflectedTypeRow {
             kind: |rf|::TYPE_KIND_PRIMITIVE_INT,
             value_bits: 64,
-            planned_size: z.planned_size,
-            planned_alignment: z.planned_alignment,
+            planned_size: third_value.planned_size,
+            planned_alignment: third_value.planned_alignment,
             referee_checked_shape_data: false,
             array_elem_type: 0u64,
             array_len: 0u64,
@@ -575,100 +575,100 @@ public machine test_unbounded_resolve_field_geometry_slice()
     require_true(deep_res.error == |rf|::REFL_ERR_DEPTH_LIMIT);
 
     machine init_u64_types(
-        buf: @mutable [|rf|::ReflectedTypeRow],
-        idx: u64,
+        buffer: @mutable [|rf|::ReflectedTypeRow],
+        index: u64,
         end_excl: u64
     )
-        requires idx <= end_excl && end_excl <= buf.length
-        terminates by end_excl - idx {
-        transition idx < end_excl {
+        requires index <= end_excl && end_excl <= buffer.length
+        terminates by end_excl - index {
+        transition index < end_excl {
             true -> {
-                buf[idx] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 64, .. };
-                init_u64_types(buf, idx + 1u64, end_excl)
+                buffer[index] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 64, .. };
+                init_u64_types(buffer, index + 1u64, end_excl)
             },
             _ -> {}
         }
     }
 
     machine init_nested_fields(
-        buf: @mutable [|rf|::NestedFieldRef],
-        idx: u64
+        buffer: @mutable [|rf|::NestedFieldRef],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = |rf|::NestedFieldRef { is_erased: false, type_index: idx % 158u64 };
-                init_nested_fields(buf, idx + 1u64)
+                buffer[index] = |rf|::NestedFieldRef { is_erased: false, type_index: index % 158u64 };
+                init_nested_fields(buffer, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_nested_cases(
-        buf: @mutable [|rf|::NestedCaseRef],
-        idx: u64
+        buffer: @mutable [|rf|::NestedCaseRef],
+        index: u64
     )
-        requires idx <= buf.length && buf.length <= 1000u64
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length && buffer.length <= 1000u64
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = |rf|::NestedCaseRef { fields_start: 40u64 + idx * 10u64, fields_len: 10u64 };
-                init_nested_cases(buf, idx + 1u64)
+                buffer[index] = |rf|::NestedCaseRef { fields_start: 40u64 + index * 10u64, fields_len: 10u64 };
+                init_nested_cases(buffer, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine dirty_u8(
-        buf: @mutable [u8],
-        val: u8,
-        idx: u64
+        buffer: @mutable [u8],
+        value: u8,
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = val;
-                dirty_u8(buf, val, idx + 1u64)
+                buffer[index] = value;
+                dirty_u8(buffer, value, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine dirty_geoms(
-        buf: @mutable [|geom|::StorageGeometry],
-        val: |geom|::StorageGeometry,
-        idx: u64
+        buffer: @mutable [|geom|::StorageGeometry],
+        value: |geom|::StorageGeometry,
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = val;
-                dirty_geoms(buf, val, idx + 1u64)
+                buffer[index] = value;
+                dirty_geoms(buffer, value, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_array_chain(
-        buf: @mutable [|rf|::ReflectedTypeRow],
-        idx: u64,
+        buffer: @mutable [|rf|::ReflectedTypeRow],
+        index: u64,
         end_excl: u64
     )
-        requires idx >= 1u64 && idx <= end_excl && end_excl <= buf.length
-        terminates by end_excl - idx {
-        transition idx < end_excl {
+        requires index >= 1u64 && index <= end_excl && end_excl <= buffer.length
+        terminates by end_excl - index {
+        transition index < end_excl {
             true -> {
-                buf[idx] = |rf|::ReflectedTypeRow {
+                buffer[index] = |rf|::ReflectedTypeRow {
                     kind: |rf|::TYPE_KIND_FIXED_ARRAY,
-                    array_elem_type: idx - 1u64,
+                    array_elem_type: index - 1u64,
                     array_len: 1u64,
                     has_array_len: true,
                     ..
                 };
-                init_array_chain(buf, idx + 1u64, end_excl)
+                init_array_chain(buffer, index + 1u64, end_excl)
             },
             _ -> {}
         }

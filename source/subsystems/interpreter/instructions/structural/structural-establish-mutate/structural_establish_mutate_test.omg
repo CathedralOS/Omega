@@ -725,23 +725,23 @@ public machine test_referent_reference_paths_lockstep_and_csr_fallback()
     machine fill_12_paths(
         segs: @mutable [|ec|::ReferentPathSegment],
         spans: @mutable [|ec|::ReferentPathSpan],
-        idx: u64,
+        index: u64,
         reversed: bool8
     )
-        requires segs.length == 24u64 && spans.length == 12u64 && idx <= 12u64
-        terminates by 12u64 - idx {
-        transition idx < 12u64 {
+        requires segs.length == 24u64 && spans.length == 12u64 && index <= 12u64
+        terminates by 12u64 - index {
+        transition index < 12u64 {
             false -> {},
             true -> {
                 let logical: u64 = match reversed {
-                    true -> 11u64 - idx,
-                    false -> idx
+                    true -> 11u64 - index,
+                    false -> index
                 };
-                let base: u64 = idx * 2u64;
+                let base: u64 = index * 2u64;
                 segs[base] = |ec|::ReferentPathSegment { kind: 1u8, value: logical / 4u64 };
                 segs[base + 1u64] = |ec|::ReferentPathSegment { kind: 2u8, value: logical % 4u64 };
-                spans[idx] = |ec|::ReferentPathSpan { start: base, len: 2u64 };
-                fill_12_paths(segs, spans, idx + 1u64, reversed)
+                spans[index] = |ec|::ReferentPathSpan { start: base, len: 2u64 };
+                fill_12_paths(segs, spans, index + 1u64, reversed)
             }
         }
     }

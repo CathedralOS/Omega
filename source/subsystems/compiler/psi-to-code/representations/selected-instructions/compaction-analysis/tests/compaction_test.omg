@@ -627,23 +627,23 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
         vregs: @mutable [|comp|::VirtualRegister],
         s_remaps: @mutable [|comp|::InstructionRemap],
         u_remaps: @mutable [|comp|::InstructionRemap],
-        idx: u64
+        index: u64
     )
-        requires vregs.length == 12u64 && s_remaps.length == 12u64 && u_remaps.length == 12u64 && idx <= 12u64
-        terminates by 12u64 - idx {
-        transition idx < 12u64 {
+        requires vregs.length == 12u64 && s_remaps.length == 12u64 && u_remaps.length == 12u64 && index <= 12u64
+        terminates by 12u64 - index {
+        transition index < 12u64 {
             true -> {
-                let i32: u32 = idx as u32;
-                let rev: u64 = 11u64 - idx;
-                vregs[idx] = |comp|::VirtualRegister {
+                let i32: u32 = index as u32;
+                let rev: u64 = 11u64 - index;
+                vregs[index] = |comp|::VirtualRegister {
                     id: i32,
                     origin_kind: |comp|::ORIGIN_INST_SCOPED,
                     origin_inst_or_block: 100u32 + i32 * 2u32,
                     spill_target_vreg: 0u32
                 };
-                s_remaps[idx] = |comp|::InstructionRemap { removed: 100u32 + i32 * 2u32, kept: 500u32 + i32 };
+                s_remaps[index] = |comp|::InstructionRemap { removed: 100u32 + i32 * 2u32, kept: 500u32 + i32 };
                 u_remaps[rev] = |comp|::InstructionRemap { removed: 500u32 + i32, kept: 900u32 + i32 };
-                init_big_rebind(vregs, s_remaps, u_remaps, idx + 1u64)
+                init_big_rebind(vregs, s_remaps, u_remaps, index + 1u64)
             },
             _ -> {}
         }
@@ -915,15 +915,15 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
     require_true(settlement_blocks[0u64] == 0u32 && settlement_blocks[79u64] == 39u32);
 
     machine init_blocks(
-        arr: @mutable [|comp|::SelectedBlock],
-        i: u64
+        array: @mutable [|comp|::SelectedBlock],
+        index: u64
     )
-        requires arr.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires array.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                let i32: u32 = i as u32;
-                arr[i] = |comp|::SelectedBlock {
+                let i32: u32 = index as u32;
+                array[index] = |comp|::SelectedBlock {
                     id: 1030u32 + i32,
                     inst_start: i32 * 4u32,
                     inst_len: 3u32,
@@ -931,77 +931,77 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
                     succ_start: i32 * 2u32,
                     succ_len: 2u32
                 };
-                init_blocks(arr, i + 1u64)
+                init_blocks(array, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_insts(
-        arr: @mutable [|comp|::SelectedInst],
-        i: u64
+        array: @mutable [|comp|::SelectedInst],
+        index: u64
     )
-        requires arr.length == 160u64 && i <= 160u64
-        terminates by 160u64 - i {
-        transition i < 160u64 {
+        requires array.length == 160u64 && index <= 160u64
+        terminates by 160u64 - index {
+        transition index < 160u64 {
             true -> {
-                let blk: u64 = i / 4u64;
-                let within: u64 = i % 4u64;
+                let block: u64 = index / 4u64;
+                let within: u64 = index % 4u64;
                 let op_start: u32 = match within == 3u64 {
-                    true -> (blk * 7u64 + 6u64) as u32,
-                    _ -> (blk * 7u64 + within * 2u64) as u32
+                    true -> (block * 7u64 + 6u64) as u32,
+                    _ -> (block * 7u64 + within * 2u64) as u32
                 };
                 let op_len: u32 = match within == 3u64 {
                     true -> 1u32,
                     _ -> 2u32
                 };
-                arr[i] = |comp|::SelectedInst {
-                    id: 800u32 + (i as u32),
+                array[index] = |comp|::SelectedInst {
+                    id: 800u32 + (index as u32),
                     op_start: op_start,
                     op_len: op_len,
                     has_local_slot: false,
                     local_slot: 0u32
                 };
-                init_insts(arr, i + 1u64)
+                init_insts(array, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_operands(
-        arr: @mutable [u32],
-        i: u64
+        array: @mutable [u32],
+        index: u64
     )
-        requires arr.length == 280u64 && i <= 280u64
-        terminates by 280u64 - i {
-        transition i < 280u64 {
+        requires array.length == 280u64 && index <= 280u64
+        terminates by 280u64 - index {
+        transition index < 280u64 {
             true -> {
                 // Operands 0..274 reference vregs 900..1039 (cycled); operands 275..279 reference spill vregs 1050..1054.
-                let v: u32 = match i < 275u64 {
-                    true -> 900u32 + ((i % 140u64) as u32),
-                    _ -> 1050u32 + ((i - 275u64) as u32)
+                let value: u32 = match index < 275u64 {
+                    true -> 900u32 + ((index % 140u64) as u32),
+                    _ -> 1050u32 + ((index - 275u64) as u32)
                 };
-                arr[i] = v;
-                init_operands(arr, i + 1u64)
+                array[index] = value;
+                init_operands(array, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_succs(
-        arr: @mutable [|comp|::SuccBinding],
-        i: u64
+        array: @mutable [|comp|::SuccBinding],
+        index: u64
     )
-        requires arr.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i {
-        transition i < 80u64 {
+        requires array.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             true -> {
-                let target_idx: u32 = (((i / 2u64) + 1u64) % 40u64) as u32;
-                arr[i] = |comp|::SuccBinding {
+                let target_idx: u32 = (((index / 2u64) + 1u64) % 40u64) as u32;
+                array[index] = |comp|::SuccBinding {
                     target_block: 1030u32 + target_idx,
                     has_arg_param: true,
-                    arg_vreg: 900u32 + ((i % 100u64) as u32),
-                    param_vreg: 901u32 + ((i % 100u64) as u32),
+                    arg_vreg: 900u32 + ((index % 100u64) as u32),
+                    param_vreg: 901u32 + ((index % 100u64) as u32),
                     has_struct_vreg: false,
                     struct_vreg: 0u32,
                     has_struct_dst_slot: false,
@@ -1009,41 +1009,41 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
                     has_struct_src_slot: false,
                     struct_src_slot: 0u32
                 };
-                init_succs(arr, i + 1u64)
+                init_succs(array, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_slots(
-        arr: @mutable [|comp|::LocalSlot],
-        i: u64
+        array: @mutable [|comp|::LocalSlot],
+        index: u64
     )
-        requires arr.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i {
-        transition i < 80u64 {
+        requires array.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             true -> {
-                let kind: u8 = match i < 10u64 {
+                let kind: u8 = match index < 10u64 {
                     true -> |comp|::SLOT_FIXED,
                     _ -> |comp|::SLOT_PRUNABLE
                 };
-                arr[i] = |comp|::LocalSlot { id: 1050u32 + (i as u32), kind: kind };
-                init_slots(arr, i + 1u64)
+                array[index] = |comp|::LocalSlot { id: 1050u32 + (index as u32), kind: kind };
+                init_slots(array, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_vregs(
-        arr: @mutable [|comp|::VirtualRegister],
-        i: u64
+        array: @mutable [|comp|::VirtualRegister],
+        index: u64
     )
-        requires arr.length == 160u64 && i <= 160u64
-        terminates by 160u64 - i {
-        transition i < 160u64 {
+        requires array.length == 160u64 && index <= 160u64
+        terminates by 160u64 - index {
+        transition index < 160u64 {
             true -> {
-                let i32: u32 = i as u32;
-                let is_spill: bool8 = i >= 150u64 && i < 155u64;
+                let i32: u32 = index as u32;
+                let is_spill: bool8 = index >= 150u64 && index < 155u64;
                 let origin_kind: u8 = match is_spill {
                     true -> |comp|::ORIGIN_SPILL_ADDRESS,
                     _ -> |comp|::ORIGIN_INST_SCOPED
@@ -1056,13 +1056,13 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
                     true -> 905u32 + i32,
                     _ -> 0u32
                 };
-                arr[i] = |comp|::VirtualRegister {
+                array[index] = |comp|::VirtualRegister {
                     id: 900u32 + i32,
                     origin_kind: origin_kind,
                     origin_inst_or_block: origin_inst,
                     spill_target_vreg: spill_target
                 };
-                init_vregs(arr, i + 1u64)
+                init_vregs(array, index + 1u64)
             },
             _ -> {}
         }
@@ -1074,25 +1074,25 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         mem_has_slot: @mutable [bool8],
         mem_slots: @mutable [u32],
         settlements: @mutable [u32],
-        i: u64
+        index: u64
     )
         requires calls.length == 80u64
             && mem_insts.length == 80u64
             && mem_has_slot.length == 80u64
             && mem_slots.length == 80u64
             && settlements.length == 80u64
-            && i <= 80u64
-        terminates by 80u64 - i {
-        transition i < 80u64 {
+            && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             true -> {
-                let i32: u32 = i as u32;
-                calls[i] = 800u32 + i32;
-                mem_insts[i] = 880u32 + i32;
-                let live_prunable: bool8 = i >= 10u64 && i < 70u64;
-                mem_has_slot[i] = live_prunable;
-                mem_slots[i] = 1050u32 + i32;
-                settlements[i] = 1030u32 + ((i % 40u64) as u32);
-                init_refs(calls, mem_insts, mem_has_slot, mem_slots, settlements, i + 1u64)
+                let i32: u32 = index as u32;
+                calls[index] = 800u32 + i32;
+                mem_insts[index] = 880u32 + i32;
+                let live_prunable: bool8 = index >= 10u64 && index < 70u64;
+                mem_has_slot[index] = live_prunable;
+                mem_slots[index] = 1050u32 + i32;
+                settlements[index] = 1030u32 + ((index % 40u64) as u32);
+                init_refs(calls, mem_insts, mem_has_slot, mem_slots, settlements, index + 1u64)
             },
             _ -> {}
         }
@@ -1100,14 +1100,14 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
 
     machine init_flags(
         flags: @mutable [bool8],
-        i: u64
+        index: u64
     )
-        requires flags.length == 1200u64 && i <= 1200u64
-        terminates by 1200u64 - i {
-        transition i < 1200u64 {
+        requires flags.length == 1200u64 && index <= 1200u64
+        terminates by 1200u64 - index {
+        transition index < 1200u64 {
             true -> {
-                flags[i] = (i % 2u64) == 0u64;
-                init_flags(flags, i + 1u64)
+                flags[index] = (index % 2u64) == 0u64;
+                init_flags(flags, index + 1u64)
             },
             _ -> {}
         }

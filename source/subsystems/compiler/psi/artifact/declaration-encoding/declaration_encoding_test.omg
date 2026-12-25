@@ -49,37 +49,37 @@ public machine test_wire_primitives_and_bounds()
     require_true(!|err|::codec_error_is_publication_refusal(|err|::CODEC_ERR_MALFORMED_STRUCTURAL));
     require_true(!|err|::codec_error_is_publication_refusal(|err|::CODEC_ERR_INPUT_TOO_LARGE));
 
-    mutable buf: [u8; 128];
+    mutable buffer: [u8; 128];
     mutable wr: |w|::WireWriter = |w|::writer_new();
-    let slot: |w|::ReserveU32Result = |w|::reserve_u32(@mutable wr, @mutable buf[..]);
+    let slot: |w|::ReserveU32Result = |w|::reserve_u32(@mutable wr, @mutable buffer[..]);
     require_true(slot.status == |err|::CODEC_OK && slot.slot_offset == 0u64);
-    require_true(|w|::write_bool(@mutable wr, @mutable buf[..], true) == |err|::CODEC_OK);
-    require_true(|w|::write_u16(@mutable wr, @mutable buf[..], 513u16) == |err|::CODEC_OK);
-    require_true(|w|::write_optional_id(@mutable wr, @mutable buf[..], false, 0u64) == |err|::CODEC_OK);
-    require_true(|w|::write_optional_id(@mutable wr, @mutable buf[..], true, 99u64) == |err|::CODEC_OK);
+    require_true(|w|::write_bool(@mutable wr, @mutable buffer[..], true) == |err|::CODEC_OK);
+    require_true(|w|::write_u16(@mutable wr, @mutable buffer[..], 513u16) == |err|::CODEC_OK);
+    require_true(|w|::write_optional_id(@mutable wr, @mutable buffer[..], false, 0u64) == |err|::CODEC_OK);
+    require_true(|w|::write_optional_id(@mutable wr, @mutable buffer[..], true, 99u64) == |err|::CODEC_OK);
     let label: [u8; 5] = "omega";
-    require_true(|w|::write_string(@mutable wr, @mutable buf[..], @label[..]) == |err|::CODEC_OK);
+    require_true(|w|::write_string(@mutable wr, @mutable buffer[..], @label[..]) == |err|::CODEC_OK);
     let ids_in: [u64; 3] = [1u64, 5u64, 12u64];
-    require_true(|w|::write_ids(@mutable wr, @mutable buf[..], @ids_in[..]) == |err|::CODEC_OK);
-    require_true(|w|::patch_u32(@mutable buf[..], slot.slot_offset, 42u32) == |err|::CODEC_OK);
+    require_true(|w|::write_ids(@mutable wr, @mutable buffer[..], @ids_in[..]) == |err|::CODEC_OK);
+    require_true(|w|::patch_u32(@mutable buffer[..], slot.slot_offset, 42u32) == |err|::CODEC_OK);
 
     // Reject zero identity on write.
-    require_true(|w|::write_id(@mutable wr, @mutable buf[..], 0u64) == |err|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|w|::write_id(@mutable wr, @mutable buffer[..], 0u64) == |err|::CODEC_ERR_ZERO_IDENTITY);
 
     require_true(wr.offset == 54u64);
     mutable rd: |w|::WireReader = |w|::reader_new();
-    let r_hdr: |w|::ReadU32Result = |w|::read_u32(@mutable rd, @buf[0u64..54u64]);
-    let r_b: |w|::ReadBoolResult = |w|::read_bool(@mutable rd, @buf[0u64..54u64]);
-    let r_u16: |w|::ReadU16Result = |w|::read_u16(@mutable rd, @buf[0u64..54u64]);
-    let r_opt0: |w|::ReadOptIdResult = |w|::read_optional_id(@mutable rd, @buf[0u64..54u64]);
-    let r_opt1: |w|::ReadOptIdResult = |w|::read_optional_id(@mutable rd, @buf[0u64..54u64]);
-    let r_str: |w|::ReadSpanResult = |w|::read_string_span(@mutable rd, @buf[0u64..54u64]);
+    let r_hdr: |w|::ReadU32Result = |w|::read_u32(@mutable rd, @buffer[0u64..54u64]);
+    let r_b: |w|::ReadBoolResult = |w|::read_bool(@mutable rd, @buffer[0u64..54u64]);
+    let r_u16: |w|::ReadU16Result = |w|::read_u16(@mutable rd, @buffer[0u64..54u64]);
+    let r_opt0: |w|::ReadOptIdResult = |w|::read_optional_id(@mutable rd, @buffer[0u64..54u64]);
+    let r_opt1: |w|::ReadOptIdResult = |w|::read_optional_id(@mutable rd, @buffer[0u64..54u64]);
+    let r_str: |w|::ReadSpanResult = |w|::read_string_span(@mutable rd, @buffer[0u64..54u64]);
     mutable ids_out: [u64; 3] = [0u64, 0u64, 0u64];
-    let r_ids: |w|::ReadIdsResult = |w|::read_ids(@mutable rd, @buf[0u64..54u64], @mutable ids_out[..]);
+    let r_ids: |w|::ReadIdsResult = |w|::read_ids(@mutable rd, @buffer[0u64..54u64], @mutable ids_out[..]);
     require_true(r_hdr.status == |err|::CODEC_OK && r_hdr.value == 42u32 && r_b.status == |err|::CODEC_OK && r_b.value && r_u16.status == |err|::CODEC_OK
         && r_u16.value == 513u16 && r_opt0.status == |err|::CODEC_OK && !r_opt0.present && r_opt1.status == |err|::CODEC_OK && r_opt1.present
         && r_opt1.value == 99u64 && r_str.status == |err|::CODEC_OK && r_str.len == 5u64 && r_ids.status == |err|::CODEC_OK && r_ids.count == 3u64
-        && ids_out[0u64] == 1u64 && ids_out[1u64] == 5u64 && ids_out[2u64] == 12u64 && |w|::reader_remaining(@rd, @buf[0u64..54u64]) == 0u64);
+        && ids_out[0u64] == 1u64 && ids_out[1u64] == 5u64 && ids_out[2u64] == 12u64 && |w|::reader_remaining(@rd, @buffer[0u64..54u64]) == 0u64);
     require_true(|w|::require_increasing_u64(@ids_out[..]) == |err|::CODEC_OK);
     let non_inc: [u64; 2] = [5u64, 5u64];
     require_true(|w|::require_increasing_u64(@non_inc[..]) == |err|::CODEC_ERR_NON_CANONICAL_ORDER);
@@ -92,7 +92,7 @@ public machine test_wire_primitives_and_bounds()
     mutable rd_utf8: |w|::WireReader = |w|::reader_new();
     require_true(|w|::read_string_span(@mutable rd_utf8, @bad_utf8[..]).status == |err|::CODEC_ERR_INVALID_UTF8);
     let bad_utf8_text: [u8; 2] = [255u8, 254u8];
-    require_true(|w|::write_string(@mutable wr, @mutable buf[..], @bad_utf8_text[..]) == |err|::CODEC_ERR_INVALID_UTF8);
+    require_true(|w|::write_string(@mutable wr, @mutable buffer[..], @bad_utf8_text[..]) == |err|::CODEC_ERR_INVALID_UTF8);
 }
 
 public machine test_declaration_record_roundtrips()
@@ -117,17 +117,17 @@ public machine test_declaration_record_roundtrips()
         placement_report_fingerprint: 987654321u64,
         placement_commitment: digest
     };
-    mutable buf: [u8; 128];
+    mutable buffer: [u8; 128];
     mutable wr: |w|::WireWriter = |w|::writer_new();
-    require_true(|tags|::encode_access_view_input(@mutable wr, @mutable buf[..], @view_rec) == |err|::CODEC_OK);
+    require_true(|tags|::encode_access_view_input(@mutable wr, @mutable buffer[..], @view_rec) == |err|::CODEC_OK);
     // Exact wire width: 8 + 6*4 + 1 + 2*1 + 4*4 + 8 + 32 = 91 bytes.
     require_true(wr.offset == 91u64);
     mutable rd: |w|::WireReader = |w|::reader_new();
-    let dec: |tags|::ReadAccessViewInputResult = |tags|::decode_access_view_input(@mutable rd, @buf[0u64..91u64]);
+    let dec: |tags|::ReadAccessViewInputResult = |tags|::decode_access_view_input(@mutable rd, @buffer[0u64..91u64]);
     require_true(dec.status == |err|::CODEC_OK && dec.record.machine_id == 7u64 && dec.record.access == |tags|::ACCESS_MUTABLE_BORROW && dec.record.binding_is_mutable
         && dec.record.placement_report_fingerprint == 987654321u64 && dec.record.placement_commitment[0u64] == 48u8 && |w|::reader_remaining(
         @rd,
-        @buf[0u64..91u64]
+        @buffer[0u64..91u64]
     ) == 0u64);
 
     // Check all payload lengths on complete adaptation records.
@@ -192,40 +192,40 @@ public machine test_postorder_term_table_and_capacity_scalar_wire()
     // Row 1: Successor(0)
     // Row 2: Natural("3")
     // Row 3: Add(1, 2)
-    mutable buf: [u8; 64];
+    mutable buffer: [u8; 64];
     mutable wr: |w|::WireWriter = |w|::writer_new();
-    require_true(|w|::write_u32(@mutable wr, @mutable buf[..], 4u32) == |err|::CODEC_OK);
+    require_true(|w|::write_u32(@mutable wr, @mutable buffer[..], 4u32) == |err|::CODEC_OK);
     // Row 0
-    require_true(|w|::write_u8(@mutable wr, @mutable buf[..], |ttf|::CAP_SCALAR_NATURAL) == |err|::CODEC_OK);
-    require_true(|w|::write_string(@mutable wr, @mutable buf[..], "7") == |err|::CODEC_OK);
+    require_true(|w|::write_u8(@mutable wr, @mutable buffer[..], |ttf|::CAP_SCALAR_NATURAL) == |err|::CODEC_OK);
+    require_true(|w|::write_string(@mutable wr, @mutable buffer[..], "7") == |err|::CODEC_OK);
     // Row 1
-    require_true(|w|::write_u8(@mutable wr, @mutable buf[..], |ttf|::CAP_SCALAR_SUCCESSOR) == |err|::CODEC_OK);
-    require_true(|w|::write_u32(@mutable wr, @mutable buf[..], 0u32) == |err|::CODEC_OK);
+    require_true(|w|::write_u8(@mutable wr, @mutable buffer[..], |ttf|::CAP_SCALAR_SUCCESSOR) == |err|::CODEC_OK);
+    require_true(|w|::write_u32(@mutable wr, @mutable buffer[..], 0u32) == |err|::CODEC_OK);
     // Row 2
-    require_true(|w|::write_u8(@mutable wr, @mutable buf[..], |ttf|::CAP_SCALAR_NATURAL) == |err|::CODEC_OK);
-    require_true(|w|::write_string(@mutable wr, @mutable buf[..], "3") == |err|::CODEC_OK);
+    require_true(|w|::write_u8(@mutable wr, @mutable buffer[..], |ttf|::CAP_SCALAR_NATURAL) == |err|::CODEC_OK);
+    require_true(|w|::write_string(@mutable wr, @mutable buffer[..], "3") == |err|::CODEC_OK);
     // Row 3
-    require_true(|w|::write_u8(@mutable wr, @mutable buf[..], |ttf|::CAP_SCALAR_ADD) == |err|::CODEC_OK);
+    require_true(|w|::write_u8(@mutable wr, @mutable buffer[..], |ttf|::CAP_SCALAR_ADD) == |err|::CODEC_OK);
     let handle_offset: u64 = wr.offset;
-    require_true(|w|::write_u32(@mutable wr, @mutable buf[..], 1u32) == |err|::CODEC_OK);
-    require_true(|w|::write_u32(@mutable wr, @mutable buf[..], 2u32) == |err|::CODEC_OK);
+    require_true(|w|::write_u32(@mutable wr, @mutable buffer[..], 1u32) == |err|::CODEC_OK);
+    require_true(|w|::write_u32(@mutable wr, @mutable buffer[..], 2u32) == |err|::CODEC_OK);
     let end_off: u64 = wr.offset;
     require_true(end_off <= 64u64 && handle_offset <= 60u64);
 
     // Valid postorder tree validates cleanly and consumes all bytes.
     mutable rd: |w|::WireReader = |w|::reader_new();
-    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd, @buf[0u64..end_off]) == |err|::CODEC_OK);
-    require_true(|w|::reader_remaining(@rd, @buf[0u64..end_off]) == 0u64);
+    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd, @buffer[0u64..end_off]) == |err|::CODEC_OK);
+    require_true(|w|::reader_remaining(@rd, @buffer[0u64..end_off]) == 0u64);
 
     // Forward reference (handle == current_row == 3) is refused with TERM_TABLE_FORWARD_REF.
-    buf[handle_offset] = 3u8;
+    buffer[handle_offset] = 3u8;
     mutable rd_fwd: |w|::WireReader = |w|::reader_new();
-    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd_fwd, @buf[0u64..end_off]) == |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd_fwd, @buffer[0u64..end_off]) == |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
 
     // Consumed/out-of-order handle (handle == 0 instead of 1) is refused with NON_CANONICAL_TERM_TABLE.
-    buf[handle_offset] = 0u8;
+    buffer[handle_offset] = 0u8;
     mutable rd_nc: |w|::WireReader = |w|::reader_new();
-    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd_nc, @buf[0u64..end_off]) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    require_true(|ttf|::validate_capacity_scalar_wire(@mutable rd_nc, @buffer[0u64..end_off]) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
 
     // Two unconsumed roots (row_count == 2 with two Natural leaves) fails finish_single_root.
     mutable buf2: [u8; 32];
@@ -243,27 +243,27 @@ public machine test_postorder_term_table_and_capacity_scalar_wire()
 public machine test_structural_fields_and_place_kind_roundtrip()
     satisfies PsiDeclarationEncodingTests::run
     crashes? Trap {
-    mutable buf: [u8; 64];
+    mutable buffer: [u8; 64];
     mutable wr: |w|::WireWriter = |w|::writer_new();
 
     // IEEE float format & comparison kind roundtrip.
-    require_true(|de_sf|::encode_ieee_float_format(@mutable wr, @mutable buf[..], |de_sf|::IEEE_FORMAT_BINARY64) == |err|::CODEC_OK);
-    require_true(|de_sf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable buf[..], |de_sf|::IEEE_CMP_NOT_LESS_OR_EQUAL) == |err|::CODEC_OK);
+    require_true(|de_sf|::encode_ieee_float_format(@mutable wr, @mutable buffer[..], |de_sf|::IEEE_FORMAT_BINARY64) == |err|::CODEC_OK);
+    require_true(|de_sf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable buffer[..], |de_sf|::IEEE_CMP_NOT_LESS_OR_EQUAL) == |err|::CODEC_OK);
     // Reject out-of-range tags.
-    require_true(|de_sf|::encode_ieee_float_format(@mutable wr, @mutable buf[..], 3u8) == |err|::CODEC_ERR_INVALID_TAG);
-    require_true(|de_sf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable buf[..], 7u8) == |err|::CODEC_ERR_INVALID_TAG);
+    require_true(|de_sf|::encode_ieee_float_format(@mutable wr, @mutable buffer[..], 3u8) == |err|::CODEC_ERR_INVALID_TAG);
+    require_true(|de_sf|::encode_ieee_float_comparison_kind(@mutable wr, @mutable buffer[..], 7u8) == |err|::CODEC_ERR_INVALID_TAG);
 
     // Canonical structural segments: Field(99), FixedIndex(4), Referent.
     let seg_f: |de_sf|::CanonicalStructuralSegment = |de_sf|::CanonicalStructuralSegment { tag: |de_sf|::SEG_FIELD, value: 99u64 };
     let seg_i: |de_sf|::CanonicalStructuralSegment = |de_sf|::CanonicalStructuralSegment { tag: |de_sf|::SEG_FIXED_INDEX, value: 4u64 };
     let seg_r: |de_sf|::CanonicalStructuralSegment = |de_sf|::CanonicalStructuralSegment { tag: |de_sf|::SEG_REFERENT, value: 0u64 };
-    require_true(|de_sf|::encode_canonical_structural_segment(@mutable wr, @mutable buf[..], seg_f) == |err|::CODEC_OK);
-    require_true(|de_sf|::encode_canonical_structural_segment(@mutable wr, @mutable buf[..], seg_i) == |err|::CODEC_OK);
-    require_true(|de_sf|::encode_canonical_structural_segment(@mutable wr, @mutable buf[..], seg_r) == |err|::CODEC_OK);
+    require_true(|de_sf|::encode_canonical_structural_segment(@mutable wr, @mutable buffer[..], seg_f) == |err|::CODEC_OK);
+    require_true(|de_sf|::encode_canonical_structural_segment(@mutable wr, @mutable buffer[..], seg_i) == |err|::CODEC_OK);
+    require_true(|de_sf|::encode_canonical_structural_segment(@mutable wr, @mutable buffer[..], seg_r) == |err|::CODEC_OK);
 
     // Zero identity on Field segment rejected.
     let seg_zero: |de_sf|::CanonicalStructuralSegment = |de_sf|::CanonicalStructuralSegment { tag: |de_sf|::SEG_FIELD, value: 0u64 };
-    require_true(|de_sf|::encode_canonical_structural_segment(@mutable wr, @mutable buf[..], seg_zero) == |err|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|de_sf|::encode_canonical_structural_segment(@mutable wr, @mutable buffer[..], seg_zero) == |err|::CODEC_ERR_ZERO_IDENTITY);
 
     // StructuralPlaceKind: TrivialAffineLocalConstructed (tag 7) + BlockParameter (tag 8).
     let pk1: |places|::StructuralPlaceWire = |places|::StructuralPlaceWire {
@@ -282,31 +282,31 @@ public machine test_structural_fields_and_place_kind_roundtrip()
         id_c: 0u64,
         index: 0u64
     };
-    require_true(|places|::encode_structural_place_kind(@mutable wr, @mutable buf[..], pk1) == |err|::CODEC_OK);
-    require_true(|places|::encode_structural_place_kind(@mutable wr, @mutable buf[..], pk2) == |err|::CODEC_OK);
+    require_true(|places|::encode_structural_place_kind(@mutable wr, @mutable buffer[..], pk1) == |err|::CODEC_OK);
+    require_true(|places|::encode_structural_place_kind(@mutable wr, @mutable buffer[..], pk2) == |err|::CODEC_OK);
     // Exact wire width: 1 + 1 + 9 + 9 + 1 + 29 + 13 = 63 bytes.
     require_true(wr.offset == 63u64);
 
     // Decode all records in order and verify exact values.
     mutable rd: |w|::WireReader = |w|::reader_new();
-    let rf: |w|::ReadU8Result = |de_sf|::decode_ieee_float_format(@mutable rd, @buf[0u64..63u64]);
+    let rf: |w|::ReadU8Result = |de_sf|::decode_ieee_float_format(@mutable rd, @buffer[0u64..63u64]);
     require_true(rf.status == |err|::CODEC_OK && rf.value == |de_sf|::IEEE_FORMAT_BINARY64);
-    let rc: |w|::ReadU8Result = |de_sf|::decode_ieee_float_comparison_kind(@mutable rd, @buf[0u64..63u64]);
+    let rc: |w|::ReadU8Result = |de_sf|::decode_ieee_float_comparison_kind(@mutable rd, @buffer[0u64..63u64]);
     require_true(rc.status == |err|::CODEC_OK && rc.value == |de_sf|::IEEE_CMP_NOT_LESS_OR_EQUAL);
 
-    let df: |de_sf|::ReadCanonicalSegmentResult = |de_sf|::decode_canonical_structural_segment(@mutable rd, @buf[0u64..63u64]);
+    let df: |de_sf|::ReadCanonicalSegmentResult = |de_sf|::decode_canonical_structural_segment(@mutable rd, @buffer[0u64..63u64]);
     require_true(df.status == |err|::CODEC_OK && df.segment.tag == |de_sf|::SEG_FIELD && df.segment.value == 99u64);
-    let di: |de_sf|::ReadCanonicalSegmentResult = |de_sf|::decode_canonical_structural_segment(@mutable rd, @buf[0u64..63u64]);
+    let di: |de_sf|::ReadCanonicalSegmentResult = |de_sf|::decode_canonical_structural_segment(@mutable rd, @buffer[0u64..63u64]);
     require_true(di.status == |err|::CODEC_OK && di.segment.tag == |de_sf|::SEG_FIXED_INDEX && di.segment.value == 4u64);
-    let dr: |de_sf|::ReadCanonicalSegmentResult = |de_sf|::decode_canonical_structural_segment(@mutable rd, @buf[0u64..63u64]);
+    let dr: |de_sf|::ReadCanonicalSegmentResult = |de_sf|::decode_canonical_structural_segment(@mutable rd, @buffer[0u64..63u64]);
     require_true(dr.status == |err|::CODEC_OK && dr.segment.tag == |de_sf|::SEG_REFERENT);
 
-    let dp1: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable rd, @buf[0u64..63u64]);
+    let dp1: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable rd, @buffer[0u64..63u64]);
     require_true(dp1.status == |err|::CODEC_OK && dp1.value.tag == |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED && dp1.value.ordinal_or_pos == 5u32
         && dp1.value.id_a == 11u64 && dp1.value.id_b == 22u64 && dp1.value.index == 33u64);
-    let dp2: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable rd, @buf[0u64..63u64]);
+    let dp2: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable rd, @buffer[0u64..63u64]);
     require_true(dp2.status == |err|::CODEC_OK && dp2.value.tag == |places|::PLACE_BLOCK_PARAMETER && dp2.value.id_a == 77u64 && dp2.value.ordinal_or_pos == 2u32);
-    require_true(|w|::reader_remaining(@rd, @buf[0u64..63u64]) == 0u64);
+    require_true(|w|::reader_remaining(@rd, @buffer[0u64..63u64]) == 0u64);
 }
 
 public machine test_structural_multiplicity_tags()
@@ -468,15 +468,15 @@ public machine test_canonical_field_uses_supplied_path_storage()
 
     machine fill(
         out: @mutable [|de_sf|::CanonicalStructuralSegment],
-        i: u64
+        index: u64
     )
-        requires i <= out.length
-        terminates by out.length - i {
-        transition i < out.length {
+        requires index <= out.length
+        terminates by out.length - index {
+        transition index < out.length {
             false -> {},
             true -> {
-                out[i] = |de_sf|::CanonicalStructuralSegment { tag: |de_sf|::SEG_REFERENT, value: 0 };
-                fill(out, i + 1)
+                out[index] = |de_sf|::CanonicalStructuralSegment { tag: |de_sf|::SEG_REFERENT, value: 0 };
+                fill(out, index + 1)
             }
         }
     }
@@ -534,24 +534,25 @@ public machine test_stable_and_region_permissions_are_independent()
         transition mask < 16u8 {
             false -> {},
             true -> {
-                let p: |fields|::AccessPermissions = |fields|::AccessPermissions {
+                let position: |fields|::AccessPermissions = |fields|::AccessPermissions {
                     read: (mask & 1u8) != 0u8,
                     take: (mask & 2u8) != 0u8,
                     write: (mask & 4u8) != 0u8,
                     swap: (mask & 8u8) != 0u8,
                     ..
                 };
-                mutable buf: [u8; 8];
+                mutable buffer: [u8; 8];
                 mutable writer: |w|::WireWriter = |w|::writer_new();
-                require_true(|permissions|::encode_region(@mutable writer, @mutable buf[..], p) == |err|::CODEC_OK);
-                require_true(|permissions|::encode_ordinary(@mutable writer, @mutable buf[..], |fields|::access_perms_ordinary(p)) == |err|::CODEC_OK);
-                require_true(writer.offset == 8 && buf[0] == (mask & 1u8) && buf[1] == ((mask >> 1u8) & 1u8) && buf[2] == ((mask >> 2u8) & 1u8)
-                    && buf[3] == ((mask >> 3u8) & 1u8));
-                require_true(buf[0] == buf[4] && buf[1] == buf[5] && buf[2] == buf[6] && buf[3] == buf[7]);
-                mutable r: |w|::WireReader = |w|::reader_new();
-                let decoded: |permissions|::ReadPermissions = |permissions|::decode_ordinary(@mutable r, @buf[..]);
-                require_true(decoded.status == |err|::CODEC_OK && r.offset == 4);
-                require_true(decoded.value.read == p.read && decoded.value.take == p.take && decoded.value.write == p.write && decoded.value.swap == p.swap);
+                require_true(|permissions|::encode_region(@mutable writer, @mutable buffer[..], position) == |err|::CODEC_OK);
+                require_true(|permissions|::encode_ordinary(@mutable writer, @mutable buffer[..], |fields|::access_perms_ordinary(position)) == |err|::CODEC_OK);
+                require_true(writer.offset == 8 && buffer[0] == (mask & 1u8) && buffer[1] == ((mask >> 1u8) & 1u8) && buffer[2] == ((mask >> 2u8) & 1u8)
+                    && buffer[3] == ((mask >> 3u8) & 1u8));
+                require_true(buffer[0] == buffer[4] && buffer[1] == buffer[5] && buffer[2] == buffer[6] && buffer[3] == buffer[7]);
+                mutable reader: |w|::WireReader = |w|::reader_new();
+                let decoded: |permissions|::ReadPermissions = |permissions|::decode_ordinary(@mutable reader, @buffer[..]);
+                require_true(decoded.status == |err|::CODEC_OK && reader.offset == 4);
+                require_true(decoded.value.read == position.read && decoded.value.take == position.take && decoded.value.write == position.write
+                    && decoded.value.swap == position.swap);
                 check_flags(mask + 1u8)
             }
         }

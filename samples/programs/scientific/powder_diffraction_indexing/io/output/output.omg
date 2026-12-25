@@ -204,65 +204,65 @@ machine peaks(
 public machine families(
     kind: u64,
     squared: u64,
-    h: u64,
-    k: u64,
-    l: u64
+    handle: u64,
+    key: u64,
+    length: u64
 )
     terminates?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     invokes |console|::Console {
-    transition h < 5 && k < 5 && l < 5 {
-        true -> test(kind, squared, h, k, l),
+    transition handle < 5 && key < 5 && length < 5 {
+        true -> test(kind, squared, handle, key, length),
         false -> done()
     }
 
     machine test(
         kind: u64,
         squared: u64,
-        h: u64,
-        k: u64,
-        l: u64
+        handle: u64,
+        key: u64,
+        length: u64
     )
         terminates?
-        requires h < 5, k < 5, l < 5 {
-        transition h >= k && k >= l && h * h + k * k + l * l == squared && |indexing|::allowed(kind, h, k, l) {
-            true -> emit(kind, squared, h, k, l),
-            false -> advance(kind, squared, h, k, l)
+        requires handle < 5, key < 5, length < 5 {
+        transition handle >= key && key >= length && handle * handle + key * key + length * length == squared && |indexing|::allowed(kind, handle, key, length) {
+            true -> emit(kind, squared, handle, key, length),
+            false -> advance(kind, squared, handle, key, length)
         }
     }
 
     machine emit(
         kind: u64,
         squared: u64,
-        h: u64,
-        k: u64,
-        l: u64
+        handle: u64,
+        key: u64,
+        length: u64
     )
         terminates?
-        requires h < 5, k < 5, l < 5 {
+        requires handle < 5, key < 5, length < 5 {
         |console|::Console::write("family");
-        integer(h);
-        integer(k);
-        integer(l);
+        integer(handle);
+        integer(key);
+        integer(length);
         |console|::Console::write_line("");
         transition {
-            _ -> advance(kind, squared, h, k, l)
+            _ -> advance(kind, squared, handle, key, length)
         }
     }
 
     machine advance(
         kind: u64,
         squared: u64,
-        h: u64,
-        k: u64,
-        l: u64
+        handle: u64,
+        key: u64,
+        length: u64
     )
         terminates?
-        requires h < 5, k < 5, l < 5 {
+        requires handle < 5, key < 5, length < 5 {
         transition {
-            l < 4 -> families(kind, squared, h, k, l + 1),
-            k < 4 -> families(kind, squared, h, k + 1, 0),
-            _ -> families(kind, squared, h + 1, 0, 0)
+            length < 4 -> families(kind, squared, handle, key, length + 1),
+            key < 4 -> families(kind, squared, handle, key + 1, 0),
+            _ -> families(kind, squared, handle + 1, 0, 0)
         }
     }
 

@@ -52,19 +52,19 @@ machine append_literal(
 
 machine copy_literal(
     pool: @mutable [u8],
-    dst: u64,
-    src: @[u8],
-    idx: u64
+    destination: u64,
+    source: @[u8],
+    index: u64
 )
-    requires dst <= pool.length
-    requires src.length <= pool.length - dst
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx == src.length {
+    requires destination <= pool.length
+    requires source.length <= pool.length - destination
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index == source.length {
         true -> {},
         false -> {
-            pool[dst + idx] = src[idx];
-            copy_literal(pool, dst, src, idx + 1u64)
+            pool[destination + index] = source[index];
+            copy_literal(pool, destination, source, index + 1u64)
         }
     }
 }
@@ -104,8 +104,8 @@ public machine test_canonical_fs_diagnostics_and_loading()
     // 2. diagnostic_locations line/column & attribution.
     mutable pool: [u8; 256];
     let src_txt: PoolWrite = append_literal(@mutable pool[..], 0u64, "line1\nline2\nabc");
-    let pos: |cfs|::LineColumn = |cfs|::compute_line_column(@pool[..], src_txt.span.offset, src_txt.span.len, 14u64);
-    require_true(pos.line == 3u32 && pos.column == 3u32);
+    let position: |cfs|::LineColumn = |cfs|::compute_line_column(@pool[..], src_txt.span.offset, src_txt.span.len, 14u64);
+    require_true(position.line == 3u32 && position.column == 3u32);
 
     let files: [|cfs|::AdmittedSourceFile; 1] = [|cfs|::AdmittedSourceFile { source_id: 7u64, file_id: 70u64, has_package: true, package_id: 700u64, text_offset: src_txt.span.offset, text_len: src_txt.span.len }];
     mutable diags: [|cfs|::DiagnosticRecord; 3];

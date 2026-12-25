@@ -453,11 +453,11 @@ machine build_owner_graph(
     let right: u64 = put_local_owner(buffer, left, "right", |standalone|::ROLE_PACKAGE);
     let app: u64 = put_local_owner(buffer, right, "top", |standalone|::ROLE_APPLICATION);
     let edges: u64 = put_u32_checked(buffer, app, 4u32);
-    let a: u64 = put_edge(buffer, edges, 1u32, |standalone|::EDGE_SCOPE_PRODUCT, "shared", left_target);
-    let b: u64 = put_edge(buffer, a, 2u32, |standalone|::EDGE_SCOPE_BUILD, "shared", right_target);
-    let c: u64 = put_edge(buffer, b, 3u32, |standalone|::EDGE_SCOPE_BUILD, "left", 1u32);
-    let d: u64 = put_edge(buffer, c, 3u32, |standalone|::EDGE_SCOPE_PRODUCT, "right", root_second);
-    let root: u64 = put_u32_checked(buffer, d, 3u32);
+    let first: u64 = put_edge(buffer, edges, 1u32, |standalone|::EDGE_SCOPE_PRODUCT, "shared", left_target);
+    let second: u64 = put_edge(buffer, first, 2u32, |standalone|::EDGE_SCOPE_BUILD, "shared", right_target);
+    let third: u64 = put_edge(buffer, second, 3u32, |standalone|::EDGE_SCOPE_BUILD, "left", 1u32);
+    let depth: u64 = put_edge(buffer, third, 3u32, |standalone|::EDGE_SCOPE_PRODUCT, "right", root_second);
+    let root: u64 = put_u32_checked(buffer, depth, 3u32);
     let end: u64 = put_u32_checked(buffer, root, |standalone|::ROLE_APPLICATION);
     require_ok(end >= 16u64 && end <= 1800u64);
     put_ocreq_header_and_invocation(buffer, end, "alpha_bootstrap")
@@ -1270,127 +1270,133 @@ public machine test_alpha_entry_packed_import_chain(
 )
     satisfies AlphaEntryAggregateTests::run
     crashes? Trap {
-    mutable c: u64 = 16u64;
-    c = put_u32_checked(@mutable bufs.request_buffer[..], c, 1u32);
-    c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::OWNER_ANONYMOUS);
-    c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::BUILD_DEFAULT);
-    c = put_revision(@mutable bufs.request_buffer[..], c, |installed|::snapshot());
-    c = put_revision(@mutable bufs.request_buffer[..], c, |installed|::default_build());
-    c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::ROLE_APPLICATION);
+    mutable count: u64 = 16u64;
+    count = put_u32_checked(@mutable bufs.request_buffer[..], count, 1u32);
+    count = put_u32_checked(@mutable bufs.request_buffer[..], count, |standalone|::OWNER_ANONYMOUS);
+    count = put_u32_checked(@mutable bufs.request_buffer[..], count, |standalone|::BUILD_DEFAULT);
+    count = put_revision(@mutable bufs.request_buffer[..], count, |installed|::snapshot());
+    count = put_revision(@mutable bufs.request_buffer[..], count, |installed|::default_build());
+    count = put_u32_checked(@mutable bufs.request_buffer[..], count, |standalone|::ROLE_APPLICATION);
     // Sixteen imported files plus the entry must fit in one packed syntax block.
-    c = put_u32_checked(@mutable bufs.request_buffer[..], c, 17u32);
-    c = put_regular_file_snapshot(
+    count = put_u32_checked(@mutable bufs.request_buffer[..], count, 17u32);
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m00.omg",
         0u32,
         "use m01.omg as child; public machine f0() -> u8 { |child|::f1() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m01.omg",
         0u32,
         "use m02.omg as child; public machine f1() -> u8 { |child|::f2() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m02.omg",
         0u32,
         "use m03.omg as child; public machine f2() -> u8 { |child|::f3() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m03.omg",
         0u32,
         "use m04.omg as child; public machine f3() -> u8 { |child|::f4() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m04.omg",
         0u32,
         "use m05.omg as child; public machine f4() -> u8 { |child|::f5() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m05.omg",
         0u32,
         "use m06.omg as child; public machine f5() -> u8 { |child|::f6() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m06.omg",
         0u32,
         "use m07.omg as child; public machine f6() -> u8 { |child|::f7() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m07.omg",
         0u32,
         "use m08.omg as child; public machine f7() -> u8 { |child|::f8() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m08.omg",
         0u32,
         "use m09.omg as child; public machine f8() -> u8 { |child|::f9() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m09.omg",
         0u32,
         "use m10.omg as child; public machine f9() -> u8 { |child|::f10() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m10.omg",
         0u32,
         "use m11.omg as child; public machine f10() -> u8 { |child|::f11() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m11.omg",
         0u32,
         "use m12.omg as child; public machine f11() -> u8 { |child|::f12() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m12.omg",
         0u32,
         "use m13.omg as child; public machine f12() -> u8 { |child|::f13() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m13.omg",
         0u32,
         "use m14.omg as child; public machine f13() -> u8 { |child|::f14() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(
+    count = put_regular_file_snapshot(
         @mutable bufs.request_buffer[..],
-        c,
+        count,
         "m14.omg",
         0u32,
         "use m15.omg as child; public machine f14() -> u8 { |child|::f15() +% 1u8 }"
     );
-    c = put_regular_file_snapshot(@mutable bufs.request_buffer[..], c, "m15.omg", 0u32, "public machine f15() -> u8 { 10u8 }");
-    c = put_regular_file_snapshot(@mutable bufs.request_buffer[..], c, "main.omg", 0u32, "use m00.omg as first; machine main() -> u8 { |first|::f0() +% 1u8 }");
-    c = put_u32_checked(@mutable bufs.request_buffer[..], c, 0u32);
-    c = put_u32_checked(@mutable bufs.request_buffer[..], c, 0u32);
-    c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::ROLE_APPLICATION);
-    require_ok(c >= 16u64 && c <= 1800u64);
-    let req_len: u64 = put_ocreq_header_and_invocation(@mutable bufs.request_buffer[..], c, "alpha_bootstrap");
+    count = put_regular_file_snapshot(@mutable bufs.request_buffer[..], count, "m15.omg", 0u32, "public machine f15() -> u8 { 10u8 }");
+    count = put_regular_file_snapshot(
+        @mutable bufs.request_buffer[..],
+        count,
+        "main.omg",
+        0u32,
+        "use m00.omg as first; machine main() -> u8 { |first|::f0() +% 1u8 }"
+    );
+    count = put_u32_checked(@mutable bufs.request_buffer[..], count, 0u32);
+    count = put_u32_checked(@mutable bufs.request_buffer[..], count, 0u32);
+    count = put_u32_checked(@mutable bufs.request_buffer[..], count, |standalone|::ROLE_APPLICATION);
+    require_ok(count >= 16u64 && count <= 1800u64);
+    let req_len: u64 = put_ocreq_header_and_invocation(@mutable bufs.request_buffer[..], count, "alpha_bootstrap");
     let out: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..req_len], false, @mutable bufs.workspace, @mutable bufs.response[..]);
     require_ok(out.encoded && out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && out.response_length > 31u64);
     require_ok(bufs.response[0u64] == 1u8 && bufs.response[20u64] == 19u8 && bufs.response[29u64] == 0u8 && bufs.response[30u64] == 0u8);

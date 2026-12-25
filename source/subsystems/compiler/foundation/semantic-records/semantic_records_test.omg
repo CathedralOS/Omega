@@ -89,25 +89,25 @@ machine require_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> cmp_loop(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> cmp_loop(left_slice, bytes, 0u64),
         _ -> false
     }
 
     machine cmp_loop(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index {
-        transition byte_index < a.length {
+        requires byte_index <= left_slice.length && left_slice.length == bytes.length
+        terminates by left_slice.length - byte_index {
+        transition byte_index < left_slice.length {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> cmp_loop(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> cmp_loop(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -138,15 +138,15 @@ public machine test_authority_dispositions_and_facets(
         |auth|::AUTH_PORT_IO,
         |auth|::AUTH_MACHINE_CONTROL
     ];
-    let d: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@messy[..]);
-    let count: u64 = |auth|::disposition_write_canonical_tags(d, @mutable bufs.tags[..]);
+    let depth: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@messy[..]);
+    let count: u64 = |auth|::disposition_write_canonical_tags(depth, @mutable bufs.tags[..]);
     require_true(count == 3u64 && bufs.tags[0u64] == |auth|::AUTH_FS_CONTENT_READ && bufs.tags[1u64] == |auth|::AUTH_MACHINE_CONTROL && bufs.tags[2u64] == |auth|::AUTH_PORT_IO);
 
     // Containment and first missing class.
-    require_true(|auth|::disposition_contains_all(d, ok_disp.disposition));
-    require_true(!|auth|::disposition_contains_all(ok_disp.disposition, d));
-    require_true(|auth|::disposition_first_missing(ok_disp.disposition, d) == |auth|::AUTH_FS_CONTENT_READ);
-    require_true(|auth|::disposition_first_missing(d, ok_disp.disposition) == |auth|::AUTH_CLASS_NONE);
+    require_true(|auth|::disposition_contains_all(depth, ok_disp.disposition));
+    require_true(!|auth|::disposition_contains_all(ok_disp.disposition, depth));
+    require_true(|auth|::disposition_first_missing(ok_disp.disposition, depth) == |auth|::AUTH_FS_CONTENT_READ);
+    require_true(|auth|::disposition_first_missing(depth, ok_disp.disposition) == |auth|::AUTH_CLASS_NONE);
 
     // Filesystem facets map to 0..5.
     let facets: [u8; 2] = [
@@ -327,8 +327,8 @@ public machine test_storage_predicates_paths_and_bit_ranges(
     mutable frag_ends: [u64; 3] = [0u64, 0u64, 0u64];
     require_true(|astor|::validate_authored_bit_fragments_with_scratch(@bufs.frags[..3u64], 17u64, 16u64, @mutable frag_starts[..], @mutable frag_ends[..]));
     require_true(!|astor|::validate_authored_bit_fragments_with_scratch(@bufs.frags[..2u64], 17u64, 16u64, @mutable frag_starts[..], @mutable frag_ends[..]));
-    let env: |astor|::ByteEnvelope = |astor|::fragments_byte_envelope(@bufs.frags[..3u64]);
-    require_true(env.ok && env.start == 11u64 && env.len == 3u64);
+    let environment: |astor|::ByteEnvelope = |astor|::fragments_byte_envelope(@bufs.frags[..3u64]);
+    require_true(environment.ok && environment.start == 11u64 && environment.len == 3u64);
 
     // 2. ByteSequencePredicateSet closure, subslice, concatenation, and holding (ASCII, UTF-8, NUL, invalid).
     let s_alpha: [u8; 5] = "alpha";
@@ -1694,80 +1694,80 @@ machine zero_prop_node(
 }
 
 machine mk_scalar_int(
-    t: |it|::IntegerType,
-    v: |it|::IntegerVal
+    type_entry: |it|::IntegerType,
+    value: |it|::IntegerVal
 ) -> |pr|::ScalarNode {
-    mutable n: |pr|::ScalarNode = zero_scalar_node();
-    n.kind = |pr|::ST_INTEGER;
-    n.int_val = v;
-    n.int_type = t;
-    n
+    mutable count: |pr|::ScalarNode = zero_scalar_node();
+    count.kind = |pr|::ST_INTEGER;
+    count.int_val = value;
+    count.int_type = type_entry;
+    count
 }
 
 machine mk_scalar_bin(
-    k: u8,
-    t: |it|::IntegerType,
-    l: u16,
-    r: u16
+    key: u8,
+    type_entry: |it|::IntegerType,
+    length: u16,
+    range_value: u16
 ) -> |pr|::ScalarNode {
-    mutable n: |pr|::ScalarNode = zero_scalar_node();
-    n.kind = k;
-    n.int_type = t;
-    n.left = l;
-    n.right = r;
-    n
+    mutable count: |pr|::ScalarNode = zero_scalar_node();
+    count.kind = key;
+    count.int_type = type_entry;
+    count.left = length;
+    count.right = range_value;
+    count
 }
 
 machine mk_scalar_widen(
-    src: |it|::IntegerType,
-    dst: |it|::IntegerType,
-    op: u16
+    source: |it|::IntegerType,
+    destination: |it|::IntegerType,
+    operation: u16
 ) -> |pr|::ScalarNode {
-    mutable n: |pr|::ScalarNode = zero_scalar_node();
-    n.kind = |pr|::ST_INT_WIDEN;
-    n.int_type = src;
-    n.target_type = dst;
-    n.left = op;
-    n
+    mutable count: |pr|::ScalarNode = zero_scalar_node();
+    count.kind = |pr|::ST_INT_WIDEN;
+    count.int_type = source;
+    count.target_type = destination;
+    count.left = operation;
+    count
 }
 
 machine mk_prop_bin(
-    k: u8,
-    l: u16,
-    r: u16
+    key: u8,
+    length: u16,
+    range_value: u16
 ) -> |pr|::PropNode {
-    mutable p: |pr|::PropNode = zero_prop_node();
-    p.kind = k;
-    p.left = l;
-    p.right = r;
-    p
+    mutable position: |pr|::PropNode = zero_prop_node();
+    position.kind = key;
+    position.left = length;
+    position.right = range_value;
+    position
 }
 
 machine mk_prop_list(
-    k: u8,
+    key: u8,
     start: u16,
-    len: u16
+    length: u16
 ) -> |pr|::PropNode {
-    mutable p: |pr|::PropNode = zero_prop_node();
-    p.kind = k;
-    p.child_start = start;
-    p.child_len = len;
-    p
+    mutable position: |pr|::PropNode = zero_prop_node();
+    position.kind = key;
+    position.child_start = start;
+    position.child_len = length;
+    position
 }
 
 machine check_prop_comm(
     bufs: @mutable SemanticRecordsTestBufs,
     nlen: u64,
     clen: u64,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool8
     requires nlen <= 20u64 && clen <= 20u64 {
     |pr|::prop_same_commutative_into(
         @bufs.prop_nodes[0u64..nlen],
         @bufs.prop_children[0u64..clen],
-        a,
-        b,
+        left,
+        right,
         @mutable bufs.comm_frames[..],
         @mutable bufs.comm_left_stack[..],
         @mutable bufs.comm_right_stack[..],
@@ -2303,8 +2303,8 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
         match span_index < out.length {
             false -> {},
             true -> {
-                let rem: u64 = span_index & 3u64;
-                out[span_index] = match rem {
+                let remaining: u64 = span_index & 3u64;
+                out[span_index] = match remaining {
                     0u64 -> s0,
                     1u64 -> s1,
                     2u64 -> s2,
@@ -2737,34 +2737,34 @@ public machine test_dependency_reach_unbounded_slices(
 
     machine init_48_services_pool(
         out: @mutable [u8],
-        i: u64
+        index: u64
     )
-        requires out.length >= 192u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires out.length >= 192u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                let base: u64 = i * 4u64;
+                let base: u64 = index * 4u64;
                 out[base] = 115u8; // 's'
-                out[base + 1u64] = (48u64 + (i / 10u64)) as u8;
-                out[base + 2u64] = (48u64 + (i % 10u64)) as u8;
+                out[base + 1u64] = (48u64 + (index / 10u64)) as u8;
+                out[base + 2u64] = (48u64 + (index % 10u64)) as u8;
                 out[base + 3u64] = 97u8; // 'a'
-                init_48_services_pool(out, i + 1u64)
+                init_48_services_pool(out, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine copy_28(
-        dst: @mutable [u8],
-        src: @[u8],
-        i: u64
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
     )
-        requires dst.length == 28u64 && src.length == 28u64 && i <= 28u64
-        terminates by 28u64 - i {
-        transition i < 28u64 {
+        requires destination.length == 28u64 && source.length == 28u64 && index <= 28u64
+        terminates by 28u64 - index {
+        transition index < 28u64 {
             true -> {
-                dst[i] = src[i];
-                copy_28(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_28(destination, source, index + 1u64)
             },
             _ -> {}
         }
@@ -2772,34 +2772,34 @@ public machine test_dependency_reach_unbounded_slices(
 
     machine init_60_unsorted_spans(
         out: @mutable [|reach|::ServiceByteSpan],
-        i: u64
+        index: u64
     )
-        requires out.length == 60u64 && i <= 60u64
-        terminates by 60u64 - i {
-        transition i < 60u64 {
+        requires out.length == 60u64 && index <= 60u64
+        terminates by 60u64 - index {
+        transition index < 60u64 {
             true -> {
-                let idx: u64 = match i < 48u64 {
-                    true -> 47u64 - i,
-                    false -> i - 48u64
+                let entry_index: u64 = match index < 48u64 {
+                    true -> 47u64 - index,
+                    false -> index - 48u64
                 };
-                out[i] = |reach|::ServiceByteSpan { offset: idx * 4u64, length: 4u64 };
-                init_60_unsorted_spans(out, i + 1u64)
+                out[index] = |reach|::ServiceByteSpan { offset: entry_index * 4u64, length: 4u64 };
+                init_60_unsorted_spans(out, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine copy_24_spans(
-        dst: @mutable [|reach|::ServiceByteSpan],
-        src: @[|reach|::ServiceByteSpan],
-        i: u64
+        destination: @mutable [|reach|::ServiceByteSpan],
+        source: @[|reach|::ServiceByteSpan],
+        index: u64
     )
-        requires dst.length == 24u64 && src.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires destination.length == 24u64 && source.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             true -> {
-                dst[i] = src[i];
-                copy_24_spans(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_24_spans(destination, source, index + 1u64)
             },
             _ -> {}
         }
@@ -2843,7 +2843,7 @@ public machine test_float_meaning_clauses_unbounded_slices(
     require_true(|fe|::fe_fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[0u64..2u64]) == |fm|::FM_ERR_OVERFLOW);
 
     // Positive slice substitution: remap source_id 2 -> 1 aliases slots 0 & 1, collapsing 40 -> 39.
-    let res: |fm|::FloatMeaningInternResult = |fe|::fe_fm_intern_substituted_slice(
+    let outcome: |fm|::FloatMeaningInternResult = |fe|::fe_fm_intern_substituted_slice(
         @src_vals[..],
         38u32,
         39u32,
@@ -2854,8 +2854,8 @@ public machine test_float_meaning_clauses_unbounded_slices(
         2u32,
         1u32
     );
-    require_true(res.status == |fm|::FM_OK);
-    require_true(res.len == 39u64 && res.left == 37u32 && res.right == 38u32);
+    require_true(outcome.status == |fm|::FM_OK);
+    require_true(outcome.len == 39u64 && outcome.left == 37u32 && outcome.right == 38u32);
     require_true(dst_vals[19u64].operands[0u64].value == 0u32 && dst_vals[19u64].operands[1u64].value == 0u32);
     require_true(dst_vals[37u64].operands[0u64].value == 18u32 && dst_vals[37u64].operands[1u64].value == 36u32);
 
@@ -2886,15 +2886,15 @@ public machine test_float_meaning_clauses_unbounded_slices(
     require_true(res_dst.status == |fm|::FM_ERR_OVERFLOW);
 
     machine fill_true_40(
-        arr: @mutable [bool8],
-        i: u64
+        array: @mutable [bool8],
+        index: u64
     )
-        requires arr.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires array.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                arr[i] = true;
-                fill_true_40(arr, i + 1u64)
+                array[index] = true;
+                fill_true_40(array, index + 1u64)
             },
             _ -> {}
         }
@@ -2903,29 +2903,29 @@ public machine test_float_meaning_clauses_unbounded_slices(
     machine fill_fm_40(
         out: @mutable [|fm|::FloatMeaningValue],
         zero_ops: [|fm|::FloatMeaningOperand; 4],
-        i: u64
+        index: u64
     )
-        requires out.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires out.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                transition i < 20u64 {
+                transition index < 20u64 {
                     true -> {
-                        out[i] = |fm|::FloatMeaningValue {
+                        out[index] = |fm|::FloatMeaningValue {
                             kind: |fm|::FM_VAL_PROJECTION,
                             contract_id: 10u32,
                             format: |fm|::FM_FMT_BINARY64,
-                            source_id: (i + 1u64) as u32,
+                            source_id: (index + 1u64) as u32,
                             has_format_param: false,
                             operand_count: 0u8,
                             operands: zero_ops
                         };
-                        fill_fm_40(out, zero_ops, i + 1u64)
+                        fill_fm_40(out, zero_ops, index + 1u64)
                     },
                     _ -> {
-                        transition i == 20u64 {
+                        transition index == 20u64 {
                             true -> {
-                                out[i] = |fm|::FloatMeaningValue {
+                                out[index] = |fm|::FloatMeaningValue {
                                     kind: |fm|::FM_VAL_APPLICATION,
                                     contract_id: 20u32,
                                     format: |fm|::FM_FMT_BINARY64,
@@ -2939,14 +2939,14 @@ public machine test_float_meaning_clauses_unbounded_slices(
                                         |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 }
                                     ]
                                 };
-                                fill_fm_40(out, zero_ops, i + 1u64)
+                                fill_fm_40(out, zero_ops, index + 1u64)
                             },
                             _ -> {
-                                transition i < 39u64 {
+                                transition index < 39u64 {
                                     true -> {
-                                        let lhs: u32 = (i - 1u64) as u32;
-                                        let rhs: u32 = (i - 19u64) as u32;
-                                        out[i] = |fm|::FloatMeaningValue {
+                                        let lhs: u32 = (index - 1u64) as u32;
+                                        let rhs: u32 = (index - 19u64) as u32;
+                                        out[index] = |fm|::FloatMeaningValue {
                                             kind: |fm|::FM_VAL_APPLICATION,
                                             contract_id: 20u32,
                                             format: |fm|::FM_FMT_BINARY64,
@@ -2960,10 +2960,10 @@ public machine test_float_meaning_clauses_unbounded_slices(
                                                 |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 }
                                             ]
                                         };
-                                        fill_fm_40(out, zero_ops, i + 1u64)
+                                        fill_fm_40(out, zero_ops, index + 1u64)
                                     },
                                     _ -> {
-                                        out[i] = |fm|::FloatMeaningValue {
+                                        out[index] = |fm|::FloatMeaningValue {
                                             kind: |fm|::FM_VAL_PROJECTION,
                                             contract_id: 10u32,
                                             format: |fm|::FM_FMT_BINARY64,
@@ -2972,7 +2972,7 @@ public machine test_float_meaning_clauses_unbounded_slices(
                                             operand_count: 0u8,
                                             operands: zero_ops
                                         };
-                                        fill_fm_40(out, zero_ops, i + 1u64)
+                                        fill_fm_40(out, zero_ops, index + 1u64)
                                     }
                                 }
                             }
@@ -2999,10 +2999,10 @@ public machine test_canonical_path_identity_width(
     require_true(!short.ok && short.next_pos == 1u64 && bufs.buf[1u64] == 93u8);
     let invalid: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(zero, @mutable bufs.buf[..], 1u64);
     require_true(!invalid.ok && invalid.next_pos == 1u64 && bufs.buf[1u64] == 93u8);
-    let a: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(field, @mutable bufs.buf[..10], 1u64);
-    require_true(a.ok && a.next_pos == 10u64 && bufs.buf[1u64] == 1u8 && bufs.buf[2u64] == 1u8 && bufs.buf[6u64] == 1u8 && bufs.buf[9u64] == 0u8);
-    let b: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(variant, @mutable bufs.buf[..], a.next_pos);
-    require_true(b.ok && b.next_pos == 19u64 && bufs.buf[10u64] == 7u8 && bufs.buf[11u64] == 2u8 && bufs.buf[18u64] == 128u8);
-    let c: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(step, @mutable bufs.buf[..20], b.next_pos);
-    require_true(c.ok && c.next_pos == 20u64 && bufs.buf[19u64] == 3u8);
+    let left: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(field, @mutable bufs.buf[..10], 1u64);
+    require_true(left.ok && left.next_pos == 10u64 && bufs.buf[1u64] == 1u8 && bufs.buf[2u64] == 1u8 && bufs.buf[6u64] == 1u8 && bufs.buf[9u64] == 0u8);
+    let right: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(variant, @mutable bufs.buf[..], left.next_pos);
+    require_true(right.ok && right.next_pos == 19u64 && bufs.buf[10u64] == 7u8 && bufs.buf[11u64] == 2u8 && bufs.buf[18u64] == 128u8);
+    let count: |cb|::WriteResult = |spe|::encode_canonical_structural_path_segment(step, @mutable bufs.buf[..20], right.next_pos);
+    require_true(count.ok && count.next_pos == 20u64 && bufs.buf[19u64] == 3u8);
 }

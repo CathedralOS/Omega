@@ -2055,17 +2055,17 @@ public machine sort_u64_words_range_and_summarize(
         clamped_start: u64,
         clamped_end: u64,
         heap_len: u64,
-        rem: u64
+        remaining: u64
     )
         requires clamped_start <= clamped_end, clamped_end <= words_bytes.length
-        terminates by rem
+        terminates by remaining
         reaches none {
-        match rem == 0u64 {
+        match remaining == 0u64 {
             true -> {},
             false -> {
-                let idx: u64 = rem - 1u64;
-                sift_down_words(words_bytes, clamped_start, clamped_end, heap_len, idx, heap_len);
-                heapify_words(words_bytes, clamped_start, clamped_end, heap_len, idx)
+                let index: u64 = remaining - 1u64;
+                sift_down_words(words_bytes, clamped_start, clamped_end, heap_len, index, heap_len);
+                heapify_words(words_bytes, clamped_start, clamped_end, heap_len, index)
             }
         }
     }

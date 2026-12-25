@@ -573,26 +573,26 @@ public machine test_unbounded_partition_quantities_disposal_chain_and_bitset()
     machine fill_disposal_chain(
         machines: @mutable [|ret|::DisposalMachineRow],
         visited: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires machines.length == 300u64 && visited.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx < 300u64 {
+        requires machines.length == 300u64 && visited.length == 300u64 && index <= 300u64
+        terminates by 300u64 - index {
+        transition index < 300u64 {
             false -> {},
             true -> {
                 // Intentionally pre-dirty visited scratch to verify reset before traversal.
-                visited[idx] = true;
-                let is_last: bool8 = idx == 299u64;
+                visited[index] = true;
+                let is_last: bool8 = index == 299u64;
                 let decomp_place: u64 = match is_last {
                     true -> 1u64,
                     false -> 9999u64
                 };
                 let next_target: u64 = match is_last {
                     true -> 0u64,
-                    false -> 100u64 + idx + 1u64
+                    false -> 100u64 + index + 1u64
                 };
-                machines[idx] = |ret|::DisposalMachineRow {
-                    machine_id: 100u64 + idx,
+                machines[index] = |ret|::DisposalMachineRow {
+                    machine_id: 100u64 + index,
                     formal_count: 1u64,
                     sole_formal_place: 1u64,
                     entry_decomposes_place: decomp_place,
@@ -602,7 +602,7 @@ public machine test_unbounded_partition_quantities_disposal_chain_and_bitset()
                     cleanup_subject_place: 1u64,
                     cleanup_target_machine: next_target
                 };
-                fill_disposal_chain(machines, visited, idx + 1u64)
+                fill_disposal_chain(machines, visited, index + 1u64)
             }
         }
     }

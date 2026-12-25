@@ -168,27 +168,27 @@ machine check(
 )
     crashes? Trap {
     mutable calls: [u64; 1] = [0];
-    let a: StoredResult = StoredResult {
+    let left: StoredResult = StoredResult {
         returned: escape(InlineInput::Narrow { value: first }, @mutable calls)
     };
     let after_first: u64 = calls[0];
-    let b: StoredResult = StoredResult {
+    let right: StoredResult = StoredResult {
         returned: escape(InlineInput::Wide { value: second }, @mutable calls)
     };
-    let a_result: Escaped = forward_returned(a.returned);
-    let b_result: Escaped = forward_returned(b.returned);
+    let a_result: Escaped = forward_returned(left.returned);
+    let b_result: Escaped = forward_returned(right.returned);
     transition after_first == 1 && calls[0] == 2 {
         true -> inspect(a_result, b_result),
         false -> bad()
     }
 
     machine inspect(
-        a: Escaped,
-        b: Escaped
+        left: Escaped,
+        right: Escaped
     )
         crashes? Trap {
-        check_narrow(a);
-        check_wide(b);
+        check_narrow(left);
+        check_wide(right);
     }
 
     machine bad()
@@ -202,38 +202,7 @@ machine main()
     let first: Prepared<16> = Prepared { bytes: [11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23] };
     let second: Prepared<32> = Prepared {
         bytes: [
-            17,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            29
+            17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 29
         ]
     };
     check(first, second);

@@ -28,12 +28,12 @@ public machine test_failure_ordinal_follows_the_last_failing_registration()
     satisfies GroupCountsTests::run
     crashes? Trap {
     let empty: |counts|::Group = |counts|::Group { .. };
-    let a: |counts|::Group = |counts|::record(empty, 11, false);
-    let b: |counts|::Group = |counts|::record(empty, 12, false);
-    let c: |counts|::Group = |counts|::record(b, 13, false);
-    let d: |counts|::Group = |counts|::record(c, 14, true);
-    let first: |counts|::Totals = |counts|::completed(|counts|::Totals { .. }, 0, a);
-    let second: |counts|::Totals = |counts|::completed(first, 1, d);
+    let left: |counts|::Group = |counts|::record(empty, 11, false);
+    let right: |counts|::Group = |counts|::record(empty, 12, false);
+    let count: |counts|::Group = |counts|::record(right, 13, false);
+    let depth: |counts|::Group = |counts|::record(count, 14, true);
+    let first: |counts|::Totals = |counts|::completed(|counts|::Totals { .. }, 0, left);
+    let second: |counts|::Totals = |counts|::completed(first, 1, depth);
     let skipped: |counts|::Totals = |counts|::skip(second);
     let passed: |counts|::Totals = |counts|::completed(skipped, 3, |counts|::record(empty, 15, true));
     transition {

@@ -63,10 +63,10 @@ public machine test_flat_id_map_and_flat_set_operations()
     require_true(replaced && prev == 200u64 && map.entry_count == 3u64);
 
     mutable found: bool8 = false;
-    mutable val: u64 = 0u64;
-    |wasm_mod|::flat_id_map_get(@map, 20u64, @mutable found, @mutable val);
-    require_true(found && val == 222u64);
-    |wasm_mod|::flat_id_map_get(@map, 25u64, @mutable found, @mutable val);
+    mutable value: u64 = 0u64;
+    |wasm_mod|::flat_id_map_get(@map, 20u64, @mutable found, @mutable value);
+    require_true(found && value == 222u64);
+    |wasm_mod|::flat_id_map_get(@map, 25u64, @mutable found, @mutable value);
     require_true(!found);
 
     mutable set_items: [u64; 8];
@@ -394,25 +394,25 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
         match remaining == 0u64 {
             true -> {},
             false -> {
-                let idx: u64 = remaining - 1u64;
-                require_true(|wasm_mod|::flat_set_insert_slice(items, count, idx * 10u64));
-                insert_set_reverse(items, count, idx)
+                let index: u64 = remaining - 1u64;
+                require_true(|wasm_mod|::flat_set_insert_slice(items, count, index * 10u64));
+                insert_set_reverse(items, count, index)
             }
         }
     }
 
     machine verify_set_sorted(
         items: @[u64],
-        idx: u64
+        index: u64
     )
         crashes? Trap
-        requires idx <= items.length && items.length <= 48u64
-        terminates by items.length - idx {
-        match idx == items.length {
+        requires index <= items.length && items.length <= 48u64
+        terminates by items.length - index {
+        match index == items.length {
             true -> {},
             false -> {
-                require_true(items[idx] == idx * 10u64);
-                verify_set_sorted(items, idx + 1u64)
+                require_true(items[index] == index * 10u64);
+                verify_set_sorted(items, index + 1u64)
             }
         }
     }
@@ -432,7 +432,7 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
         match remaining == 0u64 {
             true -> {},
             false -> {
-                let idx: u64 = remaining - 1u64;
+                let index: u64 = remaining - 1u64;
                 require_true(|wasm_mod|::import_plan_push_slice(
                     by_boundary_entries,
                     by_boundary_count,
@@ -440,36 +440,36 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
                     unique_import_count,
                     entry_func_indices,
                     entry_count,
-                    100u64 + idx,
-                    500u64 + (idx / 4u64),
-                    10u64 + (idx % 4u64)
+                    100u64 + index,
+                    500u64 + (index / 4u64),
+                    10u64 + (index % 4u64)
                 ));
-                push_unique_imports_reverse(by_boundary_entries, by_boundary_count, by_module_name, unique_import_count, entry_func_indices, entry_count, idx)
+                push_unique_imports_reverse(by_boundary_entries, by_boundary_count, by_module_name, unique_import_count, entry_func_indices, entry_count, index)
             }
         }
     }
 
     machine fill_boundary_params(
         params: @mutable [|wasm_mod|::BoundaryParamSpec],
-        idx: u64
+        index: u64
     )
         reaches none
-        requires idx <= params.length
-        terminates by params.length - idx {
-        match idx == params.length {
+        requires index <= params.length
+        terminates by params.length - index {
+        match index == params.length {
             true -> {},
             false -> {
-                params[idx] = match idx % 2u64 == 0u64 {
+                params[index] = match index % 2u64 == 0u64 {
                     true -> |wasm_mod|::BoundaryParamSpec {
                             param_kind: |wasm_mod|::PARAM_KIND_SCALAR,
-                            scalar_val_type: (idx / 2u64) % 4u64
+                            scalar_val_type: (index / 2u64) % 4u64
                         },
                     false -> |wasm_mod|::BoundaryParamSpec {
                             param_kind: |wasm_mod|::PARAM_KIND_STRUCTURAL,
                             scalar_val_type: |wasm_mod|::VAL_TYPE_I32
                         }
                 };
-                fill_boundary_params(params, idx + 1u64)
+                fill_boundary_params(params, index + 1u64)
             }
         }
     }

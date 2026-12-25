@@ -7,18 +7,18 @@ data Value<T> [copy]
 }
 
 machine extract_int<T>(
-    v: Value<T>
+    entry_value: Value<T>
 ) -> T {
-    match v {
+    match entry_value {
         Value::Integer { value } -> value
     }
 }
 
 machine extract_flag<T>(
-    v: Value<T>
+    entry_value: Value<T>
 ) -> T
     requires T == bool8 {
-    match v {
+    match entry_value {
         Value::Boolean { value } -> value
     }
 }

@@ -229,44 +229,11 @@ public machine test_calls_owned_args_and_access_lifecycles()
 
     // A union of eighteen qualifications needs room for every member.
     let wide_cq: [u64; 17] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64
     ];
     let wide_minted: [u64; 1] = [18u64];
     let wide_actual: [u64; 18] = [
-        18u64,
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64
+        18u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64
     ];
     require_true(|cfc|::result_qualifications_match(@wide_cq[..], @wide_minted[..], @wide_actual[..], @mutable exp_scratch[..], @mutable act_scratch[..]));
     require_true(!|cfc|::result_qualifications_match(@wide_cq[..], @wide_minted[..], @wide_actual[..], @mutable exp_scratch[..17], @mutable act_scratch[..]));
@@ -1219,14 +1186,14 @@ public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
     machine init_24_block_fan_dag(
         blks: @mutable [|cfc|::BlockTermSpec],
         tgts: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires blks.length == 24u64 && tgts.length == 35u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires blks.length == 24u64 && tgts.length == 35u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                match i == 0u64 {
+                match index == 0u64 {
                     true -> {
                         init_entry_targets(tgts, 0u64);
                         tgts[11u64] = 101u64;
@@ -1239,24 +1206,24 @@ public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
                         };
                     },
                     false ->
-                        match i <= 11u64 {
+                        match index <= 11u64 {
                             true -> {
-                                let tpos: u64 = 12u64 + i;
-                                tgts[tpos] = 111u64 + i;
-                                blks[i] = |cfc|::BlockTermSpec {
-                                    block_id: 100u64 + i,
+                                let tpos: u64 = 12u64 + index;
+                                tgts[tpos] = 111u64 + index;
+                                blks[index] = |cfc|::BlockTermSpec {
+                                    block_id: 100u64 + index,
                                     target_start: tpos,
                                     target_count: 1u64,
                                     term_kind: |cfc|::TERM_JUMP
                                 };
                             },
                             false ->
-                                match i <= 22u64 {
+                                match index <= 22u64 {
                                     true -> {
-                                        let tpos: u64 = 12u64 + i;
+                                        let tpos: u64 = 12u64 + index;
                                         tgts[tpos] = 123u64;
-                                        blks[i] = |cfc|::BlockTermSpec {
-                                            block_id: 100u64 + i,
+                                        blks[index] = |cfc|::BlockTermSpec {
+                                            block_id: 100u64 + index,
                                             target_start: tpos,
                                             target_count: 1u64,
                                             term_kind: |cfc|::TERM_JUMP
@@ -1273,53 +1240,53 @@ public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
                                 }
                         }
                 };
-                init_24_block_fan_dag(blks, tgts, i + 1u64)
+                init_24_block_fan_dag(blks, tgts, index + 1u64)
             }
         }
     }
 
     machine init_entry_targets(
         tgts: @mutable [u64],
-        k: u64
+        key: u64
     )
-        requires tgts.length == 35u64 && k <= 11u64
-        terminates by 11u64 - k {
-        transition k < 11u64 {
+        requires tgts.length == 35u64 && key <= 11u64
+        terminates by 11u64 - key {
+        transition key < 11u64 {
             false -> {},
             true -> {
-                tgts[k] = 101u64 + k;
-                init_entry_targets(tgts, k + 1u64)
+                tgts[key] = 101u64 + key;
+                init_entry_targets(tgts, key + 1u64)
             }
         }
     }
 
     machine init_identity_order(
-        arr: @mutable [u64],
-        i: u64
+        array: @mutable [u64],
+        index: u64
     )
-        requires arr.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires array.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                arr[i] = i;
-                init_identity_order(arr, i + 1u64)
+                array[index] = index;
+                init_identity_order(array, index + 1u64)
             }
         }
     }
 
     machine copy_35_targets(
-        src: @[u64],
-        dst: @mutable [u64],
-        i: u64
+        source: @[u64],
+        destination: @mutable [u64],
+        index: u64
     )
-        requires src.length == 35u64 && dst.length == 36u64 && i <= 35u64
-        terminates by 35u64 - i {
-        transition i < 35u64 {
+        requires source.length == 35u64 && destination.length == 36u64 && index <= 35u64
+        terminates by 35u64 - index {
+        transition index < 35u64 {
             false -> {},
             true -> {
-                dst[i] = src[i];
-                copy_35_targets(src, dst, i + 1u64)
+                destination[index] = source[index];
+                copy_35_targets(source, destination, index + 1u64)
             }
         }
     }

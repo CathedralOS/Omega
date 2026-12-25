@@ -374,7 +374,7 @@ public machine test_physical_model_and_preservation_storage(
     assert_true(bufs.views[120u64].class_id == |pm|::CLASS_VECTOR512 && bufs.views[120u64].bits == 512u16);
     assert_true(bufs.classes[10u64].id == |pm|::CLASS_VECTOR512 && bufs.classes[10u64].views.start <= bufs.classes[10u64].views.end && bufs.classes[10u64].views.end - bufs.classes[10u64].views.start == 16u64);
 
-    let val: |rm|::PhysicalModelValidationResult = |pm|::validate_x86_64_physical_register_model(
+    let value: |rm|::PhysicalModelValidationResult = |pm|::validate_x86_64_physical_register_model(
         @mutable bufs.enc,
         @mutable bufs.digest_scratch[..],
         @mutable bufs.flags_scratch[..],
@@ -387,10 +387,10 @@ public machine test_physical_model_and_preservation_storage(
         @bufs.unit_pool[0u64..lay.unit_pool_len],
         @bufs.view_pool[0u64..lay.view_pool_len]
     );
-    assert_true(val.error == |rm|::REG_MODEL_OK);
+    assert_true(value.error == |rm|::REG_MODEL_OK);
 
     // Fixed register view lookup (O(1) canonical table) and forged-identity rejection.
-    let id_ok: [u8; 32] = val.identity;
+    let id_ok: [u8; 32] = value.identity;
     let id_zero: [u8; 32] = |af|::digest32_zero();
     let v_rax: |pm|::OptViewId = |pm|::x86_64_fixed_register_view(@id_ok, @id_ok, |na|::reg_x86_gpr(0u8));
     let v_r15: |pm|::OptViewId = |pm|::x86_64_fixed_register_view(@id_ok, @id_ok, |na|::reg_x86_gpr(15u8));
@@ -774,12 +774,12 @@ public machine test_calling_and_keys(
     assert_true(bufs.call_rows[99u64].key.variant == |ck|::INSN_LOAD_PACKED && bufs.call_rows[100u64].key.variant == |ck|::INSN_STORE_PACKED);
 
     machine range_len_eq(
-        r: |rv|::SliceRange,
+        range_value: |rv|::SliceRange,
         expected: u64
     ) -> bool8 {
-        transition r.start <= r.end {
+        transition range_value.start <= range_value.end {
             true -> {
-                r.end - r.start == expected
+                range_value.end - range_value.start == expected
             },
             _ -> false
         }
@@ -788,12 +788,12 @@ public machine test_calling_and_keys(
     machine op_view_eq(
         ops: @[|cc|::RegisterOperandConstraint],
         base: u64,
-        off: u64,
+        offset: u64,
         expected_view: u16
     ) -> bool8 {
-        transition base <= 1000000000u64 && off <= 64u64 && base + off < ops.length {
+        transition base <= 1000000000u64 && offset <= 64u64 && base + offset < ops.length {
             true -> {
-                ops[base + off].fixed_view == expected_view
+                ops[base + offset].fixed_view == expected_view
             },
             _ -> false
         }
@@ -1192,12 +1192,12 @@ public machine test_catalog_and_machine_effects(
     assert_true(!sup_bad.ok);
 
     machine range_len_eq(
-        r: |rv|::SliceRange,
+        range_value: |rv|::SliceRange,
         expected: u64
     ) -> bool8 {
-        transition r.start <= r.end {
+        transition range_value.start <= range_value.end {
             true -> {
-                r.end - r.start == expected
+                range_value.end - range_value.start == expected
             },
             _ -> false
         }

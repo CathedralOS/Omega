@@ -312,17 +312,17 @@ public machine test_domain_alias_leaves_dedup_fast_path_and_cycles(
 machine seed_unbounded_domain_leaves_and_members(
     defs: @mutable [|da|::DomainDefRow],
     members: @mutable [|da|::DomainMemberEdge],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 72u64 && i <= n && defs.length >= 73u64 && members.length >= 72u64
+    requires count <= 72u64 && index <= count && defs.length >= 73u64 && members.length >= 72u64
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let sym: u32 = (i + 1u64) as u32;
-            let sem: u32 = (i + 1000u64) as u32;
-            defs[i] = |da|::DomainDefRow {
+            let sym: u32 = (index + 1u64) as u32;
+            let sem: u32 = (index + 1000u64) as u32;
+            defs[index] = |da|::DomainDefRow {
                 symbol: sym,
                 semantic_id: sem,
                 has_type_params: false,
@@ -333,8 +333,8 @@ machine seed_unbounded_domain_leaves_and_members(
                 constituents_start: 0u32,
                 constituents_len: 0u32
             };
-            members[i] = |da|::DomainMemberEdge { domain_symbol: sym, semantic_id: sem };
-            seed_unbounded_domain_leaves_and_members(defs, members, i + 1u64, n)
+            members[index] = |da|::DomainMemberEdge { domain_symbol: sym, semantic_id: sem };
+            seed_unbounded_domain_leaves_and_members(defs, members, index + 1u64, count)
         },
         _ -> {}
     }
@@ -342,16 +342,16 @@ machine seed_unbounded_domain_leaves_and_members(
 
 machine verify_unbounded_domain_leaves(
     leaves: @[|da|::DomainLeaf],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 72u64 && n <= leaves.length && i <= n
+    requires count <= 72u64 && count <= leaves.length && index <= count
     crashes? Trap
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            assert_yes(leaves[i].symbol == ((i + 1u64) as u32) && leaves[i].semantic_id == ((i + 1000u64) as u32));
-            verify_unbounded_domain_leaves(leaves, i + 1u64, n)
+            assert_yes(leaves[index].symbol == ((index + 1u64) as u32) && leaves[index].semantic_id == ((index + 1000u64) as u32));
+            verify_unbounded_domain_leaves(leaves, index + 1u64, count)
         },
         _ -> {}
     }
@@ -360,32 +360,32 @@ machine verify_unbounded_domain_leaves(
 machine seed_unbounded_scopes(
     scopes: @mutable [|mps|::LexicalScopeRow],
     params: @mutable [|mps|::ScopeParamRow],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 80u64 && i <= n && scopes.length >= 80u64 && params.length >= 82u64
+    requires count <= 80u64 && index <= count && scopes.length >= 80u64 && params.length >= 82u64
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
             // Scope 0 is outermost (no parent); scope i > 0 has parent (i - 1).
-            let parent: u32 = match i == 0u64 {
+            let parent: u32 = match index == 0u64 {
                 true -> |mps|::MPS_INVALID_SYM,
-                false -> (i - 1u64) as u32
+                false -> (index - 1u64) as u32
             };
-            scopes[i] = |mps|::LexicalScopeRow {
-                scope_symbol: i as u32,
+            scopes[index] = |mps|::LexicalScopeRow {
+                scope_symbol: index as u32,
                 parent_symbol: parent,
-                params_start: i as u32,
+                params_start: index as u32,
                 params_len: 1u32
             };
-            params[i] = |mps|::ScopeParamRow {
-                symbol: (i + 1000u64) as u32,
-                name_id: (i + 500u64) as u32,
+            params[index] = |mps|::ScopeParamRow {
+                symbol: (index + 1000u64) as u32,
+                name_id: (index + 500u64) as u32,
                 is_machine_kind: true,
-                contract_id: (i + 7000u64) as u32
+                contract_id: (index + 7000u64) as u32
             };
-            seed_unbounded_scopes(scopes, params, i + 1u64, n)
+            seed_unbounded_scopes(scopes, params, index + 1u64, count)
         },
         _ -> {}
     }
@@ -496,19 +496,19 @@ public machine test_domain_aliases_and_machine_scopes_unbounded_above_64(
 
 machine seed_unbounded_vocab_traits(
     traits: @mutable [|cv|::CallingTraitRow],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 72u64 && i <= n && traits.length >= 146u64
+    requires count <= 72u64 && index <= count && traits.length >= 146u64
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
             // Insert in reverse source_id order so heapsort must reorder all 72 files.
-            let sid: u64 = 1000u64 - i;
+            let sid: u64 = 1000u64 - index;
             let c_sym: u32 = ((sid * 2u64) as u32);
             let p_sym: u32 = ((sid * 2u64 + 1u64) as u32);
-            traits[i * 2u64] = |cv|::CallingTraitRow {
+            traits[index * 2u64] = |cv|::CallingTraitRow {
                 symbol: p_sym,
                 source_id: sid,
                 name_kind: |cv|::CV_NAME_CALLING_POLICY,
@@ -522,7 +522,7 @@ machine seed_unbounded_vocab_traits(
                 plan_sig_count: 1u32,
                 plan_valid_signature: true
             };
-            traits[i * 2u64 + 1u64] = |cv|::CallingTraitRow {
+            traits[index * 2u64 + 1u64] = |cv|::CallingTraitRow {
                 symbol: c_sym,
                 source_id: sid,
                 name_kind: |cv|::CV_NAME_CALLING,
@@ -536,7 +536,7 @@ machine seed_unbounded_vocab_traits(
                 plan_sig_count: 0u32,
                 plan_valid_signature: false
             };
-            seed_unbounded_vocab_traits(traits, i + 1u64, n)
+            seed_unbounded_vocab_traits(traits, index + 1u64, count)
         },
         _ -> {}
     }
@@ -544,19 +544,19 @@ machine seed_unbounded_vocab_traits(
 
 machine verify_unbounded_vocab_pairs(
     out: @[|cv|::CallingVocabPair],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 72u64 && n <= out.length && i <= n
+    requires count <= 72u64 && count <= out.length && index <= count
     crashes? Trap
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
             // Sorted ascending by source_id: sid = 929 + i (for 1000 - 71 .. 1000).
-            let expected_sid: u64 = 929u64 + i;
-            assert_yes(out[i].calling_symbol == ((expected_sid * 2u64) as u32));
-            assert_yes(out[i].policy_symbol == ((expected_sid * 2u64 + 1u64) as u32));
-            verify_unbounded_vocab_pairs(out, i + 1u64, n)
+            let expected_sid: u64 = 929u64 + index;
+            assert_yes(out[index].calling_symbol == ((expected_sid * 2u64) as u32));
+            assert_yes(out[index].policy_symbol == ((expected_sid * 2u64 + 1u64) as u32));
+            verify_unbounded_vocab_pairs(out, index + 1u64, count)
         },
         _ -> {}
     }
@@ -573,8 +573,12 @@ public machine test_calling_vocabulary_unbounded_heapsort_above_64(
     mutable per_file: [|cv|::CallingFilePair; 72] = zero_value::<[|cv|::CallingFilePair; 72]>();
     mutable out: [|cv|::CallingVocabPair; 72] = zero_value::<[|cv|::CallingVocabPair; 72]>();
 
-    let res: |cv|::CallingVocabCollectOutcome = |cv|::cv_collect_standard_vocabularies_slices(@traits[0u64..144u64], @mutable per_file[..], @mutable out[..]);
-    assert_yes(res.ok && res.per_file_len == 72u64 && res.out_len == 72u64);
+    let outcome: |cv|::CallingVocabCollectOutcome = |cv|::cv_collect_standard_vocabularies_slices(
+        @traits[0u64..144u64],
+        @mutable per_file[..],
+        @mutable out[..]
+    );
+    assert_yes(outcome.ok && outcome.per_file_len == 72u64 && outcome.out_len == 72u64);
     verify_unbounded_vocab_pairs(@out[..], 0u64, 72u64);
 
     // Fail closed when output buffer is too small.

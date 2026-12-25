@@ -127,23 +127,23 @@ public machine test_builtin_boundary_and_accessor_lowering()
     require_true(|bcw|::validate_builtin_boundary_call(@write_byte) == |bcw|::ERR_HOSTED_WRITE_INVALID);
 
     // Accessor scalar swap + structural swap receipt checks.
-    mutable acc: |bcw|::AccessorAccessHeader;
-    acc.operation = |bcw|::ACC_SWAP;
-    acc.arg_access = |bcw|::ACCESS_MUTABLE_BORROW;
-    acc.demand_access = |bcw|::ACCESS_MUTABLE_BORROW;
-    acc.source_type = 50u64;
-    acc.demand_accessor_type = 50u64;
-    acc.is_scalar_value = true;
-    acc.demand_value_type = 64u64;
-    acc.scalar_arg_count = 1u64;
-    acc.scalar_arg_type = 64u64;
-    acc.result_kind = |bcw|::RES_SCALAR;
-    acc.result_type = 64u64;
+    mutable accumulator: |bcw|::AccessorAccessHeader;
+    accumulator.operation = |bcw|::ACC_SWAP;
+    accumulator.arg_access = |bcw|::ACCESS_MUTABLE_BORROW;
+    accumulator.demand_access = |bcw|::ACCESS_MUTABLE_BORROW;
+    accumulator.source_type = 50u64;
+    accumulator.demand_accessor_type = 50u64;
+    accumulator.is_scalar_value = true;
+    accumulator.demand_value_type = 64u64;
+    accumulator.scalar_arg_count = 1u64;
+    accumulator.scalar_arg_type = 64u64;
+    accumulator.result_kind = |bcw|::RES_SCALAR;
+    accumulator.result_type = 64u64;
     mutable receipts: [u64; 1] = [1u64];
-    require_true(|bcw|::validate_accessor_access_slices(@acc, @receipts[0u64..0u64]) == |bcw|::ERR_OK);
+    require_true(|bcw|::validate_accessor_access_slices(@accumulator, @receipts[0u64..0u64]) == |bcw|::ERR_OK);
 
     // Unknown accessor operation or invalid access tag must fail closed.
-    mutable bad_acc: |bcw|::AccessorAccessHeader = acc;
+    mutable bad_acc: |bcw|::AccessorAccessHeader = accumulator;
     bad_acc.operation = 4u8;
     bad_acc.scalar_arg_count = 0u64;
     require_true(|bcw|::validate_accessor_access_slices(@bad_acc, @receipts[0u64..0u64]) == |bcw|::ERR_ACCESSOR_INVALID);
@@ -153,22 +153,22 @@ public machine test_builtin_boundary_and_accessor_lowering()
     require_true(|bcw|::validate_accessor_access_slices(@bad_acc, @receipts[0u64..0u64]) == |bcw|::ERR_ACCESSOR_INVALID);
 
     // Structural swap requires stable observation and receipt index == 1 (supports >16 receipts via slice).
-    acc.is_scalar_value = false;
-    acc.scalar_arg_count = 0u64;
-    acc.uses_stable_observation = true;
-    acc.replacement_count = 1u64;
-    acc.replacement_access = |bcw|::ACCESS_OWNED;
-    acc.replacement_type = 64u64;
-    acc.result_kind = |bcw|::RES_STRUCTURAL;
-    require_true(|bcw|::validate_accessor_access_slices(@acc, @receipts[..]) == |bcw|::ERR_OK);
+    accumulator.is_scalar_value = false;
+    accumulator.scalar_arg_count = 0u64;
+    accumulator.uses_stable_observation = true;
+    accumulator.replacement_count = 1u64;
+    accumulator.replacement_access = |bcw|::ACCESS_OWNED;
+    accumulator.replacement_type = 64u64;
+    accumulator.result_kind = |bcw|::RES_STRUCTURAL;
+    require_true(|bcw|::validate_accessor_access_slices(@accumulator, @receipts[..]) == |bcw|::ERR_OK);
 
     let wide_receipts: [u64; 18] = [
         1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64
     ];
-    require_true(|bcw|::validate_accessor_access_slices(@acc, @wide_receipts[..]) == |bcw|::ERR_OK);
+    require_true(|bcw|::validate_accessor_access_slices(@accumulator, @wide_receipts[..]) == |bcw|::ERR_OK);
 
     receipts[0u64] = 2u64;
-    require_true(|bcw|::validate_accessor_access_slices(@acc, @receipts[..]) == |bcw|::ERR_ACCESSOR_INVALID);
+    require_true(|bcw|::validate_accessor_access_slices(@accumulator, @receipts[..]) == |bcw|::ERR_ACCESSOR_INVALID);
 
     // Origin view-field rewrite updates only the last matching segment (works on >16 segments via slice).
     mutable path_segs: [u64; 20];
@@ -267,24 +267,24 @@ public machine test_operation_dispatch_scalar_arrays_packed_simd_and_floats()
     mutable site: TestRowSite;
 
     // 1. EstablishScalarArray: positive + missing storage + element mismatch
-    mutable op: |odl|::OperationDispatchSpec;
-    op.op_kind = |odl|::OP_ESTABLISH_SCALAR_ARRAY;
-    op.op_id = 1u64;
-    op.scalar_array_header.op_id = 1u64;
-    op.scalar_array_header.result_place = 10u64;
-    op.scalar_array_header.result_type = 100u64;
-    op.scalar_array_header.storage_found = false;
+    mutable operation: |odl|::OperationDispatchSpec;
+    operation.op_kind = |odl|::OP_ESTABLISH_SCALAR_ARRAY;
+    operation.op_id = 1u64;
+    operation.scalar_array_header.op_id = 1u64;
+    operation.scalar_array_header.result_place = 10u64;
+    operation.scalar_array_header.result_type = 100u64;
+    operation.scalar_array_header.storage_found = false;
     mutable elem_resolved: [bool8; 2] = [true, true];
     mutable elem_scalars: [u8; 2] = [|odl|::STYPE_U64, |odl|::STYPE_F64];
-    require_true(run_lower_op_with_elems(@mutable site, @op, @elem_resolved[0u64..0u64], @elem_scalars[0u64..0u64]) == |odl|::ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY);
+    require_true(run_lower_op_with_elems(@mutable site, @operation, @elem_resolved[0u64..0u64], @elem_scalars[0u64..0u64]) == |odl|::ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY);
 
-    op.scalar_array_header.storage_found = true;
-    op.scalar_array_header.storage_matches = true;
-    op.scalar_array_header.expected_elem_scalar = |odl|::STYPE_U64;
-    require_true(run_lower_op_with_elems(@mutable site, @op, @elem_resolved[..], @elem_scalars[..]) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    operation.scalar_array_header.storage_found = true;
+    operation.scalar_array_header.storage_matches = true;
+    operation.scalar_array_header.expected_elem_scalar = |odl|::STYPE_U64;
+    require_true(run_lower_op_with_elems(@mutable site, @operation, @elem_resolved[..], @elem_scalars[..]) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     elem_scalars[1u64] = |odl|::STYPE_U64;
-    require_true(run_lower_op_with_elems(@mutable site, @op, @elem_resolved[..], @elem_scalars[..]) == |odl|::ODL_OK);
+    require_true(run_lower_op_with_elems(@mutable site, @operation, @elem_resolved[..], @elem_scalars[..]) == |odl|::ODL_OK);
     require_true(site.counts.op_count == 1u64 && site.counts.home_count == 1u64);
 
     // 2. PackedIntegerTernary: rejects result-place aliasing & non-SharedBorrow; passes clean
@@ -587,52 +587,52 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
     ) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     machine fill_ones(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 1u64;
-                fill_ones(buf, idx + 1u64)
+                buffer[index] = 1u64;
+                fill_ones(buffer, index + 1u64)
             }
         }
     }
 
     machine fill_path_pool(
         pool: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires pool.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+        requires pool.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             false -> {},
             true -> {
-                pool[idx] = match idx < 20u64 {
-                    true -> 1000u64 + idx,
-                    false -> 2000u64 + (idx - 20u64)
+                pool[index] = match index < 20u64 {
+                    true -> 1000u64 + index,
+                    false -> 2000u64 + (index - 20u64)
                 };
-                fill_path_pool(pool, idx + 1u64)
+                fill_path_pool(pool, index + 1u64)
             }
         }
     }
 
     machine fill_written20(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires buf.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx {
-        transition idx < 20u64 {
+        requires buffer.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> {},
             true -> {
-                buf[idx] = match idx == 19u64 {
+                buffer[index] = match index == 19u64 {
                     true -> 9999u64,
-                    false -> 2000u64 + idx
+                    false -> 2000u64 + index
                 };
-                fill_written20(buf, idx + 1u64)
+                fill_written20(buffer, index + 1u64)
             }
         }
     }
@@ -640,16 +640,16 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
     machine fill_array_elems(
         resolved: @mutable [bool8],
         scalars: @mutable [u8],
-        idx: u64
+        index: u64
     )
-        requires resolved.length == scalars.length && idx <= resolved.length
-        terminates by resolved.length - idx {
-        transition idx < resolved.length {
+        requires resolved.length == scalars.length && index <= resolved.length
+        terminates by resolved.length - index {
+        transition index < resolved.length {
             false -> {},
             true -> {
-                resolved[idx] = true;
-                scalars[idx] = |odl|::STYPE_U64;
-                fill_array_elems(resolved, scalars, idx + 1u64)
+                resolved[index] = true;
+                scalars[index] = |odl|::STYPE_U64;
+                fill_array_elems(resolved, scalars, index + 1u64)
             }
         }
     }
@@ -660,16 +660,16 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         ops: @mutable [|odl|::EmittedTargetOp],
         resolved: @[bool8],
         scalars: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires resolved.length == scalars.length && idx <= 20u64
-        terminates by 20u64 - idx {
-        transition idx < 20u64 {
+        requires resolved.length == scalars.length && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> true,
             true -> {
                 let hdr: |odl|::EstablishScalarArrayHeader = |odl|::EstablishScalarArrayHeader {
-                    op_id: 100u64 + idx,
-                    result_place: 1000u64 + idx,
+                    op_id: 100u64 + index,
+                    result_place: 1000u64 + index,
                     result_type: 500u64,
                     storage_found: true,
                     storage_matches: true,
@@ -677,7 +677,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
                 };
                 match |odl|::lower_establish_scalar_array_into(counts, homes, ops, @hdr, resolved, scalars) == |odl|::ODL_OK {
                     false -> false,
-                    true -> push_20_scalar_arrays(counts, homes, ops, resolved, scalars, idx + 1u64)
+                    true -> push_20_scalar_arrays(counts, homes, ops, resolved, scalars, index + 1u64)
                 }
             }
         }
@@ -691,17 +691,17 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         ops: @mutable [|odl|::EmittedTargetOp],
         arr_res: @[bool8],
         arr_sc: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires arr_res.length == arr_sc.length && idx <= 20u64
-        terminates by 20u64 - idx {
-        transition idx < 20u64 {
+        requires arr_res.length == arr_sc.length && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> true,
             true -> {
                 mutable v_spec: |odl|::OperationDispatchSpec;
                 v_spec.op_kind = |odl|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL;
-                v_spec.op_id = 200u64 + idx;
-                v_spec.result_place = 2000u64 + idx;
+                v_spec.op_id = 200u64 + index;
+                v_spec.result_place = 2000u64 + index;
                 v_spec.result_type = 600u64;
                 v_spec.literal_place_kind_matches = true;
                 v_spec.literal_is_borrowed_view = true;
@@ -711,12 +711,12 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
                     true -> {
                         mutable s_spec: |odl|::OperationDispatchSpec;
                         s_spec.op_kind = |odl|::OP_MACHINE_ADDRESS;
-                        s_spec.op_id = 300u64 + idx;
-                        s_spec.result_value = 3000u64 + idx;
+                        s_spec.op_id = 300u64 + index;
+                        s_spec.result_value = 3000u64 + index;
                         s_spec.result_scalar_type = |odl|::STYPE_ADDR;
                         match |odl|::lower_abstract_operation_into(counts, homes, views, scalars, ops, @s_spec, arr_res, arr_sc) == |odl|::ODL_OK {
                             false -> false,
-                            true -> push_20_views_and_scalars(counts, homes, views, scalars, ops, arr_res, arr_sc, idx + 1u64)
+                            true -> push_20_views_and_scalars(counts, homes, views, scalars, ops, arr_res, arr_sc, index + 1u64)
                         }
                     }
                 }

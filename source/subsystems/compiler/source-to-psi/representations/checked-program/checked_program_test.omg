@@ -338,27 +338,27 @@ public machine test_checked_facts_publication_boundary_accounting_twins(
 machine init_270_props_step(
     props: @mutable [|cp|::PropositionNode],
     child_props: @mutable [u64],
-    idx: u64
+    index: u64
 )
     requires props.length >= 270u64
     requires child_props.length >= 70u64
-    requires idx <= 270u64
-    terminates by 270u64 - idx {
-    match idx == 270u64 {
+    requires index <= 270u64
+    terminates by 270u64 - index {
+    match index == 270u64 {
         true -> {},
         false -> {
-            props[idx] = |cp|::PropositionNode {
+            props[index] = |cp|::PropositionNode {
                 kind: |cp|::PROP_PORTABLE_LEAF,
                 range_start: 0u64,
                 range_len: 0u64
             };
-            match idx < 70u64 {
+            match index < 70u64 {
                 true -> {
-                    child_props[idx] = idx + 1u64;
+                    child_props[index] = index + 1u64;
                 },
                 false -> {}
             };
-            init_270_props_step(props, child_props, idx + 1u64)
+            init_270_props_step(props, child_props, index + 1u64)
         }
     }
 }
@@ -590,15 +590,15 @@ public machine test_deep_body_projection_and_invalid_spans(
     machine initialize(
         nodes: @mutable [|cp|::PropositionNode],
         children: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires i <= children.length && children.length < nodes.length
-        terminates by children.length - i {
-        transition i < children.length {
+        requires index <= children.length && children.length < nodes.length
+        terminates by children.length - index {
+        transition index < children.length {
             true -> {
-                nodes[i] = |cp|::PropositionNode { kind: |cp|::PROP_BODY, range_start: i, range_len: 1u64 };
-                children[i] = i + 1u64;
-                initialize(nodes, children, i + 1u64)
+                nodes[index] = |cp|::PropositionNode { kind: |cp|::PROP_BODY, range_start: index, range_len: 1u64 };
+                children[index] = index + 1u64;
+                initialize(nodes, children, index + 1u64)
             },
             _ -> {}
         }

@@ -19,21 +19,21 @@ public machine test_group_selection_requires_each_positive_filter_and_applies_ex
     reaches |vm|::OsPageMemory
     crashes? Trap {
     let text: @[u8] = "A::runB::runC::runfastslowFastA::run";
-    let a: |sel|::Text = |sel|::Text { start: 0, end: 6 };
-    let b: |sel|::Text = |sel|::Text { start: 6, end: 12 };
-    let c: |sel|::Text = |sel|::Text { start: 12, end: 18 };
+    let left: |sel|::Text = |sel|::Text { start: 0, end: 6 };
+    let right: |sel|::Text = |sel|::Text { start: 6, end: 12 };
+    let count: |sel|::Text = |sel|::Text { start: 12, end: 18 };
     let fast: |sel|::Text = |sel|::Text { start: 18, end: 22 };
     let slow: |sel|::Text = |sel|::Text { start: 22, end: 26 };
     let tags: [|sel|::Text; 3] = [fast, slow, fast];
     mutable groups: [|sel|::Group; 3] = [
-        |sel|::Group { name: a, first_tag: 0, tag_end: 1 },
-        |sel|::Group { name: b, first_tag: 1, tag_end: 3 },
-        |sel|::Group { name: c, first_tag: 3, tag_end: 3 }
+        |sel|::Group { name: left, first_tag: 0, tag_end: 1 },
+        |sel|::Group { name: right, first_tag: 1, tag_end: 3 },
+        |sel|::Group { name: count, first_tag: 3, tag_end: 3 }
     ];
     mutable operands: [|sel|::Selector; 5] = [
         |sel|::Selector::GroupName { value: |sel|::Text { start: 30, end: 36 } },
-        |sel|::Selector::GroupName { value: b },
-        |sel|::Selector::GroupName { value: c },
+        |sel|::Selector::GroupName { value: right },
+        |sel|::Selector::GroupName { value: count },
         |sel|::Selector::Tag { value: fast },
         |sel|::Selector::ExcludeTag { value: slow }
     ];
@@ -941,8 +941,8 @@ public machine test_collect_binding_inventory_reverse_heapsort()
     fill_reverse_bindings(@mutable raw[..], 0u64);
     mutable out: [|bi|::BindingInventoryRow; 32];
 
-    let res: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @raw[..], @mutable out[..]);
-    require_true(res.status == |bi|::INVENTORY_OK && res.count == 32u64 && !res.is_none);
+    let outcome: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @raw[..], @mutable out[..]);
+    require_true(outcome.status == |bi|::INVENTORY_OK && outcome.count == 32u64 && !outcome.is_none);
     require_true(verify_sorted_bindings(@out[..], 0u64));
 
     // Re-running on already-sorted bindings exercises the O(N) sorted fast path.
@@ -952,38 +952,38 @@ public machine test_collect_binding_inventory_reverse_heapsort()
 
     machine fill_reverse_bindings(
         rows: @mutable [|bi|::BindingInventoryRow],
-        idx: u64
+        index: u64
     )
-        requires rows.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        requires rows.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> {},
             true -> {
-                let rev: u64 = 31u64 - idx;
-                rows[idx] = |bi|::BindingInventoryRow {
+                let rev: u64 = 31u64 - index;
+                rows[index] = |bi|::BindingInventoryRow {
                     program_fingerprint: rev / 4u64,
                     boundary_id: (rev % 4u64) as u32,
                     mechanism: |bi|::BINDING_PROVIDER_MACHINE,
                     target_id: rev * 10u64,
                     secondary_id: rev
                 };
-                fill_reverse_bindings(rows, idx + 1u64)
+                fill_reverse_bindings(rows, index + 1u64)
             }
         }
     }
 
     machine verify_sorted_bindings(
         rows: @[|bi|::BindingInventoryRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires rows.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        requires rows.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> true,
             true ->
-                match rows[idx].program_fingerprint == idx / 4u64 && rows[idx].boundary_id == (idx % 4u64) as u32 && rows[idx].target_id == idx * 10u64 {
+                match rows[index].program_fingerprint == index / 4u64 && rows[index].boundary_id == (index % 4u64) as u32 && rows[index].target_id == index * 10u64 {
                     false -> false,
-                    true -> verify_sorted_bindings(rows, idx + 1u64)
+                    true -> verify_sorted_bindings(rows, index + 1u64)
                 }
         }
     }

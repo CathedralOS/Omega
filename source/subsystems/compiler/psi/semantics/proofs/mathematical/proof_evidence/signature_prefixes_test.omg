@@ -144,7 +144,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     mutable block_args: [u32; 0];
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
-    let r1: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let second_value: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
@@ -179,7 +179,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(r1.status == |spe|::PROOF_EVIDENCE_OK);
+    require_true(second_value.status == |spe|::PROOF_EVIDENCE_OK);
     require_true(prefix_cache.node_len == 1u64 && prefix_cache.decls_checked == 1u64 && prefix_cache.decls_skipped == 0u64);
 
     // Record 2: skips decl0, checks only decl1 (cumulative: 2 checked, 1 skipped).
@@ -187,9 +187,9 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
-        r1.next_term_len,
+        second_value.next_term_len,
         @mutable levels[..],
-        r1.next_level_len,
+        second_value.next_level_len,
         @batch2[..],
         @mutable checked_entries[..],
         @mutable prefix_cache,
@@ -198,7 +198,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @empty_ctx[..],
         3u32,
         2u32,
-        r1.budget,
+        second_value.budget,
         @mutable block_members[..],
         @mutable block_constructors[..],
         @mutable block_storage[..],

@@ -306,16 +306,16 @@ public machine test_store_will_not_seal_disagreeing_tables()
 machine compare_bytes(
     expected: @[u8],
     actual: @[u8],
-    i: u64
+    index: u64
 )
     crashes? Trap
-    requires i <= expected.length && actual.length == expected.length
-    terminates by expected.length - i {
-    transition i < expected.length {
+    requires index <= expected.length && actual.length == expected.length
+    terminates by expected.length - index {
+    transition index < expected.length {
         false -> {},
         true -> {
-            require_true(expected[i] == actual[i]);
-            compare_bytes(expected, actual, i + 1)
+            require_true(expected[index] == actual[index]);
+            compare_bytes(expected, actual, index + 1)
         }
     }
 }

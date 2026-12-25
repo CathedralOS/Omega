@@ -17,9 +17,9 @@ machine make_triple(
 machine probe(
 ) -> u64
     ensures result == 0u64 {
-    let t: Triple = make_triple();
-    let remaining: u64 = 90u64 - t.c;
-    let sum_ab: u64 = t.a + t.b;
+    let target: Triple = make_triple();
+    let remaining: u64 = 90u64 - target.c;
+    let sum_ab: u64 = target.a + target.b;
     remaining - sum_ab
 }
 

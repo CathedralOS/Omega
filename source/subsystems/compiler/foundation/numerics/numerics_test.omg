@@ -54,25 +54,25 @@ machine require_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> loop_eq(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> loop_eq(left_slice, bytes, 0u64),
         _ -> false
     }
 
     machine loop_eq(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index {
-        transition byte_index < a.length {
+        requires byte_index <= left_slice.length && left_slice.length == bytes.length
+        terminates by left_slice.length - byte_index {
+        transition byte_index < left_slice.length {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> loop_eq(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> loop_eq(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -81,22 +81,22 @@ machine bytes_eq(
 }
 
 machine digest_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    loop_eq(a, b, 0u64)
+    loop_eq(left_slice, bytes, 0u64)
 
     machine loop_eq(
-        a: [u8; 32],
-        b: [u8; 32],
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> loop_eq(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> loop_eq(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -251,8 +251,8 @@ public machine test_integer_bounds_and_scalar_predicates(
     ];
     let obs_p: [bool8; 0] = [];
     let obs_v: [i64; 0] = [];
-    let r1: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@steps[..], @obs_p[..], @obs_v[..]);
-    require_true(r1.status == |ib|::BOUNDS_OK && r1.low == -10i64 && r1.high == 12i64);
+    let second_value: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@steps[..], @obs_p[..], @obs_v[..]);
+    require_true(second_value.status == |ib|::BOUNDS_OK && second_value.low == -10i64 && second_value.high == 12i64);
 
     // Empty and single-step zero-stack fast paths.
     let empty_steps: [|ib|::IntegerBoundStep; 0] = [];
@@ -684,14 +684,14 @@ public machine test_float_semantics_catalog_and_contracts(
 
 machine fill_175_not_chain(
     nodes: @mutable [|sp|::PredicateNode],
-    i: u64
+    index: u64
 )
-    requires nodes.length == 176u64 && i <= 176u64
-    terminates by 176u64 - i {
-    match i == 176u64 {
+    requires nodes.length == 176u64 && index <= 176u64
+    terminates by 176u64 - index {
+    match index == 176u64 {
         true -> {},
         false -> {
-            nodes[i] = match i == 0u64 {
+            nodes[index] = match index == 0u64 {
                 true -> |sp|::PredicateNode {
                         kind: |sp|::PNODE_VALUE,
                         value: |sp|::scalar_bool(true),
@@ -706,11 +706,11 @@ machine fill_175_not_chain(
                         value: |sp|::scalar_unknown(),
                         leaf_id: 0u32,
                         operator: 0u8,
-                        left: (i - 1u64) as u32,
+                        left: (index - 1u64) as u32,
                         right: 0u32
                     }
             };
-            fill_175_not_chain(nodes, i + 1u64)
+            fill_175_not_chain(nodes, index + 1u64)
         }
     }
 }

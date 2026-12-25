@@ -225,8 +225,8 @@ public machine test_field_terms_follow_the_parameter_declaration()
         bytes: @[u8],
         locals: @|homes|::Locals
     ) -> |conditions|::Comparison {
-        mutable pos: |cursor|::Cursor;
-        |conditions|::read(bytes, locals, 1, @mutable pos)
+        mutable cursor_position: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable cursor_position)
     }
 }
 
@@ -447,8 +447,8 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
         bytes: @[u8],
         locals: @|homes|::Locals
     ) -> |conditions|::Comparison {
-        mutable pos: |cursor|::Cursor;
-        |conditions|::read(bytes, locals, 1, @mutable pos)
+        mutable cursor_position: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable cursor_position)
     }
 
     machine proves(
@@ -664,7 +664,7 @@ public machine test_nested_declaration_checks_only_its_own_fields()
     mutable locals: |homes|::Locals;
     locals.domains = caller.layout.domains;
     locals.slots[0] = |homes|::Place { first: 3, count: 2, .. };
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
         left: 1,
         right: 7,
@@ -672,8 +672,8 @@ public machine test_nested_declaration_checks_only_its_own_fields()
         ..
     };
     mutable domains: |obligations|::DomainPool;
-    |fixtures|::require_true(|obligations|::retain(@locals, @mutable domains, @mutable op));
-    mutable d_cur: |obligations|::Obligation = |obligations|::get_domain(@domains, op.domain_slot);
+    |fixtures|::require_true(|obligations|::retain(@locals, @mutable domains, @mutable operation));
+    mutable d_cur: |obligations|::Obligation = |obligations|::get_domain(@domains, operation.domain_slot);
     |fixtures|::require_true(|obligations|::pending(@d_cur));
     let high: |ranges|::ScalarInterval = |body|::literal_range(61, word);
     let limit: |ranges|::ScalarInterval = |body|::literal_range(60, word);
@@ -783,7 +783,7 @@ public machine test_runtime_index_needs_a_bound_for_every_possible_element()
     };
     table.runtime_indices.count = 1;
     table.runtime_indices.rows[0] = |body|::RuntimeIndex { value: 4, field: 2, extent: 1, .. };
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
         left: 1,
         result: |body|::ScalarValue { id: 9, scalar_type: word },
@@ -793,18 +793,18 @@ public machine test_runtime_index_needs_a_bound_for_every_possible_element()
     mutable args: [u64; 1];
     mutable params: [|body|::ScalarValue; 1];
     mutable prior: [|body|::ScalarOperation; 1];
-    let last: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
+    let last: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], operation);
     |fixtures|::require_true(last.valid && last.hi == 60);
     table.runtime_indices.rows[0].field = 1;
     table.runtime_indices.rows[0].extent = 2;
     table.runtime_indices.rows[0].carrier = |body|::unsigned_type(64);
-    let either: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
+    let either: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], operation);
     // A bound on only one element leaves the full result type possible.
     let full: |ranges|::ScalarInterval = |ranges|::full_range(word);
     |fixtures|::require_true(either.valid && |body|::same_type(either.ty, word) && either.lo == full.lo && either.hi == full.hi);
     // A local with no reaching initializer has no parameter evidence at all.
-    op.left = 2;
-    let local: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
+    operation.left = 2;
+    let local: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], operation);
     |fixtures|::require_true(local.valid && |body|::same_type(local.ty, word) && local.lo == full.lo && local.hi == full.hi);
 }
 
@@ -870,8 +870,8 @@ public machine test_indexed_requirements_follow_only_the_original_span_and_index
         bytes: @[u8],
         locals: @|homes|::Locals
     ) -> |conditions|::Comparison {
-        mutable pos: |cursor|::Cursor;
-        |conditions|::read(bytes, locals, 1, @mutable pos)
+        mutable cursor_position: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable cursor_position)
     }
 }
 

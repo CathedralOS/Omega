@@ -2135,15 +2135,15 @@ public machine test_discard_recovers_only_the_committed_pair()
     mutable update: [u8; 512];
     let first: u64 = recovery_journal(|pub_journal|::COMMAND_INSTALL, true, "oldbuild", @mutable install[..]);
     let second: u64 = recovery_journal(|pub_journal|::COMMAND_UPDATE, true, "oldbuild", @mutable update[..]);
-    let a: @[u8] = @install[..first];
-    let b: @[u8] = @update[..second];
+    let left_slice: @[u8] = @install[..first];
+    let bytes: @[u8] = @update[..second];
     let discard: |recovery|::Request = |recovery|::Request::Discard;
-    require_condition(|recovery|::next_action(discard, a, a, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceBuild);
-    require_condition(|recovery|::next_action(discard, b, b, true, "abc", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceLock);
-    require_condition(|recovery|::next_action(discard, b, b, true, "abc", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::RemoveProposal);
-    require_condition(|recovery|::next_action(discard, a, b, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedJournal);
-    require_condition(|recovery|::next_action(discard, b, b, true, "xyz", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedProposal);
-    require_condition(|recovery|::next_action(discard, a, a, true, "abc", "custom", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedBuild);
+    require_condition(|recovery|::next_action(discard, left_slice, left_slice, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceBuild);
+    require_condition(|recovery|::next_action(discard, bytes, bytes, true, "abc", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceLock);
+    require_condition(|recovery|::next_action(discard, bytes, bytes, true, "abc", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::RemoveProposal);
+    require_condition(|recovery|::next_action(discard, left_slice, bytes, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedJournal);
+    require_condition(|recovery|::next_action(discard, bytes, bytes, true, "xyz", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedProposal);
+    require_condition(|recovery|::next_action(discard, left_slice, left_slice, true, "abc", "custom", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedBuild);
     require_condition(|recovery|::next_action(discard, "bad", "bad", false, "", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::InvalidJournal);
 }
 
@@ -3701,17 +3701,17 @@ machine fill_24_pin_and_locked_tables_loop(
     pkg_entries: @mutable [|workspace_acceptance|::PackageEntry],
     locked_pkgs: @mutable [|accepted_admission|::LockedPackageRow],
     locked_edges: @mutable [|accepted_admission|::LockedEdgeRow],
-    idx: u64
+    index: u64
 )
     requires accepted_pkgs.length == 24u64 && git_entries.length == 24u64 && pkg_entries.length == 24u64
-    requires locked_pkgs.length == 24u64 && locked_edges.length == 48u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx >= 24u64 {
+    requires locked_pkgs.length == 24u64 && locked_edges.length == 48u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index >= 24u64 {
         true -> {},
         false -> {
-            let key: u64 = 100u64 + idx;
-            accepted_pkgs[idx] = key;
-            git_entries[idx] = |git_pins|::AcceptedGitEntry {
+            let key: u64 = 100u64 + index;
+            accepted_pkgs[index] = key;
+            git_entries[index] = |git_pins|::AcceptedGitEntry {
                 is_git_request: true,
                 locator_id: 1u64,
                 revision_id: 2u64,
@@ -3719,34 +3719,34 @@ machine fill_24_pin_and_locked_tables_loop(
                 commit_id: 777u64,
                 tree_id: 888u64
             };
-            pkg_entries[idx] = |workspace_acceptance|::PackageEntry {
+            pkg_entries[index] = |workspace_acceptance|::PackageEntry {
                 key: key,
-                resolution: 1000u64 + idx,
-                dep_projection: 2000u64 + idx,
-                navigation: 3000u64 + idx,
+                resolution: 1000u64 + index,
+                dep_projection: 2000u64 + index,
+                navigation: 3000u64 + index,
                 compiler_id: 55u64
             };
-            locked_pkgs[idx] = |accepted_admission|::LockedPackageRow {
+            locked_pkgs[index] = |accepted_admission|::LockedPackageRow {
                 key_id: key,
-                lineage: 5000u64 + idx,
-                resolution_id: 1000u64 + idx,
-                nav_id: 3000u64 + idx,
-                projection_hash: 2000u64 + idx
+                lineage: 5000u64 + index,
+                resolution_id: 1000u64 + index,
+                nav_id: 3000u64 + index,
+                projection_hash: 2000u64 + index
             };
-            let edge_base: u64 = idx * 2u64;
+            let edge_base: u64 = index * 2u64;
             locked_edges[edge_base] = |accepted_admission|::LockedEdgeRow {
                 requester_key: key,
                 purpose: |accepted_admission|::PURPOSE_PRODUCT,
                 ordinal: 0u64,
-                request_hash: 9000u64 + idx
+                request_hash: 9000u64 + index
             };
             locked_edges[edge_base + 1u64] = |accepted_admission|::LockedEdgeRow {
                 requester_key: key,
                 purpose: |accepted_admission|::PURPOSE_PRODUCT,
                 ordinal: 1u64,
-                request_hash: 9500u64 + idx
+                request_hash: 9500u64 + index
             };
-            fill_24_pin_and_locked_tables_loop(accepted_pkgs, git_entries, pkg_entries, locked_pkgs, locked_edges, idx + 1u64)
+            fill_24_pin_and_locked_tables_loop(accepted_pkgs, git_entries, pkg_entries, locked_pkgs, locked_edges, index + 1u64)
         }
     }
 }
@@ -3754,21 +3754,21 @@ machine fill_24_pin_and_locked_tables_loop(
 machine fill_24_capture_paths_loop(
     pool: @mutable [u8],
     spans: @mutable [|acq_selection|::PathSpan],
-    idx: u64
+    index: u64
 )
-    requires pool.length >= 120u64 && spans.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx >= 24u64 {
+    requires pool.length >= 120u64 && spans.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index >= 24u64 {
         true -> {},
         false -> {
-            let start: u64 = idx * 5u64;
+            let start: u64 = index * 5u64;
             pool[start] = 112u8; // 'p'
-            pool[start + 1u64] = (97u64 + idx) as u8; // 'a'..'x'
+            pool[start + 1u64] = (97u64 + index) as u8; // 'a'..'x'
             pool[start + 2u64] = 47u8; // '/'
             pool[start + 3u64] = 102u8; // 'f'
             pool[start + 4u64] = 49u8; // '1'
-            spans[idx] = |acq_selection|::PathSpan { start: start, len: 5u64 };
-            fill_24_capture_paths_loop(pool, spans, idx + 1u64)
+            spans[index] = |acq_selection|::PathSpan { start: start, len: 5u64 };
+            fill_24_capture_paths_loop(pool, spans, index + 1u64)
         }
     }
 }
@@ -3881,18 +3881,18 @@ public machine test_unbounded_slice_source_policy_24()
 machine copy_bytes_into_pool_dt(
     pool: @mutable [u8],
     offset: u64,
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 )
     requires offset <= pool.length
-    requires src.length <= pool.length - offset
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires source.length <= pool.length - offset
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            pool[offset + idx] = src[idx];
-            copy_bytes_into_pool_dt(pool, offset, src, idx + 1u64)
+            pool[offset + index] = source[index];
+            copy_bytes_into_pool_dt(pool, offset, source, index + 1u64)
         }
     }
 }

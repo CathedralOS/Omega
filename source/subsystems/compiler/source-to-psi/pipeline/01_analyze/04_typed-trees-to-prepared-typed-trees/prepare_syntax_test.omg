@@ -368,12 +368,12 @@ public machine test_signed_difference_and_named_operands()
     tables.expressions.count = 6;
     typed.expr_types[2] = |tside|::TYPE_UNTYPED_INT;
     typed.expr_types[5] = |tside|::TYPE_I16;
-    let a: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(2), .. };
-    let b: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5), .. };
+    let left_value: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(2), .. };
+    let right_value: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5), .. };
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
-    prepare_one_constant(@tables, @resolved, @typed, b, second, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, left_value, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, right_value, second, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, second);
     require_ok(value.kind == |pside|::CONST_INT && value.i64_val == -128i64);
@@ -384,12 +384,12 @@ public machine test_signed_difference_and_named_operands()
     let unsigned: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
     typed.expr_types[2] = signed;
     |prep|::init_prepared_side_table(@mutable prepared);
-    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, left_value, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(|pside|::get_sym_const(@prepared, first).i64_val == -1i64);
     typed.expr_types[2] = unsigned;
     |prep|::init_prepared_side_table(@mutable prepared);
-    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, left_value, first, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
     // -10i + 52i and 50u - 8u both land on 42.
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
@@ -410,7 +410,7 @@ public machine test_signed_difference_and_named_operands()
     typed.expr_types[1] = signed;
     typed.expr_types[2] = signed;
     |prep|::init_prepared_side_table(@mutable prepared);
-    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, left_value, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, first).u64_val == 42);
     tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 50);
     tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 8);
@@ -419,7 +419,7 @@ public machine test_signed_difference_and_named_operands()
     typed.expr_types[1] = unsigned;
     typed.expr_types[2] = unsigned;
     |prep|::init_prepared_side_table(@mutable prepared);
-    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, left_value, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, first).u64_val == 42);
     tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 0);
     tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 1);
@@ -435,7 +435,7 @@ public machine test_signed_difference_and_named_operands()
         }
     };
     |prep|::init_prepared_side_table(@mutable prepared);
-    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, left_value, first, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
     require_ok(|pside|::get_sym_const(@prepared, first).kind == |pside|::CONST_NONE);
 
@@ -448,10 +448,10 @@ public machine test_signed_difference_and_named_operands()
     typed.expr_types[4] = |tside|::TYPE_I64;
     typed.expr_types[5] = |tside|::TYPE_I64;
     |prep|::init_prepared_side_table(@mutable prepared);
-    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, left_value, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(|pside|::get_sym_const(@prepared, first).i64_val == -9223372036854775808i64);
-    prepare_one_constant(@tables, @resolved, @typed, b, second, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, right_value, second, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 }
 
@@ -3601,13 +3601,13 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 
     machine set_sym(
-        t: @mutable |tside|::TypedSyntaxSideTable,
+        type_entry: @mutable |tside|::TypedSyntaxSideTable,
         sym: u32,
         ty: u32
     ) {
-        match sym > 0u32 && (sym as u64) <= t.sym_types.length {
+        match sym > 0u32 && (sym as u64) <= type_entry.sym_types.length {
             true -> {
-                t.sym_types[(sym - 1u32) as u64] = ty;
+                type_entry.sym_types[(sym - 1u32) as u64] = ty;
             },
             false -> {}
         }
@@ -4916,7 +4916,7 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
         original_binders: @mutable [|spec_app|::OriginalBinderSpec],
         enclosing_binders: @mutable [u32],
         copied_binders: @mutable [|spec_app|::CopiedBinderSpec],
-        idx: u64
+        index: u64
     )
         requires param_syms.length == 4200u64
         requires requested.length == 4200u64
@@ -4924,26 +4924,26 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
         requires original_binders.length == 4200u64
         requires enclosing_binders.length == 2000u64
         requires copied_binders.length == 2200u64
-        requires idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                let sym: u32 = (idx + 1u64) as u32;
-                let id: u64 = idx + 1000u64;
-                param_syms[idx] = sym;
-                requested[idx] = |spec_app|::BoundArgEntry { parameter_symbol: sym, is_open: false, identity: id };
-                selected[idx] = |spec_app|::BoundArgEntry { parameter_symbol: sym, is_open: false, identity: id };
-                original_binders[idx] = |spec_app|::OriginalBinderSpec { symbol: sym, kind: 0u8, bounds_hash: id };
-                match idx < 2000u64 {
+                let sym: u32 = (index + 1u64) as u32;
+                let id: u64 = index + 1000u64;
+                param_syms[index] = sym;
+                requested[index] = |spec_app|::BoundArgEntry { parameter_symbol: sym, is_open: false, identity: id };
+                selected[index] = |spec_app|::BoundArgEntry { parameter_symbol: sym, is_open: false, identity: id };
+                original_binders[index] = |spec_app|::OriginalBinderSpec { symbol: sym, kind: 0u8, bounds_hash: id };
+                match index < 2000u64 {
                     true -> {
-                        enclosing_binders[idx] = sym;
+                        enclosing_binders[index] = sym;
                     },
                     false -> {
-                        copied_binders[idx - 2000u64] = |spec_app|::CopiedBinderSpec { generated_from: sym, kind: 0u8, bounds_hash: id };
+                        copied_binders[index - 2000u64] = |spec_app|::CopiedBinderSpec { generated_from: sym, kind: 0u8, bounds_hash: id };
                     }
                 };
-                init_4200_bound_args(param_syms, requested, selected, original_binders, enclosing_binders, copied_binders, idx + 1u64)
+                init_4200_bound_args(param_syms, requested, selected, original_binders, enclosing_binders, copied_binders, index + 1u64)
             }
         }
     }
@@ -4952,17 +4952,17 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
         groups: @mutable [|conf_pass|::CaptureGroupEntry],
         conf_sym: u32,
         key_hash: u64,
-        idx: u64
+        index: u64
     )
         requires groups.length == 4200u64
-        requires idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                match idx == 4199u64 {
+                match index == 4199u64 {
                     true -> {
-                        groups[idx] = |conf_pass|::CaptureGroupEntry {
+                        groups[index] = |conf_pass|::CaptureGroupEntry {
                             group_handle: 4200u32,
                             declaration: conf_sym,
                             identity_hash: key_hash,
@@ -4970,15 +4970,15 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
                         };
                     },
                     false -> {
-                        groups[idx] = |conf_pass|::CaptureGroupEntry {
-                            group_handle: (idx + 1u64) as u32,
+                        groups[index] = |conf_pass|::CaptureGroupEntry {
+                            group_handle: (index + 1u64) as u32,
                             declaration: conf_sym,
-                            identity_hash: key_hash ^ (idx + 1u64),
+                            identity_hash: key_hash ^ (index + 1u64),
                             lexical_owner: 1u32
                         };
                     }
                 };
-                init_4200_capture_groups(groups, conf_sym, key_hash, idx + 1u64)
+                init_4200_capture_groups(groups, conf_sym, key_hash, index + 1u64)
             }
         }
     }
@@ -5301,8 +5301,8 @@ public machine test_const_string_literal_prepares_as_aggregate()
     let ok_decl: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
     prepare_one_constant(@tables, @resolved, @typed, ok_decl, c_str_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
-    let val: |pside|::ConstValue = |pside|::get_sym_const(@prepared, c_str_sym);
-    require_ok(val.kind == |pside|::CONST_AGGREGATE && val.source_expression == 1u32 && val.source_module == |rside|::ROOT_SYMBOL);
+    let item_value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, c_str_sym);
+    require_ok(item_value.kind == |pside|::CONST_AGGREGATE && item_value.source_expression == 1u32 && item_value.source_module == |rside|::ROOT_SYMBOL);
 
     // Negative twin: non-const name initializer still refuses with PREP_REFUSAL_NON_CONST_EXPR.
     |prep|::init_prepared_side_table(@mutable prepared);
@@ -5358,8 +5358,8 @@ public machine test_const_integer128_folds_and_refuses_overflow()
     |prep|::init_prepared_side_table(@mutable prepared);
     prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(0u64),.. }, ok_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
-    let val: |pside|::ConstValue = |pside|::get_sym_const(@prepared, ok_sym);
-    require_ok(val.kind == |pside|::CONST_INTEGER128 && val.u64_val == 18446744073709551614u64 && |pside|::const_integer128_high(val) == 16383u64);
+    let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, ok_sym);
+    require_ok(value.kind == |pside|::CONST_INTEGER128 && value.u64_val == 18446744073709551614u64 && |pside|::const_integer128_high(value) == 16383u64);
 
     // Negative twin: 2^128 exceeds u128 and refuses with PREP_REFUSAL_CONST_OVERFLOW.
     |prep|::init_prepared_side_table(@mutable prepared);

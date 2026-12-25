@@ -54,7 +54,7 @@ public machine test_8byte_and_4x4_external_store_coalescing()
     satisfies ExternalCoalescingTests::run
     crashes? Trap {
     // 1. 2x8-byte descending VecSlice pair on ARM64 at 16-byte aligned base.
-    let a: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let left: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
         inst_idx: 2u64,
         base_vreg: 10u32,
         offset: 24u32,
@@ -64,7 +64,7 @@ public machine test_8byte_and_4x4_external_store_coalescing()
         vec_off_or_lane_bytes: 8u32,
         has_obligations: false
     };
-    let b: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let right: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
         inst_idx: 3u64,
         base_vreg: 10u32,
         offset: 16u32,
@@ -74,7 +74,7 @@ public machine test_8byte_and_4x4_external_store_coalescing()
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    let m1: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(a, b, true, false, |mode|::ARCH_AARCH64);
+    let m1: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(left, right, true, false, |mode|::ARCH_AARCH64);
     assert_eq_bool(m1.matched, true);
     assert_eq_u32(m1.low_offset, 16u32);
     assert_eq_u32(m1.vec_src.kind, |ec|::COALESCED_EXISTING);
@@ -465,7 +465,7 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
 
     mutable planned: [|co|::CopyBlockInst; 16] = insts;
     mutable edits: [|co|::CopyEdit; 12];
-    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+    let outcome: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
         @mutable planned[0u64..12u64],
         @quads[0u64..3u64],
         |mode|::ARCH_X86_64,
@@ -475,10 +475,10 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         @mutable edits[..]
     );
     // 12 instructions compacted to 4: [0] Load256, [1] Store256, [2] Load128, [3] Store128.
-    assert_eq_bool(res.changed, true);
-    assert_eq_u64(res.oct_count, 1u64);
-    assert_eq_u64(res.quad128_count, 1u64);
-    assert_eq_u64(res.instruction_count, 4u64);
+    assert_eq_bool(outcome.changed, true);
+    assert_eq_u64(outcome.oct_count, 1u64);
+    assert_eq_u64(outcome.quad128_count, 1u64);
+    assert_eq_u64(outcome.instruction_count, 4u64);
     require_true(planned[0u64].kind_tag == |co|::INST_PACKED_LOAD256 && planned[0u64].provenance_mask == 15u64 && planned[0u64].mem_access_bytes == 32u32
         && planned[1u64].kind_tag == |co|::INST_PACKED_STORE256 && planned[1u64].provenance_mask == 240u64 && planned[1u64].mem_access_bytes == 32u32
         && planned[2u64].kind_tag == |co|::INST_PACKED_LOAD128 && planned[2u64].provenance_mask == 768u64 && planned[2u64].mem_access_bytes == 16u32
@@ -509,12 +509,12 @@ public machine test_sorted_vector_ranges_lookup()
     crashes? Trap {
     let empty_range: |graph|::Range = |graph|::Range { slot_id: 0u32, range_start: 0u32, range_end: 0u32 };
     mutable ranges: [|graph|::Range; 4] = [empty_range, empty_range, empty_range, empty_range];
-    let r1: |graph|::Insert = |graph|::add_range(@mutable ranges[..], 0u64, 4u32, 32u32, 16u32);
-    let r2: |graph|::Insert = |graph|::add_range(@mutable ranges[..], r1.range_count, 2u32, 0u32, 16u32);
+    let second_value: |graph|::Insert = |graph|::add_range(@mutable ranges[..], 0u64, 4u32, 32u32, 16u32);
+    let r2: |graph|::Insert = |graph|::add_range(@mutable ranges[..], second_value.range_count, 2u32, 0u32, 16u32);
     let r3: |graph|::Insert = |graph|::add_range(@mutable ranges[..], r2.range_count, 4u32, 0u32, 8u32);
     let r_dup: |graph|::Insert = |graph|::add_range(@mutable ranges[..], r3.range_count, 4u32, 32u32, 16u32);
-    assert_eq_bool(r1.inserted, true);
-    assert_eq_bool(r1.overflow, false);
+    assert_eq_bool(second_value.inserted, true);
+    assert_eq_bool(second_value.overflow, false);
     assert_eq_bool(r2.inserted, true);
     assert_eq_bool(r2.overflow, false);
     assert_eq_bool(r3.inserted, true);
@@ -552,15 +552,15 @@ machine transfer(
 
 machine dense_slots(
     slots: @mutable [|graph|::Slot],
-    i: u64
+    index: u64
 )
-    requires i <= slots.length && slots.length <= 300
-    terminates by slots.length - i {
-    transition i < slots.length {
+    requires index <= slots.length && slots.length <= 300
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[i] = |graph|::Slot { id: i as u32, .. };
-            dense_slots(slots, i + 1)
+            slots[index] = |graph|::Slot { id: index as u32, .. };
+            dense_slots(slots, index + 1)
         }
     }
 }
@@ -933,7 +933,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         @mutable edits[..71]
     );
     require_true(ov.overflow && !ov.changed && insts[64].kind_tag == |co|::INST_LOAD64);
-    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+    let outcome: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
         @mutable insts[..],
         @quads[..],
         |mode|::ARCH_X86_64,
@@ -942,11 +942,11 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         80,
         @mutable edits[..]
     );
-    assert_eq_bool(res.overflow, false);
-    assert_eq_bool(res.changed, true);
-    assert_eq_u64(res.oct_count, 1u64);
-    assert_eq_u64(res.quad128_count, 0u64);
-    assert_eq_u64(res.instruction_count, 66u64);
+    assert_eq_bool(outcome.overflow, false);
+    assert_eq_bool(outcome.changed, true);
+    assert_eq_u64(outcome.oct_count, 1u64);
+    assert_eq_u64(outcome.quad128_count, 0u64);
+    assert_eq_u64(outcome.instruction_count, 66u64);
     require_true(insts[64u64].kind_tag == |co|::INST_PACKED_LOAD256 && insts[64u64].provenance_mask == 15u64 && insts[64u64].mem_access_bytes == 32u32
         && insts[65u64].kind_tag == |co|::INST_PACKED_STORE256 && insts[65u64].provenance_mask == 240u64 && insts[65u64].mem_access_bytes == 32u32);
 }
@@ -1119,7 +1119,7 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     );
     require_true(boundary.changed && boundary.next_instruction_id == 4294967295u32 && boundary.next_vreg_id == 4294967295u32);
     let duplicate: [|co|::CopyQuad; 2] = [quads[0], quads[0]];
-    let pos: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+    let position: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
         @mutable insts[..],
         @duplicate[..],
         |mode|::ARCH_X86_64,
@@ -1128,11 +1128,11 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         50,
         @mutable edits[..]
     );
-    require_true(pos.next_instruction_id == 102 && pos.next_vreg_id == 51);
-    assert_eq_bool(pos.overflow, false);
-    assert_eq_bool(pos.changed, true);
-    assert_eq_u64(pos.quad128_count, 1u64);
-    assert_eq_u64(pos.instruction_count, 2u64);
+    require_true(position.next_instruction_id == 102 && position.next_vreg_id == 51);
+    assert_eq_bool(position.overflow, false);
+    assert_eq_bool(position.changed, true);
+    assert_eq_u64(position.quad128_count, 1u64);
+    assert_eq_u64(position.instruction_count, 2u64);
     require_true(insts[0].def_vreg == 50 && insts[1].val_vreg == 50 && insts[0].mem_access_bytes == 16 && insts[1].mem_access_bytes == 16);
 }
 
@@ -1412,7 +1412,7 @@ public machine test_copy_width_and_offset_guards()
         load_off: 0u32,
         store_off: 0u32
     };
-    let q: |co|::CopyQuad = |co|::CopyQuad {
+    let quotient: |co|::CopyQuad = |co|::CopyQuad {
         lo: half,
         hi: half,
         load_ptr: 1u32,
@@ -1420,7 +1420,7 @@ public machine test_copy_width_and_offset_guards()
         is_vec256: false
     };
     let no_insts: [|co|::CopyBlockInst; 0] = [];
-    let oct: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q, q, @no_insts[..], |mode|::ARCH_X86_64);
+    let oct: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(quotient, quotient, @no_insts[..], |mode|::ARCH_X86_64);
     require_true(!oct.matched);
 }
 
@@ -1496,16 +1496,16 @@ public machine test_fast_exit_gates_for_external_stores_and_vector_copies()
 
 machine init_300_slot_quad_chain(
     quads: @mutable [|co|::CopyQuad],
-    idx: u64
+    index: u64
 )
     requires quads.length == 299u64
-    requires idx <= 299u64
-    terminates by 299u64 - idx {
-    match idx >= 299u64 {
+    requires index <= 299u64
+    terminates by 299u64 - index {
+    match index >= 299u64 {
         true -> {},
         false -> {
-            quads[idx] = transfer(idx as u32, 0u32, (idx + 1u64) as u32, 0u32);
-            init_300_slot_quad_chain(quads, idx + 1u64)
+            quads[index] = transfer(index as u32, 0u32, (index + 1u64) as u32, 0u32);
+            init_300_slot_quad_chain(quads, index + 1u64)
         }
     }
 }

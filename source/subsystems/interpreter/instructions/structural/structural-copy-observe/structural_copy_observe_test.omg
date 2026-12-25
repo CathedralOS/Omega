@@ -256,22 +256,7 @@ public machine test_structural_observations_and_byte_seq_read()
 
     // Little-endian u32 read at index 1 from [0x00, 0x78, 0x56, 0x34, 0x12, ...].
     let seq: [u64; 16] = [
-        0u64,
-        120u64,
-        86u64,
-        52u64,
-        18u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 120u64, 86u64, 52u64, 18u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     let r32: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(@seq[..], 1u64, 8u64, 32u64);
     assert_true(r32.status == |obs|::OBS_OK && r32.value == 305419896u64);
@@ -579,22 +564,7 @@ public machine test_structural_copy_layout_and_observation_bounds()
     assert_true(|obs|::select_observation_route(true, false, true, false) == |obs|::ROUTE_REFERENT_PATH);
     assert_true(|obs|::select_observation_route(false, false, false, false) == |obs|::ROUTE_SCALAR_FIELD);
     let seq: [u64; 16] = [
-        0x11u64,
-        0x22u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0x11u64, 0x22u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     assert_true(|obs|::execute_byte_sequence_read(@seq[..], 0u64, 2u64, 8u64).status == |obs|::OBS_OK);
     assert_true(|obs|::execute_byte_sequence_read(@seq[..], 2u64, 2u64, 8u64).status == |obs|::OBS_MALFORMED);
@@ -635,19 +605,19 @@ machine populate_eight_fields_and_bytes(
 
 machine populate_sorted_referents(
     rows: @mutable [|rr|::ResidentReference],
-    i: u64
+    index: u64
 )
-    requires rows.length == 16 && i <= 16
-    terminates by 16 - i {
-    transition i == 16 {
+    requires rows.length == 16 && index <= 16
+    terminates by 16 - index {
+    transition index == 16 {
         true -> {},
         false -> {
-            let access: u8 = match i == 15 {
+            let access: u8 = match index == 15 {
                 true -> |ob|::ACCESS_MUTABLE_BORROW,
                 false -> |ob|::ACCESS_SHARED_BORROW
             };
-            rows[i] = resident(home(100 + i / 2, 0, i % 2), access);
-            populate_sorted_referents(rows, i + 1)
+            rows[index] = resident(home(100 + index / 2, 0, index % 2), access);
+            populate_sorted_referents(rows, index + 1)
         }
     }
 }

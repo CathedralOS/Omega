@@ -42,65 +42,65 @@ machine main(
     // own guard relating the next coordinate to the bound field.
     machine row(
         grid: @mutable Grid,
-        y: u32,
+        second_value: u32,
         hottest: u32
     )
-        requires 0 <= y && y <= grid.max_y
+        requires 0 <= second_value && second_value <= grid.max_y
         requires hottest <= 255
-        terminates by y -> Nat::IncreasingTo(3) {
-        let row_hottest: u32 = cell(grid, y, 0, hottest);
+        terminates by second_value -> Nat::IncreasingTo(3) {
+        let row_hottest: u32 = cell(grid, second_value, 0, hottest);
         transition {
-            _ -> next_row(grid, y, row_hottest)
+            _ -> next_row(grid, second_value, row_hottest)
         }
     }
 
     machine cell(
         grid: @mutable Grid,
-        y: u32,
-        x: u32,
+        second_value: u32,
+        first_value: u32,
         hottest: u32
     ) -> u32
-        requires 0 <= y && y <= grid.max_y && 0 <= x && x <= grid.max_x
+        requires 0 <= second_value && second_value <= grid.max_y && 0 <= first_value && first_value <= grid.max_x
         requires hottest <= 255
         ensures result <= 255
-        terminates by x -> Nat::IncreasingTo(4) {
-        let bump: u8 = ((|numeric_conversion|::narrow_u32_to_u8_exact(y) as u8 + |numeric_policy|::Wrapping) + (|numeric_conversion|::narrow_u32_to_u8_exact(x) as u8 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        let cur: u8 = grid.cells[y * 4 + x];
-        let next: u8 = ((cur as + |numeric_policy|::Wrapping) + (bump as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        grid.cells[y * 4 + x] = next;
+        terminates by first_value -> Nat::IncreasingTo(4) {
+        let bump: u8 = ((|numeric_conversion|::narrow_u32_to_u8_exact(second_value) as u8 + |numeric_policy|::Wrapping) + (|numeric_conversion|::narrow_u32_to_u8_exact(first_value) as u8 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        let current: u8 = grid.cells[second_value * 4 + first_value];
+        let next: u8 = ((current as + |numeric_policy|::Wrapping) + (bump as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        grid.cells[second_value * 4 + first_value] = next;
         let heat: u32 = |numeric_conversion|::widen_u8_to_u32(next);
         transition heat > hottest {
-            true -> step(grid, y, x, heat),
-            _ -> step(grid, y, x, hottest)
+            true -> step(grid, second_value, first_value, heat),
+            _ -> step(grid, second_value, first_value, hottest)
         }
     }
 
     machine step(
         grid: @mutable Grid,
-        y: u32,
-        x: u32,
+        second_value: u32,
+        first_value: u32,
         hottest: u32
     ) -> u32
-        requires 0 <= y && y <= grid.max_y && 0 <= x && x <= grid.max_x
+        requires 0 <= second_value && second_value <= grid.max_y && 0 <= first_value && first_value <= grid.max_x
         requires hottest <= 255
         ensures result <= 255
-        terminates by x -> Nat::IncreasingTo(4) {
-        transition x + 1 <= grid.max_x {
-            true -> cell(grid, y, x + 1, hottest),
+        terminates by first_value -> Nat::IncreasingTo(4) {
+        transition first_value + 1 <= grid.max_x {
+            true -> cell(grid, second_value, first_value + 1, hottest),
             _ -> (hottest)
         }
     }
 
     machine next_row(
         grid: @mutable Grid,
-        y: u32,
+        second_value: u32,
         hottest: u32
     )
-        requires 0 <= y && y <= grid.max_y
+        requires 0 <= second_value && second_value <= grid.max_y
         requires hottest <= 255
-        terminates by y -> Nat::IncreasingTo(3) {
-        transition y + 1 <= grid.max_y {
-            true -> row(grid, y + 1, hottest),
+        terminates by second_value -> Nat::IncreasingTo(3) {
+        transition second_value + 1 <= grid.max_y {
+            true -> row(grid, second_value + 1, hottest),
             _ -> done(hottest)
         }
     }

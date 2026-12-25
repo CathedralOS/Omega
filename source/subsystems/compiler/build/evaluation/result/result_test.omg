@@ -406,17 +406,17 @@ public machine test_bundled_test_group_header()
 }
 
 machine same_bytes(
-    a: @[u8],
-    b: @[u8],
-    i: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires i <= a.length && a.length == b.length
-    terminates by a.length - i {
-    transition i < a.length {
+    requires index <= left_slice.length && left_slice.length == bytes.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true ->
-            match a[i] == b[i] {
-                true -> same_bytes(a, b, i + 1),
+            match left_slice[index] == bytes[index] {
+                true -> same_bytes(left_slice, bytes, index + 1),
                 false -> false
             }
     }

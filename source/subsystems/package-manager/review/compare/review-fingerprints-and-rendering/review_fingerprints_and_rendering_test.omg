@@ -45,27 +45,36 @@ machine empty_ctx(
 }
 
 machine tok2(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> |rend|::ShortToken {
-    |rend|::ShortToken { bytes: [a, b, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 2u64 }
+    |rend|::ShortToken {
+        bytes: [first_byte, byte, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        len: 2u64
+    }
 }
 
 machine tok3(
-    a: u8,
-    b: u8,
-    c: u8
+    first_byte: u8,
+    byte: u8,
+    char_byte: u8
 ) -> |rend|::ShortToken {
-    |rend|::ShortToken { bytes: [a, b, c, 0u8, 0u8, 0u8, 0u8, 0u8], len: 3u64 }
+    |rend|::ShortToken {
+        bytes: [first_byte, byte, char_byte, 0u8, 0u8, 0u8, 0u8, 0u8],
+        len: 3u64
+    }
 }
 
 machine tok4(
-    a: u8,
-    b: u8,
-    c: u8,
-    d: u8
+    first_byte: u8,
+    byte: u8,
+    char_byte: u8,
+    depth: u8
 ) -> |rend|::ShortToken {
-    |rend|::ShortToken { bytes: [a, b, c, d, 0u8, 0u8, 0u8, 0u8], len: 4u64 }
+    |rend|::ShortToken {
+        bytes: [first_byte, byte, char_byte, depth, 0u8, 0u8, 0u8, 0u8],
+        len: 4u64
+    }
 }
 
 public machine test_package_context_single_compute_and_row_prefix_reuse()
@@ -73,8 +82,8 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
     crashes? Trap {
     mutable ctx_no_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
     mutable ctx_with_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
-    let r0: |fp|::AcceptanceRowInput = empty_row();
-    let rows1: [|fp|::AcceptanceRowInput; 1] = [r0];
+    let first_value: |fp|::AcceptanceRowInput = empty_row();
+    let rows1: [|fp|::AcceptanceRowInput; 1] = [first_value];
     let cand: |fp|::CandidateReviewInput = |fp|::CandidateReviewInput {
         present: true,
         checked: empty_ctx(),
@@ -122,9 +131,9 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
         requires_decision: true,
         audit_recommended: false,
         has_baseline: false,
-        baseline_row: r0,
+        baseline_row: first_value,
         has_candidate: true,
-        candidate_row: r0
+        candidate_row: first_value
     };
     let d1: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
         baseline_ctx: empty_ctx(),
@@ -133,9 +142,9 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
         requires_decision: false,
         audit_recommended: true,
         has_baseline: true,
-        baseline_row: r0,
+        baseline_row: first_value,
         has_candidate: false,
-        candidate_row: r0
+        candidate_row: first_value
     };
     let deltas: [|fp|::RowDeltaInput; 2] = [d0, d1];
     mutable row_fps: [u64; 2];
@@ -223,18 +232,18 @@ public machine test_git_lineage_labels_and_streaming_hex_rendering()
         library_digest: [0u8, 0u8, 0u8, 0u8]
     };
 
-    mutable pos: |rend|::RenderBuf = |rend|::buf_new();
-    |rend|::render_source_lineage(@mutable pos, git_lineage, |rend|::GIT_FIELDS_POSITIONAL);
+    mutable position: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_source_lineage(@mutable position, git_lineage, |rend|::GIT_FIELDS_POSITIONAL);
     mutable lab: |rend|::RenderBuf = |rend|::buf_new();
     |rend|::render_source_lineage(@mutable lab, git_lineage, |rend|::GIT_FIELDS_LABELLED);
 
     // "git ssh \"git\" \"h1\" \"22\" \"r1\"\n" => 29 bytes
     // "git ssh user \"git\" host \"h1\" port \"22\" path \"r1\"\n" => 49 bytes (+20 bytes of labels)
-    assert_true(!pos.overflow);
+    assert_true(!position.overflow);
     assert_true(!lab.overflow);
-    assert_true(pos.len == 29u64);
+    assert_true(position.len == 29u64);
     assert_true(lab.len == 49u64);
-    assert_true(pos.bytes[8u64] == 34u8);
+    assert_true(position.bytes[8u64] == 34u8);
     assert_true(lab.bytes[8u64] == 117u8);
     assert_true(lab.bytes[13u64] == 34u8);
 
@@ -265,14 +274,14 @@ public machine test_git_lineage_labels_and_streaming_hex_rendering()
     assert_true(bbuf.bytes[42u64] == 97u8);
     assert_true(bbuf.bytes[48u64] == 48u8);
 
-    let res: |rend|::ResolutionRenderInput = |rend|::ResolutionRenderInput {
+    let outcome: |rend|::ResolutionRenderInput = |rend|::ResolutionRenderInput {
         kind: |rend|::RESOLUTION_WORKSPACE,
         commit_digest: [0u8, 0u8, 0u8, 0u8],
         tree_digest: [0u8, 0u8, 0u8, 0u8],
         content_digest: [254u8, 220u8, 186u8, 152u8]
     };
     mutable rbuf: |rend|::RenderBuf = |rend|::buf_new();
-    |rend|::render_resolution(@mutable rbuf, tok3(114u8, 101u8, 115u8), res);
+    |rend|::render_resolution(@mutable rbuf, tok3(114u8, 101u8, 115u8), outcome);
     // "res workspace content fedcba98\n" => 31 bytes, 0 temp hex allocs
     assert_true(!rbuf.overflow);
     assert_true(rbuf.temp_hex_allocs == 0u64);
@@ -300,8 +309,8 @@ public machine test_fingerprints_and_rendering_fail_closed()
     satisfies ReviewFingerprintsAndRenderingTests::run
     crashes? Trap {
     // 1. hash_row_set_slice and package_context_slice fail closed when row count > slice length (no silent clamping).
-    let r0: |fp|::AcceptanceRowInput = empty_row();
-    let rows4: [|fp|::AcceptanceRowInput; 4] = [r0, r0, r0, r0];
+    let first_value: |fp|::AcceptanceRowInput = empty_row();
+    let rows4: [|fp|::AcceptanceRowInput; 4] = [first_value, first_value, first_value, first_value];
     mutable st_row: |fp|::HashState = |fp|::hash_new();
     |fp|::hash_row_set_slice(@mutable st_row, @rows4[..], 5u64);
     assert_true(st_row.invalid);
@@ -337,9 +346,9 @@ public machine test_fingerprints_and_rendering_fail_closed()
         requires_decision: true,
         audit_recommended: false,
         has_baseline: false,
-        baseline_row: r0,
+        baseline_row: first_value,
         has_candidate: true,
-        candidate_row: r0
+        candidate_row: first_value
     };
     let invalid_delta: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
         baseline_ctx: empty_ctx(),
@@ -348,9 +357,9 @@ public machine test_fingerprints_and_rendering_fail_closed()
         requires_decision: true,
         audit_recommended: false,
         has_baseline: false,
-        baseline_row: r0,
+        baseline_row: first_value,
         has_candidate: true,
-        candidate_row: r0
+        candidate_row: first_value
     };
     let valid_deltas: [|fp|::RowDeltaInput; 2] = [valid_delta, valid_delta];
     let bad_kind_deltas: [|fp|::RowDeltaInput; 2] = [valid_delta, invalid_delta];
@@ -477,10 +486,10 @@ public machine test_wired_review_fingerprints_and_rendering_entrypoints()
     assert_true(c1 == |ep|::review_fingerprints_derive_commitment(1u64, 42u64));
     assert_true(c1 != c2);
 
-    mutable buf: |rend|::RenderBuf = |ep|::review_rendering_buf_new();
-    assert_true(buf.len == 0u64 && !buf.overflow);
-    |ep|::review_rendering_push_byte(@mutable buf, 65u8);
-    assert_true(buf.len == 1u64 && !buf.overflow);
+    mutable buffer: |rend|::RenderBuf = |ep|::review_rendering_buf_new();
+    assert_true(buffer.len == 0u64 && !buffer.overflow);
+    |ep|::review_rendering_push_byte(@mutable buffer, 65u8);
+    assert_true(buffer.len == 1u64 && !buffer.overflow);
 }
 
 machine populate_acceptance_rows(
@@ -665,50 +674,50 @@ public machine test_unbounded_package_context_and_finish_package_with_scratch()
 }
 
 machine render_buf_bytes_eq(
-    buf: @|rend|::RenderBuf,
+    buffer: @|rend|::RenderBuf,
     expected: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= expected.length && expected.length <= 160u64
-    terminates by expected.length - idx {
-    transition (idx < expected.length) {
+    requires index <= expected.length && expected.length <= 160u64
+    terminates by expected.length - index {
+    transition (index < expected.length) {
         false -> true,
         true ->
-            match buf.bytes[idx] == expected[idx] {
-                true -> render_buf_bytes_eq(buf, expected, idx + 1u64),
+            match buffer.bytes[index] == expected[index] {
+                true -> render_buf_bytes_eq(buffer, expected, index + 1u64),
                 false -> false
             }
     }
 }
 
 machine fill_render_buf_tail_sentinel(
-    buf: @mutable |rend|::RenderBuf,
-    idx: u64,
+    buffer: @mutable |rend|::RenderBuf,
+    index: u64,
     sentinel: u8
 )
-    requires idx <= 160u64
-    terminates by 160u64 - idx {
-    transition (idx < 160u64) {
+    requires index <= 160u64
+    terminates by 160u64 - index {
+    transition (index < 160u64) {
         false -> {},
         true -> {
-            buf.bytes[idx] = sentinel;
-            fill_render_buf_tail_sentinel(buf, idx + 1u64, sentinel)
+            buffer.bytes[index] = sentinel;
+            fill_render_buf_tail_sentinel(buffer, index + 1u64, sentinel)
         }
     }
 }
 
 machine render_buf_tail_is_sentinel(
-    buf: @|rend|::RenderBuf,
-    idx: u64,
+    buffer: @|rend|::RenderBuf,
+    index: u64,
     sentinel: u8
 ) -> bool8
-    requires idx <= 160u64
-    terminates by 160u64 - idx {
-    transition (idx < 160u64) {
+    requires index <= 160u64
+    terminates by 160u64 - index {
+    transition (index < 160u64) {
         false -> true,
         true ->
-            match buf.bytes[idx] == sentinel {
-                true -> render_buf_tail_is_sentinel(buf, idx + 1u64, sentinel),
+            match buffer.bytes[index] == sentinel {
+                true -> render_buf_tail_is_sentinel(buffer, index + 1u64, sentinel),
                 false -> false
             }
     }
@@ -801,8 +810,8 @@ public machine test_rendering_debug_escaping_atomic_overflow_and_sticky_hash_inv
     assert_true(!res_exact.overflow && res_exact.len == 160u64);
 
     // 4. comparison_fingerprints: poisoned HashState stays frozen across subsequent hash_u64 / hash_row_set_slice calls.
-    let r0: |fp|::AcceptanceRowInput = empty_row();
-    let rows4: [|fp|::AcceptanceRowInput; 4] = [r0, r0, r0, r0];
+    let first_value: |fp|::AcceptanceRowInput = empty_row();
+    let rows4: [|fp|::AcceptanceRowInput; 4] = [first_value, first_value, first_value, first_value];
     mutable st: |fp|::HashState = |fp|::hash_new();
     |fp|::hash_u64(@mutable st, 42u64);
     |fp|::hash_row_set_slice(@mutable st, @rows4[..], 5u64);

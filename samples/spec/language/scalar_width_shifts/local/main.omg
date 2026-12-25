@@ -4,30 +4,30 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine shift_round_trip(
-    val: u32 in |numeric_policy|::Wrapping,
+    value: u32 in |numeric_policy|::Wrapping,
     shift: u32
 ) -> u32 in |numeric_policy|::Wrapping
     requires shift < 4 {
-    let v: u32 in |numeric_policy|::Wrapping = val;
-    let s: u32 = shift;
-    let shifted: u32 in |numeric_policy|::Wrapping = v << s;
-    shifted >> s
+    let entry_value: u32 in |numeric_policy|::Wrapping = value;
+    let slice: u32 = shift;
+    let shifted: u32 in |numeric_policy|::Wrapping = entry_value << slice;
+    shifted >> slice
 }
 
 machine probe(
-    val: u32 in |numeric_policy|::Wrapping,
+    value: u32 in |numeric_policy|::Wrapping,
     shift: u32
 ) -> u32 in |numeric_policy|::Wrapping
     requires shift < 4 {
-    shift_round_trip(val, shift)
+    shift_round_trip(value, shift)
 }
 
 machine main()
     crashes? Trap {
-    let val: u32 in |numeric_policy|::Wrapping = 21 as u32 + |numeric_policy|::Wrapping;
+    let value: u32 in |numeric_policy|::Wrapping = 21 as u32 + |numeric_policy|::Wrapping;
     let shift: u32 = 1;
-    let recovered: u32 in |numeric_policy|::Wrapping = probe(val, shift);
-    let shifted: u32 in |numeric_policy|::Wrapping = val << shift;
+    let recovered: u32 in |numeric_policy|::Wrapping = probe(value, shift);
+    let shifted: u32 in |numeric_policy|::Wrapping = value << shift;
     transition (shifted as - |numeric_policy|::Wrapping) == 42 && (recovered as - |numeric_policy|::Wrapping) == 21 {
         true -> done(),
         _ -> bad()

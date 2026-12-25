@@ -135,7 +135,7 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
     mutable placed: [bool8; 4] = [false, false, false, false];
     mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
         @blocks[..],
         4u64,
         @profile[..],
@@ -156,8 +156,8 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
         @mutable placed[..],
         @mutable order[..]
     );
-    let ok_order: bool8 = res.order_len == 4u64 && order[0] == 0u64 && order[1] == 2u64 && order[2] == 3u64 && order[3] == 1u64;
-    require_ok(ok_order && res.flipped_count == 1u64 && flipped[0] && res.cold_count == 1u64 && is_cold[1]);
+    let ok_order: bool8 = outcome.order_len == 4u64 && order[0] == 0u64 && order[1] == 2u64 && order[2] == 3u64 && order[3] == 1u64;
+    require_ok(ok_order && outcome.flipped_count == 1u64 && flipped[0] && outcome.cold_count == 1u64 && is_cold[1]);
 }
 
 // 4-block natural loop with conditional call:
@@ -296,7 +296,7 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
     require_ok(res_static.order_len == 4u64 && !is_cold[2] && !is_cold[1] && !is_cold[3] && in_loop[1] && in_loop[3]);
 
     // Empirical profile (profile_count = 2): B1->B2 count=0 marks B2 cold and sinks it to tail.
-    let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
         @blocks[..],
         4u64,
         @profile[..],
@@ -317,8 +317,8 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
         @mutable placed[..],
         @mutable order[..]
     );
-    let ok_order: bool8 = res.order_len == 4u64 && order[0] == 0u64 && order[1] == 1u64 && order[2] == 3u64 && order[3] == 2u64;
-    require_ok(ok_order && is_cold[2] && !is_cold[1] && !is_cold[3] && in_loop[1] && in_loop[3] && res.flipped_count == 0u64);
+    let ok_order: bool8 = outcome.order_len == 4u64 && order[0] == 0u64 && order[1] == 1u64 && order[2] == 3u64 && order[3] == 2u64;
+    require_ok(ok_order && is_cold[2] && !is_cold[1] && !is_cold[3] && in_loop[1] && in_loop[3] && outcome.flipped_count == 0u64);
 }
 
 // Empirical profile override: B0 cond (taken=B2, fall=B1), neither statically cold.
@@ -407,7 +407,7 @@ public machine test_empirical_profile_overrides_static_priors()
     mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
         @blocks[..],
         3u64,
         @profile[..],
@@ -428,7 +428,7 @@ public machine test_empirical_profile_overrides_static_priors()
         @mutable placed[..],
         @mutable order[..]
     );
-    require_ok(res.order_len == 3u64 && order[0] == 0u64 && order[1] == 2u64 && order[2] == 1u64 && flipped[0] && is_cold[1] && !is_cold[2]);
+    require_ok(outcome.order_len == 3u64 && order[0] == 0u64 && order[1] == 2u64 && order[2] == 1u64 && flipped[0] && is_cold[1] && !is_cold[2]);
 }
 
 // Single-block fast path (with and without self-loop) plus scratch-buffer reuse across calls:
@@ -580,18 +580,7 @@ public machine test_kahn_cold_propagation_worklist()
     mutable pred_counts: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pred_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pred_targets: [u64; 12] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable worklist: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
@@ -842,7 +831,7 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
     mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
         @blocks[..],
         3u64,
         @profile[..],
@@ -863,7 +852,7 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
         @mutable placed[..],
         @mutable order[..]
     );
-    require_ok(res.order_len == 3u64 && res.flipped_count == 0u64 && !flipped[0] && order[0] == 0u64 && order[1] == 1u64 && order[2] == 2u64);
+    require_ok(outcome.order_len == 3u64 && outcome.flipped_count == 0u64 && !flipped[0] && order[0] == 0u64 && order[1] == 1u64 && order[2] == 2u64);
 }
 
 public machine test_entry_block_strictly_pinned_at_index_zero()
@@ -954,7 +943,7 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
     mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
+    let outcome: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
         @blocks[..],
         3u64,
         @profile[..],
@@ -975,7 +964,7 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
         @mutable placed[..],
         @mutable order[..]
     );
-    require_ok(res.order_len == 3u64 && res.flipped_count == 0u64 && !flipped[1] && order[0] == 0u64 && order[1] == 1u64 && order[2] == 2u64);
+    require_ok(outcome.order_len == 3u64 && outcome.flipped_count == 0u64 && !flipped[1] && order[0] == 0u64 && order[1] == 1u64 && order[2] == 2u64);
 }
 
 public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kahn_oob()
@@ -1895,18 +1884,18 @@ public machine test_sort_control_overrides_heapsort_and_lookup()
 
     machine fill_unsorted(
         entries: @mutable [|bflip|::ControlOverrideEntry],
-        idx: u64
+        index: u64
     )
-        requires idx <= entries.length && entries.length == 48u64
-        terminates by entries.length - idx {
-        transition idx < entries.length {
+        requires index <= entries.length && entries.length == 48u64
+        terminates by entries.length - index {
+        transition index < entries.length {
             true -> {
                 // Reverse-interleaved unique instruction IDs: 1000..1047.
-                let perm: u64 = ((47u64 - idx) * 7u64 + 13u64) % 48u64;
+                let perm: u64 = ((47u64 - index) * 7u64 + 13u64) % 48u64;
                 let id: u32 = (1000u64 + perm) as u32;
                 let variant: u32 = (500u64 + perm) as u32;
-                entries[idx] = make_entry(id, variant);
-                fill_unsorted(entries, idx + 1u64)
+                entries[index] = make_entry(id, variant);
+                fill_unsorted(entries, index + 1u64)
             },
             false -> {}
         }
@@ -1915,20 +1904,20 @@ public machine test_sort_control_overrides_heapsort_and_lookup()
     machine verify_sorted_and_lookup(
         base_entries: @[|bflip|::ControlOverrideEntry],
         overrides: @[|bflip|::ControlOverrideEntry],
-        idx: u64
+        index: u64
     )
-        requires idx <= overrides.length && overrides.length == 48u64
-        terminates by overrides.length - idx
+        requires index <= overrides.length && overrides.length == 48u64
+        terminates by overrides.length - index
         crashes? Trap {
-        transition idx < overrides.length {
+        transition index < overrides.length {
             true -> {
-                let expected_id: u32 = (1000u64 + idx) as u32;
-                let expected_variant: u32 = (500u64 + idx) as u32;
-                require_ok(overrides[idx].instruction_id == expected_id);
-                require_ok(overrides[idx].alternatives.baseline.alternative_variant == expected_variant);
+                let expected_id: u32 = (1000u64 + index) as u32;
+                let expected_variant: u32 = (500u64 + index) as u32;
+                require_ok(overrides[index].instruction_id == expected_id);
+                require_ok(overrides[index].alternatives.baseline.alternative_variant == expected_variant);
                 let found: |bflip|::OptControlAlternatives = |bflip|::resolved_controls_get(base_entries, base_entries.length, overrides, 48u64, expected_id);
                 require_ok(found.some && found.alternatives.baseline.alternative_variant == expected_variant);
-                verify_sorted_and_lookup(base_entries, overrides, idx + 1u64)
+                verify_sorted_and_lookup(base_entries, overrides, index + 1u64)
             },
             false -> {}
         }
@@ -1939,15 +1928,15 @@ machine fill_descending_overrides(
     entries: @mutable [|bflip|::ControlOverrideEntry],
     template: |bflip|::EncodedControlAlternatives,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= entries.length && count <= 1000u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= entries.length && count <= 1000u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let id: u32 = ((count - idx) * 2u64) as u32;
-            entries[idx] = |bflip|::ControlOverrideEntry { instruction_id: id, alternatives: template };
-            fill_descending_overrides(entries, template, count, idx + 1u64)
+            let id: u32 = ((count - index) * 2u64) as u32;
+            entries[index] = |bflip|::ControlOverrideEntry { instruction_id: id, alternatives: template };
+            fill_descending_overrides(entries, template, count, index + 1u64)
         },
         false -> {}
     }
@@ -1956,15 +1945,15 @@ machine fill_descending_overrides(
 machine verify_even_sorted_overrides(
     entries: @[|bflip|::ControlOverrideEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= entries.length && count <= 1000u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= entries.length && count <= 1000u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let expected: u32 = ((idx + 1u64) * 2u64) as u32;
-            transition entries[idx].instruction_id == expected {
-                true -> verify_even_sorted_overrides(entries, count, idx + 1u64),
+            let expected: u32 = ((index + 1u64) * 2u64) as u32;
+            transition entries[index].instruction_id == expected {
+                true -> verify_even_sorted_overrides(entries, count, index + 1u64),
                 false -> false
             }
         },

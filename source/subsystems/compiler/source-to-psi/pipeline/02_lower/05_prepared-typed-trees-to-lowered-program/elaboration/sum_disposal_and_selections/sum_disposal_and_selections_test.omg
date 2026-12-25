@@ -342,29 +342,29 @@ public machine test_sum_disposal_and_selections_entrypoints_wiring()
 machine fill_81_cleanup_chain(
     types: @mutable [|sum_disposal_reachability|::StructuralTypeSummary],
     fields: @mutable [|sum_disposal_reachability|::StructuralFieldEdge],
-    i: u64
+    index: u64
 )
-    requires types.length == 81u64 && fields.length == 81u64 && i <= 81u64
-    terminates by 81u64 - i {
-    transition i < 81u64 {
+    requires types.length == 81u64 && fields.length == 81u64 && index <= 81u64
+    terminates by 81u64 - index {
+    transition index < 81u64 {
         false -> {},
         true -> {
             // Types 1..79 alternate Record (field -> i+2) and FixedArray (elem -> i+2).
             // Type 80 (slot 79) is the direct Sum seed. Type 81 (slot 80) is an isolated clean Record.
-            let is_seed: bool8 = i == 79u64;
-            let is_clean: bool8 = i == 80u64;
-            let is_array: bool8 = !is_seed && !is_clean && (i % 2u64) == 1u64;
+            let is_seed: bool8 = index == 79u64;
+            let is_clean: bool8 = index == 80u64;
+            let is_array: bool8 = !is_seed && !is_clean && (index % 2u64) == 1u64;
             let next_id: u32 = match is_seed || is_clean {
                 true -> 0u32,
-                false -> (i + 2u64) as u32
+                false -> (index + 2u64) as u32
             };
-            fields[i] = |sum_disposal_reachability|::StructuralFieldEdge {
+            fields[index] = |sum_disposal_reachability|::StructuralFieldEdge {
                 is_erased: false,
                 is_structural_child: !is_seed && !is_clean && !is_array,
                 child_type_identifier: next_id
             };
-            types[i] = |sum_disposal_reachability|::StructuralTypeSummary {
-                type_identifier: (i + 1u64) as u32,
+            types[index] = |sum_disposal_reachability|::StructuralTypeSummary {
+                type_identifier: (index + 1u64) as u32,
                 shape_kind: match is_seed {
                     true -> |sum_disposal_reachability|::SHAPE_SUM,
                     false ->
@@ -376,7 +376,7 @@ machine fill_81_cleanup_chain(
                 has_nominal_cleanup: false,
                 no_code_affine_cleanup: !is_seed,
                 descriptor_cleanup: true,
-                field_start: i as u32,
+                field_start: index as u32,
                 field_count: match !is_seed && !is_clean && !is_array {
                     true -> 1u32,
                     false -> 0u32
@@ -386,36 +386,36 @@ machine fill_81_cleanup_chain(
                     false -> 0u32
                 }
             };
-            fill_81_cleanup_chain(types, fields, i + 1u64)
+            fill_81_cleanup_chain(types, fields, index + 1u64)
         }
     }
 }
 
 machine fill_40_provider_rows(
     rows: @mutable [|provider_selection_validation|::SourceProviderRow],
-    i: u64
+    index: u64
 )
-    requires rows.length == 40u64 && i <= 40u64
-    terminates by 40u64 - i {
-    transition i < 40u64 {
+    requires rows.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> {},
         true -> {
-            let is_export: bool8 = (i % 2u64) == 0u64;
-            rows[i] = |provider_selection_validation|::SourceProviderRow {
+            let is_export: bool8 = (index % 2u64) == 0u64;
+            rows[index] = |provider_selection_validation|::SourceProviderRow {
                 row_kind: match is_export {
                     true -> |provider_selection_validation|::PROVIDER_ROW_KIND_EXPORT,
                     false -> |provider_selection_validation|::PROVIDER_ROW_KIND_SELECTION
                 },
-                target_slot_identifier: (40u64 - i) as u32,
-                schema_declaration_identifier: (100u64 + (39u64 - i)) as u32,
-                schema_application_identifier: (200u64 + i) as u32,
+                target_slot_identifier: (40u64 - index) as u32,
+                schema_declaration_identifier: (100u64 + (39u64 - index)) as u32,
+                schema_application_identifier: (200u64 + index) as u32,
                 has_valid_provider_identity: true,
                 has_valid_provider_declaration: true,
                 has_valid_schema_declaration: true,
                 surface_matches_schema_application: true,
                 has_empty_provider_application: false
             };
-            fill_40_provider_rows(rows, i + 1u64)
+            fill_40_provider_rows(rows, index + 1u64)
         }
     }
 }

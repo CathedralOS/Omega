@@ -63,40 +63,10 @@ public machine test_fixed_and_split_path_bounds()
     mutable visit_states: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable bounds: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pending_slot: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable pending_leaving: [bool8; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     ];
 
     // Diamond call graph: 1 -> {2, 3}, 2 -> {4}, 3 -> {4}, 4 -> {}.
@@ -437,13 +407,13 @@ public machine test_step_control_and_scalar_spills()
     crashes? Trap {
     // StepControl plain park -> reject wrong slot -> answer -> reject duplicate answer.
     let s0: |scs|::StepControlState = |scs|::step_control_running();
-    let p1: |scs|::StepTransitionResult = |scs|::step_control_park(s0, 10u64, 20u64, 30u64, |scs|::LEASE_MODE_NONE, 0u64);
-    require_true(p1.accepted && p1.next_state.state_kind == |scs|::STEP_STATE_WAITING);
-    let bad_slot: |scs|::StepTransitionResult = |scs|::step_control_answer_from(p1.next_state, 10u64, 99u64, 30u64);
+    let second_param: |scs|::StepTransitionResult = |scs|::step_control_park(s0, 10u64, 20u64, 30u64, |scs|::LEASE_MODE_NONE, 0u64);
+    require_true(second_param.accepted && second_param.next_state.state_kind == |scs|::STEP_STATE_WAITING);
+    let bad_slot: |scs|::StepTransitionResult = |scs|::step_control_answer_from(second_param.next_state, 10u64, 99u64, 30u64);
     require_true(!bad_slot.accepted);
-    let a1: |scs|::StepTransitionResult = |scs|::step_control_answer_from(p1.next_state, 10u64, 20u64, 30u64);
-    require_true(a1.accepted && a1.next_state.state_kind == |scs|::STEP_STATE_ANSWERED);
-    let dup: |scs|::StepTransitionResult = |scs|::step_control_answer_from(a1.next_state, 10u64, 20u64, 30u64);
+    let second_arg: |scs|::StepTransitionResult = |scs|::step_control_answer_from(second_param.next_state, 10u64, 20u64, 30u64);
+    require_true(second_arg.accepted && second_arg.next_state.state_kind == |scs|::STEP_STATE_ANSWERED);
+    let dup: |scs|::StepTransitionResult = |scs|::step_control_answer_from(second_arg.next_state, 10u64, 20u64, 30u64);
     require_true(!dup.accepted);
 
     // StepControl lease flow: park_with_lease -> reject direct answer -> open_lease -> answer_lease.

@@ -77,52 +77,52 @@ public machine test_execution_reach_only_sorts_and_searches_live_prefixes()
 
 machine fill_dense_ids(
     out_ids: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= out_ids.length && idx <= count && count <= 1024u64
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= out_ids.length && index <= count && count <= 1024u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            out_ids[idx] = idx + 1u64;
-            fill_dense_ids(out_ids, idx + 1u64, count)
+            out_ids[index] = index + 1u64;
+            fill_dense_ids(out_ids, index + 1u64, count)
         }
     }
 }
 
 machine fill_sparse_descending_ids(
     out_ids: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= out_ids.length && idx <= count && count <= 1024u64
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= out_ids.length && index <= count && count <= 1024u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let rev: u64 = count - 1u64 - idx;
-            out_ids[idx] = rev * 3u64 + 5u64;
-            fill_sparse_descending_ids(out_ids, idx + 1u64, count)
+            let rev: u64 = count - 1u64 - index;
+            out_ids[index] = rev * 3u64 + 5u64;
+            fill_sparse_descending_ids(out_ids, index + 1u64, count)
         }
     }
 }
 
 machine fill_callbacks(
     out_cbs: @mutable [|er|::ReachedCallback],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= out_cbs.length && idx <= count && count <= 1024u64
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= out_cbs.length && index <= count && count <= 1024u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            out_cbs[idx] = |er|::ReachedCallback {
-                application_index: idx as u32,
-                terminal_operation: idx + 1u64
+            out_cbs[index] = |er|::ReachedCallback {
+                application_index: index as u32,
+                terminal_operation: index + 1u64
             };
-            fill_callbacks(out_cbs, idx + 1u64, count)
+            fill_callbacks(out_cbs, index + 1u64, count)
         }
     }
 }

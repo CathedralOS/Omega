@@ -43,7 +43,7 @@ machine main(
 
     // Roll 1: next = (42*1103 + 12345) % 65536 = 58671; d6 = (58671%6)+1 = 4
     let s1: i32 = (s0 * 1103 + 12345) % 65536;
-    let r1: i32 = (s1 % 6) + 1;
+    let second_value: i32 = (s1 % 6) + 1;
 
     // Roll 2: next = (58671*1103 + 12345) % 65536 = 42426; d6 = (42426%6)+1 = 1
     let s2: i32 = (s1 * 1103 + 12345) % 65536;
@@ -63,7 +63,7 @@ machine main(
 
     // Store final state.
     main.roller.rng_state = s5;
-    main.roller.total = r1 + r2 + r3 + r4 + r5;
+    main.roller.total = second_value + r2 + r3 + r4 + r5;
 
     // Verify: state chain ended at 24079.
     transition main.roller.rng_state == 24079 {

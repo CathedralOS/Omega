@@ -52,14 +52,14 @@ public machine test_extent_scaled_ceilings_grow_per_reference_extent()
     satisfies OptimizationRecordsTests::run
     crashes? Trap {
     let ref_ext: u64 = |bg|::OPTIMIZATION_REFERENCE_EXTENT;
-    let b: |bg|::OptimizationWorkBudget = |bg|::budget_new(10u64, 20u64, 30u64, 4u64, 5u64).budget;
+    let right: |bg|::OptimizationWorkBudget = |bg|::budget_new(10u64, 20u64, 30u64, 4u64, 5u64).budget;
     let b2: |bg|::OptimizationWorkBudget = |bg|::budget_new(20u64, 40u64, 60u64, 8u64, 10u64).budget;
     let b3: |bg|::OptimizationWorkBudget = |bg|::budget_new(30u64, 60u64, 90u64, 12u64, 15u64).budget;
 
-    let s0: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(b, 0u64), b);
-    let s1: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(b, ref_ext), b);
-    let s2: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(b, ref_ext + 1u64), b2);
-    let s3: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(b, 3u64 * ref_ext), b3);
+    let s0: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(right, 0u64), right);
+    let s1: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(right, ref_ext), right);
+    let s2: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(right, ref_ext + 1u64), b2);
+    let s3: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(right, 3u64 * ref_ext), b3);
 
     let linear: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 1u64, 2u64 * ref_ext, 1u64, 1u64).budget;
     let e7: u64 = 7u64 * ref_ext + 5u64;
@@ -80,7 +80,7 @@ public machine test_extent_scaled_ceilings_grow_per_reference_extent()
 public machine test_usage_checks_every_budget_axis()
     satisfies OptimizationRecordsTests::run
     crashes? Trap {
-    let b: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 2u64, 3u64, 4u64, 5u64).budget;
+    let right: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 2u64, 3u64, 4u64, 5u64).budget;
     let exact: |bg|::OptimizationWorkUsage = |bg|::OptimizationWorkUsage {
         rule_evaluations: 1u64,
         candidates: 2u64,
@@ -124,24 +124,26 @@ public machine test_usage_checks_every_budget_axis()
         iterations: 6u64
     };
 
-    require_true(|bg|::usage_within(|bg|::usage_default(), b) && |bg|::usage_within(exact, b) && !|bg|::usage_within(ex0, b) && !|bg|::usage_within(ex1, b)
-        && !|bg|::usage_within(ex2, b) && !|bg|::usage_within(ex3, b) && !|bg|::usage_within(ex4, b));
+    require_true(|bg|::usage_within(|bg|::usage_default(), right) && |bg|::usage_within(exact, right) && !|bg|::usage_within(ex0, right) && !|bg|::usage_within(
+        ex1,
+        right
+    ) && !|bg|::usage_within(ex2, right) && !|bg|::usage_within(ex3, right) && !|bg|::usage_within(ex4, right));
 }
 
 // Mirrors `identity_domains_are_distinct_for_equal_canonical_bytes` and `streamed_and_contiguous_digests_agree`.
 public machine test_identity_domains_distinct_and_streamed_agrees()
     satisfies OptimizationRecordsTests::run
     crashes? Trap {
-    let r0: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "same");
-    let r1: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_VALIDATOR, "same");
+    let first_value: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "same");
+    let second_value: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_VALIDATOR, "same");
     let r2: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_ACCEPTED_OBLIGATION_FACT, "same");
     let r3: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZED_BOUNDARY_OCCURRENCE, "same");
     let r4: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZED_OPERATOR_OCCURRENCE, "same");
     let r5: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_NATIVE_OPTIMIZATION_PROJECTION, "same");
-    require_true(r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok);
+    require_true(first_value.ok && second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok);
 
-    let d0: [u8; 32] = r0.digest;
-    let d1: [u8; 32] = r1.digest;
+    let d0: [u8; 32] = first_value.digest;
+    let d1: [u8; 32] = second_value.digest;
     let d2: [u8; 32] = r2.digest;
     let d3: [u8; 32] = r3.digest;
     let d4: [u8; 32] = r4.digest;
@@ -181,13 +183,13 @@ public machine test_identity_domains_distinct_and_streamed_agrees()
 public machine test_emission_compare_only_complete_unambiguous_pairs()
     satisfies OptimizationRecordsTests::run
     crashes? Trap {
-    let a: |em|::EmissionCost = |em|::EmissionCost {
+    let left: |em|::EmissionCost = |em|::EmissionCost {
         instructions: 5u64,
         loads: 0u64,
         stores: 0u64,
         critical: 0u64
     };
-    let b: |em|::EmissionCost = |em|::EmissionCost {
+    let right: |em|::EmissionCost = |em|::EmissionCost {
         instructions: 6u64,
         loads: 0u64,
         stores: 0u64,
@@ -204,27 +206,33 @@ public machine test_emission_compare_only_complete_unambiguous_pairs()
     require_true(count == 4u64 && |em|::emission_measuring(@pairs[..], count, phase, 1u64));
     require_true(!|em|::emission_measuring(@pairs[..], count, phase, 99u64));
 
-    |em|::emission_record(@mutable pairs[..], count, phase, 1u64, b);
-    |em|::emission_record(@mutable pairs[..], count, phase, 2u64, b);
-    |em|::emission_record(@mutable pairs[..], count, phase, 3u64, b);
-    |em|::emission_record(@mutable pairs[..], count, phase, 4u64, b);
+    |em|::emission_record(@mutable pairs[..], count, phase, 1u64, right);
+    |em|::emission_record(@mutable pairs[..], count, phase, 2u64, right);
+    |em|::emission_record(@mutable pairs[..], count, phase, 3u64, right);
+    |em|::emission_record(@mutable pairs[..], count, phase, 4u64, right);
     // Conflicting duplicate candidate measurement marks id 2 ambiguous.
-    |em|::emission_record(@mutable pairs[..], count, phase, 2u64, a);
+    |em|::emission_record(@mutable pairs[..], count, phase, 2u64, left);
 
     require_true(|em|::emission_baseline_has_work(@pairs[..], count));
     phase = |em|::EMISSION_PHASE_ORDINARY;
     require_true(|em|::emission_prefer_ordinary(@pairs[..], count, phase, 1u64));
     require_true(!|em|::emission_prefer_ordinary(@pairs[..], count, phase, 2u64));
 
-    |em|::emission_record(@mutable pairs[..], count, phase, 1u64, a);
-    |em|::emission_record(@mutable pairs[..], count, phase, 4u64, b);
+    |em|::emission_record(@mutable pairs[..], count, phase, 1u64, left);
+    |em|::emission_record(@mutable pairs[..], count, phase, 4u64, right);
 
     phase = |em|::EMISSION_PHASE_PUBLISH;
     mutable completed: [|em|::EmissionCompletedPair; 8];
     let done: u64 = |em|::emission_finish_collect(@pairs[..], count, @mutable completed[..]);
     require_true(done == 2u64);
-    require_true(completed[0u64].id == 1u64 && |em|::emission_cost_eq(completed[0u64].candidate, b) && |em|::emission_cost_eq(completed[0u64].ordinary, a));
-    require_true(completed[1u64].id == 4u64 && |em|::emission_cost_eq(completed[1u64].candidate, b) && |em|::emission_cost_eq(completed[1u64].ordinary, b));
+    require_true(completed[0u64].id == 1u64 && |em|::emission_cost_eq(completed[0u64].candidate, right) && |em|::emission_cost_eq(
+        completed[0u64].ordinary,
+        left
+    ));
+    require_true(completed[1u64].id == 4u64 && |em|::emission_cost_eq(completed[1u64].candidate, right) && |em|::emission_cost_eq(
+        completed[1u64].ordinary,
+        right
+    ));
 
     // Ordinary wins when score <= candidate (id 1: 20 <= 24; id 4: 24 <= 24); incomplete id 3 stays false.
     require_true(|em|::emission_prefer_ordinary(@pairs[..], count, phase, 1u64));

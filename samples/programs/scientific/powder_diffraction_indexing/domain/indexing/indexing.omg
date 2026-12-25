@@ -197,12 +197,12 @@ machine inverse_sine(
 
 public machine allowed(
     kind: u64,
-    h: u64,
-    k: u64,
-    l: u64
+    handle: u64,
+    key: u64,
+    length: u64
 ) -> bool8
-    requires h < 5, k < 5, l < 5 {
-    kind == 0 || (kind == 1 && (h + k + l) % 2 == 0) || (kind == 2 && h % 2 == k % 2 && k % 2 == l % 2)
+    requires handle < 5, key < 5, length < 5 {
+    kind == 0 || (kind == 1 && (handle + key + length) % 2 == 0) || (kind == 2 && handle % 2 == key % 2 && key % 2 == length % 2)
 }
 
 // Canonical families h >= k >= l >= 0 remove sign/permutation duplicates.
@@ -220,13 +220,13 @@ machine represented(
     machine scan(
         kind: u64,
         squared: u64,
-        h: u64,
-        k: u64,
-        l: u64
+        handle: u64,
+        key: u64,
+        length: u64
     ) -> bool8
         terminates? {
-        transition h < 5 && k < 5 && l < 5 {
-            true -> test(kind, squared, h, k, l),
+        transition handle < 5 && key < 5 && length < 5 {
+            true -> test(kind, squared, handle, key, length),
             false -> no()
         }
     }
@@ -234,31 +234,31 @@ machine represented(
     machine test(
         kind: u64,
         squared: u64,
-        h: u64,
-        k: u64,
-        l: u64
+        handle: u64,
+        key: u64,
+        length: u64
     ) -> bool8
         terminates?
-        requires h < 5, k < 5, l < 5 {
-        transition h >= k && k >= l && h * h + k * k + l * l == squared && allowed(kind, h, k, l) {
+        requires handle < 5, key < 5, length < 5 {
+        transition handle >= key && key >= length && handle * handle + key * key + length * length == squared && allowed(kind, handle, key, length) {
             true -> yes(),
-            false -> advance(kind, squared, h, k, l)
+            false -> advance(kind, squared, handle, key, length)
         }
     }
 
     machine advance(
         kind: u64,
         squared: u64,
-        h: u64,
-        k: u64,
-        l: u64
+        handle: u64,
+        key: u64,
+        length: u64
     ) -> bool8
         terminates?
-        requires h < 5, k < 5, l < 5 {
+        requires handle < 5, key < 5, length < 5 {
         transition {
-            l < 4 -> scan(kind, squared, h, k, l + 1),
-            k < 4 -> scan(kind, squared, h, k + 1, 0),
-            _ -> scan(kind, squared, h + 1, 0, 0)
+            length < 4 -> scan(kind, squared, handle, key, length + 1),
+            key < 4 -> scan(kind, squared, handle, key + 1, 0),
+            _ -> scan(kind, squared, handle + 1, 0, 0)
         }
     }
 

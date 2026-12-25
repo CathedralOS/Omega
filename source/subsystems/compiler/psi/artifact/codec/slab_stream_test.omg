@@ -33,10 +33,10 @@ machine write_section_frame(
     requires payload.length <= 1048576u64
     crashes? Trap
     ensures result <= out_frame.length && result >= |stream|::PSI_SECTION_FRAME_HEADER_BYTES {
-    let rem: u64 = payload.length & 7u64;
-    let pad: u64 = match rem == 0u64 {
+    let remaining_count: u64 = payload.length & 7u64;
+    let pad: u64 = match remaining_count == 0u64 {
         true -> 0u64,
-        false -> 8u64 - rem
+        false -> 8u64 - remaining_count
     };
     let total: u64 = |stream|::PSI_SECTION_FRAME_HEADER_BYTES + payload.length + pad;
     transition total > out_frame.length || total < |stream|::PSI_SECTION_FRAME_HEADER_BYTES {
@@ -216,16 +216,16 @@ public machine test_streamed_aligned_machines_round_trip_and_refusals()
     require_ok(|stream|::verify_aligned_machine_slab_order(@slab_buf[..slab_len], @dup_view) == |stream|::STREAM_ERR_ORDER_OR_DUPLICATE);
 
     machine copy_digest(
-        dst: @mutable [u8],
-        src: @[u8; 32],
+        destination: @mutable [u8],
+        source: @[u8; 32],
         index: u64
     )
-        requires dst.length == 32u64 && index <= 32u64
+        requires destination.length == 32u64 && index <= 32u64
         terminates by 32u64 - index {
         transition index < 32u64 {
             true -> {
-                dst[index] = src[index];
-                copy_digest(dst, src, index + 1u64)
+                destination[index] = source[index];
+                copy_digest(destination, source, index + 1u64)
             },
             false -> {}
         }

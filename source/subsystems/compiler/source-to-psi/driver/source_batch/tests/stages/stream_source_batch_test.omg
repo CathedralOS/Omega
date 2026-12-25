@@ -53,8 +53,8 @@ public machine test_streaming_matches_batch_and_reuses_scratch()
 
     // 2. Run per-machine streaming pipeline on the exact same ParsedText.
     mutable stream_program: |ir|::LoweredProgram;
-    let res: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
-    check(res in |streaming|::StreamResult::Complete);
+    let outcome: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
+    check(outcome in |streaming|::StreamResult::Complete);
     check(|ir|::is_ok(@stream_program));
 
     // 3. Compare the emitted table counts with the batch oracle.
@@ -90,8 +90,8 @@ public machine test_streaming_retains_generic_machine_bodies()
 
     mutable stream_scratch: |streaming|::StreamingScratchArena;
     mutable stream_program: |ir|::LoweredProgram;
-    let res: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
-    check(res in |streaming|::StreamResult::Complete);
+    let outcome: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
+    check(outcome in |streaming|::StreamResult::Complete);
 
     // Generic `identity<T>` retains its body side-table entries; monomorphic
     // `caller` streams and resets its body scratch.

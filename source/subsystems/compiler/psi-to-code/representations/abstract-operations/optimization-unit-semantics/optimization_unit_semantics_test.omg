@@ -697,13 +697,13 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
 
     machine init_48_hop_defs(
         defs: @mutable [|rc|::CaseValueDef],
-        i: u64
+        index: u64
     )
-        requires defs.length == 49u64 && i <= 49u64
-        terminates by 49u64 - i {
-        transition i < 49u64 {
+        requires defs.length == 49u64 && index <= 49u64
+        terminates by 49u64 - index {
+        transition index < 49u64 {
             true -> {
-                match i == 0u64 {
+                match index == 0u64 {
                     true -> {
                         defs[0u64] = |rc|::CaseValueDef {
                             value_id: 1u64,
@@ -716,18 +716,18 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                         };
                     },
                     _ -> {
-                        defs[i] = |rc|::CaseValueDef {
-                            value_id: i + 1u64,
+                        defs[index] = |rc|::CaseValueDef {
+                            value_id: index + 1u64,
                             kind: |rc|::DEF_BOOL_NOT,
                             block_id: 1u64,
-                            node_idx: i,
+                            node_idx: index,
                             subject_id: 0u64,
                             case_id: 0u64,
-                            operand_value: i
+                            operand_value: index
                         };
                     }
                 };
-                init_48_hop_defs(defs, i + 1u64)
+                init_48_hop_defs(defs, index + 1u64)
             },
             _ -> {}
         }
@@ -735,14 +735,14 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
 
     machine init_80_types(
         types: @mutable [|sa|::LoanTypeDecl],
-        i: u64
+        index: u64
     )
-        requires types.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i {
-        transition i < 80u64 {
+        requires types.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             true -> {
-                let tid: u64 = i + 1u64;
-                match i == 0u64 {
+                let tid: u64 = index + 1u64;
+                match index == 0u64 {
                     true -> {
                         types[0u64] = |sa|::LoanTypeDecl {
                             type_id: 1u64,
@@ -764,7 +764,7 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                                     _ -> tid - 1u64
                                 }
                         };
-                        types[i] = |sa|::LoanTypeDecl {
+                        types[index] = |sa|::LoanTypeDecl {
                             type_id: tid,
                             shape_kind: |sa|::SHAPE_FIXED_ARRAY,
                             is_borrowed: false,
@@ -776,7 +776,7 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                         };
                     }
                 };
-                init_80_types(types, i + 1u64)
+                init_80_types(types, index + 1u64)
             },
             _ -> {}
         }
@@ -785,19 +785,19 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
     machine init_120_kv_rows(
         raw: @mutable [|rc|::KvPair],
         step: u64,
-        w: u64
+        width: u64
     )
-        requires raw.length == 120u64 && step <= 80u64 && w <= 120u64
+        requires raw.length == 120u64 && step <= 80u64 && width <= 120u64
         terminates by 80u64 - step {
         transition step < 80u64 {
             true -> {
                 let key: u64 = 80u64 - step;
-                let w1: u64 = match w < 120u64 {
+                let w1: u64 = match width < 120u64 {
                     true -> {
-                        raw[w] = |rc|::KvPair { key: key, value: key * 10u64 + 1u64 };
-                        w + 1u64
+                        raw[width] = |rc|::KvPair { key: key, value: key * 10u64 + 1u64 };
+                        width + 1u64
                     },
-                    _ -> w
+                    _ -> width
                 };
                 let w2: u64 = match (key % 2u64) == 0u64 && w1 < 120u64 {
                     true -> {

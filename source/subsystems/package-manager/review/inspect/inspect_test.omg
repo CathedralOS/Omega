@@ -184,10 +184,10 @@ public machine test_source_inspection_request_parsing_and_report_rendering(
         file_count: 3u64,
         byte_count: 420u64
     };
-    mutable w: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
-    assert_true(|sreq|::render_source_inspection_report(@mutable w, @mutable bufs.out_buf[..], @rpool[..], @report) == |ren|::RENDER_OK);
+    mutable writer: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|sreq|::render_source_inspection_report(@mutable writer, @mutable bufs.out_buf[..], @rpool[..], @report) == |ren|::RENDER_OK);
     let exp_rep: [u8; 110] = "package source inspection\nsource kind: local\nlocator: /tmp/pkg\ncontent identity: deadbeef\nfiles: 3\nbytes: 420\n";
-    assert_true(w.len == 110u64);
+    assert_true(writer.len == 110u64);
     assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..110u64], @exp_rep[..]));
 }
 
@@ -246,12 +246,12 @@ public machine test_package_change_gates_and_restricted_build_grants(
 machine make_d32(
     seed: u8
 ) -> [u8; 32] {
-    mutable d: [u8; 32];
-    d[0u64] = seed;
-    d[1u64] = 171u8;
-    d[2u64] = 205u8;
-    d[3u64] = 239u8;
-    d
+    mutable depth: [u8; 32];
+    depth[0u64] = seed;
+    depth[1u64] = 171u8;
+    depth[2u64] = 205u8;
+    depth[3u64] = 239u8;
+    depth
 }
 
 public machine test_restricted_build_grant_formatting_origin_matching_and_admission(
@@ -274,10 +274,10 @@ public machine test_restricted_build_grant_formatting_origin_matching_and_admiss
         path_steps_start: 0u64,
         path_steps_len: 0u64
     };
-    mutable w: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
-    assert_true(|rbg|::render_ungranted_restricted_build_request(@mutable w, @mutable bufs.out_buf[..], @pool[..], @req_view, @bufs.path_steps[0u64..0u64]) == |ren|::RENDER_OK);
+    mutable writer: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|rbg|::render_ungranted_restricted_build_request(@mutable writer, @mutable bufs.out_buf[..], @pool[..], @req_view, @bufs.path_steps[0u64..0u64]) == |ren|::RENDER_OK);
     let expected: [u8; 145] = "package 12abcdef… product linux_x86_64 occurrence requests:\n    run:/bin/sh\n    call path: \"build.omg\"\n    build host macos_arm64\n    path none";
-    assert_true(w.len == 145u64);
+    assert_true(writer.len == 145u64);
     assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..145u64], @expected[..]));
 
     // Origin matching: unique match ok, duplicate origin ambiguous, name mismatch rejected.
@@ -361,12 +361,16 @@ public machine test_package_report_context_validation_owner_names_and_snapshots(
 
     let k1: [u8; 32] = make_d32(1u8);
     let k2: [u8; 32] = make_d32(2u8);
-    let r1: [u8; 32] = make_d32(11u8);
+    let second_value: [u8; 32] = make_d32(11u8);
     let r2: [u8; 32] = make_d32(12u8);
     let fp_old: [u8; 32] = make_d32(41u8);
     let fp_new: [u8; 32] = make_d32(42u8);
 
-    bufs.pkgs[0u64] = |prep|::InspectionPackageRecord { key_digest: k1, resolution_digest: r1, name: name_a1 };
+    bufs.pkgs[0u64] = |prep|::InspectionPackageRecord {
+        key_digest: k1,
+        resolution_digest: second_value,
+        name: name_a1
+    };
     bufs.pkgs[1u64] = |prep|::InspectionPackageRecord { key_digest: k2, resolution_digest: r2, name: name_a2 };
 
     let ctx_p: |prep|::InspectionContextRecord = |prep|::InspectionContextRecord {
@@ -395,7 +399,7 @@ public machine test_package_report_context_validation_owner_names_and_snapshots(
     };
     bufs.revs[0u64] = |prep|::InspectionReviewEntry {
         key_digest: k1,
-        resolution_digest: r1,
+        resolution_digest: second_value,
         policy_owner_digest: k1,
         policy_target: tgt_lx,
         context: ctx_p
@@ -471,7 +475,7 @@ public machine test_package_report_context_validation_owner_names_and_snapshots(
     ) == |prep|::REPORT_ERR_FRESH_AND_UNAVAILABLE);
 
     // Tampered review resolution fails closed.
-    bufs.revs[1u64].resolution_digest = r1;
+    bufs.revs[1u64].resolution_digest = second_value;
     assert_true(|prep|::validate_package_inspection_context(
         tgt_lx,
         true,
@@ -842,27 +846,27 @@ public machine test_wired_review_document_and_report_entrypoints(
 machine inspect_copy_pool(
     pool: @mutable [u8],
     offset: u64,
-    src: @[u8]
+    source: @[u8]
 ) -> |ren|::TextSpan
-    requires offset <= pool.length && src.length <= pool.length - offset
-    ensures result.start == offset && result.len == src.length
+    requires offset <= pool.length && source.length <= pool.length - offset
+    ensures result.start == offset && result.len == source.length
     reaches none {
-    step(pool, offset, src, 0u64);
-    |ren|::TextSpan { start: offset, len: src.length }
+    step(pool, offset, source, 0u64);
+    |ren|::TextSpan { start: offset, len: source.length }
 
     machine step(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         base: u64,
         bytes: @[u8],
         byte_index: u64
     )
-        requires base <= dst.length && bytes.length <= dst.length - base && byte_index <= bytes.length
+        requires base <= destination.length && bytes.length <= destination.length - base && byte_index <= bytes.length
         reaches none
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
-                dst[base + byte_index] = bytes[byte_index];
-                step(dst, base, bytes, byte_index + 1u64)
+                destination[base + byte_index] = bytes[byte_index];
+                step(destination, base, bytes, byte_index + 1u64)
             },
             false -> {}
         }
@@ -909,10 +913,10 @@ machine inspect_make_digest(
     seed: u8
 ) -> [u8; 32]
     reaches none {
-    mutable d: [u8; 32];
-    d[0u64] = seed;
-    d[31u64] = seed;
-    d
+    mutable depth: [u8; 32];
+    depth[0u64] = seed;
+    depth[31u64] = seed;
+    depth
 }
 
 public machine test_render_package_inspection_report_and_refusals(
@@ -3233,29 +3237,29 @@ machine fill_target_names_32_loop(
     pool: @mutable [u8],
     accepted: @mutable [|ipkg|::TargetIdentityEntry],
     requested: @mutable [|ipkg|::TargetIdentityEntry],
-    idx: u64
+    index: u64
 )
-    requires pool.length >= 128u64 && accepted.length >= 32u64 && requested.length >= 32u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx >= 32u64 {
+    requires pool.length >= 128u64 && accepted.length >= 32u64 && requested.length >= 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index >= 32u64 {
         true -> {},
         false -> {
             // 4-byte ascending target names: "t000", "t001", ..., "t031"
-            let base: u64 = idx * 4u64;
-            let tens: u8 = ((idx / 10u64) as u8) + 48u8;
-            let ones: u8 = ((idx % 10u64) as u8) + 48u8;
+            let base: u64 = index * 4u64;
+            let tens: u8 = ((index / 10u64) as u8) + 48u8;
+            let ones: u8 = ((index % 10u64) as u8) + 48u8;
             pool[base] = 116u8; // 't'
             pool[base + 1u64] = 48u8; // '0'
             pool[base + 2u64] = tens;
             pool[base + 3u64] = ones;
             let entry: |ipkg|::TargetIdentityEntry = |ipkg|::TargetIdentityEntry {
-                target_id: (idx + 1u64) as u32,
+                target_id: (index + 1u64) as u32,
                 identity_span: |ren|::TextSpan { start: base, len: 4u64 }
             };
-            accepted[idx] = entry;
+            accepted[index] = entry;
             // Store requested in reverse order to exercise O(N log N) heapsort
-            requested[31u64 - idx] = entry;
-            fill_target_names_32_loop(pool, accepted, requested, idx + 1u64)
+            requested[31u64 - index] = entry;
+            fill_target_names_32_loop(pool, accepted, requested, index + 1u64)
         }
     }
 }
@@ -3476,32 +3480,32 @@ public machine test_package_display_index_heapsort_large_reversed(
 }
 
 machine fill_sentinel_bytes(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     fill_byte: u8,
-    idx: u64
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = fill_byte;
-            fill_sentinel_bytes(buf, fill_byte, idx + 1u64)
+            buffer[index] = fill_byte;
+            fill_sentinel_bytes(buffer, fill_byte, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine all_bytes_equal(
-    buf: @[u8],
+    buffer: @[u8],
     expected_byte: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true ->
-            match buf[idx] == expected_byte {
-                true -> all_bytes_equal(buf, expected_byte, idx + 1u64),
+            match buffer[index] == expected_byte {
+                true -> all_bytes_equal(buffer, expected_byte, index + 1u64),
                 false -> false
             },
         false -> true

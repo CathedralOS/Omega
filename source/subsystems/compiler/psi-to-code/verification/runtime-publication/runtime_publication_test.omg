@@ -771,17 +771,17 @@ public machine test_validate_component_roster_indexed_large_fanout_and_dirty_mar
 }
 
 machine copy_calls_20(
-    src: @[|pub_mod|::ComponentCallProvision],
-    dst: @mutable [|pub_mod|::ComponentCallProvision],
+    source: @[|pub_mod|::ComponentCallProvision],
+    destination: @mutable [|pub_mod|::ComponentCallProvision],
     slot_index: u64
 )
-    requires src.length == 20u64 && dst.length >= 20u64 && slot_index <= 20u64
+    requires source.length == 20u64 && destination.length >= 20u64 && slot_index <= 20u64
     terminates by 20u64 - slot_index {
     transition slot_index < 20u64 {
         false -> {},
         true -> {
-            dst[slot_index] = src[slot_index];
-            copy_calls_20(src, dst, slot_index + 1u64)
+            destination[slot_index] = source[slot_index];
+            copy_calls_20(source, destination, slot_index + 1u64)
         }
     }
 }

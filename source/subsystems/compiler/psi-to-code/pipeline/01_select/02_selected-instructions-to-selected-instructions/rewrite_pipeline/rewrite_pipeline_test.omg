@@ -2246,14 +2246,14 @@ public machine test_compare_liveness_across_long_diamond(
                     local >= 77 -> local - 76,
                     _ -> 1
                 };
-                let len: u64 = match local == 0 || local >= 77 {
+                let byte_length: u64 = match local == 0 || local >= 77 {
                     true -> 1,
                     false -> 0
                 };
                 si_blocks[local] = |selected_ir|::SelectedBlockEntry {
                     block_id: local + 10,
                     instructions_start: first,
-                    instructions_len: len,
+                    instructions_len: byte_length,
                     ..
                 };
                 si_terminators[local] = match local {
@@ -2837,24 +2837,24 @@ public machine test_selected_condition_encodings_and_constant_folds(
         equal: @[bool8],
         branch: @[u64],
         auxiliary: @[u8],
-        i: u64
+        index: u64
     )
         crashes? Trap
-        requires unequal.length == 10 && equal.length == 10 && branch.length == 10 && auxiliary.length == 10 && i <= 10
-        terminates by 10 - i {
-        transition i < 10 {
+        requires unequal.length == 10 && equal.length == 10 && branch.length == 10 && auxiliary.length == 10 && index <= 10
+        terminates by 10 - index {
+        transition index < 10 {
             false -> {},
             true -> {
-                let code: u8 = i as u8;
+                let code: u8 = index as u8;
                 let row: |conditions|::Encoding = |conditions|::encoding(code);
-                require_ok(row.branch == branch[i] && row.auxiliary == auxiliary[i]);
+                require_ok(row.branch == branch[index] && row.auxiliary == auxiliary[index]);
                 require_ok(|conditions|::from_branch(row.branch) == code && |conditions|::from_boolean(row.auxiliary) == code);
                 require_ok(|conditions|::encoding(row.inverse).inverse == code && |conditions|::encoding(row.swapped).swapped == code);
-                require_ok(|conditions|::evaluate(code, 18446744073709551615u64, 1) == unequal[i]);
-                require_ok(|conditions|::evaluate(code, 42, 42) == equal[i]);
-                require_ok(|conditions|::evaluate(row.inverse, 18446744073709551615u64, 1) != unequal[i]);
-                require_ok(|conditions|::evaluate(row.swapped, 1, 18446744073709551615u64) == unequal[i]);
-                check(unequal, equal, branch, auxiliary, i + 1)
+                require_ok(|conditions|::evaluate(code, 18446744073709551615u64, 1) == unequal[index]);
+                require_ok(|conditions|::evaluate(code, 42, 42) == equal[index]);
+                require_ok(|conditions|::evaluate(row.inverse, 18446744073709551615u64, 1) != unequal[index]);
+                require_ok(|conditions|::evaluate(row.swapped, 1, 18446744073709551615u64) == unequal[index]);
+                check(unequal, equal, branch, auxiliary, index + 1)
             }
         }
     }
@@ -12587,8 +12587,8 @@ public machine test_word_expression_width_and_sign(
     ) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instruction_count == 6);
     require_ok(bufs.si_instructions[1].word_extension.bits == 25 && !bufs.si_instructions[2].word_extension.signed);
-    let op: |selected_ir|::SelectedInstructionEntry = bufs.si_instructions[3];
-    require_ok(op.opcode == |selected_ir|::SEL_OP_MUL_RR && (op.source_left_vreg as u64) == 1 && (op.source_right_vreg as u64) == 1);
+    let operation: |selected_ir|::SelectedInstructionEntry = bufs.si_instructions[3];
+    require_ok(operation.opcode == |selected_ir|::SEL_OP_MUL_RR && (operation.source_left_vreg as u64) == 1 && (operation.source_right_vreg as u64) == 1);
 }
 
 machine fill_redefinitions(
@@ -12600,7 +12600,7 @@ machine fill_redefinitions(
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
-    i: u64,
+    index: u64,
     end: u64
 )
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
@@ -12610,13 +12610,13 @@ machine fill_redefinitions(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires i <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by end - i {
-    transition i < end {
+    requires index <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by end - index {
+    transition index < end {
         false -> {},
         true -> {
-            let odd: bool8 = (i & 1) == 1;
-            si_instructions[i] = |selected_ir|::SelectedInstructionEntry {
+            let odd: bool8 = (index & 1) == 1;
+            si_instructions[index] = |selected_ir|::SelectedInstructionEntry {
                 opcode: |selected_ir|::SEL_OP_MUL_RR,
                 register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                 destination_vreg: match odd {
@@ -12630,7 +12630,7 @@ machine fill_redefinitions(
                 source_right_vreg: 4u16,
                 ..
             };
-            fill_redefinitions(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, i + 1, end)
+            fill_redefinitions(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, index + 1, end)
         }
     }
 }
@@ -12654,10 +12654,10 @@ public machine test_expression_reuse_past_register_count(
     );
     // Repeated definitions use only three registers. The next expression
     // must still be available to the following commuted addition.
-    let n: u64 = |selected_ir|::MAX_SELECTED_VREGS + 1;
-    require_ok(n + 3 <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS);
-    bufs.selected_program.instruction_count = n + 3;
-    bufs.si_blocks[0].instructions_len = n + 3;
+    let count: u64 = |selected_ir|::MAX_SELECTED_VREGS + 1;
+    require_ok(count + 3 <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS);
+    bufs.selected_program.instruction_count = count + 3;
+    bufs.si_blocks[0].instructions_len = count + 3;
     bufs.selected_program.vreg_count = 8;
     fill_redefinitions(
         @mutable bufs.selected_program,
@@ -12669,9 +12669,9 @@ public machine test_expression_reuse_past_register_count(
         @mutable bufs.si_arg_vregs[..],
         @mutable bufs.si_arg_param_bits[..],
         0,
-        n
+        count
     );
-    bufs.si_instructions[n] = |selected_ir|::SelectedInstructionEntry {
+    bufs.si_instructions[count] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 5u16,
@@ -12679,7 +12679,7 @@ public machine test_expression_reuse_past_register_count(
         source_right_vreg: 1u16,
         ..
     };
-    bufs.si_instructions[n + 1] = |selected_ir|::SelectedInstructionEntry {
+    bufs.si_instructions[count + 1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 6u16,
@@ -12687,7 +12687,7 @@ public machine test_expression_reuse_past_register_count(
         source_right_vreg: 0u16,
         ..
     };
-    bufs.si_instructions[n + 2] = |selected_ir|::SelectedInstructionEntry {
+    bufs.si_instructions[count + 2] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MUL_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 7u16,
@@ -14453,7 +14453,7 @@ public machine test_unsigned_div_rem_one_and_zero_rr_identities(
         condition_vreg: 6u64,
         ..
     };
-    let s: u32 = |stage02|::rewrite_selected_instructions(
+    let slice: u32 = |stage02|::rewrite_selected_instructions(
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -14464,7 +14464,7 @@ public machine test_unsigned_div_rem_one_and_zero_rr_identities(
         @mutable bufs.si_arg_param_bits[..],
         scalar_cleanup()
     );
-    require_ok(s == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 1u64);
+    require_ok(slice == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 1u64);
     require_ok(bufs.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64);
     require_ok(bufs.si_instructions[0u64].immediate_value == 0u64);
 }
@@ -14534,7 +14534,7 @@ public machine test_non_commutative_shift_rr_cse_preserves_order(
         condition_vreg: 5u64,
         ..
     };
-    let s: u32 = |stage02|::rewrite_selected_instructions(
+    let slice: u32 = |stage02|::rewrite_selected_instructions(
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -14545,7 +14545,7 @@ public machine test_non_commutative_shift_rr_cse_preserves_order(
         @mutable bufs.si_arg_param_bits[..],
         scalar_cleanup()
     );
-    require_ok(s == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 3u64);
+    require_ok(slice == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 3u64);
     require_ok(bufs.si_instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RR);
     require_ok(bufs.si_instructions[1u64].opcode == |selected_ir|::SEL_OP_SHL_RR);
 }
@@ -14627,7 +14627,7 @@ public machine test_leaf_inline_respects_rollback_flag(
         condition_vreg: 2u64,
         ..
     };
-    let s: u32 = |stage02|::rewrite_selected_instructions(
+    let slice: u32 = |stage02|::rewrite_selected_instructions(
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -14638,7 +14638,7 @@ public machine test_leaf_inline_respects_rollback_flag(
         @mutable bufs.si_arg_param_bits[..],
         scalar_cleanup()
     );
-    require_ok(s == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(slice == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     let c_start: u64 = bufs.si_blocks[0u64].instructions_start;
     require_ok(c_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.si_instructions[c_start].opcode == |selected_ir|::SEL_OP_CALL_DIRECT);
 }

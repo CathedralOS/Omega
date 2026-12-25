@@ -332,16 +332,22 @@ public machine test_zeroed_subtree_exclusions_and_intersect()
 public machine test_flat_result_cases_and_graph_keys()
     satisfies DescriptorDataflowCaseFlowTests::run
     crashes? Trap {
-    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
-    let p_f1: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(1u64), z, z, z] };
-    let p_f2: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(2u64), z, z, z] };
+    let third_value: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let p_f1: |cr|::CompactPath = |cr|::CompactPath {
+        len: 1u64,
+        segs: [|cr|::seg_field(1u64), third_value, third_value, third_value]
+    };
+    let p_f2: |cr|::CompactPath = |cr|::CompactPath {
+        len: 1u64,
+        segs: [|cr|::seg_field(2u64), third_value, third_value, third_value]
+    };
     let p_f1_case0_x: |cr|::CompactPath = |cr|::CompactPath {
         len: 3u64,
         segs: [
             |cr|::seg_field(1u64),
             |cr|::seg_case(0u64),
             |cr|::seg_field(9u64),
-            z
+            third_value
         ]
     };
     let p_f1_case2_x: |cr|::CompactPath = |cr|::CompactPath {
@@ -350,7 +356,7 @@ public machine test_flat_result_cases_and_graph_keys()
             |cr|::seg_field(1u64),
             |cr|::seg_case(2u64),
             |cr|::seg_field(9u64),
-            z
+            third_value
         ]
     };
 
@@ -360,22 +366,30 @@ public machine test_flat_result_cases_and_graph_keys()
     // Insert out of sorted order to exercise binary search + shift
     let l1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], 0u64, p_f2, 2u64);
     let l2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], l1.next_len, p_f1, 1u64);
-    let r1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], 0u64, p_f1, 8u64);
-    assert_true(l1.ok && l2.ok && r1.ok);
+    let second_value: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], 0u64, p_f1, 8u64);
+    assert_true(l1.ok && l2.ok && second_value.ok);
 
     // Join keeps only common paths (p_f1) with unioned masks (1 | 8 = 9); p_f2 drops
-    let j: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(12u64, @left[..], l2.next_len, 12u64, @right[..], r1.next_len, @mutable joined[..]);
-    assert_true(j.ok && j.root_type == 12u64 && j.len == 1u64);
-    let f1_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(j.root_type, @joined[..], j.len, p_f1);
-    let f2_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(j.root_type, @joined[..], j.len, p_f2);
+    let inner_index: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        12u64,
+        @left[..],
+        l2.next_len,
+        12u64,
+        @right[..],
+        second_value.next_len,
+        @mutable joined[..]
+    );
+    assert_true(inner_index.ok && inner_index.root_type == 12u64 && inner_index.len == 1u64);
+    let f1_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(inner_index.root_type, @joined[..], inner_index.len, p_f1);
+    let f2_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(inner_index.root_type, @joined[..], inner_index.len, p_f2);
     assert_true(f1_res.found && f1_res.case_mask == 9u64);
     assert_true(!f2_res.found);
 
     // Payload exclusion: case 0 (bit 0) is active -> not excluded; case 2 (bit 2) absent -> excluded
-    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(j.root_type, @joined[..], j.len, 12u64, p_f1_case0_x));
-    assert_true(|frc|::flat_result_cases_excludes_payload_slices(j.root_type, @joined[..], j.len, 12u64, p_f1_case2_x));
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(inner_index.root_type, @joined[..], inner_index.len, 12u64, p_f1_case0_x));
+    assert_true(|frc|::flat_result_cases_excludes_payload_slices(inner_index.root_type, @joined[..], inner_index.len, 12u64, p_f1_case2_x));
     // Wrong root_type never excludes
-    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(j.root_type, @joined[..], j.len, 99u64, p_f1_case2_x));
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(inner_index.root_type, @joined[..], inner_index.len, 99u64, p_f1_case2_x));
 
     // Negative twins: CompactPath with len > 4 fails closed instead of clamping to 4 and aliasing paths.
     let p_over: |cr|::CompactPath = |cr|::CompactPath { len: 5u64, segs: p_f1_case2_x.segs };
@@ -383,9 +397,9 @@ public machine test_flat_result_cases_and_graph_keys()
     assert_true(|frc|::compact_path_cmp(p_over, p_len4) == |frc|::PATH_CMP_INVALID);
     assert_true(|frc|::compact_path_cmp(p_over, p_over) == |frc|::PATH_CMP_INVALID);
     assert_true(|frc|::compact_path_prefix(p_over, 2u64).len == 5u64);
-    assert_true(!|frc|::flat_result_cases_insert_fact_slices(j.root_type, @mutable joined[..], j.len, p_over, 1u64).ok);
-    assert_true(!|frc|::flat_result_cases_get_fact_slices(j.root_type, @joined[..], j.len, p_over).found);
-    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(j.root_type, @joined[..], j.len, 12u64, p_over));
+    assert_true(!|frc|::flat_result_cases_insert_fact_slices(inner_index.root_type, @mutable joined[..], inner_index.len, p_over, 1u64).ok);
+    assert_true(!|frc|::flat_result_cases_get_fact_slices(inner_index.root_type, @joined[..], inner_index.len, p_over).found);
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(inner_index.root_type, @joined[..], inner_index.len, 12u64, p_over));
 
     let keys: [u64; 4] = [10u64, 20u64, 35u64, 50u64];
     mutable visited: [u64; 1] = [0u64];
@@ -409,12 +423,12 @@ machine element_path(
 machine check_shared_paths(
     root_type: u64,
     joined: @[|frc|::ResultFactEntry],
-    len: u64
+    length: u64
 )
     crashes? Trap {
-    assert_true(root_type == 12u64 && len == 2u64);
-    let third: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(root_type, joined, len, element_path(3u64));
-    let seventh: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(root_type, joined, len, element_path(7u64));
+    assert_true(root_type == 12u64 && length == 2u64);
+    let third: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(root_type, joined, length, element_path(3u64));
+    let seventh: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(root_type, joined, length, element_path(7u64));
     assert_true(third.found && third.case_mask == 12u64);
     assert_true(seventh.found && seventh.case_mask == 12u64);
 }
@@ -429,12 +443,18 @@ public machine test_result_case_join_interleaved_paths()
     let l2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], l1.next_len, element_path(3u64), 4u64);
     let l3: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], l2.next_len, element_path(5u64), 4u64);
     let l4: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], l3.next_len, element_path(7u64), 4u64);
-    let r1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], 0u64, element_path(2u64), 8u64);
-    let r2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], r1.next_len, element_path(3u64), 8u64);
+    let second_value: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], 0u64, element_path(2u64), 8u64);
+    let r2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(
+        12u64,
+        @mutable right[..],
+        second_value.next_len,
+        element_path(3u64),
+        8u64
+    );
     let r3: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], r2.next_len, element_path(6u64), 8u64);
     let r4: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], r3.next_len, element_path(7u64), 8u64);
     let r5: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], r4.next_len, element_path(9u64), 8u64);
-    assert_true(l1.ok && l2.ok && l3.ok && l4.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok);
+    assert_true(l1.ok && l2.ok && l3.ok && l4.ok && second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok);
 
     let j_lr: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
         12u64,
@@ -595,7 +615,7 @@ public machine test_zeroed_canonical_intersect_and_widening_compaction()
         @mutable left_off[..],
         @mutable left_seg[..]
     );
-    let r1: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+    let second_value: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
         @empty_off[..],
         @empty_seg[..],
         0u64,
@@ -610,7 +630,7 @@ public machine test_zeroed_canonical_intersect_and_widening_compaction()
     let r2: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
         @tmp_off[..],
         @tmp_seg[..],
-        r1.path_count,
+        second_value.path_count,
         @idx4_only[..],
         4u64,
         @mutable stage_off[..],
@@ -771,10 +791,15 @@ public machine test_nested_return_cases_require_evidence_on_every_active_path()
     let absent: u64 = 2u64;
     let selected_mask: u64 = 1u64 << selected;
     let absent_mask: u64 = 1u64 << absent;
-    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let third_value: |cr|::PathSeg = |cr|::seg_field(0u64);
     let payload: |cr|::CompactPath = |cr|::CompactPath {
         len: 2u64,
-        segs: [|cr|::seg_case(selected), |cr|::seg_field(8u64), z, z]
+        segs: [
+            |cr|::seg_case(selected),
+            |cr|::seg_field(8u64),
+            third_value,
+            third_value
+        ]
     };
     let borrowed: |cr|::CompactPath = |cr|::CompactPath {
         len: 3u64,
@@ -782,7 +807,7 @@ public machine test_nested_return_cases_require_evidence_on_every_active_path()
             |cr|::seg_case(selected),
             |cr|::seg_field(8u64),
             |cr|::seg_case(selected),
-            z
+            third_value
         ]
     };
 
@@ -796,11 +821,17 @@ public machine test_nested_return_cases_require_evidence_on_every_active_path()
     mutable live: [|frc|::ResultFactEntry; 4];
     let i1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable idle[..], 0u64, |cr|::path_empty(), selected_mask);
     let i2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable idle[..], i1.next_len, payload, absent_mask);
-    let r1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable refused[..], 0u64, |cr|::path_empty(), absent_mask);
+    let second_value: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(
+        root,
+        @mutable refused[..],
+        0u64,
+        |cr|::path_empty(),
+        absent_mask
+    );
     let u1_ins: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable unknown[..], 0u64, |cr|::path_empty(), selected_mask);
     let l1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable live[..], 0u64, |cr|::path_empty(), selected_mask);
     let l2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable live[..], l1.next_len, payload, selected_mask);
-    assert_true(i1.ok && i2.ok && r1.ok && u1_ins.ok && l1.ok && l2.ok);
+    assert_true(i1.ok && i2.ok && second_value.ok && u1_ins.ok && l1.ok && l2.ok);
 
     // Order 1: join(idle, refused) preserves nested payload exclusion.
     mutable j1_facts: [|frc|::ResultFactEntry; 4];
@@ -812,13 +843,13 @@ public machine test_nested_return_cases_require_evidence_on_every_active_path()
         i2.next_len,
         root,
         @refused[..],
-        r1.next_len,
+        second_value.next_len,
         @mutable j1_facts[..]
     );
     assert_true(j1.ok && |frc|::flat_result_cases_excludes_payload_slices(j1.root_type, @j1_facts[..], j1.len, root, borrowed));
     let j1_payload: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(j1.root_type, @j1_facts[..], j1.len, payload);
     assert_true(j1_payload.found && j1_payload.case_mask == absent_mask);
-    let p1: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+    let second_param: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
         j1.root_type,
         @j1_facts[..],
         j1.len,
@@ -827,7 +858,7 @@ public machine test_nested_return_cases_require_evidence_on_every_active_path()
         l2.next_len,
         @mutable p1_facts[..]
     );
-    assert_true(p1.ok && !|frc|::flat_result_cases_excludes_payload_slices(p1.root_type, @p1_facts[..], p1.len, root, borrowed));
+    assert_true(second_param.ok && !|frc|::flat_result_cases_excludes_payload_slices(second_param.root_type, @p1_facts[..], second_param.len, root, borrowed));
     let u1: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
         j1.root_type,
         @j1_facts[..],
@@ -847,7 +878,7 @@ public machine test_nested_return_cases_require_evidence_on_every_active_path()
     let j2: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
         root,
         @refused[..],
-        r1.next_len,
+        second_value.next_len,
         root,
         @idle[..],
         i2.next_len,
@@ -924,7 +955,7 @@ public machine test_zeroed_csr_exceeds_compact_cap_widens_and_isolates_siblings(
     let w6: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(6u64), |cr|::seg_field(1u64)];
     let w_f2: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(7u64), |cr|::seg_field(2u64)];
 
-    let r0: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+    let first_value: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
         @cur_off[..],
         @cur_seg[..],
         0u64,
@@ -936,10 +967,10 @@ public machine test_zeroed_csr_exceeds_compact_cap_widens_and_isolates_siblings(
         @mutable next_off[..],
         @mutable next_seg[..]
     );
-    let r1: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+    let second_value: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
         @next_off[..],
         @next_seg[..],
-        r0.path_count,
+        first_value.path_count,
         @w1[..],
         6u64,
         @mutable stage_off[..],
@@ -951,7 +982,7 @@ public machine test_zeroed_csr_exceeds_compact_cap_widens_and_isolates_siblings(
     let r2: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
         @cur_off[..],
         @cur_seg[..],
-        r1.path_count,
+        second_value.path_count,
         @w2[..],
         6u64,
         @mutable stage_off[..],
@@ -1149,10 +1180,10 @@ public machine test_wired_all_case_flow_entrypoints()
     let ins: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(7u64, @mutable facts[..], 0u64, empty_p, 1u64);
     assert_true(ins.ok && ins.next_len == 1u64);
 
-    let off: [u64; 1] = [0u64];
+    let offset: [u64; 1] = [0u64];
     let segs: [|cr|::PathSeg; 0] = [];
     let probe: [|cr|::PathSeg; 1] = [|cr|::seg_field(1u64)];
-    assert_true(!|entry|::case_flow_csr_excludes_tag(@off[..], @segs[..], 0u64, @probe[..]));
+    assert_true(!|entry|::case_flow_csr_excludes_tag(@offset[..], @segs[..], 0u64, @probe[..]));
 }
 
 public machine test_unbounded_copies_normalize_equal_and_meet_beyond_64_members()
@@ -1262,19 +1293,19 @@ public machine test_unbounded_copies_normalize_equal_and_meet_beyond_64_members(
     machine init_norm_input(
         locs: @mutable [u64],
         labels: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires locs.length == 72u64 && labels.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx {
-        transition idx < 72u64 {
+        requires locs.length == 72u64 && labels.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                locs[idx] = idx;
-                labels[idx] = match idx < 64u64 {
-                    true -> idx / 2u64,
-                    false -> 32u64 + (idx - 64u64)
+                locs[index] = index;
+                labels[index] = match index < 64u64 {
+                    true -> index / 2u64,
+                    false -> 32u64 + (index - 64u64)
                 };
-                init_norm_input(locs, labels, idx + 1u64)
+                init_norm_input(locs, labels, index + 1u64)
             }
         }
     }
@@ -1284,19 +1315,19 @@ public machine test_unbounded_copies_normalize_equal_and_meet_beyond_64_members(
         llabels: @mutable [u64],
         rlocs: @mutable [u64],
         rlabels: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires llocs.length == 72u64 && llabels.length == 72u64 && rlocs.length == 72u64 && rlabels.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx {
-        transition idx < 72u64 {
+        requires llocs.length == 72u64 && llabels.length == 72u64 && rlocs.length == 72u64 && rlabels.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let g: u64 = idx / 2u64;
-                llocs[idx] = idx;
-                llabels[idx] = g;
-                rlocs[idx] = idx;
-                rlabels[idx] = 35u64 - g;
-                init_72_pair_partitions(llocs, llabels, rlocs, rlabels, idx + 1u64)
+                let group: u64 = index / 2u64;
+                llocs[index] = index;
+                llabels[index] = group;
+                rlocs[index] = index;
+                rlabels[index] = 35u64 - group;
+                init_72_pair_partitions(llocs, llabels, rlocs, rlabels, index + 1u64)
             }
         }
     }
@@ -1313,14 +1344,23 @@ public machine test_unbounded_flat_result_cases_past_16()
     // Join preserves:
     //   1 root sum (mask 0b11) + 12 left-only payload facts (excluded by right) + 12 right-only payload facts (excluded by left)
     //   + 8 common siblings = 33 joined facts (> 2x RC_MAX_FACTS)!
-    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
-    let root_path: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(0u64), z, z, z] };
+    let third_value: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let root_path: |cr|::CompactPath = |cr|::CompactPath {
+        len: 1u64,
+        segs: [|cr|::seg_field(0u64), third_value, third_value, third_value]
+    };
 
     mutable left_facts: [|frc|::ResultFactEntry; 21];
     mutable right_facts: [|frc|::ResultFactEntry; 21];
     let l1: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(12u64, @mutable left_facts[..], 0u64, root_path, 1u64);
-    let r1: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(12u64, @mutable right_facts[..], 0u64, root_path, 2u64);
-    assert_true(l1.ok && l1.next_len == 1u64 && r1.ok && r1.next_len == 1u64);
+    let second_value: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(
+        12u64,
+        @mutable right_facts[..],
+        0u64,
+        root_path,
+        2u64
+    );
+    assert_true(l1.ok && l1.next_len == 1u64 && second_value.ok && second_value.next_len == 1u64);
 
     // Insert 12 payload facts in descending order (exercises shift + binary search) and 8 common siblings.
     let l2: u64 = insert_payload_facts_desc(12u64, @mutable left_facts[..], 1u64, 0u64, 0u64, 12u64);
@@ -1331,7 +1371,10 @@ public machine test_unbounded_flat_result_cases_past_16()
     assert_true(r2 == 13u64 && r3 == 21u64);
 
     // Negative twin: inserting 22nd distinct fact into 21-slot slice fails closed without mutating len.
-    let extra_path: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(99u64), z, z, z] };
+    let extra_path: |cr|::CompactPath = |cr|::CompactPath {
+        len: 1u64,
+        segs: [|cr|::seg_field(99u64), third_value, third_value, third_value]
+    };
     let ins_ovf: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(12u64, @mutable left_facts[..], l3, extra_path, 1u64);
     assert_true(!ins_ovf.ok && ins_ovf.next_len == 21u64);
 
@@ -1381,7 +1424,7 @@ public machine test_unbounded_flat_result_cases_past_16()
             |cr|::seg_field(0u64),
             |cr|::seg_case(0u64),
             |cr|::seg_field(12u64),
-            z
+            third_value
         ]
     };
     let right_payload_12: |cr|::CompactPath = |cr|::CompactPath {
@@ -1390,10 +1433,13 @@ public machine test_unbounded_flat_result_cases_past_16()
             |cr|::seg_field(0u64),
             |cr|::seg_case(1u64),
             |cr|::seg_field(12u64),
-            z
+            third_value
         ]
     };
-    let common_8: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(8u64), z, z, z] };
+    let common_8: |cr|::CompactPath = |cr|::CompactPath {
+        len: 1u64,
+        segs: [|cr|::seg_field(8u64), third_value, third_value, third_value]
+    };
     assert_true(|entry|::case_flow_flat_result_cases_get_fact_slices(12u64, @joined[..], ok_join.len, left_payload_12).found);
     assert_true(|entry|::case_flow_flat_result_cases_get_fact_slices(12u64, @joined[..], ok_join.len, right_payload_12).found);
     let c8_lk: |frc|::FactLookup = |entry|::case_flow_flat_result_cases_get_fact_slices(12u64, @joined[..], ok_join.len, common_8);
@@ -1406,7 +1452,7 @@ public machine test_unbounded_flat_result_cases_past_16()
             |cr|::seg_field(0u64),
             |cr|::seg_case(2u64),
             |cr|::seg_field(1u64),
-            z
+            third_value
         ]
     };
     assert_true(!|entry|::case_flow_flat_result_cases_excludes_payload_slices(12u64, @joined[..], ok_join.len, 12u64, left_payload_12));
@@ -1435,7 +1481,7 @@ public machine test_unbounded_flat_result_cases_past_16()
                 let cur_len: u64 = base_len + step;
                 let field_id: u64 = total - step;
                 let z0: |cr|::PathSeg = |cr|::seg_field(0u64);
-                let p: |cr|::CompactPath = |cr|::CompactPath {
+                let path: |cr|::CompactPath = |cr|::CompactPath {
                     len: 3u64,
                     segs: [
                         |cr|::seg_field(0u64),
@@ -1444,8 +1490,8 @@ public machine test_unbounded_flat_result_cases_past_16()
                         z0
                     ]
                 };
-                let res: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(root_type, facts, cur_len, p, 1u64);
-                assert_true(res.ok && res.next_len == cur_len + 1u64);
+                let outcome: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(root_type, facts, cur_len, path, 1u64);
+                assert_true(outcome.ok && outcome.next_len == cur_len + 1u64);
                 insert_payload_facts_desc(root_type, facts, base_len, case_id, step + 1u64, total)
             }
         }
@@ -1468,9 +1514,9 @@ public machine test_unbounded_flat_result_cases_past_16()
                 let cur_len: u64 = base_len + step;
                 let field_id: u64 = total - step;
                 let z0: |cr|::PathSeg = |cr|::seg_field(0u64);
-                let p: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(field_id), z0, z0, z0] };
-                let res: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(root_type, facts, cur_len, p, mask);
-                assert_true(res.ok && res.next_len == cur_len + 1u64);
+                let path: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(field_id), z0, z0, z0] };
+                let outcome: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(root_type, facts, cur_len, path, mask);
+                assert_true(outcome.ok && outcome.next_len == cur_len + 1u64);
                 insert_common_facts_desc(root_type, facts, base_len, mask, step + 1u64, total)
             }
         }

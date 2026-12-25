@@ -47,7 +47,7 @@ public machine test_ranking_substitution_and_lexicographic()
     // Node 3: Strict(left=1, right=2)
     // Node 4: Bool(true) -> unsupported
     // Node 5: Slot(1) -> outside subject
-    let src: [|rk|::RankExprNode; 6] = [
+    let source: [|rk|::RankExprNode; 6] = [
         |rk|::RankExprNode {
             kind: |rk|::EXPR_SLOT,
             value: 0u64,
@@ -98,7 +98,7 @@ public machine test_ranking_substitution_and_lexicographic()
     mutable vals: [u64; 16];
 
     let ok_res: |rk|::SubstResult = |rk|::substitute_measure_slot(
-        @src[..],
+        @source[..],
         3u64,
         777u64,
         @mutable out[..],
@@ -120,7 +120,7 @@ public machine test_ranking_substitution_and_lexicographic()
     };
 
     let bad_bool: |rk|::SubstResult = |rk|::substitute_measure_slot(
-        @src[..],
+        @source[..],
         4u64,
         777u64,
         @mutable out[..],
@@ -132,7 +132,7 @@ public machine test_ranking_substitution_and_lexicographic()
     assert_true(!bad_bool.ok);
 
     let bad_slot: |rk|::SubstResult = |rk|::substitute_measure_slot(
-        @src[..],
+        @source[..],
         5u64,
         777u64,
         @mutable out[..],
@@ -711,14 +711,14 @@ public machine test_theorem_value_param_proof_supply_and_formal_call_twins()
 
 machine init_140_stored_exprs_loop(
     exprs: @mutable [|thm|::StoredExpr],
-    idx: u64
+    index: u64
 )
-    requires exprs.length == 140u64 && idx <= 140u64
-    terminates by 140u64 - idx {
-    transition idx < 140u64 {
+    requires exprs.length == 140u64 && index <= 140u64
+    terminates by 140u64 - index {
+    transition index < 140u64 {
         false -> {},
         true -> {
-            exprs[idx] = |thm|::StoredExpr {
+            exprs[index] = |thm|::StoredExpr {
                 kind: |thm|::EXPR_OTHER,
                 is_case_literal: false,
                 target_symbol: 0u64,
@@ -729,7 +729,7 @@ machine init_140_stored_exprs_loop(
                 machine_val_plain: false,
                 target_has_params: false
             };
-            init_140_stored_exprs_loop(exprs, idx + 1u64)
+            init_140_stored_exprs_loop(exprs, index + 1u64)
         }
     }
 }
@@ -737,46 +737,46 @@ machine init_140_stored_exprs_loop(
 machine init_80_record_chain_loop(
     records: @mutable [|thm|::FlatRecordDesc],
     fields: @mutable [|thm|::FlatFieldDesc],
-    idx: u64
+    index: u64
 )
-    requires records.length == 80u64 && fields.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires records.length == 80u64 && fields.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {},
         true -> {
-            records[idx] = |thm|::FlatRecordDesc {
-                type_id: idx,
+            records[index] = |thm|::FlatRecordDesc {
+                type_id: index,
                 shape: |thm|::SHAPE_RECORD,
-                fields_start: idx,
+                fields_start: index,
                 fields_len: 1u64,
                 invariants_start: 0u64,
                 invariants_len: 0u64,
                 has_erased_payload: false
             };
-            fields[idx] = match idx < 79u64 {
+            fields[index] = match index < 79u64 {
                 true -> |thm|::FlatFieldDesc {
-                        field_id: idx,
+                        field_id: index,
                         kind: |thm|::SHAPE_RECORD,
-                        scalar_or_type_id: idx + 1u64
+                        scalar_or_type_id: index + 1u64
                     },
                 false -> |thm|::FlatFieldDesc {
-                        field_id: idx,
+                        field_id: index,
                         kind: |thm|::SHAPE_SCALAR,
                         scalar_or_type_id: 42u64
                     }
             };
-            init_80_record_chain_loop(records, fields, idx + 1u64)
+            init_80_record_chain_loop(records, fields, index + 1u64)
         }
     }
 }
 
 machine init_70_arrow_chain_loop(
     nodes: @mutable [|thm|::MathTypeNode],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 72u64 && idx <= 70u64
-    terminates by 70u64 - idx {
-    transition idx < 70u64 {
+    requires nodes.length == 72u64 && index <= 70u64
+    terminates by 70u64 - index {
+    transition index < 70u64 {
         false -> {
             nodes[70u64] = |thm|::MathTypeNode {
                 kind: |thm|::MATH_ORDINARY,
@@ -796,15 +796,15 @@ machine init_70_arrow_chain_loop(
             };
         },
         true -> {
-            nodes[idx] = |thm|::MathTypeNode {
+            nodes[index] = |thm|::MathTypeNode {
                 kind: |thm|::MATH_ARROW,
                 binder_valid: false,
                 domain_node: 71u64,
-                codomain_node: idx + 1u64,
+                codomain_node: index + 1u64,
                 ordinary_shape: |thm|::SHAPE_OTHER,
                 ordinary_type_id: 0u64
             };
-            init_70_arrow_chain_loop(nodes, idx + 1u64)
+            init_70_arrow_chain_loop(nodes, index + 1u64)
         }
     }
 }
@@ -940,24 +940,24 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
 }
 
 machine init_300_deep_rank_expr_tree(
-    src: @mutable [|rk|::RankExprNode],
-    idx: u64
+    source: @mutable [|rk|::RankExprNode],
+    index: u64
 )
-    requires src.length == 302u64 && idx <= 300u64
-    terminates by 300u64 - idx {
-    transition idx < 300u64 {
+    requires source.length == 302u64 && index <= 300u64
+    terminates by 300u64 - index {
+    transition index < 300u64 {
         false -> {},
         true -> {
             // 300 nested EXPR_INDEX nodes: child0 = idx + 1, child1 = 301 (EXPR_INT 7).
             // Node 300 is EXPR_SLOT(0) -> replaced with subject_id (requires stack depth 301 > 256).
-            src[idx] = |rk|::RankExprNode {
+            source[index] = |rk|::RankExprNode {
                 kind: |rk|::EXPR_INDEX,
-                value: idx,
-                child0: idx + 1u64,
+                value: index,
+                child0: index + 1u64,
                 child1: 301u64,
                 call_is_plain_machine: false
             };
-            init_300_deep_rank_expr_tree(src, idx + 1u64)
+            init_300_deep_rank_expr_tree(source, index + 1u64)
         }
     }
 }
@@ -965,16 +965,16 @@ machine init_300_deep_rank_expr_tree(
 public machine test_substitute_measure_slot_above_256_frames()
     satisfies Stage05RankingsAndTheoremsTests::run
     crashes? Trap {
-    mutable src: [|rk|::RankExprNode; 302];
-    init_300_deep_rank_expr_tree(@mutable src[..], 0u64);
-    src[300u64] = |rk|::RankExprNode {
+    mutable source: [|rk|::RankExprNode; 302];
+    init_300_deep_rank_expr_tree(@mutable source[..], 0u64);
+    source[300u64] = |rk|::RankExprNode {
         kind: |rk|::EXPR_SLOT,
         value: 0u64,
         child0: 0u64,
         child1: 0u64,
         call_is_plain_machine: false
     };
-    src[301u64] = |rk|::RankExprNode {
+    source[301u64] = |rk|::RankExprNode {
         kind: |rk|::EXPR_INT,
         value: 7u64,
         child0: 0u64,
@@ -990,7 +990,7 @@ public machine test_substitute_measure_slot_above_256_frames()
     mutable val_stack: [u64; 320];
 
     let ok_res: |rk|::SubstResult = |ep|::substitute_measure_slot(
-        @src[..],
+        @source[..],
         0u64,
         4242u64,
         @mutable out_600[..],
@@ -1006,7 +1006,7 @@ public machine test_substitute_measure_slot_above_256_frames()
 
     // Negative twin 1: 256-frame stack overflows on 300-deep tree and fails closed.
     let short_frames: |rk|::SubstResult = |ep|::substitute_measure_slot(
-        @src[..],
+        @source[..],
         0u64,
         4242u64,
         @mutable out_600[..],
@@ -1019,7 +1019,7 @@ public machine test_substitute_measure_slot_above_256_frames()
 
     // Negative twin 2: undersized out buffer (599 < 600) fails closed.
     let short_out: |rk|::SubstResult = |ep|::substitute_measure_slot(
-        @src[..],
+        @source[..],
         0u64,
         4242u64,
         @mutable out_600[0u64..599u64],

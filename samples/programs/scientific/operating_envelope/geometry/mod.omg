@@ -104,11 +104,11 @@ public machine load(
     ) -> bool8
         requires offset >= 0 && offset < 24 && index >= 0 && index < 8
         terminates? {
-        let a: i32 = packet.values[offset as - |numeric_policy|::Wrapping];
-        let b: i32 = packet.values[(offset + 1) as - |numeric_policy|::Wrapping];
+        let left: i32 = packet.values[offset as - |numeric_policy|::Wrapping];
+        let right: i32 = packet.values[(offset + 1) as - |numeric_policy|::Wrapping];
         let limit: i32 = packet.values[(offset + 2) as - |numeric_policy|::Wrapping];
-        transition a >= -100 && a <= 100 && b >= -100 && b <= 100 && (a != 0 || b != 0) {
-            true -> assign(envelope, packet, index, a, b, limit),
+        transition left >= -100 && left <= 100 && right >= -100 && right <= 100 && (left != 0 || right != 0) {
+            true -> assign(envelope, packet, index, left, right, limit),
             _ -> false
         }
     }
@@ -117,14 +117,14 @@ public machine load(
         envelope: @mutable Envelope,
         packet: @|mod|::Packet,
         index: i32 in |numeric_policy|::Wrapping,
-        a: i32,
-        b: i32,
+        left: i32,
+        right: i32,
         limit: i32
     ) -> bool8
         requires index >= 0 && index < 8
         terminates? {
-        envelope.a[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(a);
-        envelope.b[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(b);
+        envelope.a[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(left);
+        envelope.b[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(right);
         envelope.limit[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(limit) / 1000000.0;
         transition {
             _ -> constraint(envelope, packet, index + 1)
@@ -134,22 +134,22 @@ public machine load(
 
 machine append(
     envelope: @mutable Envelope,
-    x: f64,
-    y: f64
+    first_value: f64,
+    second_value: f64
 ) {
     transition envelope.scratch_count >= 0 && envelope.scratch_count < 32 {
-        true -> write(envelope, x, y),
+        true -> write(envelope, first_value, second_value),
         _ -> overflow(envelope)
     }
 
     machine write(
         envelope: @mutable Envelope,
-        x: f64,
-        y: f64
+        first_value: f64,
+        second_value: f64
     )
         requires envelope.scratch_count >= 0 && envelope.scratch_count < 32 {
-        envelope.scratch_x[envelope.scratch_count as - |numeric_policy|::Wrapping] = x;
-        envelope.scratch_y[envelope.scratch_count as - |numeric_policy|::Wrapping] = y;
+        envelope.scratch_x[envelope.scratch_count as - |numeric_policy|::Wrapping] = first_value;
+        envelope.scratch_y[envelope.scratch_count as - |numeric_policy|::Wrapping] = second_value;
         envelope.scratch_count = envelope.scratch_count + 1;
     }
 
@@ -289,11 +289,11 @@ public machine solve(
         envelope: @mutable Envelope,
         index: i32 in |numeric_policy|::Wrapping,
         vertex: i32 in |numeric_policy|::Wrapping,
-        x: f64,
-        y: f64
+        first_value: f64,
+        second_value: f64
     )
         terminates? {
-        append(envelope, x, y);
+        append(envelope, first_value, second_value);
         transition {
             _ -> edge(envelope, index, vertex + 1)
         }
@@ -382,10 +382,11 @@ public machine solve(
     )
         requires vertex >= 0 && vertex < 32 && next >= 0 && next < 32
         terminates? {
-        let x: f64 = envelope.x[vertex as - |numeric_policy|::Wrapping];
-        let y: f64 = envelope.y[vertex as - |numeric_policy|::Wrapping];
-        let cross: f64 = x * envelope.y[next as - |numeric_policy|::Wrapping] - y * envelope.x[next as - |numeric_policy|::Wrapping];
-        transition x <= 0.0 - envelope.bound + 0.000000001 || x >= envelope.bound - 0.000000001 || y <= 0.0 - envelope.bound + 0.000000001 || y >= envelope.bound - 0.000000001 {
+        let first_value: f64 = envelope.x[vertex as - |numeric_policy|::Wrapping];
+        let second_value: f64 = envelope.y[vertex as - |numeric_policy|::Wrapping];
+        let cross: f64 = first_value * envelope.y[next as - |numeric_policy|::Wrapping] - second_value * envelope.x[next as - |numeric_policy|::Wrapping];
+        transition first_value <= 0.0 - envelope.bound + 0.000000001 || first_value >= envelope.bound - 0.000000001 || second_value <= 0.0 - envelope.bound + 0.000000001
+                || second_value >= envelope.bound - 0.000000001 {
             true -> at_window(envelope, vertex, twice_area + cross),
             _ -> measure(envelope, vertex + 1, twice_area + cross)
         }

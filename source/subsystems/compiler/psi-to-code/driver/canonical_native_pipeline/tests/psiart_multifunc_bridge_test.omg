@@ -857,22 +857,22 @@ machine record_argument(
     machine additional_fields(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
         count: u64,
-        i: u64
+        index: u64
     )
-        requires i <= count && count <= 16
-        terminates by count - i {
-        transition i < count {
+        requires index <= count && count <= 16
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let name: [u8; 3] = [0x66, (48 + i / 10) as u8, (48 + i % 10) as u8];
+                let name: [u8; 3] = [0x66, (48 + index / 10) as u8, (48 + index % 10) as u8];
                 let start: u64 = |canonical_publish|::push_name_bytes(input, @name[..]);
-                input.structural_fields[i] = input.structural_fields[0];
-                input.structural_fields[i].id = 7 + i;
-                input.structural_fields[i].name_start = start;
-                input.structural_fields[i].name_len = name.length;
-                input.record_field_inits[i] = input.record_field_inits[0];
-                input.record_field_inits[i].field_id = 7 + i;
-                additional_fields(input, count, i + 1)
+                input.structural_fields[index] = input.structural_fields[0];
+                input.structural_fields[index].id = 7 + index;
+                input.structural_fields[index].name_start = start;
+                input.structural_fields[index].name_len = name.length;
+                input.record_field_inits[index] = input.record_field_inits[0];
+                input.record_field_inits[index].field_id = 7 + index;
+                additional_fields(input, count, index + 1)
             }
         }
     }
@@ -1271,41 +1271,41 @@ machine check_call(
 
 machine text_has_pair(
     bytes: @[u8],
-    len: u64,
+    byte_length: u64,
     b0: u8,
     b1: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= 4096u64 && len <= bytes.length && idx <= len
-    terminates by len - idx {
-    transition idx + 1u64 < len {
+    requires byte_length <= 4096u64 && byte_length <= bytes.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index + 1u64 < byte_length {
         false -> false,
         true ->
-            match bytes[idx] == b0 && bytes[idx + 1u64] == b1 {
+            match bytes[index] == b0 && bytes[index + 1u64] == b1 {
                 true -> true,
-                false -> text_has_pair(bytes, len, b0, b1, idx + 1u64)
+                false -> text_has_pair(bytes, byte_length, b0, b1, index + 1u64)
             }
     }
 }
 
 machine text_has_u32(
     bytes: @[u8],
-    len: u64,
+    byte_length: u64,
     word: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= 4096u64 && len <= bytes.length && idx <= len
-    terminates by len - idx {
-    transition idx + 3u64 < len {
+    requires byte_length <= 4096u64 && byte_length <= bytes.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index + 3u64 < byte_length {
         false -> false,
         true -> {
             let b0: u8 = (word & 255u32) as u8;
             let b1: u8 = ((word >> 8u32) & 255u32) as u8;
             let b2: u8 = ((word >> 16u32) & 255u32) as u8;
             let b3: u8 = ((word >> 24u32) & 255u32) as u8;
-            match bytes[idx] == b0 && bytes[idx + 1u64] == b1 && bytes[idx + 2u64] == b2 && bytes[idx + 3u64] == b3 {
+            match bytes[index] == b0 && bytes[index + 1u64] == b1 && bytes[index + 2u64] == b2 && bytes[index + 3u64] == b3 {
                 true -> true,
-                false -> text_has_u32(bytes, len, word, idx + 1u64)
+                false -> text_has_u32(bytes, byte_length, word, index + 1u64)
             }
         }
     }
@@ -4341,15 +4341,15 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
 
     machine seed(
         ops: @mutable [|scalar_body|::ScalarOperation],
-        i: u64
+        index: u64
     )
-        requires i <= ops.length
-        terminates by ops.length - i {
-        transition i < ops.length {
+        requires index <= ops.length
+        terminates by ops.length - index {
+        transition index < ops.length {
             true -> {
-                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: i + 1, scalar_type: |scalar_body|::unsigned_type(8) };
-                ops[i] = |scalar_body|::integer_constant(i + 1, value, i % 2, 0);
-                seed(ops, i + 1)
+                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: index + 1, scalar_type: |scalar_body|::unsigned_type(8) };
+                ops[index] = |scalar_body|::integer_constant(index + 1, value, index % 2, 0);
+                seed(ops, index + 1)
             },
             false -> {}
         }
@@ -4423,14 +4423,14 @@ public machine test_dense_value_capacity_and_invalid_references(
 
     machine seed(
         rows: @mutable [|scalar_body|::ScalarValue],
-        i: u64
+        index: u64
     )
-        requires i <= rows.length && rows.length <= |abstract_ir|::MAX_ABSTRACT_VREGS
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length && rows.length <= |abstract_ir|::MAX_ABSTRACT_VREGS
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                rows[i].id = 3146 + i * 256;
-                seed(rows, i + 1)
+                rows[index].id = 3146 + index * 256;
+                seed(rows, index + 1)
             },
             false -> {}
         }
@@ -4522,23 +4522,23 @@ public machine test_checked_mutual_transfers_reach_linux_emission(
 
 machine checked_text_has_u32(
     image_output: @[u8],
-    res: |driver|::CanonicalNativeResult,
+    outcome: |driver|::CanonicalNativeResult,
     needle: u32
 ) -> bool8 {
-    transition res.text_file_offset <= image_output.length && res.text_byte_length <= 4096u64 && res.text_byte_length <= image_output.length - res.text_file_offset {
-        true -> text_has_u32(@image_output[res.text_file_offset..], res.text_byte_length, needle, 0u64),
+    transition outcome.text_file_offset <= image_output.length && outcome.text_byte_length <= 4096u64 && outcome.text_byte_length <= image_output.length - outcome.text_file_offset {
+        true -> text_has_u32(@image_output[outcome.text_file_offset..], outcome.text_byte_length, needle, 0u64),
         false -> false
     }
 }
 
 machine checked_text_has_pair(
     image_output: @[u8],
-    res: |driver|::CanonicalNativeResult,
+    outcome: |driver|::CanonicalNativeResult,
     first: u8,
     second: u8
 ) -> bool8 {
-    transition res.text_file_offset <= image_output.length && res.text_byte_length <= 4096u64 && res.text_byte_length <= image_output.length - res.text_file_offset {
-        true -> text_has_pair(@image_output[res.text_file_offset..], res.text_byte_length, first, second, 0u64),
+    transition outcome.text_file_offset <= image_output.length && outcome.text_byte_length <= 4096u64 && outcome.text_byte_length <= image_output.length - outcome.text_file_offset {
+        true -> text_has_pair(@image_output[outcome.text_file_offset..], outcome.text_byte_length, first, second, 0u64),
         false -> false
     }
 }

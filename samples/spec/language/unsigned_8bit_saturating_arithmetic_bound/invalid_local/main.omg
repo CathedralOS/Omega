@@ -11,11 +11,11 @@ machine add_local(
 ) -> i32
     requires lhs >= 40u8 && lhs <= 85u8
     requires rhs >= 10u8 && rhs <= 20u8 {
-    let l: u8 = lhs;
-    let r: u8 = rhs;
-    let a: u8 in |numeric_policy|::Saturating = l as + |numeric_policy|::Saturating;
-    let b: u8 in |numeric_policy|::Saturating = r as + |numeric_policy|::Saturating;
-    let s_sat: u8 in |numeric_policy|::Saturating = a + b;
+    let length: u8 = lhs;
+    let range_value: u8 = rhs;
+    let first_byte: u8 in |numeric_policy|::Saturating = length as + |numeric_policy|::Saturating;
+    let byte: u8 in |numeric_policy|::Saturating = range_value as + |numeric_policy|::Saturating;
+    let s_sat: u8 in |numeric_policy|::Saturating = first_byte + byte;
     let sum: u8 = s_sat as - |numeric_policy|::Saturating;
     let headroom: u8 = 100u8 - sum;
     let margin: u8 = sum - 50u8;
@@ -37,8 +37,8 @@ machine add_local(
 
 machine main()
     crashes? Trap {
-    let res: i32 = add_local(60u8, 15u8);
-    transition res == 0 {
+    let outcome: i32 = add_local(60u8, 15u8);
+    transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }

@@ -366,8 +366,17 @@ public machine test_order_preserving_expanded_member_dedup()
         }
     ];
     mutable keep: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    let z: |da|::IndexedMemberKey = |da|::IndexedMemberKey { key: invalid_member, original_index: 0u64 };
-    mutable indexed_keys: [|da|::IndexedMemberKey; 8] = [z, z, z, z, z, z, z, z];
+    let third_value: |da|::IndexedMemberKey = |da|::IndexedMemberKey { key: invalid_member, original_index: 0u64 };
+    mutable indexed_keys: [|da|::IndexedMemberKey; 8] = [
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value
+    ];
 
     let kept_count: u64 = |da|::deduplicate_expanded_members_ordered(@mutable members[..], 8u64, @mutable keep[..], @mutable indexed_keys[..]);
     require_true(kept_count == 6u64);

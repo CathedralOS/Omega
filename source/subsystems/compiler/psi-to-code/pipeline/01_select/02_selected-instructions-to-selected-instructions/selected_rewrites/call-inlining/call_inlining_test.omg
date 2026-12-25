@@ -328,23 +328,23 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     machine fill_wide_chain(
         rows: @mutable [|bsp|::FlatFunctionCallGraphRow],
         pool: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires i <= rows.length && rows.length <= 20u64 && rows.length <= pool.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length && rows.length <= 20u64 && rows.length <= pool.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> {},
             true -> {
-                rows[i].machine_id = 100u64 + i;
-                match i + 1u64 < rows.length {
+                rows[index].machine_id = 100u64 + index;
+                match index + 1u64 < rows.length {
                     true -> {
-                        rows[i].body_call_offset = i;
-                        rows[i].body_call_count = 1u64;
-                        pool[i] = 101u64 + i;
+                        rows[index].body_call_offset = index;
+                        rows[index].body_call_count = 1u64;
+                        pool[index] = 101u64 + index;
                     },
                     false -> {}
                 };
-                fill_wide_chain(rows, pool, i + 1u64)
+                fill_wide_chain(rows, pool, index + 1u64)
             }
         }
     }
@@ -1318,20 +1318,20 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
 
     machine init_wide_slots(
         slots: @mutable [|elig|::OutgoingArgumentSlotRow],
-        i: u64
+        index: u64
     )
-        requires slots.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires slots.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             true -> {
-                slots[i] = |elig|::OutgoingArgumentSlotRow {
+                slots[index] = |elig|::OutgoingArgumentSlotRow {
                     invocation_site_id: 1u64,
-                    argument_index: i,
+                    argument_index: index,
                     role: |elig|::OUTGOING_ROLE_ARGUMENT,
-                    abi_stack_byte_offset: i * 16u64,
+                    abi_stack_byte_offset: index * 16u64,
                     byte_size: 16u64
                 };
-                init_wide_slots(slots, i + 1u64)
+                init_wide_slots(slots, index + 1u64)
             },
             _ -> {}
         }
@@ -1339,19 +1339,19 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
 
     machine init_chain_with_cycle(
         blocks: @mutable [|ip|::CfgBlock],
-        i: u64
+        index: u64
     )
         requires
-        blocks.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        blocks.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             true -> {
-                let next: u64 = match i == 19u64 {
+                let next: u64 = match index == 19u64 {
                     true -> 17u64,
-                    _ -> i + 1u64
+                    _ -> index + 1u64
                 };
-                blocks[i] = |ip|::CfgBlock { succ_0: next, succ_1: 0u64, succ_count: 1u64 };
-                init_chain_with_cycle(blocks, i + 1u64)
+                blocks[index] = |ip|::CfgBlock { succ_0: next, succ_1: 0u64, succ_count: 1u64 };
+                init_chain_with_cycle(blocks, index + 1u64)
             },
             _ -> {}
         }
@@ -1362,17 +1362,17 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
         in_cycle: @mutable [bool8],
         visited: @mutable [bool8],
         queue: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires preds.length == 20u64 && in_cycle.length == 20u64 && visited.length == 20u64 && queue.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires preds.length == 20u64 && in_cycle.length == 20u64 && visited.length == 20u64 && queue.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             true -> {
-                preds[i] = 99u64;
-                in_cycle[i] = true;
-                visited[i] = true;
-                queue[i] = 19u64;
-                poison_buffers(preds, in_cycle, visited, queue, i + 1u64)
+                preds[index] = 99u64;
+                in_cycle[index] = true;
+                visited[index] = true;
+                queue[index] = 19u64;
+                poison_buffers(preds, in_cycle, visited, queue, index + 1u64)
             },
             _ -> {}
         }
@@ -2098,21 +2098,21 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
 
     machine fill_outgoing_slots(
         slots: @mutable [|elig|::OutgoingArgumentSlotRow],
-        idx: u64
+        index: u64
     )
-        requires slots.length == 20u64 && idx <= slots.length
-        terminates by slots.length - idx {
-        transition idx < slots.length {
+        requires slots.length == 20u64 && index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
             false -> {},
             true -> {
-                slots[idx] = |elig|::OutgoingArgumentSlotRow {
+                slots[index] = |elig|::OutgoingArgumentSlotRow {
                     invocation_site_id: 11u64,
-                    argument_index: idx,
+                    argument_index: index,
                     role: |elig|::OUTGOING_ROLE_ARGUMENT,
-                    abi_stack_byte_offset: idx * 8u64,
+                    abi_stack_byte_offset: index * 8u64,
                     byte_size: 8u64
                 };
-                fill_outgoing_slots(slots, idx + 1u64)
+                fill_outgoing_slots(slots, index + 1u64)
             }
         }
     }
@@ -2120,16 +2120,16 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
     machine fill_demoted_rows(
         matches: @mutable [bool8],
         keys: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires matches.length == keys.length && idx <= matches.length
-        terminates by matches.length - idx {
-        transition idx < matches.length {
+        requires matches.length == keys.length && index <= matches.length
+        terminates by matches.length - index {
+        transition index < matches.length {
             false -> {},
             true -> {
-                matches[idx] = false;
-                keys[idx] = idx;
-                fill_demoted_rows(matches, keys, idx + 1u64)
+                matches[index] = false;
+                keys[index] = index;
+                fill_demoted_rows(matches, keys, index + 1u64)
             }
         }
     }
@@ -2137,52 +2137,52 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
     machine build_72_block_csr(
         offsets: @mutable [u64],
         targets: @mutable [u64],
-        blk: u64,
+        block: u64,
         cursor: u64
     )
-        requires offsets.length == 73u64 && targets.length == 74u64 && blk <= 72u64 && cursor <= 74u64
-        terminates by 72u64 - blk {
-        transition blk < 72u64 {
+        requires offsets.length == 73u64 && targets.length == 74u64 && block <= 72u64 && cursor <= 74u64
+        terminates by 72u64 - block {
+        transition block < 72u64 {
             false -> {
                 offsets[72] = cursor;
             },
             true -> {
-                offsets[blk] = cursor;
-                match blk == 66u64 {
+                offsets[block] = cursor;
+                match block == 66u64 {
                     true -> {
                         transition cursor + 2u64 <= targets.length {
                             true -> {
                                 targets[cursor] = 66u64;
                                 targets[cursor + 1u64] = 67u64;
-                                build_72_block_csr(offsets, targets, blk + 1u64, cursor + 2u64)
+                                build_72_block_csr(offsets, targets, block + 1u64, cursor + 2u64)
                             },
                             false -> {}
                         }
                     },
                     false ->
-                        match blk == 70u64 {
+                        match block == 70u64 {
                             true -> {
                                 transition cursor + 2u64 <= targets.length {
                                     true -> {
                                         targets[cursor] = 68u64;
                                         targets[cursor + 1u64] = 71u64;
-                                        build_72_block_csr(offsets, targets, blk + 1u64, cursor + 2u64)
+                                        build_72_block_csr(offsets, targets, block + 1u64, cursor + 2u64)
                                     },
                                     false -> {}
                                 }
                             },
                             false ->
-                                match blk < 71u64 {
+                                match block < 71u64 {
                                     true -> {
                                         transition cursor + 1u64 <= targets.length {
                                             true -> {
-                                                targets[cursor] = blk + 1u64;
-                                                build_72_block_csr(offsets, targets, blk + 1u64, cursor + 1u64)
+                                                targets[cursor] = block + 1u64;
+                                                build_72_block_csr(offsets, targets, block + 1u64, cursor + 1u64)
                                             },
                                             false -> {}
                                         }
                                     },
-                                    false -> build_72_block_csr(offsets, targets, blk + 1u64, cursor)
+                                    false -> build_72_block_csr(offsets, targets, block + 1u64, cursor)
                                 }
                         }
                 }
@@ -2192,25 +2192,25 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
 
     machine build_72_jump_blocks(
         blocks: @mutable [|cfg|::TrivialJumpBlockRow],
-        idx: u64
+        index: u64
     )
         requires
-        blocks.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx {
-        transition idx < 72u64 {
+        blocks.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let target_id: u64 = match idx == 69u64 {
+                let target_id: u64 = match index == 69u64 {
                     true -> 1070u64,
                     false ->
-                        match idx == 70u64 {
+                        match index == 70u64 {
                             true -> 1069u64,
-                            false -> 1000u64 + idx + 1u64
+                            false -> 1000u64 + index + 1u64
                         }
                 };
-                let is_triv: bool8 = idx == 65u64 || idx == 66u64 || idx == 67u64 || idx == 69u64 || idx == 70u64;
-                blocks[idx] = |cfg|::TrivialJumpBlockRow {
-                    block_id: 1000u64 + idx,
+                let is_triv: bool8 = index == 65u64 || index == 66u64 || index == 67u64 || index == 69u64 || index == 70u64;
+                blocks[index] = |cfg|::TrivialJumpBlockRow {
+                    block_id: 1000u64 + index,
                     origin: |cfg|::ORIGIN_SOURCE,
                     inst_count: match is_triv {
                         true -> 0u64,
@@ -2222,7 +2222,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
                     jump_has_live_bindings_or_payload: false,
                     jump_has_work_edges_or_obligations: false
                 };
-                build_72_jump_blocks(blocks, idx + 1u64)
+                build_72_jump_blocks(blocks, index + 1u64)
             }
         }
     }
@@ -2333,41 +2333,41 @@ public machine test_unbounded_bottom_up_order_and_baseline_simd()
 
     machine build_20_flat_funcs(
         funcs: @mutable [|bsp|::FlatFunctionCallGraphRow],
-        idx: u64
+        index: u64
     )
-        requires funcs.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx {
-        transition idx < 20u64 {
+        requires funcs.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> {},
             true -> {
-                let off: u64 = match idx == 0u64 {
+                let offset: u64 = match index == 0u64 {
                     true -> 0u64,
                     false ->
-                        match idx == 18u64 {
+                        match index == 18u64 {
                             true -> 12u64,
                             false ->
-                                match idx == 19u64 {
+                                match index == 19u64 {
                                     true -> 13u64,
                                     false -> 0u64
                                 }
                         }
                 };
-                let cnt: u64 = match idx == 0u64 {
+                let count: u64 = match index == 0u64 {
                     true -> 12u64,
                     false ->
-                        match idx == 18u64 || idx == 19u64 {
+                        match index == 18u64 || index == 19u64 {
                             true -> 1u64,
                             false -> 0u64
                         }
                 };
-                funcs[idx] = |bsp|::FlatFunctionCallGraphRow {
-                    machine_id: 100u64 + idx,
-                    body_call_offset: off,
-                    body_call_count: cnt,
+                funcs[index] = |bsp|::FlatFunctionCallGraphRow {
+                    machine_id: 100u64 + index,
+                    body_call_offset: offset,
+                    body_call_count: count,
                     tail_call_target: 0u64,
                     has_tail_call_target: false
                 };
-                build_20_flat_funcs(funcs, idx + 1u64)
+                build_20_flat_funcs(funcs, index + 1u64)
             }
         }
     }
@@ -2375,17 +2375,17 @@ public machine test_unbounded_bottom_up_order_and_baseline_simd()
     machine find_in_order(
         order: @[u64],
         target: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= order.length
+        requires index <= order.length
         ensures result <= order.length
-        terminates by order.length - idx {
-        transition idx < order.length {
+        terminates by order.length - index {
+        transition index < order.length {
             false -> order.length,
             true ->
-                match order[idx] == target {
-                    true -> idx,
-                    false -> find_in_order(order, target, idx + 1u64)
+                match order[index] == target {
+                    true -> index,
+                    false -> find_in_order(order, target, index + 1u64)
                 }
         }
     }

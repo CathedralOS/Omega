@@ -2,16 +2,16 @@
 // Expected exit: 0
 
 machine mask_byte(
-    val: u64
+    value: u64
 ) -> u64
     ensures result <= 255u64 {
-    val & 255u64
+    value & 255u64
 }
 
 machine exercise(
-    val: u64
+    value: u64
 ) -> u64 {
-    let masked: u64 = mask_byte(val);
+    let masked: u64 = mask_byte(value);
     let diff: u64 = 255u64 - masked;
     diff
 }

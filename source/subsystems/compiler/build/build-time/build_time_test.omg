@@ -79,7 +79,7 @@ public machine test_demand_execution_order_and_cycles()
         }
     ];
     let deps: [u64; 4] = [20u64, 30u64, 40u64, 40u64];
-    let res: |dm|::ExecutionOrderResult = |dm|::execution_order(
+    let outcome: |dm|::ExecutionOrderResult = |dm|::execution_order(
         @jobs[..],
         @deps[..],
         @mutable job_handles[..],
@@ -88,7 +88,7 @@ public machine test_demand_execution_order_and_cycles()
         @mutable stack_edge[..],
         @mutable out_order[..]
     );
-    require_true(res.ok && res.status == |dm|::ORDER_OK && res.count == 4);
+    require_true(outcome.ok && outcome.status == |dm|::ORDER_OK && outcome.count == 4);
     require_true(out_order[0] == 3 && out_order[1] == 1 && out_order[2] == 2 && out_order[3] == 0);
 
     // Cycle: app 1 -> app 2 -> app 1

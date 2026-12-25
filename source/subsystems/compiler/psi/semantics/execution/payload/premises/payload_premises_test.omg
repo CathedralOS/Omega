@@ -26,23 +26,23 @@ machine require_true(
 machine verify_ranks_monotonic(
     rows: @[|pp|::PremiseRow],
     count: u64,
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_key: u64,
     prev_rank: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
+    requires index <= count
+    terminates by count - index {
     match count <= rows.length {
         false -> false,
         true ->
-            match idx == count {
+            match index == count {
                 true -> true,
                 false -> {
-                    let row: |pp|::PremiseRow = rows[idx];
+                    let row: |pp|::PremiseRow = rows[index];
                     match has_prev && (prev_key >= row.key || prev_rank >= row.rank) {
                         true -> false,
-                        false -> verify_ranks_monotonic(rows, count, idx + 1u64, true, row.key, row.rank)
+                        false -> verify_ranks_monotonic(rows, count, index + 1u64, true, row.key, row.rank)
                     }
                 }
             }
@@ -64,15 +64,15 @@ public machine test_premise_table_ranks_and_renumbering()
         empty_row,
         empty_row
     ];
-    let r1: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], 0u64, 100u64, true, 4u64);
-    require_true(r1.ok && r1.new_count == 1u64 && r1.rank == 4u64 && !r1.renumbered);
+    let second_value: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], 0u64, 100u64, true, 4u64);
+    require_true(second_value.ok && second_value.new_count == 1u64 && second_value.rank == 4u64 && !second_value.renumbered);
 
     // Re-interning existing key returns same rank without changing count.
-    let r1_dup: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r1.new_count, 100u64, true, 4u64);
+    let r1_dup: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], second_value.new_count, 100u64, true, 4u64);
     require_true(r1_dup.ok && r1_dup.new_count == 1u64 && r1_dup.rank == 4u64 && !r1_dup.renumbered);
 
     // Insert 200 -> rank 8.
-    let r2: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r1.new_count, 200u64, true, 4u64);
+    let r2: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], second_value.new_count, 200u64, true, 4u64);
     require_true(r2.ok && r2.new_count == 2u64 && r2.rank == 8u64 && !r2.renumbered);
 
     // Bisect between 100 (rank 4) and 200 (rank 8): 150 -> rank 6.
@@ -148,14 +148,14 @@ public machine test_canonical_premise_lattice_and_retirement()
     require_true(!unsorted_merge.changed && unsorted_merge.new_len == 0u64);
 
     // retain_common_premises: intersection keeps [10, 30] and reports changed=true; second call unchanged; unsorted fails closed.
-    mutable buf: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    mutable buffer: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let incoming: [u64; 3] = [10u64, 25u64, 30u64];
-    let cut1: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buf[..], 4u64, @incoming[..]);
-    require_true(cut1.changed && cut1.new_len == 2u64 && buf[0u64] == 10u64 && buf[1u64] == 30u64);
-    let cut2: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buf[..], cut1.new_len, @incoming[..]);
+    let cut1: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buffer[..], 4u64, @incoming[..]);
+    require_true(cut1.changed && cut1.new_len == 2u64 && buffer[0u64] == 10u64 && buffer[1u64] == 30u64);
+    let cut2: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buffer[..], cut1.new_len, @incoming[..]);
     require_true(!cut2.changed && cut2.new_len == 2u64);
     let unsorted_incoming: [u64; 2] = [30u64, 10u64];
-    let cut_unsorted: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buf[..], cut1.new_len, @unsorted_incoming[..]);
+    let cut_unsorted: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buffer[..], cut1.new_len, @unsorted_incoming[..]);
     require_true(cut_unsorted.changed && cut_unsorted.new_len == 0u64);
 
     // retain_captured_premises: keeps elements in local U common; unsorted fails closed to 0.

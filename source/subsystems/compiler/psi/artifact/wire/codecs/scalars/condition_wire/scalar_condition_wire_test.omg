@@ -34,37 +34,37 @@ machine assert_eq_u64(
 public machine test_bigint_round_trip_and_noncanonical_rejection()
     satisfies ScalarConditionWireTests::run
     crashes? Trap {
-    mutable buf: [u8; 64];
+    mutable buffer: [u8; 64];
     let words_ok: [u64; 2] = [0u64, 42u64];
-    let w_ok: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buf[..], 0u64, true, @words_ok[..]);
+    let w_ok: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buffer[..], 0u64, true, @words_ok[..]);
     assert_eq_u32(w_ok.code, |scw|::OK);
-    let r_ok: |scw|::DecodeBigInt = |scw|::decode_bigint(@buf[..], 0u64);
+    let r_ok: |scw|::DecodeBigInt = |scw|::decode_bigint(@buffer[..], 0u64);
     assert_eq_u32(r_ok.code, |scw|::OK);
     assert_eq_u64(r_ok.word_count, 2u64);
     assert_eq_u64(r_ok.offset, w_ok.offset);
 
     // Negative zero (-0 with empty words) rejects on both encode and decode.
     let empty_words: [u64; 0] = [];
-    let w_neg0: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buf[..], 0u64, true, @empty_words[..]);
+    let w_neg0: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buffer[..], 0u64, true, @empty_words[..]);
     assert_eq_u32(w_neg0.code, |scw|::ERR_NONCANONICAL_BIGINT);
-    let _r0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], 0u64, 1u8);
-    let _r1: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], 1u64, 0u32);
-    assert_eq_u32(|scw|::decode_bigint(@buf[..], 0u64).code, |scw|::ERR_NONCANONICAL_BIGINT);
+    let _r0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], 0u64, 1u8);
+    let _r1: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buffer[..], 1u64, 0u32);
+    assert_eq_u32(|scw|::decode_bigint(@buffer[..], 0u64).code, |scw|::ERR_NONCANONICAL_BIGINT);
 
     // Trailing zero word [9, 0] rejects on both encode and decode.
     let trailing_zero: [u64; 2] = [9u64, 0u64];
-    let w_tz: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buf[..], 0u64, false, @trailing_zero[..]);
+    let w_tz: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buffer[..], 0u64, false, @trailing_zero[..]);
     assert_eq_u32(w_tz.code, |scw|::ERR_NONCANONICAL_BIGINT);
-    let _t0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], 0u64, 0u8);
-    let _t1: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], 1u64, 2u32);
-    let _t2: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], 5u64, 9u64);
-    let _t3: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], 13u64, 0u64);
-    assert_eq_u32(|scw|::decode_bigint(@buf[..], 0u64).code, |scw|::ERR_NONCANONICAL_BIGINT);
+    let _t0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], 0u64, 0u8);
+    let _t1: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buffer[..], 1u64, 2u32);
+    let _t2: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buffer[..], 5u64, 9u64);
+    let _t3: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buffer[..], 13u64, 0u64);
+    assert_eq_u32(|scw|::decode_bigint(@buffer[..], 0u64).code, |scw|::ERR_NONCANONICAL_BIGINT);
 
     // Huge count exceeding remaining bytes rejects with ERR_UNEXPECTED_END.
-    let _c0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], 0u64, 0u8);
-    let _c1: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], 1u64, 4294967295u32);
-    assert_eq_u32(|scw|::decode_bigint(@buf[..], 0u64).code, |scw|::ERR_UNEXPECTED_END);
+    let _c0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], 0u64, 0u8);
+    let _c1: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buffer[..], 1u64, 4294967295u32);
+    assert_eq_u32(|scw|::decode_bigint(@buffer[..], 0u64).code, |scw|::ERR_UNEXPECTED_END);
 }
 
 public machine test_range_condition_frame_and_tag_validation()
@@ -77,71 +77,71 @@ public machine test_range_condition_frame_and_tag_validation()
 
     // Encode a valid range condition frame:
     // Subject::Declaration(7) + Role::Prerequisite + Req::AddressModel + 2 steps (Obs::Application(3), Add).
-    mutable buf: [u8; 64];
-    let c0: |scw|::DecodeCursor = |scw|::encode_subject(@mutable buf[..], 0u64, |scw|::SUBJECT_DECLARATION, 7u64);
-    let c1: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c0.offset, |scw|::ROLE_PREREQUISITE);
-    let c2: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c1.offset, |scw|::REQ_ADDRESS_MODEL);
-    let c3: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], c2.offset, 2u32);
-    let c4: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c3.offset, |scw|::STEP_OBSERVATION);
-    let c5: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c4.offset, |scw|::OBS_APPLICATION);
-    let c6: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], c5.offset, 3u64);
-    let c7: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c6.offset, |scw|::STEP_ADD);
+    mutable buffer: [u8; 64];
+    let c0: |scw|::DecodeCursor = |scw|::encode_subject(@mutable buffer[..], 0u64, |scw|::SUBJECT_DECLARATION, 7u64);
+    let c1: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], c0.offset, |scw|::ROLE_PREREQUISITE);
+    let c2: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], c1.offset, |scw|::REQ_ADDRESS_MODEL);
+    let c3: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buffer[..], c2.offset, 2u32);
+    let c4: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], c3.offset, |scw|::STEP_OBSERVATION);
+    let c5: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], c4.offset, |scw|::OBS_APPLICATION);
+    let c6: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buffer[..], c5.offset, 3u64);
+    let c7: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], c6.offset, |scw|::STEP_ADD);
     assert_eq_u32(c7.code, |scw|::OK);
 
-    let dec: |scw|::DecodeCursor = |scw|::decode_range_condition_frame(@buf[..], 0u64);
+    let dec: |scw|::DecodeCursor = |scw|::decode_range_condition_frame(@buffer[..], 0u64);
     assert_eq_u32(dec.code, |scw|::OK);
     assert_eq_u64(dec.offset, c7.offset);
 
     // Corrupt role tag rejects with ERR_INVALID_ROLE_TAG.
-    let _c_corrupt: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c0.offset, 99u8);
-    assert_eq_u32(|scw|::decode_range_condition_frame(@buf[..], 0u64).code, |scw|::ERR_INVALID_ROLE_TAG);
+    let _c_corrupt: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], c0.offset, 99u8);
+    assert_eq_u32(|scw|::decode_range_condition_frame(@buffer[..], 0u64).code, |scw|::ERR_INVALID_ROLE_TAG);
 
     // Restore role, corrupt step count to huge value -> ERR_UNEXPECTED_END.
-    let _c_restore: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c0.offset, |scw|::ROLE_RESULT);
-    let _c_bad: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], c2.offset, 1000000u32);
-    assert_eq_u32(|scw|::decode_range_condition_frame(@buf[..], 0u64).code, |scw|::ERR_UNEXPECTED_END);
+    let _c_restore: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], c0.offset, |scw|::ROLE_RESULT);
+    let _c_bad: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buffer[..], c2.offset, 1000000u32);
+    assert_eq_u32(|scw|::decode_range_condition_frame(@buffer[..], 0u64).code, |scw|::ERR_UNEXPECTED_END);
 
     // Zero application identity must fail closed on encode and decode.
-    assert_eq_u32(|scw|::encode_subject(@mutable buf[..], 0u64, |scw|::SUBJECT_APPLICATION, 0u64).code, |scw|::ERR_ZERO_IDENTITY);
-    let _zs0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], 0u64, |scw|::SUBJECT_APPLICATION);
-    let _zs1: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], 1u64, 0u64);
-    assert_eq_u32(|scw|::decode_subject(@buf[..], 0u64).code, |scw|::ERR_ZERO_IDENTITY);
-    let _zo0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], 0u64, |scw|::OBS_APPLICATION);
-    let _zo1: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], 1u64, 0u64);
-    assert_eq_u32(|scw|::decode_observation(@buf[..], 0u64).code, |scw|::ERR_ZERO_IDENTITY);
+    assert_eq_u32(|scw|::encode_subject(@mutable buffer[..], 0u64, |scw|::SUBJECT_APPLICATION, 0u64).code, |scw|::ERR_ZERO_IDENTITY);
+    let _zs0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], 0u64, |scw|::SUBJECT_APPLICATION);
+    let _zs1: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buffer[..], 1u64, 0u64);
+    assert_eq_u32(|scw|::decode_subject(@buffer[..], 0u64).code, |scw|::ERR_ZERO_IDENTITY);
+    let _zo0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], 0u64, |scw|::OBS_APPLICATION);
+    let _zo1: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buffer[..], 1u64, 0u64);
+    assert_eq_u32(|scw|::decode_observation(@buffer[..], 0u64).code, |scw|::ERR_ZERO_IDENTITY);
 
     // OBS_ENTRY_RESULT decodes full multi-byte ScalarType (Integer FixedUnsigned u64 = 4 bytes) and rejects invalid tags/zero IDs.
-    let e0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], 0u64, |scw|::OBS_ENTRY_RESULT);
-    let e1: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], e0.offset, 1u64);
-    let e2: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], e1.offset, 2u64);
-    let e3: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], e2.offset, 3u64);
-    let e4: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], e3.offset, 2u8); // ScalarType::Integer
-    let e5: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], e4.offset, 2u8); // Fixed Unsigned
-    let e6: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], e5.offset, 64u8); // width lo = 64
-    let e7: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], e6.offset, 0u8); // width hi = 0
+    let e0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], 0u64, |scw|::OBS_ENTRY_RESULT);
+    let e1: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buffer[..], e0.offset, 1u64);
+    let e2: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buffer[..], e1.offset, 2u64);
+    let e3: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buffer[..], e2.offset, 3u64);
+    let e4: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], e3.offset, 2u8); // ScalarType::Integer
+    let e5: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], e4.offset, 2u8); // Fixed Unsigned
+    let e6: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], e5.offset, 64u8); // width lo = 64
+    let e7: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], e6.offset, 0u8); // width hi = 0
     assert_eq_u32(e7.code, |scw|::OK);
     assert_eq_u64(e7.offset, 29u64);
-    let dec_er: |scw|::DecodeCursor = |scw|::decode_observation(@buf[0u64..29u64], 0u64);
+    let dec_er: |scw|::DecodeCursor = |scw|::decode_observation(@buffer[0u64..29u64], 0u64);
     assert_eq_u32(dec_er.code, |scw|::OK);
     assert_eq_u64(dec_er.offset, 29u64);
 
     // Fixed integer width accepts 4096 (0x1000) and refuses 4097 (0x1001).
-    _ = |scw|::write_u8(@mutable buf[..], e5.offset, 0u8);
-    _ = |scw|::write_u8(@mutable buf[..], e6.offset, 16u8);
-    assert_eq_u32(|scw|::decode_observation(@buf[0u64..29u64], 0u64).code, |scw|::OK);
-    _ = |scw|::write_u8(@mutable buf[..], e5.offset, 1u8);
-    _ = |scw|::write_u8(@mutable buf[..], e6.offset, 16u8);
-    assert_eq_u32(|scw|::decode_observation(@buf[0u64..29u64], 0u64).code, |scw|::ERR_INVALID_SCALAR_TYPE);
+    _ = |scw|::write_u8(@mutable buffer[..], e5.offset, 0u8);
+    _ = |scw|::write_u8(@mutable buffer[..], e6.offset, 16u8);
+    assert_eq_u32(|scw|::decode_observation(@buffer[0u64..29u64], 0u64).code, |scw|::OK);
+    _ = |scw|::write_u8(@mutable buffer[..], e5.offset, 1u8);
+    _ = |scw|::write_u8(@mutable buffer[..], e6.offset, 16u8);
+    assert_eq_u32(|scw|::decode_observation(@buffer[0u64..29u64], 0u64).code, |scw|::ERR_INVALID_SCALAR_TYPE);
 
     // Address integer width accepts 128 and refuses 129.
-    _ = |scw|::write_u8(@mutable buf[..], e4.offset, 3u8);
-    _ = |scw|::write_u8(@mutable buf[..], e5.offset, 128u8);
-    _ = |scw|::write_u8(@mutable buf[..], e6.offset, 0u8);
-    assert_eq_u32(|scw|::decode_observation(@buf[0u64..29u64], 0u64).code, |scw|::OK);
-    _ = |scw|::write_u8(@mutable buf[..], e5.offset, 129u8);
-    assert_eq_u32(|scw|::decode_observation(@buf[0u64..29u64], 0u64).code, |scw|::ERR_INVALID_SCALAR_TYPE);
+    _ = |scw|::write_u8(@mutable buffer[..], e4.offset, 3u8);
+    _ = |scw|::write_u8(@mutable buffer[..], e5.offset, 128u8);
+    _ = |scw|::write_u8(@mutable buffer[..], e6.offset, 0u8);
+    assert_eq_u32(|scw|::decode_observation(@buffer[0u64..29u64], 0u64).code, |scw|::OK);
+    _ = |scw|::write_u8(@mutable buffer[..], e5.offset, 129u8);
+    assert_eq_u32(|scw|::decode_observation(@buffer[0u64..29u64], 0u64).code, |scw|::ERR_INVALID_SCALAR_TYPE);
 
     // Invalid ScalarType tag (255) on OBS_ENTRY_RESULT must fail closed.
-    let _ebad: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], e3.offset, 255u8);
-    assert_eq_u32(|scw|::decode_observation(@buf[0u64..29u64], 0u64).code, |scw|::ERR_INVALID_SCALAR_TYPE);
+    let _ebad: |scw|::DecodeCursor = |scw|::write_u8(@mutable buffer[..], e3.offset, 255u8);
+    assert_eq_u32(|scw|::decode_observation(@buffer[0u64..29u64], 0u64).code, |scw|::ERR_INVALID_SCALAR_TYPE);
 }

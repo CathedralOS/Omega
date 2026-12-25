@@ -31,11 +31,11 @@ machine check(
 machine file(
     id: u64,
     start: u64,
-    len: u64
+    length: u64
 ) -> |custody|::SourceFile {
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: len },
+        source: |custody|::TextSpan { start: start, len: length },
         ..
     }
 }
@@ -222,14 +222,14 @@ public machine test_mathematical_symbols_use_their_own_binders()
     let other: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "other"), |side|::NS_MATHEMATICAL);
     check(same != 0 && other != 0 && same != other);
     check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) == 0);
-    let x: u32 = |side|::lookup_name_id(@symbols.names, "x");
-    let a: u32 = |side|::lookup_lexical(@symbols, same, x, |side|::NS_VALUE);
-    let b: u32 = |side|::lookup_lexical(@symbols, other, x, |side|::NS_VALUE);
-    check(a != 0 && b != 0 && a != b);
-    check(symbols.expr_syms[0] == a && symbols.expr_syms[1] == b);
+    let first_value: u32 = |side|::lookup_name_id(@symbols.names, "x");
+    let left: u32 = |side|::lookup_lexical(@symbols, same, first_value, |side|::NS_VALUE);
+    let right: u32 = |side|::lookup_lexical(@symbols, other, first_value, |side|::NS_VALUE);
+    check(left != 0 && right != 0 && left != right);
+    check(symbols.expr_syms[0] == left && symbols.expr_syms[1] == right);
     let generic: u32 = |side|::lookup_lexical(@symbols, same, |side|::lookup_name_id(@symbols.names, "T"), |side|::NS_TYPE);
     check(generic != 0 && symbols.type_syms[0] == generic && symbols.type_syms[1] == generic);
-    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, x, |side|::NS_VALUE) == 0);
+    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, first_value, |side|::NS_VALUE) == 0);
 
     mutable typed: |typed_side|::TypedSyntaxSideTable;
     |envelope|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
@@ -237,7 +237,7 @@ public machine test_mathematical_symbols_use_their_own_binders()
     let rigid: u32 = symbol_type(@typed, generic);
     check(rigid != 0 && symbol_type(@typed, same) == rigid && typed.expr_types[0] == rigid);
     check(symbol_type(@typed, other) == |typed_side|::TYPE_U64 && typed.expr_types[1] == |typed_side|::TYPE_U64);
-    check(symbol_type(@typed, a) == rigid && symbol_type(@typed, b) == |typed_side|::TYPE_U64);
+    check(symbol_type(@typed, left) == rigid && symbol_type(@typed, right) == |typed_side|::TYPE_U64);
     typed_case("let answer(): bool8 = true;", 0);
     typed_case("let keep<T [copy]>(x: T): T = x;", 0);
     typed_case("let keep<T [linear]>(x: T): T = x;", 0);
@@ -332,11 +332,11 @@ public machine test_measure_symbols_are_private_and_subjects_stay_local()
     check(rank > 0 && (rank as u64) - 1 < symbols.symbol_is_public.length && !symbols.symbol_is_public[(rank as u64) - 1]);
     check(next != 0 && next != rank);
     check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE | |side|::NS_MATHEMATICAL) == 0);
-    let x: u32 = |side|::lookup_name_id(@symbols.names, "x");
-    let a: u32 = |side|::lookup_lexical(@symbols, rank, x, |side|::NS_VALUE);
-    let b: u32 = |side|::lookup_lexical(@symbols, next, x, |side|::NS_VALUE);
-    check(a != 0 && b != 0 && a != b && symbols.expr_syms[0] == a && symbols.expr_syms[1] == b);
-    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, x, |side|::NS_VALUE) == 0);
+    let first_value: u32 = |side|::lookup_name_id(@symbols.names, "x");
+    let left: u32 = |side|::lookup_lexical(@symbols, rank, first_value, |side|::NS_VALUE);
+    let right: u32 = |side|::lookup_lexical(@symbols, next, first_value, |side|::NS_VALUE);
+    check(left != 0 && right != 0 && left != right && symbols.expr_syms[0] == left && symbols.expr_syms[1] == right);
+    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, first_value, |side|::NS_VALUE) == 0);
     check(symbols.type_syms[0] != 0 && symbols.type_syms[0] == symbols.type_syms[1]);
     mutable typed: |typed_side|::TypedSyntaxSideTable;
     |envelope|::type_resolved_file(bytes, @file.roots, @symbols, @mutable typed);
@@ -605,12 +605,12 @@ public machine test_ranking_inputs_use_entry_parameters()
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(|side|::is_ok(@symbols));
     let walk: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE);
-    let i: u32 = |side|::lookup_lexical(@symbols, walk, |side|::lookup_name_id(@symbols.names, "i"), |side|::NS_VALUE);
+    let index: u32 = |side|::lookup_lexical(@symbols, walk, |side|::lookup_name_id(@symbols.names, "i"), |side|::NS_VALUE);
     let limit: u32 = |side|::lookup_lexical(@symbols, walk, |side|::lookup_name_id(@symbols.names, "limit"), |side|::NS_VALUE);
-    check(walk != 0 && i != 0 && limit != 0 && i != limit);
-    check(symbols.expr_syms[0] == i && symbols.expr_syms[1] == limit);
-    check(symbols.expr_syms[2] == limit && symbols.expr_syms[3] == i);
-    check(symbols.expr_syms[4] == i && symbols.expr_syms[5] == limit);
+    check(walk != 0 && index != 0 && limit != 0 && index != limit);
+    check(symbols.expr_syms[0] == index && symbols.expr_syms[1] == limit);
+    check(symbols.expr_syms[2] == limit && symbols.expr_syms[3] == index);
+    check(symbols.expr_syms[4] == index && symbols.expr_syms[5] == limit);
     file.roots.tables.expressions.expression_handles[2].generation = 2u32;
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
@@ -1627,46 +1627,46 @@ public machine test_aliases_are_local_across_large_import_batches()
     machine fill(
         bytes: @mutable [u8],
         imports: @mutable [|sources|::SourceImportBinding],
-        i: u64
+        index: u64
     )
-        requires bytes.length == 2322 && imports.length == 258 && i <= 129
-        terminates by 129 - i {
-        transition i < 129 {
+        requires bytes.length == 2322 && imports.length == 258 && index <= 129
+        terminates by 129 - index {
+        transition index < 129 {
             false -> {},
             true -> {
-                let start: u64 = i * 18;
+                let start: u64 = index * 18;
                 copy(bytes, start, "use m.omg as a000;", 0);
-                bytes[start + 14] = 48u8 + ((i / 100) as u8);
-                bytes[start + 15] = 48u8 + (((i / 10) % 10) as u8);
-                bytes[start + 16] = 48u8 + ((i % 10) as u8);
-                imports[i] = |sources|::SourceImportBinding {
+                bytes[start + 14] = 48u8 + ((index / 100) as u8);
+                bytes[start + 15] = 48u8 + (((index / 10) % 10) as u8);
+                bytes[start + 16] = 48u8 + ((index % 10) as u8);
+                imports[index] = |sources|::SourceImportBinding {
                     importer_source_id: 0,
-                    import_ordinal: i,
+                    import_ordinal: index,
                     declaration_source_id: 2
                 };
-                imports[129 + i] = |sources|::SourceImportBinding {
+                imports[129 + index] = |sources|::SourceImportBinding {
                     importer_source_id: 1,
-                    import_ordinal: i,
+                    import_ordinal: index,
                     declaration_source_id: 2
                 };
-                fill(bytes, imports, i + 1)
+                fill(bytes, imports, index + 1)
             }
         }
     }
 
     machine copy(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         start: u64,
         text: @[u8],
-        i: u64
+        index: u64
     )
-        requires dst.length == 2322 && start <= 2304 && text.length == 18 && i <= 18
-        terminates by 18 - i {
-        transition i < 18 {
+        requires destination.length == 2322 && start <= 2304 && text.length == 18 && index <= 18
+        terminates by 18 - index {
+        transition index < 18 {
             false -> {},
             true -> {
-                dst[start + i] = text[i];
-                copy(dst, start, text, i + 1)
+                destination[start + index] = text[index];
+                copy(destination, start, text, index + 1)
             }
         }
     }

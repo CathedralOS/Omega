@@ -34,16 +34,16 @@ public machine test_compiler_identity_uses_the_digest_and_host()
     machine check(
         actual: @[u8],
         expected: @[u8],
-        i: u64
+        index: u64
     )
-        requires i <= actual.length && actual.length == expected.length
-        terminates by actual.length - i
+        requires index <= actual.length && actual.length == expected.length
+        terminates by actual.length - index
         crashes? Trap {
-        transition i < actual.length {
+        transition index < actual.length {
             false -> {},
             true -> {
-                require_true(actual[i] == expected[i]);
-                check(actual, expected, i + 1u64)
+                require_true(actual[index] == expected[index]);
+                check(actual, expected, index + 1u64)
             }
         }
     }

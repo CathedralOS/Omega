@@ -26,8 +26,8 @@ public machine test_remap_span_and_overlap_refusal()
     ];
 
     // Span strictly between edit 0 (-2) and edit 1 (+4): shifts by -2
-    let r1: |rw|::RemapResult = |rw|::remap_span_with_edits(|rw|::ByteSpan { start: 6u64, end: 9u64 }, edits[0u64..2u64]);
-    assert_true(r1.ok && r1.span.start == 4u64 && r1.span.end == 7u64);
+    let second_value: |rw|::RemapResult = |rw|::remap_span_with_edits(|rw|::ByteSpan { start: 6u64, end: 9u64 }, edits[0u64..2u64]);
+    assert_true(second_value.ok && second_value.span.start == 4u64 && second_value.span.end == 7u64);
 
     // Span strictly after both edits: shifts by -2 + 4 = +2
     let r2: |rw|::RemapResult = |rw|::remap_span_with_edits(|rw|::ByteSpan { start: 15u64, end: 20u64 }, edits[0u64..2u64]);
@@ -173,45 +173,45 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
 
 machine insert_sym_keys_64_reverse(
     items: @mutable [|rw|::SymbolKey],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 ) -> u64
-    requires len <= items.length && remaining <= 64u64
+    requires byte_length <= items.length && remaining <= 64u64
     ensures result <= items.length
     terminates by remaining
     crashes? Trap {
     transition remaining == 0u64 {
-        true -> len,
+        true -> byte_length,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let k: |rw|::SymbolKey = |rw|::SymbolKey {
-                arena_index: idx * 2u64 + 1u64,
-                generation: (idx % 3u64) + 1u64
+            let index: u64 = remaining - 1u64;
+            let key: |rw|::SymbolKey = |rw|::SymbolKey {
+                arena_index: index * 2u64 + 1u64,
+                generation: (index % 3u64) + 1u64
             };
-            let res: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(items, len, k);
-            assert_true(res.ok);
-            insert_sym_keys_64_reverse(items, res.new_len, idx)
+            let outcome: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(items, byte_length, key);
+            assert_true(outcome.ok);
+            insert_sym_keys_64_reverse(items, outcome.new_len, index)
         }
     }
 }
 
 machine verify_sym_keys_64(
     items: @[|rw|::SymbolKey],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= items.length && idx <= 64u64
-    terminates by 64u64 - idx {
-    transition idx == 64u64 {
+    requires byte_length <= items.length && index <= 64u64
+    terminates by 64u64 - index {
+    transition index == 64u64 {
         true -> true,
         false -> {
             let k_hit: |rw|::SymbolKey = |rw|::SymbolKey {
-                arena_index: idx * 2u64 + 1u64,
-                generation: (idx % 3u64) + 1u64
+                arena_index: index * 2u64 + 1u64,
+                generation: (index % 3u64) + 1u64
             };
-            let k_miss: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: idx * 2u64 + 2u64, generation: 1u64 };
-            match |rw|::symbol_key_set_contains_slice(items, len, k_hit) && !|rw|::symbol_key_set_contains_slice(items, len, k_miss) {
-                true -> verify_sym_keys_64(items, len, idx + 1u64),
+            let k_miss: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: index * 2u64 + 2u64, generation: 1u64 };
+            match |rw|::symbol_key_set_contains_slice(items, byte_length, k_hit) && !|rw|::symbol_key_set_contains_slice(items, byte_length, k_miss) {
+                true -> verify_sym_keys_64(items, byte_length, index + 1u64),
                 false -> false
             }
         }
@@ -221,19 +221,19 @@ machine verify_sym_keys_64(
 machine build_64_deep_effect_graph(
     nodes: @mutable [|rw|::MachineEffectNode],
     edges: @mutable [|rw|::CallEdge],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 64u64 && edges.length == 65u64 && idx <= 64u64
-    terminates by 64u64 - idx {
-    transition idx < 64u64 {
+    requires nodes.length == 64u64 && edges.length == 65u64 && index <= 64u64
+    terminates by 64u64 - index {
+    transition index < 64u64 {
         false -> {},
         true -> {
             // Chain 0 -> 1 -> ... -> 59 (depth 60 > legacy 16-round cap!) with back-edge 30 -> 20,
             // node 59 is non-rewritable boundary carrying suspend + crash bit 8 + service bit 16,
             // node 60 has an unresolved call edge, node 61 -> 60 inherits fail-closed,
             // nodes 62..63 are isolated pure machines.
-            let is_sink: bool8 = idx == 59u64;
-            nodes[idx] = |rw|::MachineEffectNode {
+            let is_sink: bool8 = index == 59u64;
+            nodes[index] = |rw|::MachineEffectNode {
                 rewritable: !is_sink,
                 may_diverge: false,
                 may_suspend: is_sink,
@@ -242,7 +242,7 @@ machine build_64_deep_effect_graph(
                 crash_mask: match is_sink {
                     true -> 8u64,
                     false ->
-                        match idx == 10u64 {
+                        match index == 10u64 {
                             true -> 4u64,
                             false -> 0u64
                         }
@@ -253,42 +253,42 @@ machine build_64_deep_effect_graph(
                     false -> 0u64
                 }
             };
-            match idx < 59u64 {
+            match index < 59u64 {
                 true -> {
-                    edges[idx] = |rw|::CallEdge { caller: idx, callee: idx + 1u64, unresolved: false };
+                    edges[index] = |rw|::CallEdge { caller: index, callee: index + 1u64, unresolved: false };
                 },
                 false -> {}
             };
-            build_64_deep_effect_graph(nodes, edges, idx + 1u64)
+            build_64_deep_effect_graph(nodes, edges, index + 1u64)
         }
     }
 }
 
 machine dirty_u64_loop(
-    buf: @mutable [u64],
-    idx: u64
+    buffer: @mutable [u64],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = 5555u64 + ((idx % 11u64) * 7u64);
-            dirty_u64_loop(buf, idx + 1u64)
+            buffer[index] = 5555u64 + ((index % 11u64) * 7u64);
+            dirty_u64_loop(buffer, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine dirty_bool_loop(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = true;
-            dirty_bool_loop(buf, idx + 1u64)
+            buffer[index] = true;
+            dirty_bool_loop(buffer, index + 1u64)
         },
         false -> {}
     }

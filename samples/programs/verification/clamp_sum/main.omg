@@ -16,13 +16,17 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Wrapping DECLARED: the accumulator sums an unbounded number of clamped steps.
 machine clamp_sum(
-    s: @[i32 in |numeric_policy|::Wrapping],
-    acc: i32 in |numeric_policy|::Wrapping
+    slice: @[i32 in |numeric_policy|::Wrapping],
+    accumulator: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping
     terminates? {
-    transition s.length > 0 {
-        true -> clamp_sum(s[1..], acc + (|math|::max_i32(0, |math|::min_i32(s[0] as - |numeric_policy|::Wrapping, 60)) as i32 + |numeric_policy|::Wrapping)),
-        false -> (acc)
+    transition slice.length > 0 {
+        true ->
+            clamp_sum(
+                slice[1..],
+                accumulator + (|math|::max_i32(0, |math|::min_i32(slice[0] as - |numeric_policy|::Wrapping, 60)) as i32 + |numeric_policy|::Wrapping)
+            ),
+        false -> (accumulator)
     }
 }
 

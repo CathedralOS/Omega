@@ -18,9 +18,9 @@ machine check_bound(
     outer: Outer
 ) -> u64
     requires outer.mid.inner.val >= 40 && outer.mid.inner.val <= 80 {
-    let res: u64 = outer.mid.inner.val;
-    let headroom: u64 = 80u64 - res;
-    let margin: u64 = res - 40u64;
+    let outcome: u64 = outer.mid.inner.val;
+    let headroom: u64 = 80u64 - outcome;
+    let margin: u64 = outcome - 40u64;
     headroom + margin
 }
 

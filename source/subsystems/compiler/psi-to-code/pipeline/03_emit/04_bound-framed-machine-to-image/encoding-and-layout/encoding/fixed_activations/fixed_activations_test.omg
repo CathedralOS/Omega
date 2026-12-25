@@ -29,19 +29,7 @@ public machine test_x86_and_aarch64_call_branch_and_retarget()
     crashes? Trap {
     // Forward (+1) and backward (-12) x86_64 calls.
     mutable x86: [u8; 13] = [
-        0x90u8,
-        0xe8u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0xc3u8,
-        0xe8u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0xc3u8
+        0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8
     ];
     assert_true(|fa|::resolve_call(|fa|::ARCH_X86_64, @mutable x86[..], 2u64, 7u64));
     assert_true(|fa|::resolve_call(|fa|::ARCH_X86_64, @mutable x86[..], 8u64, 0u64));
@@ -55,34 +43,14 @@ public machine test_x86_and_aarch64_call_branch_and_retarget()
 
     // x86_64 direct branch (0xe9).
     mutable x86_jmp: [u8; 10] = [
-        0xe9u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0x90u8,
-        0x90u8,
-        0x90u8,
-        0x90u8,
-        0xc3u8
+        0xe9u8, 0u8, 0u8, 0u8, 0u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0xc3u8
     ];
     assert_true(|fa|::resolve_branch(|fa|::ARCH_X86_64, @mutable x86_jmp[..], 1u64, 9u64));
     assert_true(x86_jmp[1u64] == 4u8 && x86_jmp[2u64] == 0u8 && x86_jmp[3u64] == 0u8 && x86_jmp[4u64] == 0u8);
 
     // AArch64 BL forward (+2 words) and backward (-2 words).
     mutable arm: [u8; 12] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x94u8,
-        0xc0u8,
-        0x03u8,
-        0x5fu8,
-        0xd6u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x94u8
+        0x00u8, 0x00u8, 0x00u8, 0x94u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8, 0x00u8, 0x00u8, 0x00u8, 0x94u8
     ];
     assert_true(|fa|::resolve_call(|fa|::ARCH_AARCH64, @mutable arm[..], 0u64, 8u64));
     assert_true(|fa|::resolve_call(|fa|::ARCH_AARCH64, @mutable arm[..], 8u64, 0u64));
@@ -132,10 +100,10 @@ public machine test_fixed_call_soa_sorted_and_unsorted_unique_lookup()
     let sm: [u64; 6] = [1u64, 1u64, 2u64, 2u64, 2u64, 5u64];
     let so: [u64; 6] = [4u64, 20u64, 16u64, 16u64, 32u64, 8u64];
     assert_true(|fa|::fixed_calls_sorted(@sm[..], @so[..]));
-    let r0: |fa|::FixedCallLookupResult = |fa|::find_unique_fixed_call_index(@sm[..], @so[..], 1u64, 4u64, true);
-    assert_true(r0.status == |fa|::FIXED_CALL_FOUND && r0.index == 0u64);
-    let r1: |fa|::FixedCallLookupResult = |fa|::find_unique_fixed_call_index(@sm[..], @so[..], 1u64, 20u64, true);
-    assert_true(r1.status == |fa|::FIXED_CALL_FOUND && r1.index == 1u64);
+    let first_value: |fa|::FixedCallLookupResult = |fa|::find_unique_fixed_call_index(@sm[..], @so[..], 1u64, 4u64, true);
+    assert_true(first_value.status == |fa|::FIXED_CALL_FOUND && first_value.index == 0u64);
+    let second_value: |fa|::FixedCallLookupResult = |fa|::find_unique_fixed_call_index(@sm[..], @so[..], 1u64, 20u64, true);
+    assert_true(second_value.status == |fa|::FIXED_CALL_FOUND && second_value.index == 1u64);
     let r4: |fa|::FixedCallLookupResult = |fa|::find_unique_fixed_call_index(@sm[..], @so[..], 2u64, 32u64, true);
     assert_true(r4.status == |fa|::FIXED_CALL_FOUND && r4.index == 4u64);
     let r5: |fa|::FixedCallLookupResult = |fa|::find_unique_fixed_call_index(@sm[..], @so[..], 5u64, 8u64, true);

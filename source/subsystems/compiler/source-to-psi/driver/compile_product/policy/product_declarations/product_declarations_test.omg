@@ -497,33 +497,33 @@ public machine test_service_audit_buffered_duplicate_compaction()
     machine init_dup_audits(
         formations: @mutable [|decls|::AuthoredFormationRow],
         events: @mutable [|decls|::ExecutedDeclarationEvent],
-        idx: u64
+        index: u64
     )
-        requires formations.length == 4, events.length == 12, idx <= 12
-        terminates by 12 - idx {
-        transition idx < 12 {
+        requires formations.length == 4, events.length == 12, index <= 12
+        terminates by 12 - index {
+        transition index < 12 {
             false -> {},
             true -> {
-                let slot: u64 = idx % 4;
+                let slot: u64 = index % 4;
                 let occ: |decls|::DeclarationOccurrenceKey = |decls|::DeclarationOccurrenceKey { source_id: 2, span_start: slot * 10, span_end: slot * 10 + 5 };
-                match idx < 4 {
+                match index < 4 {
                     true -> {
-                        formations[idx] = |decls|::AuthoredFormationRow {
+                        formations[index] = |decls|::AuthoredFormationRow {
                             occurrence: occ,
                             operation: |decls|::OP_SERVICE_AUDIT,
                             author_symbol_id: 9,
                             author_in_build_scope: true,
-                            request_signature_id: idx + 1,
+                            request_signature_id: index + 1,
                             shape_valid: true,
                             operand_count: 1,
-                            primary_symbol_id: (4 - idx) * 100,
+                            primary_symbol_id: (4 - index) * 100,
                             primary_is_boundary: true,
                             ..
                         };
                     },
                     false -> {}
                 };
-                events[idx] = |decls|::ExecutedDeclarationEvent {
+                events[index] = |decls|::ExecutedDeclarationEvent {
                     occurrence: occ,
                     operation: |decls|::OP_SERVICE_AUDIT,
                     author_symbol_id: 9,
@@ -532,7 +532,7 @@ public machine test_service_audit_buffered_duplicate_compaction()
                     has_evaluated_configuration: true,
                     ..
                 };
-                init_dup_audits(formations, events, idx + 1)
+                init_dup_audits(formations, events, index + 1)
             }
         }
     }

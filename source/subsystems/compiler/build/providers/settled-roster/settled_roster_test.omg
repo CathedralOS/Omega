@@ -46,7 +46,7 @@ public machine test_selected_plan_roster_and_toolchain_settled_membership()
     require_true(r_zero.status == |sr|::ROSTER_ERR_ZERO_IDENTITY && r_zero.new_plans == 0u64);
 
     // Admit ordinary plan (id=300, slot=20), settled plan (id=100, slot=5), settled plan (id=200, slot=15).
-    let r1: |sr|::InsertRosterResult = |sr|::admit_selected_plan(
+    let second_value: |sr|::InsertRosterResult = |sr|::admit_selected_plan(
         @mutable ids[..],
         @mutable slots[..],
         0u64,
@@ -58,7 +58,7 @@ public machine test_selected_plan_roster_and_toolchain_settled_membership()
             toolchain_settled: false
         }
     );
-    require_true(r1.status == |sr|::ROSTER_OK && r1.new_plans == 1u64 && r1.new_settled == 0u64);
+    require_true(second_value.status == |sr|::ROSTER_OK && second_value.new_plans == 1u64 && second_value.new_settled == 0u64);
 
     let r2: |sr|::InsertRosterResult = |sr|::admit_selected_plan(
         @mutable ids[..],

@@ -56,8 +56,8 @@ public machine test_vocabulary_and_physical_model_validation(
     crashes? Trap {
     // sort_dedup_u16 + binary search.
     mutable raw: [u16; 6] = [5u16, 2u16, 5u16, 1u16, 2u16, 9u16];
-    let n: u64 = |rv|::sort_dedup_u16(@mutable raw[..], 6u64);
-    require_true(n == 4u64 && raw[0u64] == 1u16 && raw[1u64] == 2u16 && raw[2u64] == 5u16 && raw[3u64] == 9u16);
+    let count: u64 = |rv|::sort_dedup_u16(@mutable raw[..], 6u64);
+    require_true(count == 4u64 && raw[0u64] == 1u16 && raw[1u64] == 2u16 && raw[2u64] == 5u16 && raw[3u64] == 9u16);
     require_true(|rv|::u16_slice_is_strictly_sorted(@raw[0u64..4u64]));
     require_true(|rv|::u16_slice_contains_sorted(@raw[0u64..4u64], 5u16));
     require_true(!|rv|::u16_slice_contains_sorted(@raw[0u64..4u64], 3u16));
@@ -113,7 +113,7 @@ public machine test_vocabulary_and_physical_model_validation(
     ];
     let classes: [|rv|::RegisterClass; 1] = [|rv|::RegisterClass { id: 0u16, name: |rv|::slice_range(14u64, 3u64), views: |rv|::slice_range(0u64, 2u64) }];
     let convs: [|rm|::PreservationConvention; 1] = [|rm|::PreservationConvention { name: |rv|::slice_range(17u64, 4u64), argument_views: |rv|::slice_range(0u64, 1u64), result_views: |rv|::slice_range(0u64, 1u64), caller_saved: |rv|::slice_range(0u64, 0u64), callee_saved: |rv|::slice_range(0u64, 2u64), fixed: |rv|::slice_range(0u64, 0u64), stack_alignment: 16u16, red_zone_bytes: 0u16 }];
-    let res: [|rm|::RegisterReservationOverlay; 1] = [|rm|::RegisterReservationOverlay { name: |rv|::slice_range(21u64, 4u64), reason: |rp|::RES_REASON_PLATFORM, units: |rv|::slice_range(0u64, 2u64) }];
+    let outcome: [|rm|::RegisterReservationOverlay; 1] = [|rm|::RegisterReservationOverlay { name: |rv|::slice_range(21u64, 4u64), reason: |rp|::RES_REASON_PLATFORM, units: |rv|::slice_range(0u64, 2u64) }];
 
     let ok1: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
         @mutable bufs.enc,
@@ -124,7 +124,7 @@ public machine test_vocabulary_and_physical_model_validation(
         @views[..],
         @classes[..],
         @convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool[..]
@@ -145,7 +145,7 @@ public machine test_vocabulary_and_physical_model_validation(
         @bad_views[..],
         @classes[..],
         @convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool[..]
@@ -164,7 +164,7 @@ public machine test_vocabulary_and_physical_model_validation(
         @views[..],
         @classes[..],
         @convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool[..]
@@ -182,7 +182,7 @@ public machine test_vocabulary_and_physical_model_validation(
         @views[..],
         @classes[..],
         @bad_convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool[..]
@@ -202,7 +202,7 @@ public machine test_vocabulary_and_physical_model_validation(
         @views[..],
         @classes[..],
         @unsorted_arg_convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool_ext[..]
@@ -219,7 +219,7 @@ public machine test_vocabulary_and_physical_model_validation(
         @views[..],
         @classes[..],
         @unsorted_arg_convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool_ext[..]
@@ -238,7 +238,7 @@ public machine test_vocabulary_and_physical_model_validation(
         @views[..],
         @classes[..],
         @convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool[..]
@@ -266,38 +266,8 @@ public machine test_reservation_profiles(
         }
     ];
     let phys_id: [u8; 32] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8,
+        7u8, 8u8
     ];
     let active: [|rv|::SliceRange; 2] = [|rv|::slice_range(0u64, 9u64), |rv|::slice_range(9u64, 8u64)];
     let ok: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
@@ -393,38 +363,8 @@ public machine test_constraint_catalog_validation(
     ];
     let view_pool: [u16; 2] = [0u16, 1u16];
     let phys_id: [u8; 32] = [
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8
+        3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8,
+        3u8, 3u8
     ];
 
     let req_keys: [|cc|::RegisterConstraintKey; 2] = [
@@ -613,38 +553,8 @@ public machine test_preservation_storage_catalog(
     let views: [|rv|::RegisterView; 1] = [|rv|::RegisterView { id: 0u16, name: |rv|::slice_range(4u64, 2u64), class_id: 0u16, units: |rv|::slice_range(0u64, 2u64), write_units: |rv|::slice_range(0u64, 2u64), bits: 64u16, write_semantics: |rv|::WRITE_SEM_EXACT_VIEW, allocatable: true }];
     let convs: [|rm|::PreservationConvention; 1] = [|rm|::PreservationConvention { name: |rv|::slice_range(0u64, 4u64), argument_views: |rv|::slice_range(0u64, 1u64), result_views: |rv|::slice_range(0u64, 1u64), caller_saved: |rv|::slice_range(0u64, 0u64), callee_saved: |rv|::slice_range(0u64, 2u64), fixed: |rv|::slice_range(0u64, 0u64), stack_alignment: 16u16, red_zone_bytes: 0u16 }];
     let phys_id: [u8; 32] = [
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8
+        9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8,
+        9u8, 9u8
     ];
     let groups: [|ps|::PreservationStorageGroup; 1] = [|ps|::PreservationStorageGroup { id: 0u16, name: |rv|::slice_range(4u64, 2u64), storage_view: 0u16, preserved_units: |rv|::slice_range(0u64, 2u64), size_bytes: 8u64, alignment_bytes: 8u64 }];
 
@@ -1096,7 +1006,7 @@ public machine test_register_model_fail_closed(
     ];
     let classes: [|rv|::RegisterClass; 1] = [|rv|::RegisterClass { id: 0u16, name: |rv|::slice_range(14u64, 3u64), views: |rv|::slice_range(0u64, 2u64) }];
     let convs: [|rm|::PreservationConvention; 1] = [|rm|::PreservationConvention { name: |rv|::slice_range(17u64, 4u64), argument_views: |rv|::slice_range(0u64, 1u64), result_views: |rv|::slice_range(0u64, 1u64), caller_saved: |rv|::slice_range(0u64, 0u64), callee_saved: |rv|::slice_range(0u64, 2u64), fixed: |rv|::slice_range(0u64, 0u64), stack_alignment: 16u16, red_zone_bytes: 0u16 }];
-    let res: [|rm|::RegisterReservationOverlay; 1] = [|rm|::RegisterReservationOverlay { name: |rv|::slice_range(21u64, 4u64), reason: |rp|::RES_REASON_PLATFORM, units: |rv|::slice_range(0u64, 2u64) }];
+    let outcome: [|rm|::RegisterReservationOverlay; 1] = [|rm|::RegisterReservationOverlay { name: |rv|::slice_range(21u64, 4u64), reason: |rp|::RES_REASON_PLATFORM, units: |rv|::slice_range(0u64, 2u64) }];
 
     // Positive physical model.
     let valid_model: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
@@ -1108,7 +1018,7 @@ public machine test_register_model_fail_closed(
         @views[..],
         @classes[..],
         @convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool[..]
@@ -1125,7 +1035,7 @@ public machine test_register_model_fail_closed(
         @views[..],
         @classes[..],
         @convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool[..]
@@ -1143,7 +1053,7 @@ public machine test_register_model_fail_closed(
         @views[..],
         @classes[..],
         @convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool[..]
@@ -1161,14 +1071,14 @@ public machine test_register_model_fail_closed(
         @bad_sem_views[..],
         @classes[..],
         @convs[..],
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..],
         @view_pool[..]
     );
     require_true(bad_sem.error == |rm|::REG_MODEL_ERR_INVALID_TAG && bad_sem.bad_id == 0u16);
 
-    mutable bad_reason_res: [|rm|::RegisterReservationOverlay; 1] = res;
+    mutable bad_reason_res: [|rm|::RegisterReservationOverlay; 1] = outcome;
     bad_reason_res[0u64].reason = 99u8;
     let bad_reason: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
         @mutable bufs.enc,
@@ -1304,7 +1214,7 @@ public machine test_register_model_fail_closed(
         target_ok,
         |tp|::ARCH_X86_64,
         @valid_model.identity,
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..]
     );
@@ -1326,7 +1236,7 @@ public machine test_register_model_fail_closed(
         target_bad_arch,
         99u8,
         @valid_model.identity,
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..]
     );
@@ -1348,7 +1258,7 @@ public machine test_register_model_fail_closed(
         target_bad_fmt,
         |tp|::ARCH_X86_64,
         @valid_model.identity,
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..]
     );
@@ -1364,7 +1274,7 @@ public machine test_register_model_fail_closed(
         target_ok,
         |tp|::ARCH_X86_64,
         @valid_model.identity,
-        @res[..],
+        @outcome[..],
         names,
         @unit_pool[..]
     );
@@ -1414,38 +1324,8 @@ public machine test_wired_all_register_model_entrypoints(
 
     // 4. preservation_storage.omg (fail-closed empty convention name)
     let zero_id: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let empty_groups: [|ps|::PreservationStorageGroup; 0] = [];
     let empty_u8: [u8; 0] = [];
@@ -1539,53 +1419,53 @@ public machine test_wired_all_register_model_entrypoints(
 }
 
 machine fill_unsorted_u16_dups(
-    buf: @mutable [u16],
-    idx: u64
+    buffer: @mutable [u16],
+    index: u64
 )
-    requires buf.length == 80u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires buffer.length == 80u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         true -> {
-            let val: u16 = ((39u64 - idx) * 3u64 + 10u64) as u16;
-            buf[idx * 2u64] = val;
-            buf[idx * 2u64 + 1u64] = val;
-            fill_unsorted_u16_dups(buf, idx + 1u64)
+            let value: u16 = ((39u64 - index) * 3u64 + 10u64) as u16;
+            buffer[index * 2u64] = value;
+            buffer[index * 2u64 + 1u64] = value;
+            fill_unsorted_u16_dups(buffer, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine fill_nondec_u16_dups(
-    buf: @mutable [u16],
-    idx: u64
+    buffer: @mutable [u16],
+    index: u64
 )
-    requires buf.length == 64u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires buffer.length == 64u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
-            let val: u16 = (idx + 5u64) as u16;
-            buf[idx * 2u64] = val;
-            buf[idx * 2u64 + 1u64] = val;
-            fill_nondec_u16_dups(buf, idx + 1u64)
+            let value: u16 = (index + 5u64) as u16;
+            buffer[index * 2u64] = value;
+            buffer[index * 2u64 + 1u64] = value;
+            fill_nondec_u16_dups(buffer, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine verify_u16_arith_seq(
-    buf: @[u16],
+    buffer: @[u16],
     count: u64,
     base: u16,
     step: u16,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= buf.length && count <= 100u64 && base <= 1000u16 && step <= 10u16 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && count <= 100u64 && base <= 1000u16 && step <= 10u16 && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let expected: u16 = base + (idx as u16) * step;
-            transition buf[idx] == expected {
-                true -> verify_u16_arith_seq(buf, count, base, step, idx + 1u64),
+            let expected: u16 = base + (index as u16) * step;
+            transition buffer[index] == expected {
+                true -> verify_u16_arith_seq(buffer, count, base, step, index + 1u64),
                 false -> false
             }
         },

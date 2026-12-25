@@ -53,11 +53,11 @@ machine require_true(
 }
 
 machine same_handle(
-    a: |rel|::PageHandle,
-    b: |rel|::PageHandle
+    left: |rel|::PageHandle,
+    right: |rel|::PageHandle
 ) -> bool8
     reaches none {
-    a.arena_index == b.arena_index && a.generation == b.generation
+    left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 // Populates the same multi-page forest with leading empty page (type refs start
@@ -153,23 +153,23 @@ public machine test_table_counts_and_bijection_across_multi_page_forest(
         hdr: |st|::DenseHandleIndexHeader,
         ranges: @[|st|::PageDenseRange],
         handles: @[|rel|::PageHandle],
-        idx: u64
+        index: u64
     )
-        requires idx <= handles.length
-        terminates by handles.length - idx
+        requires index <= handles.length
+        terminates by handles.length - index
         crashes? Trap {
-        match idx >= handles.length {
+        match index >= handles.length {
             true -> {},
             false -> {
-                let h: |rel|::PageHandle = handles[idx];
-                let d: |st|::OptU64 = |st|::dense_index(hdr, ranges, h);
-                let s: |st|::OptU32 = |st|::dense_slot_index(hdr, ranges, h);
-                let inv: |st|::OptPageHandle = |st|::dense_handle_at(hdr, ranges, idx);
-                require_true(d.has && d.value == idx);
-                require_true(s.has && (s.value as u64) == idx);
-                require_true(|st|::dense_contains(hdr, ranges, h));
-                require_true(inv.has && same_handle(inv.handle, h));
-                verify_bijection(hdr, ranges, handles, idx + 1u64)
+                let header: |rel|::PageHandle = handles[index];
+                let depth: |st|::OptU64 = |st|::dense_index(hdr, ranges, header);
+                let slice: |st|::OptU32 = |st|::dense_slot_index(hdr, ranges, header);
+                let inv: |st|::OptPageHandle = |st|::dense_handle_at(hdr, ranges, index);
+                require_true(depth.has && depth.value == index);
+                require_true(slice.has && (slice.value as u64) == index);
+                require_true(|st|::dense_contains(hdr, ranges, header));
+                require_true(inv.has && same_handle(inv.handle, header));
+                verify_bijection(hdr, ranges, handles, index + 1u64)
             }
         }
     }
@@ -177,16 +177,16 @@ public machine test_table_counts_and_bijection_across_multi_page_forest(
     machine verify_collected(
         got: @[|rel|::PageHandle],
         want: @[|rel|::PageHandle],
-        idx: u64
+        index: u64
     )
-        requires got.length == want.length && idx <= got.length
-        terminates by got.length - idx
+        requires got.length == want.length && index <= got.length
+        terminates by got.length - index
         crashes? Trap {
-        match idx >= got.length {
+        match index >= got.length {
             true -> {},
             false -> {
-                require_true(same_handle(got[idx], want[idx]));
-                verify_collected(got, want, idx + 1u64)
+                require_true(same_handle(got[index], want[index]));
+                verify_collected(got, want, index + 1u64)
             }
         }
     }
@@ -296,9 +296,9 @@ public machine test_side_table_and_sentinel_table_round_trip(
         0u32
     ));
     require_true(|st|::dense_sentinel_is_present(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]));
-    let r0: |st|::OptU32 = |st|::dense_sentinel_get_raw(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]);
+    let first_value: |st|::OptU32 = |st|::dense_sentinel_get_raw(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]);
     let e0: |st|::OptU32 = |st|::dense_sentinel_get_encoded_index(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]);
-    require_true(r0.has && r0.value == 1u32);
+    require_true(first_value.has && first_value.value == 1u32);
     require_true(e0.has && e0.value == 0u32);
 
     // Raw nonzero tag round-trips and clears back to SENTINEL_NONE.

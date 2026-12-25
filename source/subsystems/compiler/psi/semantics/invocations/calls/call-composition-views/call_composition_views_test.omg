@@ -55,8 +55,8 @@ public machine test_fixed_byte_view_windows_and_loans()
     };
 
     // FixedArray<[u8; 16]> -> BoundedView(16) uses AddressOfBacking { 16 }.
-    let p1: |ccv|::ReferentPresentationResult = |ccv|::borrowed_referent_presentation(u8_arr_16, bounded_16, false);
-    assert_true(p1.kind == |ccv|::PRES_ADDRESS_OF_BACKING && p1.byte_count == 16u64);
+    let second_param: |ccv|::ReferentPresentationResult = |ccv|::borrowed_referent_presentation(u8_arr_16, bounded_16, false);
+    assert_true(second_param.kind == |ccv|::PRES_ADDRESS_OF_BACKING && second_param.byte_count == 16u64);
 
     // Identical type or geometry match uses Unchanged.
     let p2: |ccv|::ReferentPresentationResult = |ccv|::borrowed_referent_presentation(bounded_16, bounded_16, false);

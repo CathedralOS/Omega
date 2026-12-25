@@ -133,7 +133,7 @@ public machine test_semantic_order_restoration_and_validation()
     mutable out_cases: [|tagged_geom|::CaseLayoutSlice; 4];
     mutable out_payloads: [|tagged_geom|::FieldRegion; 8];
 
-    let res: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    let outcome: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @plan,
         @common[..],
         @cases[..],
@@ -142,17 +142,17 @@ public machine test_semantic_order_restoration_and_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(res.error == |ft|::FIXED_TAGGED_ERR_NONE);
-    require_true(res.storage.byte_size == 16u64);
-    require_true(res.storage.byte_alignment == 4u64);
-    require_true(res.tag.offset == 0u64);
-    require_true(res.tag.geometry.byte_size == 1u64);
-    require_true(res.tag.geometry.byte_alignment == 1u64);
-    require_true(res.common_count == 2u64);
+    require_true(outcome.error == |ft|::FIXED_TAGGED_ERR_NONE);
+    require_true(outcome.storage.byte_size == 16u64);
+    require_true(outcome.storage.byte_alignment == 4u64);
+    require_true(outcome.tag.offset == 0u64);
+    require_true(outcome.tag.geometry.byte_size == 1u64);
+    require_true(outcome.tag.geometry.byte_alignment == 1u64);
+    require_true(outcome.common_count == 2u64);
     // Semantic declaration order restored: key 10 (offset 1) before key 20 (offset 2).
     require_true(out_common[0u64].offset == 1u64);
     require_true(out_common[1u64].offset == 2u64);
-    require_true(res.case_count == 2u64);
+    require_true(outcome.case_count == 2u64);
     // Case ordinal order restored: case 100 (tag 7) before case 200 (tag 42).
     require_true(out_cases[0u64].tag == 7u64);
     require_true(out_cases[0u64].payload_start == 0u64);
@@ -271,7 +271,7 @@ public machine test_key_errors_and_tag_validation()
     // 1. Invalid tag width (12 bits, not multiple of 8).
     mutable bad_width: |layout|::LayoutPlan = fixed_plan(1, 8);
     bad_width.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 12u64, 0u64);
-    let r1: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
+    let second_value: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @bad_width,
         @empty_fields[..],
         @cases[..],
@@ -280,7 +280,7 @@ public machine test_key_errors_and_tag_validation()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(r1.error == |ft|::FIXED_TAGGED_ERR_INVALID_TAG_WIDTH);
+    require_true(second_value.error == |ft|::FIXED_TAGGED_ERR_INVALID_TAG_WIDTH);
 
     // 2. Mismatched tag location across cases.
     mutable mismatch_loc: |layout|::LayoutPlan = fixed_plan(2, 8);
@@ -478,7 +478,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
     dirty_bools(@mutable used_offsets_scratch[..], 0u64);
 
     let plan: |ft|::ReturnedPlanHeader = |ft|::ReturnedPlanHeader { size: 88u64, align: 4u64, entry_count: 268u64 };
-    let res: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout_slice(
+    let outcome: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout_slice(
         plan,
         @entries268[..],
         @common68[..],
@@ -496,8 +496,8 @@ public machine test_unbounded_tagged_sum_layout_slices()
         @mutable out_cases[..],
         @mutable out_payloads[..]
     );
-    require_true(res.error == |ft|::FIXED_TAGGED_ERR_NONE);
-    require_true(res.common_count == 68u64 && res.case_count == 40u64 && res.payload_count == 160u64);
+    require_true(outcome.error == |ft|::FIXED_TAGGED_ERR_NONE);
+    require_true(outcome.common_count == 68u64 && outcome.case_count == 40u64 && outcome.payload_count == 160u64);
     // Semantic declaration order restored: common[0] -> offset 4, common[67] -> offset 71.
     require_true(out_common[0u64].offset == 4u64 && out_common[67u64].offset == 71u64);
     // Case ordinal order restored: case 0 -> tag 100, case 39 -> tag 139.
@@ -571,98 +571,98 @@ public machine test_unbounded_tagged_sum_layout_slices()
     require_true(r_ov.error == |tagged_geom|::TAGGED_ERR_OVERLAPPING_FIELDS);
 
     machine fill_common68_reverse(
-        dst: @mutable [|ft|::SchemaFieldSpec],
-        idx: u64
+        destination: @mutable [|ft|::SchemaFieldSpec],
+        index: u64
     )
-        requires dst.length == 68u64 && idx <= 68u64
-        terminates by 68u64 - idx {
-        match idx == 68u64 {
+        requires destination.length == 68u64 && index <= 68u64
+        terminates by 68u64 - index {
+        match index == 68u64 {
             true -> {},
             false -> {
-                let pos: u64 = 67u64 - idx;
-                dst[idx] = |ft|::schema_field_spec(1000u64 + pos, pos, 1u64, 1u64);
-                fill_common68_reverse(dst, idx + 1u64)
+                let position: u64 = 67u64 - index;
+                destination[index] = |ft|::schema_field_spec(1000u64 + position, position, 1u64, 1u64);
+                fill_common68_reverse(destination, index + 1u64)
             }
         }
     }
 
     machine fill_cases40_reverse(
-        dst: @mutable [|ft|::SchemaCaseSpec],
-        idx: u64
+        destination: @mutable [|ft|::SchemaCaseSpec],
+        index: u64
     )
-        requires dst.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx {
-        match idx == 40u64 {
+        requires destination.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        match index == 40u64 {
             true -> {},
             false -> {
-                let ord: u64 = 39u64 - idx;
-                dst[idx] = |ft|::schema_case_spec(2000u64 + ord, ord, ord * 4u64, 4u64);
-                fill_cases40_reverse(dst, idx + 1u64)
+                let ord: u64 = 39u64 - index;
+                destination[index] = |ft|::schema_case_spec(2000u64 + ord, ord, ord * 4u64, 4u64);
+                fill_cases40_reverse(destination, index + 1u64)
             }
         }
     }
 
     machine fill_payloads160_reverse(
-        dst: @mutable [|ft|::SchemaFieldSpec],
-        idx: u64
+        destination: @mutable [|ft|::SchemaFieldSpec],
+        index: u64
     )
-        requires dst.length == 160u64 && idx <= 160u64
-        terminates by 160u64 - idx {
-        match idx == 160u64 {
+        requires destination.length == 160u64 && index <= 160u64
+        terminates by 160u64 - index {
+        match index == 160u64 {
             true -> {},
             false -> {
-                let case_ord: u64 = idx / 4u64;
-                let local_rev: u64 = 3u64 - (idx % 4u64);
+                let case_ord: u64 = index / 4u64;
+                let local_rev: u64 = 3u64 - (index % 4u64);
                 let global_id: u64 = case_ord * 4u64 + local_rev;
-                dst[idx] = |ft|::schema_field_spec(5000u64 + global_id, local_rev, 4u64, 4u64);
-                fill_payloads160_reverse(dst, idx + 1u64)
+                destination[index] = |ft|::schema_field_spec(5000u64 + global_id, local_rev, 4u64, 4u64);
+                fill_payloads160_reverse(destination, index + 1u64)
             }
         }
     }
 
     machine fill_entries268_reverse(
-        dst: @mutable [|ft|::ReturnedPlanEntry],
-        idx: u64
+        destination: @mutable [|ft|::ReturnedPlanEntry],
+        index: u64
     )
-        requires dst.length == 268u64 && idx <= 268u64
-        terminates by 268u64 - idx {
-        match idx == 268u64 {
+        requires destination.length == 268u64 && index <= 268u64
+        terminates by 268u64 - index {
+        match index == 268u64 {
             true -> {},
             false -> {
-                match idx < 160u64 {
+                match index < 160u64 {
                     true -> {
-                        let global_id: u64 = 159u64 - idx;
+                        let global_id: u64 = 159u64 - index;
                         let local_pos: u64 = global_id % 4u64;
-                        dst[idx] = |ft|::returned_at_entry(5000u64 + global_id, 72u64 + local_pos * 4u64);
+                        destination[index] = |ft|::returned_at_entry(5000u64 + global_id, 72u64 + local_pos * 4u64);
                     },
                     false ->
-                        match idx < 228u64 {
+                        match index < 228u64 {
                             true -> {
-                                let common_pos: u64 = 227u64 - idx;
-                                dst[idx] = |ft|::returned_at_entry(1000u64 + common_pos, 4u64 + common_pos);
+                                let common_pos: u64 = 227u64 - index;
+                                destination[index] = |ft|::returned_at_entry(1000u64 + common_pos, 4u64 + common_pos);
                             },
                             false -> {
-                                let case_ord: u64 = 267u64 - idx;
-                                dst[idx] = |ft|::returned_case_tag_entry(2000u64 + case_ord, 0u64, 8u64, 100u64 + case_ord);
+                                let case_ord: u64 = 267u64 - index;
+                                destination[index] = |ft|::returned_case_tag_entry(2000u64 + case_ord, 0u64, 8u64, 100u64 + case_ord);
                             }
                         }
                 };
-                fill_entries268_reverse(dst, idx + 1u64)
+                fill_entries268_reverse(destination, index + 1u64)
             }
         }
     }
 
     machine dirty_bools(
-        dst: @mutable [bool8],
-        idx: u64
+        destination: @mutable [bool8],
+        index: u64
     )
-        requires idx <= dst.length
-        terminates by dst.length - idx {
-        match idx == dst.length {
+        requires index <= destination.length
+        terminates by destination.length - index {
+        match index == destination.length {
             true -> {},
             false -> {
-                dst[idx] = true;
-                dirty_bools(dst, idx + 1u64)
+                destination[index] = true;
+                dirty_bools(destination, index + 1u64)
             }
         }
     }

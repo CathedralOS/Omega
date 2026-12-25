@@ -27,8 +27,8 @@ public machine test_batch_outcome_and_product_planning()
         |pb|::BatchOutcomeKind::Incomplete,
         |pb|::BatchOutcomeKind::Reject
     ];
-    let r1: |pb|::BatchOutcomeKind = |pb|::combine_batch_outcomes(@batch1[..]);
-    assert_true(|pb|::outcome_halt_code(r1) == 1u8);
+    let second_value: |pb|::BatchOutcomeKind = |pb|::combine_batch_outcomes(@batch1[..]);
+    assert_true(|pb|::outcome_halt_code(second_value) == 1u8);
 
     let batch2: [|pb|::BatchOutcomeKind; 3] = [
         |pb|::BatchOutcomeKind::Reject,

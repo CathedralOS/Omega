@@ -12,12 +12,12 @@ use {system}/console/console.omg;
 // Expected exit: 9.
 
 machine find_max(
-    s: @[i32],
+    slice: @[i32],
     current: i32
 ) -> i32
     terminates? {
-    transition s.length > 0 {
-        true -> find_max(s[1..], |math|::max_i32(current, s[0])),
+    transition slice.length > 0 {
+        true -> find_max(slice[1..], |math|::max_i32(current, slice[0])),
         false -> (current)
     }
 }
@@ -33,13 +33,13 @@ machine main(
     |console|::Console::write_line("slice_maximum: tail-recursive max over the slice [3, 7, 2, 9, 4]");
     let values: [i32; 5] = [3, 7, 2, 9, 4];
 
-    let s: @[i32] = @values[..];
-    let m: i32 = find_max(s, 0);
+    let slice: @[i32] = @values[..];
+    let mask: i32 = find_max(slice, 0);
     |console|::Console::write_line("result: the slice maximum, 9 for this data (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     mutable pause: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);
-    |process_exit|::ProcessExit::exit_process(m);
+    |process_exit|::ProcessExit::exit_process(mask);
 }
 
 // The entry owns ordinary local state; selection supplies no context.

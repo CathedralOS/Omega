@@ -85,8 +85,14 @@ public machine test_record_and_case_pattern_resolution_and_head_checks()
     ];
     let zrow: |dp|::ResolvedFieldRow = |dp|::ResolvedFieldRow { field_symbol: 0u32, action: 0u8, written: false };
     mutable out_rows: [|dp|::ResolvedFieldRow; 4] = [zrow, zrow, zrow, zrow];
-    let r1: |dp|::FieldRowsResult = |dp|::resolve_record_field_rows(|dp|::SUBJECT_RECORD, 100u32, @rec_fields[..], @rows_pos_rest[..], @mutable out_rows[..]);
-    require_true(r1.status == |dp|::PAT_OK && r1.record_symbol == 100u32 && r1.row_count == 3u64);
+    let second_value: |dp|::FieldRowsResult = |dp|::resolve_record_field_rows(
+        |dp|::SUBJECT_RECORD,
+        100u32,
+        @rec_fields[..],
+        @rows_pos_rest[..],
+        @mutable out_rows[..]
+    );
+    require_true(second_value.status == |dp|::PAT_OK && second_value.record_symbol == 100u32 && second_value.row_count == 3u64);
     require_true(out_rows[0].field_symbol == 10u32 && out_rows[0].written);
     require_true(out_rows[1].field_symbol == 11u32 && !out_rows[1].written && out_rows[1].action == |dp|::ACTION_WAIVE);
     require_true(out_rows[2].field_symbol == 12u32 && !out_rows[2].written && out_rows[2].action == |dp|::ACTION_WAIVE);

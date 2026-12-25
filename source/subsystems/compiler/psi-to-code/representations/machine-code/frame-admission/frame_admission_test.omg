@@ -415,8 +415,8 @@ public machine test_callee_save_storage_reconstruction_and_alignment()
             modified_units_mask: 0u64
         }
     ];
-    let res: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@groups[..], 3u64, @modified[..], 2u64, @mutable slots[..]);
-    let ok_layout: bool8 = res.status == |fa|::FA_OK && res.slot_count == 2u64 && res.abstract_area_bytes == 32u64 && res.abstract_area_alignment == 16u64
+    let outcome: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@groups[..], 3u64, @modified[..], 2u64, @mutable slots[..]);
+    let ok_layout: bool8 = outcome.status == |fa|::FA_OK && outcome.slot_count == 2u64 && outcome.abstract_area_bytes == 32u64 && outcome.abstract_area_alignment == 16u64
         && slots[0].storage_group == 10u16 && slots[0].abstract_offset_bytes == 0u64 && slots[1].storage_group == 30u16 && slots[1].abstract_offset_bytes == 16u64;
 
     let bad_mod: [u16; 1] = [9u16];
@@ -534,16 +534,16 @@ public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_larg
     };
     let empty_cs: [|fl|::CalleeSaveSlotSpec; 0] = [];
     let empty_restores: [|fl|::UnwindRestoreSpec; 0] = [];
-    let res: |fl|::FrameGeometryValidationResult = |fl|::validate_function_frame_geometry_with_diagnostic(
+    let outcome: |fl|::FrameGeometryValidationResult = |fl|::validate_function_frame_geometry_with_diagnostic(
         281u64,
         spec,
         @locals[..],
         @empty_cs[..],
         @empty_restores[..]
     );
-    let oversized_ok: bool8 = res.status == |fl|::FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT && res.oversized.has_diagnostic && res.oversized.machine_id == 281u64
-        && res.oversized.frame_size_bytes == 2869402232u64 && res.oversized.outgoing_bytes == 0u64 && res.oversized.has_largest_local && res.oversized.largest_local_slot_id == 407u64
-        && res.oversized.largest_local_size_bytes == 956452632u32;
+    let oversized_ok: bool8 = outcome.status == |fl|::FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT && outcome.oversized.has_diagnostic && outcome.oversized.machine_id == 281u64
+        && outcome.oversized.frame_size_bytes == 2869402232u64 && outcome.oversized.outgoing_bytes == 0u64 && outcome.oversized.has_largest_local
+        && outcome.oversized.largest_local_slot_id == 407u64 && outcome.oversized.largest_local_size_bytes == 956452632u32;
 
     require_true(empty_ok && oversized_ok);
 }

@@ -83,8 +83,8 @@ public machine test_publish_crossings_single_pass_lazy_callable_values()
         assigned_crossing: 0u64
     };
     machines[0u64] = |susp|::MachineOps { machine_id: 1u64, op_count: 1u64, ops: ops0 };
-    let r0: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 1u64);
-    assert_true((r0.crossing_count == 0u64) && (!r0.callable_values_computed) && (!r0.sorted_plans));
+    let first_value: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 1u64);
+    assert_true((first_value.crossing_count == 0u64) && (!first_value.callable_values_computed) && (!first_value.sorted_plans));
 
     // Single suspending callable invocation -> computes callable_values lazily, 1 crossing, skips sort (len == 1).
     machines[0u64].ops[0u64] = |susp|::OpSpec {
@@ -94,9 +94,9 @@ public machine test_publish_crossings_single_pass_lazy_callable_values()
         callable_may_suspend: true,
         assigned_crossing: 0u64
     };
-    let r1: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 1u64);
-    assert_true((r1.crossing_count == 1u64) && r1.callable_values_computed && (r1.frontier_builds == 1u64) && (!r1.sorted_plans));
-    assert_true((r1.plan_ops[0u64] == 25u64) && (r1.plan_crossings[0u64] == 1u64) && (machines[0u64].ops[0u64].assigned_crossing == 1u64));
+    let second_value: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 1u64);
+    assert_true((second_value.crossing_count == 1u64) && second_value.callable_values_computed && (second_value.frontier_builds == 1u64) && (!second_value.sorted_plans));
+    assert_true((second_value.plan_ops[0u64] == 25u64) && (second_value.plan_crossings[0u64] == 1u64) && (machines[0u64].ops[0u64].assigned_crossing == 1u64));
 }
 
 public machine test_publish_crossings_chunking_and_length_gated_sort()
@@ -131,11 +131,11 @@ public machine test_publish_crossings_chunking_and_length_gated_sort()
     };
     machines[1u64] = |susp|::MachineOps { machine_id: 2u64, op_count: 1u64, ops: ops1 };
 
-    let res: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 2u64);
-    assert_true((res.crossing_count == 3u64) && (!res.callable_values_computed) && (res.frontier_builds == 2u64) && res.sorted_plans);
-    assert_true((res.plan_ops[0u64] == 12u64) && (res.plan_crossings[0u64] == 2u64));
-    assert_true((res.plan_ops[1u64] == 20u64) && (res.plan_crossings[1u64] == 3u64));
-    assert_true((res.plan_ops[2u64] == 30u64) && (res.plan_crossings[2u64] == 1u64));
+    let outcome: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 2u64);
+    assert_true((outcome.crossing_count == 3u64) && (!outcome.callable_values_computed) && (outcome.frontier_builds == 2u64) && outcome.sorted_plans);
+    assert_true((outcome.plan_ops[0u64] == 12u64) && (outcome.plan_crossings[0u64] == 2u64));
+    assert_true((outcome.plan_ops[1u64] == 20u64) && (outcome.plan_crossings[1u64] == 3u64));
+    assert_true((outcome.plan_ops[2u64] == 30u64) && (outcome.plan_crossings[2u64] == 1u64));
 }
 
 public machine test_external_providers_empty_fast_path_and_hoisted_sources()
@@ -213,9 +213,9 @@ public machine test_publish_crossings_skips_sort_when_already_sorted()
     };
     machines[1u64] = |susp|::MachineOps { machine_id: 2u64, op_count: 1u64, ops: ops1 };
 
-    let res: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 2u64);
-    assert_true((res.crossing_count == 3u64) && (res.frontier_builds == 2u64) && (!res.sorted_plans));
-    assert_true((res.plan_ops[0u64] == 10u64) && (res.plan_ops[1u64] == 20u64) && (res.plan_ops[2u64] == 30u64));
+    let outcome: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 2u64);
+    assert_true((outcome.crossing_count == 3u64) && (outcome.frontier_builds == 2u64) && (!outcome.sorted_plans));
+    assert_true((outcome.plan_ops[0u64] == 10u64) && (outcome.plan_ops[1u64] == 20u64) && (outcome.plan_ops[2u64] == 30u64));
 }
 
 public machine test_wired_boundaries_and_suspension_entrypoints()

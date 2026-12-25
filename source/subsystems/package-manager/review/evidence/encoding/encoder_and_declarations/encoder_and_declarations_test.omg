@@ -148,18 +148,18 @@ public machine test_fail_closed_encoder_and_declarations()
     machine fill_bytes(
         enc: @mutable |ead|::ReviewSliceEncoder,
         out: @mutable [u8],
-        idx: u64,
+        index: u64,
         total: u64
     )
         requires enc.output_len <= out.length
-        requires idx <= total
+        requires index <= total
         ensures enc.output_len <= out.length
-        terminates by total - idx {
-        match idx < total {
+        terminates by total - index {
+        match index < total {
             false -> {},
             true -> {
                 |ead|::slice_encoder_append_byte(enc, out, 1u8);
-                fill_bytes(enc, out, idx + 1u64, total)
+                fill_bytes(enc, out, index + 1u64, total)
             }
         }
     }
@@ -168,21 +168,21 @@ public machine test_fail_closed_encoder_and_declarations()
 machine encode_twenty_records_slice(
     enc: @mutable |ead|::ReviewSliceEncoder,
     out: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires enc.output_len <= out.length && idx <= 20u64
+    requires enc.output_len <= out.length && index <= 20u64
     ensures enc.output_len <= out.length
-    terminates by 20u64 - idx {
-    transition idx < 20u64 {
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         false -> {},
         true -> {
             // Each iteration writes 7 (target) + 2 (reg) + 2 (data props) + 9 (opt u64) = 20 bytes.
             // 20 iterations = 400 bytes (> MAX_OUT = 128).
             |ead|::encode_representation_target_slice(enc, out, |ead|::PROF_LINUX_X64, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 8u16);
-            |ead|::encode_machine_register_slice(enc, out, |ead|::REG_AARCH64_X, (idx % 32u64) as u8);
+            |ead|::encode_machine_register_slice(enc, out, |ead|::REG_AARCH64_X, (index % 32u64) as u8);
             |ead|::encode_data_properties_slice(enc, out, |ead|::MULT_AFFINE);
-            |ead|::encode_optional_u64_slice(enc, out, true, 0x0102030405060700u64 + idx);
-            encode_twenty_records_slice(enc, out, idx + 1u64)
+            |ead|::encode_optional_u64_slice(enc, out, true, 0x0102030405060700u64 + index);
+            encode_twenty_records_slice(enc, out, index + 1u64)
         }
     }
 }

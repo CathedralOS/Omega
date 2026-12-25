@@ -45,52 +45,52 @@ machine push_heap<T [copy], const Less: HeapOrder<T>>(
     }
 
     machine place(
-        h: @mutable Heap<T>,
+        handle: @mutable Heap<T>,
         value: @T,
         at: u64
     )
         terminates?
         requires at < 16 {
-        let tmp: T = $value;
-        h.items[at] = tmp;
-        h.length = at + 1;
+        let temporary: T = $value;
+        handle.items[at] = temporary;
+        handle.length = at + 1;
         transition {
-            _ -> up(h, at)
+            _ -> up(handle, at)
         }
     }
 
     machine up(
-        h: @mutable Heap<T>,
+        handle: @mutable Heap<T>,
         at: u64
     )
         terminates?
         requires at < 16 {
         let parent: u64 = at / 2;
-        transition at > 0 && Less(@h.items[at], @h.items[parent]) {
-            true -> sift(h, at, parent),
+        transition at > 0 && Less(@handle.items[at], @handle.items[parent]) {
+            true -> sift(handle, at, parent),
             _ -> {}
         }
     }
 
     machine sift(
-        h: @mutable Heap<T>,
+        handle: @mutable Heap<T>,
         at: u64,
         parent: u64
     )
         terminates?
         requires at < 16
         requires parent < 16 {
-        let moved: T = h.items[at];
-        let hole: T = h.items[parent];
-        h.items[at] = hole;
-        h.items[parent] = moved;
+        let moved: T = handle.items[at];
+        let hole: T = handle.items[parent];
+        handle.items[at] = hole;
+        handle.items[parent] = moved;
         transition {
-            _ -> up(h, parent)
+            _ -> up(handle, parent)
         }
     }
 
     machine full(
-        h: @mutable Heap<T>
+        handle: @mutable Heap<T>
     ) {
     }
 }
@@ -108,49 +108,49 @@ machine pop_heap<T [copy], const Less: HeapOrder<T>>(
     }
 
     machine take(
-        h: @mutable Heap<T>,
+        handle: @mutable Heap<T>,
         root: @mutable Popped<T>
     )
-        requires h.length >= 1 {
-        let top: T = h.items[0];
+        requires handle.length >= 1 {
+        let top: T = handle.items[0];
         root.value = top;
-        h.length = 0;
+        handle.length = 0;
     }
 
     machine lift(
-        h: @mutable Heap<T>,
+        handle: @mutable Heap<T>,
         root: @mutable Popped<T>
     )
         terminates?
-        requires h.length >= 2
-        requires h.length <= 16 {
-        let top: T = h.items[0];
+        requires handle.length >= 2
+        requires handle.length <= 16 {
+        let top: T = handle.items[0];
         root.value = top;
-        let n: u64 = h.length - 1;
-        let moved: T = h.items[n];
-        h.items[0] = moved;
-        h.length = n;
-        transition n >= 1 && n <= 15 {
-            true -> sink(h, 0, n),
+        let count: u64 = handle.length - 1;
+        let moved: T = handle.items[count];
+        handle.items[0] = moved;
+        handle.length = count;
+        transition count >= 1 && count <= 15 {
+            true -> sink(handle, 0, count),
             _ -> {}
         }
     }
 
     machine sink(
-        h: @mutable Heap<T>,
+        handle: @mutable Heap<T>,
         at: u64,
-        n: u64
+        count: u64
     )
         terminates?
-        requires at < n
-        requires n <= 16 {
+        requires at < count
+        requires count <= 16 {
         let left: u64 = at * 2 + 1;
         let right: u64 = left + 1;
-        let child: u64 = match left < n && left < 16 {
+        let child: u64 = match left < count && left < 16 {
             true ->
-                match right < n && right < 16 {
+                match right < count && right < 16 {
                     true ->
-                        match Less(@h.items[right], @h.items[left]) {
+                        match Less(@handle.items[right], @handle.items[left]) {
                             true -> right,
                             false -> left
                         },
@@ -158,28 +158,28 @@ machine pop_heap<T [copy], const Less: HeapOrder<T>>(
                 },
             false -> at
         };
-        transition child != at && child < n && Less(@h.items[child], @h.items[at]) {
-            true -> swap(h, at, child, n),
+        transition child != at && child < count && Less(@handle.items[child], @handle.items[at]) {
+            true -> swap(handle, at, child, count),
             _ -> {}
         }
     }
 
     machine swap(
-        h: @mutable Heap<T>,
+        handle: @mutable Heap<T>,
         at: u64,
         child: u64,
-        n: u64
+        count: u64
     )
         terminates?
-        requires at < n
-        requires child < n
-        requires n <= 16 {
-        let moved: T = h.items[child];
-        let hole: T = h.items[at];
-        h.items[child] = hole;
-        h.items[at] = moved;
+        requires at < count
+        requires child < count
+        requires count <= 16 {
+        let moved: T = handle.items[child];
+        let hole: T = handle.items[at];
+        handle.items[child] = hole;
+        handle.items[at] = moved;
         transition {
-            _ -> sink(h, child, n)
+            _ -> sink(handle, child, count)
         }
     }
 }
@@ -220,28 +220,28 @@ machine main(
 
     machine clear(
         main: @mutable Main,
-        i: u64
+        index: u64
     )
         terminates?
         crashes? Trap
-        requires i <= 12 {
-        transition i < 12 {
-            true -> wipe(main, i),
+        requires index <= 12 {
+        transition index < 12 {
+            true -> wipe(main, index),
             _ -> boot(main)
         }
     }
 
     machine wipe(
         main: @mutable Main,
-        i: u64
+        index: u64
     )
         terminates?
         crashes? Trap
-        requires i < 12 {
-        main.dist[i] = 1000000;
-        main.prev[i] = 12;
+        requires index < 12 {
+        main.dist[index] = 1000000;
+        main.prev[index] = 12;
         transition {
-            _ -> clear(main, i + 1)
+            _ -> clear(main, index + 1)
         }
     }
 
@@ -251,8 +251,8 @@ machine main(
         terminates?
         crashes? Trap {
         main.dist[0] = 0;
-        let e: u64 = 0;
-        push_heap::<u64, ent_less>(@mutable main.heap, @e);
+        let entry: u64 = 0;
+        push_heap::<u64, ent_less>(@mutable main.heap, @entry);
         transition {
             _ -> step(main)
         }
@@ -288,80 +288,80 @@ machine main(
 
     machine edges(
         main: @mutable Main,
-        v: u64,
+        value: u64,
         vd: u64
     )
         terminates?
         crashes? Trap
-        requires v < 12
+        requires value < 12
         requires vd <= 1000000 {
-        let first: u64 = main.graph.off[v];
-        let after: u64 = main.graph.off[v + 1];
+        let first: u64 = main.graph.off[value];
+        let after: u64 = main.graph.off[value + 1];
         transition {
-            first <= after && after <= 18 -> relax(main, v, vd, first, after),
+            first <= after && after <= 18 -> relax(main, value, vd, first, after),
             _ -> step(main)
         }
     }
 
     machine relax(
         main: @mutable Main,
-        v: u64,
+        value: u64,
         vd: u64,
         edge: u64,
         after: u64
     )
         terminates?
         crashes? Trap
-        requires v < 12
+        requires value < 12
         requires vd <= 1000000
         requires edge <= after
         requires after <= 18 {
         transition edge < after {
-            true -> visit(main, v, vd, edge, after),
+            true -> visit(main, value, vd, edge, after),
             _ -> step(main)
         }
     }
 
     machine visit(
         main: @mutable Main,
-        v: u64,
+        value: u64,
         vd: u64,
         edge: u64,
         after: u64
     )
         terminates?
         crashes? Trap
-        requires v < 12
+        requires value < 12
         requires vd <= 1000000
         requires edge < after
         requires after <= 18 {
-        let w: u64 = main.graph.wgt[edge];
-        transition w <= 1000000 {
-            true -> weigh(main, v, vd, w, edge, after),
+        let width: u64 = main.graph.wgt[edge];
+        transition width <= 1000000 {
+            true -> weigh(main, value, vd, width, edge, after),
             _ -> bad(main)
         }
     }
 
     machine weigh(
         main: @mutable Main,
-        v: u64,
+        value: u64,
         vd: u64,
-        w: u64,
+        width: u64,
         edge: u64,
         after: u64
     )
         terminates?
         crashes? Trap
-        requires v < 12
+        requires value < 12
         requires vd <= 1000000
-        requires w <= 1000000
+        requires width <= 1000000
         requires edge < after
         requires after <= 18 {
         let to: u64 = main.graph.dst[edge];
-        let nd: u64 = vd + w;
+        let nd: u64 = vd + width;
         transition to < 12 && nd < main.dist[to] {
-            true -> improve(main, to, nd, v, edge, after, vd),
-            _ -> relax(main, v, vd, edge + 1, after)
+            true -> improve(main, to, nd, value, edge, after, vd),
+            _ -> relax(main, value, vd, edge + 1, after)
         }
     }
 
@@ -369,7 +369,7 @@ machine main(
         main: @mutable Main,
         to: u64,
         nd: u64,
-        v: u64,
+        value: u64,
         edge: u64,
         after: u64,
         vd: u64
@@ -377,64 +377,64 @@ machine main(
         terminates?
         crashes? Trap
         requires to < 12
-        requires v < 12
+        requires value < 12
         requires nd <= 2000000
         requires vd <= 1000000
         requires edge < after
         requires after <= 18 {
         main.dist[to] = nd;
-        main.prev[to] = v;
-        let e: u64 = nd * 256 + to;
-        push_heap::<u64, ent_less>(@mutable main.heap, @e);
+        main.prev[to] = value;
+        let entry: u64 = nd * 256 + to;
+        push_heap::<u64, ent_less>(@mutable main.heap, @entry);
         transition {
-            _ -> relax(main, v, vd, edge + 1, after)
+            _ -> relax(main, value, vd, edge + 1, after)
         }
     }
 
     machine score(
         main: @mutable Main,
-        i: u64,
+        index: u64,
         sum: u64
     )
         terminates?
         crashes? Trap
-        requires i <= 12
-        requires sum <= i * 1000000 {
-        transition i < 12 {
-            true -> gather(main, i, sum),
+        requires index <= 12
+        requires sum <= index * 1000000 {
+        transition index < 12 {
+            true -> gather(main, index, sum),
             _ -> walk_prev(main, 11, 0, sum)
         }
     }
 
     machine gather(
         main: @mutable Main,
-        i: u64,
+        index: u64,
         sum: u64
     )
         terminates?
         crashes? Trap
-        requires i < 12
-        requires sum <= i * 1000000 {
-        let d: u64 = main.dist[i];
-        transition d <= 1000000 {
-            true -> add(main, i, sum, d),
+        requires index < 12
+        requires sum <= index * 1000000 {
+        let depth: u64 = main.dist[index];
+        transition depth <= 1000000 {
+            true -> add(main, index, sum, depth),
             _ -> bad(main)
         }
     }
 
     machine add(
         main: @mutable Main,
-        i: u64,
+        index: u64,
         sum: u64,
-        d: u64
+        depth: u64
     )
         terminates?
         crashes? Trap
-        requires i < 12
-        requires sum <= i * 1000000
-        requires d <= 1000000 {
+        requires index < 12
+        requires sum <= index * 1000000
+        requires depth <= 1000000 {
         transition {
-            _ -> score(main, i + 1, sum + d)
+            _ -> score(main, index + 1, sum + depth)
         }
     }
 

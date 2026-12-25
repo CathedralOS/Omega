@@ -325,8 +325,8 @@ public machine test_isolated_exposure_visit_table_and_private_helpers()
     mutable callable: [u64; 2];
     callable[0u64] = 5u64;
     callable[1u64] = 12u64;
-    let rem: u64 = |iet|::filter_private_helpers(@mutable helpers[..], 4u64, @callable[..]);
-    assert_true(rem == 2u64 && helpers[0u64] == 2u64 && helpers[1u64] == 8u64);
+    let remaining: u64 = |iet|::filter_private_helpers(@mutable helpers[..], 4u64, @callable[..]);
+    assert_true(remaining == 2u64 && helpers[0u64] == 2u64 && helpers[1u64] == 8u64);
 
     // Negative twins: unsorted slices fail closed in sorted_u64_contains and filter_private_helpers.
     mutable unsorted_call: [u64; 2];
@@ -511,7 +511,7 @@ public machine test_wired_all_boundary_access_permissions_entrypoints()
 
 machine insert_exposed_desc_loop(
     positions: @mutable [u64],
-    len: u64,
+    length: u64,
     step: u64,
     total: u64
 ) -> u64
@@ -519,19 +519,19 @@ machine insert_exposed_desc_loop(
     terminates by total - step
     crashes? Trap {
     transition step < total {
-        false -> len,
+        false -> length,
         true -> {
             let pos_id: u64 = (total - step) * 3u64;
-            let res: |iet|::ExposedInsertSliceResult = |entry|::boundary_access_exposed_insert_slice(positions, len, pos_id);
-            assert_true(res.inserted && res.next_len == step + 1u64);
-            insert_exposed_desc_loop(positions, res.next_len, step + 1u64, total)
+            let outcome: |iet|::ExposedInsertSliceResult = |entry|::boundary_access_exposed_insert_slice(positions, length, pos_id);
+            assert_true(outcome.inserted && outcome.next_len == step + 1u64);
+            insert_exposed_desc_loop(positions, outcome.next_len, step + 1u64, total)
         }
     }
 }
 
 machine enter_subjects_desc_loop(
     rows: @mutable [|iet|::SubjectVisitRow],
-    len: u64,
+    length: u64,
     step: u64,
     total: u64
 ) -> u64
@@ -539,27 +539,27 @@ machine enter_subjects_desc_loop(
     terminates by total - step
     crashes? Trap {
     transition step < total {
-        false -> len,
+        false -> length,
         true -> {
             let sid: u64 = (total - step) * 2u64;
-            let res: |iet|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(rows, len, sid, false);
-            assert_true(res.status == |iet|::VISIT_NEW && res.next_len == step + 1u64);
-            enter_subjects_desc_loop(rows, res.next_len, step + 1u64, total)
+            let outcome: |iet|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(rows, length, sid, false);
+            assert_true(outcome.status == |iet|::VISIT_NEW && outcome.next_len == step + 1u64);
+            enter_subjects_desc_loop(rows, outcome.next_len, step + 1u64, total)
         }
     }
 }
 
 machine fill_chain_edges_79(
     edges: @mutable [|iet|::FlowEdge],
-    idx: u64
+    index: u64
 )
-    requires edges.length == 79u64 && idx <= 79u64
-    terminates by 79u64 - idx {
-    transition idx < 79u64 {
+    requires edges.length == 79u64 && index <= 79u64
+    terminates by 79u64 - index {
+    transition index < 79u64 {
         false -> {},
         true -> {
-            edges[idx] = |iet|::FlowEdge { from: idx + 1u64, target: idx + 2u64 };
-            fill_chain_edges_79(edges, idx + 1u64)
+            edges[index] = |iet|::FlowEdge { from: index + 1u64, target: index + 2u64 };
+            fill_chain_edges_79(edges, index + 1u64)
         }
     }
 }
@@ -567,16 +567,16 @@ machine fill_chain_edges_79(
 machine fill_helpers_40(
     helpers: @mutable [u64],
     sep: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires helpers.length == 40u64 && sep.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires helpers.length == 40u64 && sep.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> {},
         true -> {
-            helpers[idx] = idx * 2u64;
-            sep[idx] = idx * 4u64;
-            fill_helpers_40(helpers, sep, idx + 1u64)
+            helpers[index] = index * 2u64;
+            sep[index] = index * 4u64;
+            fill_helpers_40(helpers, sep, index + 1u64)
         }
     }
 }

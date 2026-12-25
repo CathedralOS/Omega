@@ -19,9 +19,9 @@ machine check_local(
 ) -> u64
     requires outer.mid.inner.val >= 40 && outer.mid.inner.val <= 81 {
     let local_outer: Outer = outer;
-    let res: u64 = local_outer.mid.inner.val;
-    let headroom: u64 = 80u64 - res;
-    let margin: u64 = res - 40u64;
+    let outcome: u64 = local_outer.mid.inner.val;
+    let headroom: u64 = 80u64 - outcome;
+    let margin: u64 = outcome - 40u64;
     headroom + margin
 }
 

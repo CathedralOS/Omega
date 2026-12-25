@@ -170,16 +170,16 @@ machine fill_unbounded_interference_runs(
     run_ends: @mutable [u64],
     higher_ids: @mutable [u32],
     cursors: @mutable |intf|::InterferenceCursors,
-    rem: u64
+    remaining: u64
 )
-    requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length && rem <= 256u64
+    requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length && remaining <= 256u64
     ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
-    terminates by rem
+    terminates by remaining
     crashes? Trap {
-    transition rem > 0u64 {
+    transition remaining > 0u64 {
         false -> {},
         true -> {
-            let low: u32 = (rem - 1u64) as u32;
+            let low: u32 = (remaining - 1u64) as u32;
             let row: [u32; 5] = [
                 low + 400u32,
                 low + 100u32,
@@ -188,7 +188,7 @@ machine fill_unbounded_interference_runs(
                 low + 300u32
             ];
             require_true(|intf|::intf_extend_lower_run_into(lower_ids, run_ends, higher_ids, cursors, low, @row[..]));
-            fill_unbounded_interference_runs(lower_ids, run_ends, higher_ids, cursors, rem - 1u64)
+            fill_unbounded_interference_runs(lower_ids, run_ends, higher_ids, cursors, remaining - 1u64)
         }
     }
 }

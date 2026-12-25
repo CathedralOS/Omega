@@ -192,26 +192,26 @@ machine test_ig_keys(
 machine eval_gate_attr_body_loop(
     insts: @[|igl|::IgInst],
     body_len: u64,
-    idx: u64,
+    index: u64,
     reg_vals: @mutable [u64],
     cmp_lhs: u64,
     cmp_rhs: u64
 ) -> bool8
     requires body_len <= insts.length
-    requires idx <= body_len
+    requires index <= body_len
     requires reg_vals.length >= 32u64
-    terminates by body_len - idx {
-    match idx >= body_len {
+    terminates by body_len - index {
+    match index >= body_len {
         true -> true,
         false -> {
-            let ins: |igl|::IgInst = insts[idx];
+            let ins: |igl|::IgInst = insts[index];
             match ins.kind {
                 |igl|::IgInstKind::MaterializeI64 ->
                     match (ins.op0 as u64) < reg_vals.length {
                         false -> false,
                         true -> {
                             reg_vals[ins.op0 as u64] = ins.imm_u64;
-                            eval_gate_attr_body_loop(insts, body_len, idx + 1u64, reg_vals, cmp_lhs, cmp_rhs)
+                            eval_gate_attr_body_loop(insts, body_len, index + 1u64, reg_vals, cmp_lhs, cmp_rhs)
                         }
                     },
                 |igl|::IgInstKind::CompareI64 ->
@@ -220,7 +220,7 @@ machine eval_gate_attr_body_loop(
                         true -> {
                             let lv: u64 = reg_vals[ins.op0 as u64];
                             let rv: u64 = reg_vals[ins.op1 as u64];
-                            eval_gate_attr_body_loop(insts, body_len, idx + 1u64, reg_vals, lv, rv)
+                            eval_gate_attr_body_loop(insts, body_len, index + 1u64, reg_vals, lv, rv)
                         }
                     },
                 |igl|::IgInstKind::MaterializeBooleanEqual ->
@@ -231,7 +231,7 @@ machine eval_gate_attr_body_loop(
                                 true -> 1u64,
                                 false -> 0u64
                             };
-                            eval_gate_attr_body_loop(insts, body_len, idx + 1u64, reg_vals, cmp_lhs, cmp_rhs)
+                            eval_gate_attr_body_loop(insts, body_len, index + 1u64, reg_vals, cmp_lhs, cmp_rhs)
                         }
                     },
                 |igl|::IgInstKind::BitwiseOrI64 ->
@@ -239,7 +239,7 @@ machine eval_gate_attr_body_loop(
                         false -> false,
                         true -> {
                             reg_vals[ins.op2 as u64] = reg_vals[ins.op0 as u64] | reg_vals[ins.op1 as u64];
-                            eval_gate_attr_body_loop(insts, body_len, idx + 1u64, reg_vals, cmp_lhs, cmp_rhs)
+                            eval_gate_attr_body_loop(insts, body_len, index + 1u64, reg_vals, cmp_lhs, cmp_rhs)
                         }
                     },
                 _ -> false
@@ -291,8 +291,8 @@ public machine test_gate_attributes_accepts_only_dpl0_and_dpl3_across_all_256_by
         control_home_reg: 0u32,
         refusal_block_id: 1u32
     };
-    let s: |igl|::IgStatus = |igl|::emit_validate_gate_attributes(@mutable st, @mutable insts[..], @mutable blocks[..], checks, 1u32);
-    assert_true(|igl|::ig_status_is_ok(s));
+    let slice: |igl|::IgStatus = |igl|::emit_validate_gate_attributes(@mutable st, @mutable insts[..], @mutable blocks[..], checks, 1u32);
+    assert_true(|igl|::ig_status_is_ok(slice));
     assert_true(st.block_len == 1u64 && st.inst_len == 8u64);
     assert_true(
         match blocks[0u64].terminator {
@@ -406,7 +406,7 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
     ];
     let sim_pool: [u64; 2] = [1u64, 0u64];
 
-    let res: |igl|::IgValidatedInstallation = |igl|::emit_with_validated(
+    let outcome: |igl|::IgValidatedInstallation = |igl|::emit_with_validated(
         @mutable st,
         @mutable insts[..],
         @mutable blocks[..],
@@ -417,8 +417,8 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
         2u64,
         @sim_pool[..]
     );
-    assert_true(|igl|::ig_status_is_ok(res.status));
-    assert_true(res.table_reg == 10u32 && res.gdt_reg == 11u32 && res.table_bytes == 4096u32 && res.gdt_bytes == 64u32);
+    assert_true(|igl|::ig_status_is_ok(outcome.status));
+    assert_true(outcome.table_reg == 10u32 && outcome.gdt_reg == 11u32 && outcome.table_bytes == 4096u32 && outcome.gdt_bytes == 64u32);
     assert_true(st.inst_len > 200u64 && st.block_len > 40u64 && st.footprint_len > 40u64);
 
     // Negative twin 1: invalid roster length fails closed immediately.

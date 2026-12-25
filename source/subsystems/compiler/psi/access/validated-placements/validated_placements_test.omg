@@ -751,7 +751,7 @@ public machine test_access_plan_normalization_and_placement_admission()
     ) == 2u64 && |af|::find_field_descriptor_by_key(@descs[..], k_bad_fp) == 3u64 && |af|::find_field_descriptor_by_key(@descs[..], k_miss) == 3u64
         && |af|::find_field_descriptor_by_key(@descs[0u64..0u64], k0) == 0u64);
 
-    let r0: |af|::FieldRegion = |af|::FieldRegion {
+    let first_register: |af|::FieldRegion = |af|::FieldRegion {
         key: k0,
         byte_offset: 0u64,
         byte_length: 16u64,
@@ -771,11 +771,11 @@ public machine test_access_plan_normalization_and_placement_admission()
         permissions: p_ro,
         exposure: |af|::EXPOSURE_BINDING_PRIVATE
     };
-    let regs: [|af|::FieldRegion; 2] = [r0, r5];
-    require_true(|af|::find_field_region_by_key(@regs[..], k0) == 0u64 && |af|::find_field_region_by_key(@regs[..], k5) == 1u64 && |af|::find_field_region_by_key(
-        @regs[..],
+    let registers: [|af|::FieldRegion; 2] = [first_register, r5];
+    require_true(|af|::find_field_region_by_key(@registers[..], k0) == 0u64 && |af|::find_field_region_by_key(@registers[..], k5) == 1u64 && |af|::find_field_region_by_key(
+        @registers[..],
         k_bad_fp
-    ) == 2u64 && |af|::find_field_region_by_key(@regs[..], k_miss) == 2u64 && |af|::find_field_region_by_key(@regs[0u64..0u64], k0) == 0u64);
+    ) == 2u64 && |af|::find_field_region_by_key(@registers[..], k_miss) == 2u64 && |af|::find_field_region_by_key(@registers[0u64..0u64], k0) == 0u64);
 
     // Negative twins: unknown observation/exposure/external_read tags, mismatched permissions, zero-width fragment, unsorted/duplicate governed fields.
     let bad_region_obs: |af|::FieldAccessSpec = |af|::FieldAccessSpec {

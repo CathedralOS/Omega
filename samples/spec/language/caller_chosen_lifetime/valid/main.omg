@@ -11,8 +11,8 @@ machine label<'name>(
 
 machine main()
     crashes? Trap {
-    let x: u32 = 1;
-    let text: @[u8] = label(@x);
+    let first_value: u32 = 1;
+    let text: @[u8] = label(@first_value);
     transition text.length == 2 && text[0] == 111 && text[1] == 107 {
         true -> done(),
         false -> bad()

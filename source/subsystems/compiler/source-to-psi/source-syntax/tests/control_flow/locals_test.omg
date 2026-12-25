@@ -47,12 +47,12 @@ public machine test_typed_locals_share_statement_and_expression_pages()
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { let x: u8 = 1; mutable y: u8; y = x; y }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 4 && file.roots.tables.type_references.count == 2);
-    let x: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
-    let y: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[1]);
-    check(x.name.source_span.span.start == 18 && !x.is_mutable && x.role == |semantics|::ROLE_VALUE);
-    check(x.type_reference.arena_index == 1 && x.initial_value.arena_index == 1 && x.initial_value.generation == 1);
-    check(y.name.source_span.span.start == 37 && y.is_mutable && y.initial_value.arena_index == 0);
-    check(y.type_reference.arena_index == 2 && y.pattern_fields.count == 0);
+    let first_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
+    let second_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[1]);
+    check(first_value.name.source_span.span.start == 18 && !first_value.is_mutable && first_value.role == |semantics|::ROLE_VALUE);
+    check(first_value.type_reference.arena_index == 1 && first_value.initial_value.arena_index == 1 && first_value.initial_value.generation == 1);
+    check(second_value.name.source_span.span.start == 37 && second_value.is_mutable && second_value.initial_value.arena_index == 0);
+    check(second_value.type_reference.arena_index == 2 && second_value.pattern_fields.count == 0);
     check(file.roots.tables.statements.statements[2] in |flow|::StatementNode::Assignment);
     check(file.roots.tables.statements.statements[3] in |flow|::StatementNode::Transition);
     check(|syntax|::parse_text("machine f() { let mutable: T = n; mutable = n; mutable() }", @mutable file) in |syntax|::ParseResult::Complete);
@@ -65,10 +65,10 @@ public machine test_local_relevance_and_qualified_initializer()
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { let x[erased,]: @mutable T = v; mutable y[]: [u8; N] = [1,2]; }", @mutable file) in |syntax|::ParseResult::Complete);
-    let x: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
-    let y: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[1]);
-    check(!x.is_mutable && x.relevance == |semantics|::RELEVANCE_ERASED);
-    check(y.is_mutable && y.relevance == |semantics|::RELEVANCE_RELEVANT && y.initial_value.arena_index == 5);
+    let first_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
+    let second_value: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[1]);
+    check(!first_value.is_mutable && first_value.relevance == |semantics|::RELEVANCE_ERASED);
+    check(second_value.is_mutable && second_value.relevance == |semantics|::RELEVANCE_RELEVANT && second_value.initial_value.arena_index == 5);
     check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::ArrayLiteral);
     check(|syntax|::parse_text("machine f() { let local: |lib|::T = |lib|::make(); local } use lib.omg;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.imports[0].qualifiers.count == 2);

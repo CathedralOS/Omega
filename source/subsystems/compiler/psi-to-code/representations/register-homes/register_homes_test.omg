@@ -63,41 +63,41 @@ machine require_true(
 }
 
 machine filled32(
-    b: u8
+    byte: u8
 ) -> [u8; 32] {
     [
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte
     ]
 }
 
@@ -164,9 +164,9 @@ public machine test_allocator_availability_identity_binds_every_domain(
     require_true(|man|::digest32_eq(@baseline, @expected));
 
     // 1. Mutate register_environment.
-    mutable p1: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
-    p1.register_environment = filled32(3u8);
-    let h1: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(@mutable bufs.enc, @p1, @bufs.view_pool[..], @bufs.class_pool[..]);
+    mutable second_param: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
+    second_param.register_environment = filled32(3u8);
+    let h1: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(@mutable bufs.enc, @second_param, @bufs.view_pool[..], @bufs.class_pool[..]);
     require_true(h1.ok && !|man|::digest32_eq(@baseline, @h1.digest));
 
     // 2. Mutate physical.
@@ -238,12 +238,12 @@ public machine test_literal_fold_policy_bitmask_operations(
 
 machine sample_manifest(
 ) -> |man|::PostAllocationOptimizationManifest {
-    let b: |bud|::BudgetResult = |bud|::budget_new(1u64, 1u64, 1u64, 1u64, 1u64);
+    let right: |bud|::BudgetResult = |bud|::budget_new(1u64, 1u64, 1u64, 1u64, 1u64);
     |man|::PostAllocationOptimizationManifest {
         stage: |man|::MANIFEST_STAGE_REGISTER_HOMES,
         optimization_unit: filled32(1u8),
         selection: filled32(3u8),
-        budget_per_pass: b.budget,
+        budget_per_pass: right.budget,
         target: |tp|::target_linux_x64(),
         selected_handle: 100u64,
         has_selected_lowering_output: false,
@@ -375,7 +375,7 @@ public machine test_homes_lookup_and_fixed_view_copy_comparison(
     let missing: |rec|::OptIndex = |rec|::lookup_function_homes(@bufs.funcs[0u64..2u64], 99u64);
     require_true(!missing.found);
 
-    let b: |bud|::BudgetResult = |bud|::budget_new(10u64, 10u64, 10u64, 10u64, 10u64);
+    let right: |bud|::BudgetResult = |bud|::budget_new(10u64, 10u64, 10u64, 10u64, 10u64);
     let usage: |bud|::OptimizationWorkUsage = |bud|::OptimizationWorkUsage {
         rule_evaluations: 1u64,
         candidates: 2u64,
@@ -388,7 +388,7 @@ public machine test_homes_lookup_and_fixed_view_copy_comparison(
         register_environment: filled32(4u8),
         allocator_availability: filled32(5u8),
         policy: |rec|::FIXED_VIEW_COPY_LEAF_LOCAL_V1,
-        budget: b.budget,
+        budget: right.budget,
         usage: usage,
         copies: |rv|::SliceRange { start: 0u64, end: 1u64 },
         transformed_handle: 2u64
@@ -550,10 +550,10 @@ public machine test_legality_callee_saved_and_publication_plans(
     };
     require_true(|con|::count_legality_virtual_registers(@legality_plan, @bufs.legality_funcs[..], 8u64) == 5u64);
 
-    let b: |bud|::BudgetResult = |bud|::budget_new(5u64, 5u64, 5u64, 5u64, 5u64);
-    let facts_a: |man|::AllocationPublicationFacts = |man|::allocation_publication_facts_retain(77u64, filled32(3u8), b.budget);
-    let facts_b: |man|::AllocationPublicationFacts = |man|::allocation_publication_facts_retain(77u64, filled32(3u8), b.budget);
-    let facts_c: |man|::AllocationPublicationFacts = |man|::allocation_publication_facts_retain(78u64, filled32(3u8), b.budget);
+    let right: |bud|::BudgetResult = |bud|::budget_new(5u64, 5u64, 5u64, 5u64, 5u64);
+    let facts_a: |man|::AllocationPublicationFacts = |man|::allocation_publication_facts_retain(77u64, filled32(3u8), right.budget);
+    let facts_b: |man|::AllocationPublicationFacts = |man|::allocation_publication_facts_retain(77u64, filled32(3u8), right.budget);
+    let facts_c: |man|::AllocationPublicationFacts = |man|::allocation_publication_facts_retain(78u64, filled32(3u8), right.budget);
     require_true(|man|::allocation_publication_facts_eq(@facts_a, @facts_b));
     require_true(!|man|::allocation_publication_facts_eq(@facts_a, @facts_c));
 
@@ -582,7 +582,7 @@ public machine test_legality_callee_saved_and_publication_plans(
         abi: 0u8,
         callee_saved_units: |rv|::SliceRange { start: 0u64, end: 2u64 },
         policy: |rec|::CALLEE_SAVED_POLICY_ALLOCATED_WRITES_V1,
-        budget: b.budget,
+        budget: right.budget,
         usage: usage,
         functions: |rv|::SliceRange { start: 0u64, end: 2u64 }
     };
@@ -635,8 +635,8 @@ public machine test_wired_all_register_homes_entrypoints(
     require_true(!|rh|::register_homes_literal_fold_policy_contains(empty_pol, single_pol));
     require_true(|rh|::register_homes_literal_fold_policy_contains(single_pol, single_pol));
 
-    mutable z: [u8; 32];
-    require_true(|rh|::register_homes_manifest_digest32_eq(@z, @z));
+    mutable third_value: [u8; 32];
+    require_true(|rh|::register_homes_manifest_digest32_eq(@third_value, @third_value));
 
     mutable dest: |rec|::FixedViewCopyDestination;
     require_true(|rh|::register_homes_fixed_view_copy_destination_eq(@dest, @dest));

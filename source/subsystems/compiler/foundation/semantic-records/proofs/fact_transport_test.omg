@@ -273,7 +273,7 @@ public machine test_clean_multi_disposition_and_canonical_roundtrip(
         proof_verifications: 11u64
     };
 
-    let res: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
+    let outcome: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
         |ft|::COMPILER_OMEGA,
         boundary,
         42u64,
@@ -289,22 +289,22 @@ public machine test_clean_multi_disposition_and_canonical_roundtrip(
         telem,
         @mutable bufs.errors[..]
     );
-    require_true(res.error_count == 0u64);
-    require_true(!res.overflowed);
-    require_true(|ft|::report_is_accounting_clean(res.report));
-    require_true(res.report.facts_in == 6u64);
-    require_true(res.report.preserved == 1u64);
-    require_true(res.report.translated == 2u64);
-    require_true(res.report.legitimately_invalidated == 1u64);
-    require_true(res.report.discharged == 1u64);
-    require_true(res.report.retained_as_provenance == 1u64);
-    require_true(res.report.unexplained_loss == 0u64);
-    require_true(res.report.inventoried_families_total == 9u64);
-    require_true(res.report.inventoried_families_accounted == 6u64);
-    require_true(|ft|::accounting_denominators_total_cases(res.report.denominators) == 12u64);
+    require_true(outcome.error_count == 0u64);
+    require_true(!outcome.overflowed);
+    require_true(|ft|::report_is_accounting_clean(outcome.report));
+    require_true(outcome.report.facts_in == 6u64);
+    require_true(outcome.report.preserved == 1u64);
+    require_true(outcome.report.translated == 2u64);
+    require_true(outcome.report.legitimately_invalidated == 1u64);
+    require_true(outcome.report.discharged == 1u64);
+    require_true(outcome.report.retained_as_provenance == 1u64);
+    require_true(outcome.report.unexplained_loss == 0u64);
+    require_true(outcome.report.inventoried_families_total == 9u64);
+    require_true(outcome.report.inventoried_families_accounted == 6u64);
+    require_true(|ft|::accounting_denominators_total_cases(outcome.report.denominators) == 12u64);
 
     // Canonical line render + parse round-trip
-    let rendered: |ft|::ReportRenderResult = |ft_fmt|::render_canonical_report_line(res.report, @mutable bufs.line_buf[..]);
+    let rendered: |ft|::ReportRenderResult = |ft_fmt|::render_canonical_report_line(outcome.report, @mutable bufs.line_buf[..]);
     require_true(rendered.ok && rendered.written > 0u64 && rendered.written <= 1024u64);
     match rendered.written <= 1024u64 {
         true -> {
@@ -320,7 +320,7 @@ public machine test_clean_multi_disposition_and_canonical_roundtrip(
             require_true(parsed.report.telemetry.peak_rss_kib == 4096u64);
 
             // Merge two clean reports on the same boundary
-            let merged: |ft|::ReportMergeResult = |ft|::report_merge_same_boundary(res.report, parsed.report);
+            let merged: |ft|::ReportMergeResult = |ft|::report_merge_same_boundary(outcome.report, parsed.report);
             require_true(merged.ok && merged.error_kind == |ft|::PARSE_OK);
             require_true(merged.report.facts_in == 12u64);
             require_true(merged.report.translated == 4u64);
@@ -397,7 +397,7 @@ public machine test_escape_hatch_and_firewall_rejections(
     };
 
     let empty_bytes: [u8; 1] = "x";
-    let res: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
+    let outcome: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
         |ft|::COMPILER_RUST,
         bad_boundary,
         7u64,
@@ -413,21 +413,21 @@ public machine test_escape_hatch_and_firewall_rejections(
         |ft|::empty_telemetry(),
         @mutable bufs.errors[..]
     );
-    require_true(res.error_count > 0u64);
-    require_true(!|ft|::report_is_accounting_clean(res.report));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_FIREWALL_A_VIOLATION));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_BACKWARD_STAGE_BOUNDARY));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_INVALID_FAMILY_MASK));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_MISALIGNED_FACT_ID));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_UNEXPLAINED_FACT_LOSS));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_TARGET_SPECIFIC_EVIDENCE_LEAK));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_MISSING_INVALIDATION_BARRIER));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_MISSING_DISCHARGE_WITNESS));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_MISSING_PHYSICAL_CARRIER));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_STALE_FACT_REUSED_ACROSS_BARRIER));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_DEAD_DISCHARGED_FACT_REUSED));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_SILENT_SUBJECT_SUBSTITUTION));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_SILENT_EVIDENCE_SUBSTITUTION));
+    require_true(outcome.error_count > 0u64);
+    require_true(!|ft|::report_is_accounting_clean(outcome.report));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_FIREWALL_A_VIOLATION));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_BACKWARD_STAGE_BOUNDARY));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_INVALID_FAMILY_MASK));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_MISALIGNED_FACT_ID));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_UNEXPLAINED_FACT_LOSS));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_TARGET_SPECIFIC_EVIDENCE_LEAK));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_MISSING_INVALIDATION_BARRIER));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_MISSING_DISCHARGE_WITNESS));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_MISSING_PHYSICAL_CARRIER));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_STALE_FACT_REUSED_ACROSS_BARRIER));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_DEAD_DISCHARGED_FACT_REUSED));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_SILENT_SUBJECT_SUBSTITUTION));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_SILENT_EVIDENCE_SUBSTITUTION));
 }
 
 public machine test_multi_subject_blank_rule_and_parser_rejections(
@@ -465,7 +465,7 @@ public machine test_multi_subject_blank_rule_and_parser_rejections(
         disposition: |ft|::disposition_translated(|ft|::subject_ssa_value(55u64), |ft|::BASIS_IDENTITY_REMAP)
     };
 
-    let res: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
+    let outcome: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
         |ft|::COMPILER_OMEGA,
         boundary,
         12u64,
@@ -481,10 +481,10 @@ public machine test_multi_subject_blank_rule_and_parser_rejections(
         |ft|::empty_telemetry(),
         @mutable bufs.errors[..]
     );
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_DUPLICATE_MULTI_SUBJECT_MEMBER));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_NESTED_MULTI_SUBJECT_SET));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_EMPTY_RULE_NAME));
-    require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_INVALID_SCOPE_WIDENING));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_DUPLICATE_MULTI_SUBJECT_MEMBER));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_NESTED_MULTI_SUBJECT_SET));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_EMPTY_RULE_NAME));
+    require_true(errors_contain_kind(@bufs.errors[..], outcome.error_count, |ft|::ERR_INVALID_SCOPE_WIDENING));
 
     // Parser rejections
     let empty_parse: |ft|::ReportParseResult = |ft_fmt|::parse_canonical_report_line("");

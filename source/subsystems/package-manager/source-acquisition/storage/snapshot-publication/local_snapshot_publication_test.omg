@@ -53,26 +53,26 @@ public machine test_topology_short_circuit_and_finalize_precedence()
     assert_eq_u64(under_snaps.status, |lsp|::TOPOLOGY_ERR_OVERLAP);
     assert_true(under_snaps.joined_collection_path);
 
-    let a: |lsp|::SourceIdentitySummary = |lsp|::SourceIdentitySummary {
+    let left: |lsp|::SourceIdentitySummary = |lsp|::SourceIdentitySummary {
         file_count: 5u64,
         byte_count: 1024u64,
         content_digest: 777u64
     };
-    let b: |lsp|::SourceIdentitySummary = |lsp|::SourceIdentitySummary {
+    let right: |lsp|::SourceIdentitySummary = |lsp|::SourceIdentitySummary {
         file_count: 5u64,
         byte_count: 1024u64,
         content_digest: 888u64
     };
 
     // Finalize exact precedence and single custody pass
-    let ok: |lsp|::FinalizeOutcome = |lsp|::plan_finalize_local_tree(true, true, true, a, a);
+    let ok: |lsp|::FinalizeOutcome = |lsp|::plan_finalize_local_tree(true, true, true, left, left);
     assert_eq_u64(ok.status, |lsp|::FINALIZE_OK);
     assert_eq_u64(ok.custody_passes, 1u64);
 
-    assert_eq_u64(|lsp|::plan_finalize_local_tree(false, false, false, a, b).status, |lsp|::FINALIZE_ERR_OUTER_CUSTODY);
-    assert_eq_u64(|lsp|::plan_finalize_local_tree(true, false, false, a, b).status, |lsp|::FINALIZE_ERR_REQUESTED_ROOT_CHANGED);
-    assert_eq_u64(|lsp|::plan_finalize_local_tree(true, true, false, a, b).status, |lsp|::FINALIZE_ERR_CACHE_CUSTODY);
-    assert_eq_u64(|lsp|::plan_finalize_local_tree(true, true, true, a, b).status, |lsp|::FINALIZE_ERR_IDENTITY_MISMATCH);
+    assert_eq_u64(|lsp|::plan_finalize_local_tree(false, false, false, left, right).status, |lsp|::FINALIZE_ERR_OUTER_CUSTODY);
+    assert_eq_u64(|lsp|::plan_finalize_local_tree(true, false, false, left, right).status, |lsp|::FINALIZE_ERR_REQUESTED_ROOT_CHANGED);
+    assert_eq_u64(|lsp|::plan_finalize_local_tree(true, true, false, left, right).status, |lsp|::FINALIZE_ERR_CACHE_CUSTODY);
+    assert_eq_u64(|lsp|::plan_finalize_local_tree(true, true, true, left, right).status, |lsp|::FINALIZE_ERR_IDENTITY_MISMATCH);
 }
 
 public machine test_stage_allocation_retries_and_lazy_path_join()
@@ -165,17 +165,17 @@ public machine test_fail_closed_topology_stage_inputs_and_existing_kind()
 
 machine fill_exists_outcomes_loop(
     outcomes: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <=
+    requires index <=
     outcomes.length
     terminates by
-    outcomes.length - idx {
-    transition (idx >= outcomes.length) {
+    outcomes.length - index {
+    transition (index >= outcomes.length) {
         true -> {},
         false -> {
-            outcomes[idx] = |lsp|::CREATE_DIR_ALREADY_EXISTS;
-            fill_exists_outcomes_loop(outcomes, idx + 1u64)
+            outcomes[index] = |lsp|::CREATE_DIR_ALREADY_EXISTS;
+            fill_exists_outcomes_loop(outcomes, index + 1u64)
         }
     }
 }

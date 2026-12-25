@@ -263,8 +263,8 @@ public machine test_borrowed_call_frame_argument_writes()
         }
     ];
     // View contributes 2 backings + 1 self = 3; shared package contributes 2 mutable-ref homes = 5 total.
-    let res: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(direct_env, @args[..], @pkg_fields[..]);
-    assert_true(res.ok && res.region_count == 5u64);
+    let outcome: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(direct_env, @args[..], @pkg_fields[..]);
+    assert_true(outcome.ok && outcome.region_count == 5u64);
 
     // View-only call without any package record returns not-refined (borrows_package == false).
     let view_only: [|bcf|::FrameArgumentSpec; 1] = [args[0u64]];

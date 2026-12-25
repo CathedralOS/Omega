@@ -51,30 +51,52 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
     crashes? Trap {
     let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
     require_true(|ch|::inline_path_is_empty(empty));
-    mutable n: u64 = 0u64;
-    require_true(|ch|::inline_path_eq_slices(@bufs.nodes[..], n, empty, empty, @mutable bufs.stack[..], @mutable bufs.flat_a[..], @mutable bufs.flat_b[..]));
+    mutable total_count: u64 = 0u64;
+    require_true(|ch|::inline_path_eq_slices(
+        @bufs.nodes[..],
+        total_count,
+        empty,
+        empty,
+        @mutable bufs.stack[..],
+        @mutable bufs.flat_a[..],
+        @mutable bufs.flat_b[..]
+    ));
 
-    let p_prefix: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2084u32, 12u32, empty);
-    n = p_prefix.node_count;
-    let p_suffix: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2805u32, 4u32, empty);
-    n = p_suffix.node_count;
+    let p_prefix: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], total_count, empty, 2084u32, 12u32, empty);
+    total_count = p_prefix.node_count;
+    let p_suffix: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], total_count, empty, 2805u32, 4u32, empty);
+    total_count = p_suffix.node_count;
     require_true(p_prefix.some && p_suffix.some);
 
     // Left-grouped: (2084,12) -> (2801,4) -> (2805,4).
-    let left_grouped: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, p_prefix.path, 2801u32, 4u32, p_suffix.path);
-    n = left_grouped.node_count;
+    let left_grouped: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(
+        @mutable bufs.nodes[..],
+        total_count,
+        p_prefix.path,
+        2801u32,
+        4u32,
+        p_suffix.path
+    );
+    total_count = left_grouped.node_count;
     require_true(left_grouped.some && !|ch|::inline_path_is_empty(left_grouped.path));
 
     // Right-grouped with identical execution order.
-    let inner_right: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2801u32, 4u32, p_suffix.path);
-    n = inner_right.node_count;
-    let right_grouped: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2084u32, 12u32, inner_right.path);
-    n = right_grouped.node_count;
+    let inner_right: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], total_count, empty, 2801u32, 4u32, p_suffix.path);
+    total_count = inner_right.node_count;
+    let right_grouped: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(
+        @mutable bufs.nodes[..],
+        total_count,
+        empty,
+        2084u32,
+        12u32,
+        inner_right.path
+    );
+    total_count = right_grouped.node_count;
     require_true(inner_right.some && right_grouped.some);
 
     let flat_res: |ch|::InlinePathFlattenResult = |ch|::inline_path_flatten_slices(
         @bufs.nodes[..],
-        n,
+        total_count,
         left_grouped.path,
         @mutable bufs.stack[..],
         @mutable bufs.flat_a[..]
@@ -87,7 +109,7 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
     // Grouping-independent equality.
     require_true(|ch|::inline_path_eq_slices(
         @bufs.nodes[..],
-        n,
+        total_count,
         left_grouped.path,
         right_grouped.path,
         @mutable bufs.stack[..],
@@ -96,17 +118,31 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
     ));
 
     // Negative twins: different operation, different machine, dropped suffix, dropped prefix.
-    let diff_op: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, p_prefix.path, 2801u32, 18u32, p_suffix.path);
-    n = diff_op.node_count;
-    let diff_mach: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, p_prefix.path, 2805u32, 4u32, p_suffix.path);
-    n = diff_mach.node_count;
-    let drop_suf: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, p_prefix.path, 2801u32, 4u32, empty);
-    n = drop_suf.node_count;
-    let drop_pre: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2801u32, 4u32, p_suffix.path);
-    n = drop_pre.node_count;
+    let diff_op: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(
+        @mutable bufs.nodes[..],
+        total_count,
+        p_prefix.path,
+        2801u32,
+        18u32,
+        p_suffix.path
+    );
+    total_count = diff_op.node_count;
+    let diff_mach: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(
+        @mutable bufs.nodes[..],
+        total_count,
+        p_prefix.path,
+        2805u32,
+        4u32,
+        p_suffix.path
+    );
+    total_count = diff_mach.node_count;
+    let drop_suf: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], total_count, p_prefix.path, 2801u32, 4u32, empty);
+    total_count = drop_suf.node_count;
+    let drop_pre: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], total_count, empty, 2801u32, 4u32, p_suffix.path);
+    total_count = drop_pre.node_count;
     require_true(!|ch|::inline_path_eq_slices(
         @bufs.nodes[..],
-        n,
+        total_count,
         left_grouped.path,
         diff_op.path,
         @mutable bufs.stack[..],
@@ -115,7 +151,7 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
     ));
     require_true(!|ch|::inline_path_eq_slices(
         @bufs.nodes[..],
-        n,
+        total_count,
         left_grouped.path,
         diff_mach.path,
         @mutable bufs.stack[..],
@@ -124,7 +160,7 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
     ));
     require_true(!|ch|::inline_path_eq_slices(
         @bufs.nodes[..],
-        n,
+        total_count,
         left_grouped.path,
         drop_suf.path,
         @mutable bufs.stack[..],
@@ -133,7 +169,7 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
     ));
     require_true(!|ch|::inline_path_eq_slices(
         @bufs.nodes[..],
-        n,
+        total_count,
         left_grouped.path,
         drop_pre.path,
         @mutable bufs.stack[..],
@@ -145,28 +181,28 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
 machine build_left_chain_slices(
     nodes: @mutable [|ch|::ExpansionNode],
     node_count: u64,
-    cur: |ch|::InlineCallPath,
-    idx: u64,
+    current: |ch|::InlineCallPath,
+    index: u64,
     total: u64
 ) -> |ch|::InlinePathPushResult
-    requires node_count <= nodes.length && idx <= total && total <= 256u64
+    requires node_count <= nodes.length && index <= total && total <= 256u64
     ensures result.node_count <= nodes.length
-    terminates by total - idx {
-    match idx < total {
-        false -> |ch|::InlinePathPushResult { some: true, path: cur, node_count: node_count },
+    terminates by total - index {
+    match index < total {
+        false -> |ch|::InlinePathPushResult { some: true, path: current, node_count: node_count },
         true -> {
             let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
             let step: |ch|::InlinePathPushResult = |ops_ep|::ops_inline_path_through_slices(
                 nodes,
                 node_count,
-                cur,
-                (100u64 + idx) as u32,
-                (idx + 1u64) as u32,
+                current,
+                (100u64 + index) as u32,
+                (index + 1u64) as u32,
                 empty
             );
             match step.some {
                 false -> step,
-                true -> build_left_chain_slices(nodes, step.node_count, step.path, idx + 1u64, total)
+                true -> build_left_chain_slices(nodes, step.node_count, step.path, index + 1u64, total)
             }
         }
     }
@@ -175,28 +211,28 @@ machine build_left_chain_slices(
 machine build_right_chain_slices(
     nodes: @mutable [|ch|::ExpansionNode],
     node_count: u64,
-    cur: |ch|::InlineCallPath,
+    current: |ch|::InlineCallPath,
     remaining: u64
 ) -> |ch|::InlinePathPushResult
     requires node_count <= nodes.length && remaining <= 256u64
     ensures result.node_count <= nodes.length
     terminates by remaining {
     match remaining == 0u64 {
-        true -> |ch|::InlinePathPushResult { some: true, path: cur, node_count: node_count },
+        true -> |ch|::InlinePathPushResult { some: true, path: current, node_count: node_count },
         false -> {
-            let idx: u64 = remaining - 1u64;
+            let index: u64 = remaining - 1u64;
             let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
             let step: |ch|::InlinePathPushResult = |ops_ep|::ops_inline_path_through_slices(
                 nodes,
                 node_count,
                 empty,
-                (100u64 + idx) as u32,
-                (idx + 1u64) as u32,
-                cur
+                (100u64 + index) as u32,
+                (index + 1u64) as u32,
+                current
             );
             match step.some {
                 false -> step,
-                true -> build_right_chain_slices(nodes, step.node_count, step.path, idx)
+                true -> build_right_chain_slices(nodes, step.node_count, step.path, index)
             }
         }
     }

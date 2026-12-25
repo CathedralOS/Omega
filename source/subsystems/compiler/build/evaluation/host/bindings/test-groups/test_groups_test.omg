@@ -119,14 +119,14 @@ public machine test_engine_config_decoding_and_sorted_upsert()
         |test_groups|::TestTargetEngineRow { target_code: 0u64, psi_policy: 0u8, native_policy: 0u8 },
         |test_groups|::TestTargetEngineRow { target_code: 0u64, psi_policy: 0u8, native_policy: 0u8 }
     ];
-    let r1: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(
+    let second_value: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(
         @mutable rows[..],
         0u64,
         5u64,
         true,
         |test_groups|::ENGINE_POLICY_REQUIRED
     );
-    require_true(r1.updated_count == 1u64 && r1.inserted_new);
+    require_true(second_value.updated_count == 1u64 && second_value.inserted_new);
 
     let r2: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(
         @mutable rows[..],

@@ -220,9 +220,9 @@ machine membership_analysis_join_count(
     let targets: [u64; 2] = [2u64, second_target];
     mutable is_join: [bool8; 4];
     mutable counts: [u64; 4];
-    let res: |mem_analysis|::JoinCountResult = |mem_analysis|::identify_join_blocks_into(0u64, @targets[..], @mutable is_join[..], @mutable counts[..]);
-    match res.ok {
-        true -> res.count,
+    let outcome: |mem_analysis|::JoinCountResult = |mem_analysis|::identify_join_blocks_into(0u64, @targets[..], @mutable is_join[..], @mutable counts[..]);
+    match outcome.ok {
+        true -> outcome.count,
         false -> 0u64
     }
 }
@@ -262,7 +262,7 @@ machine membership_inputs_binds_scalar(
         domain_kind: |mem_inputs|::DOM_SCALAR,
         has_case_projection: false
     };
-    let res: |mem_inputs|::FormalBindingResult = |mem_inputs|::bind_formal_input(
+    let outcome: |mem_inputs|::FormalBindingResult = |mem_inputs|::bind_formal_input(
         @formal_values[..],
         @formal_places[..],
         row,
@@ -270,8 +270,8 @@ machine membership_inputs_binds_scalar(
         @actual_values[..],
         @actual_places[..]
     );
-    match res.ok {
-        true -> res.actual_id,
+    match outcome.ok {
+        true -> outcome.actual_id,
         false -> 0u64
     }
 }

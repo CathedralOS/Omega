@@ -344,15 +344,15 @@ machine fill_cast_chain_24(
     steps: @mutable [|icc|::CastStepAxiom],
     u8_c: |icc|::CastCarrier,
     i16_c: |icc|::CastCarrier,
-    idx: u64
+    index: u64
 )
     requires steps.length == 24u64
-    requires idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx == 24u64 {
+    requires index <= 24u64
+    terminates by 24u64 - index {
+    transition index == 24u64 {
         true -> {},
         false -> {
-            let even: bool8 = (idx & 1u64) == 0u64;
+            let even: bool8 = (index & 1u64) == 0u64;
             let src_c: |icc|::CastCarrier = match even {
                 true -> u8_c,
                 false -> i16_c
@@ -361,15 +361,15 @@ machine fill_cast_chain_24(
                 true -> i16_c,
                 false -> u8_c
             };
-            steps[idx] = |icc|::CastStepAxiom {
-                axiom_idx: (idx + 1u64) as u32,
-                next_val_id: (idx + 2u64) as u32,
-                operand_val_id: (idx + 1u64) as u32,
+            steps[index] = |icc|::CastStepAxiom {
+                axiom_idx: (index + 1u64) as u32,
+                next_val_id: (index + 2u64) as u32,
+                operand_val_id: (index + 1u64) as u32,
                 source_carrier: src_c,
                 target_carrier: dst_c,
                 is_exact_cast: !even
             };
-            fill_cast_chain_24(steps, u8_c, i16_c, idx + 1u64)
+            fill_cast_chain_24(steps, u8_c, i16_c, index + 1u64)
         }
     }
 }
@@ -530,18 +530,18 @@ public machine test_native_width_cast_chain()
         c_i64: |icc|::CastCarrier,
         c_u32: |icc|::CastCarrier,
         c_i16: |icc|::CastCarrier,
-        i: u64
+        index: u64
     )
-        requires steps.length == 70u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
+        requires steps.length == 70u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
                 // Step 0: exact_cast i64 -> u32 ([0, 2^32-1]);
                 // Step 1: widen u32 -> i64;
                 // Step 2: exact_cast i64 -> i16 ([0, 32767]);
                 // Step 3+: alternate widen i16 -> i64 and exact_cast i64 -> i16.
-                let step: |icc|::CastStepAxiom = match i == 0u64 {
+                let step: |icc|::CastStepAxiom = match index == 0u64 {
                     true ->
                         |icc|::CastStepAxiom {
                             axiom_idx: 1u32,
@@ -552,7 +552,7 @@ public machine test_native_width_cast_chain()
                             next_val_id: 2u32
                         },
                     _ ->
-                        match i == 1u64 {
+                        match index == 1u64 {
                             true ->
                                 |icc|::CastStepAxiom {
                                     axiom_idx: 2u32,
@@ -563,30 +563,30 @@ public machine test_native_width_cast_chain()
                                     next_val_id: 3u32
                                 },
                             _ ->
-                                match (i % 2u64) == 0u64 {
+                                match (index % 2u64) == 0u64 {
                                     true ->
                                         |icc|::CastStepAxiom {
-                                            axiom_idx: (i + 1u64) as u32,
+                                            axiom_idx: (index + 1u64) as u32,
                                             is_exact_cast: true,
                                             source_carrier: c_i64,
                                             target_carrier: c_i16,
-                                            operand_val_id: (i + 1u64) as u32,
-                                            next_val_id: (i + 2u64) as u32
+                                            operand_val_id: (index + 1u64) as u32,
+                                            next_val_id: (index + 2u64) as u32
                                         },
                                     _ ->
                                         |icc|::CastStepAxiom {
-                                            axiom_idx: (i + 1u64) as u32,
+                                            axiom_idx: (index + 1u64) as u32,
                                             is_exact_cast: false,
                                             source_carrier: c_i16,
                                             target_carrier: c_i64,
-                                            operand_val_id: (i + 1u64) as u32,
-                                            next_val_id: (i + 2u64) as u32
+                                            operand_val_id: (index + 1u64) as u32,
+                                            next_val_id: (index + 2u64) as u32
                                         }
                                 }
                         }
                 };
-                steps[i] = step;
-                fill_cast_steps(steps, c_i64, c_u32, c_i16, i + 1u64)
+                steps[index] = step;
+                fill_cast_steps(steps, c_i64, c_u32, c_i16, index + 1u64)
             }
         }
     }

@@ -48,14 +48,14 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
     crashes? Trap {
     // Pool: "a" (0..1), "a/m" (1..4), "b/x" (4..7), "sub" (7..10)
     let pool: [u8; 10] = "aa/mb/xsub";
-    let r0: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+    let first_value: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
         path_offset: 0u64,
         path_len: 1u64,
         kind: |gp|::KIND_TREE,
         size: 0u64,
         oid_tag: 1u64
     };
-    let r1: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+    let second_value: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
         path_offset: 1u64,
         path_len: 3u64,
         kind: |gp|::KIND_FILE,
@@ -69,10 +69,10 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
         size: 80u64,
         oid_tag: 3u64
     };
-    let sorted_rows: [|gp|::GitEntrySpanRow; 3] = [r0, r1, r2];
+    let sorted_rows: [|gp|::GitEntrySpanRow; 3] = [first_value, second_value, r2];
     mutable uentries: [|gp|::UniquePathSpanEntry; 8];
     mutable uslots: [u64; 32];
-    let res: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+    let outcome: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
         @pool[..],
         @sorted_rows[..],
         16u64,
@@ -82,12 +82,12 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
         @mutable uentries[..],
         @mutable uslots[..]
     );
-    assert_true(res.err == |gp|::GIT_OK);
-    assert_true(res.already_sorted);
-    assert_true(res.sort_calls == 0u64);
-    assert_true(res.header_vec_allocs == 0u64);
-    assert_true(res.empty_arc_allocs == 0u64);
-    assert_true(res.total_blob_bytes == 200u64);
+    assert_true(outcome.err == |gp|::GIT_OK);
+    assert_true(outcome.already_sorted);
+    assert_true(outcome.sort_calls == 0u64);
+    assert_true(outcome.header_vec_allocs == 0u64);
+    assert_true(outcome.empty_arc_allocs == 0u64);
+    assert_true(outcome.total_blob_bytes == 200u64);
 
     // Gitlink rejected in WholeTree mode, allowed in SelectedOnly graph mode!
     let gl_row: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
@@ -97,7 +97,7 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
         size: 0u64,
         oid_tag: 9u64
     };
-    let gl_rows: [|gp|::GitEntrySpanRow; 2] = [r0, gl_row];
+    let gl_rows: [|gp|::GitEntrySpanRow; 2] = [first_value, gl_row];
     let whole_err: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
         @pool[..],
         @gl_rows[..],
@@ -299,20 +299,20 @@ public machine test_wired_tree_objects_entrypoints()
 }
 
 machine fill_long_path_48_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition idx >= 48u64 {
+    requires buffer.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index >= 48u64 {
         true -> {},
         false -> {
             // Pattern: "aaa/aaa/.../aaa" (4-byte groups, 11 slashes, depth 11)
-            buf[idx] = match idx % 4u64 == 3u64 && idx < 47u64 {
+            buffer[index] = match index % 4u64 == 3u64 && index < 47u64 {
                 true -> 47u8,
                 false -> 97u8
             };
-            fill_long_path_48_loop(buf, idx + 1u64)
+            fill_long_path_48_loop(buffer, index + 1u64)
         }
     }
 }
@@ -320,25 +320,25 @@ machine fill_long_path_48_loop(
 machine fill_80_span_rows_loop(
     pool: @mutable [u8],
     rows: @mutable [|gp|::GitEntrySpanRow],
-    idx: u64
+    index: u64
 )
-    requires pool.length == 640u64 && rows.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx >= 80u64 {
+    requires pool.length == 640u64 && rows.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index >= 80u64 {
         true -> {},
         false -> {
-            let base: u64 = idx * 8u64;
+            let base: u64 = index * 8u64;
             // Prefix: 0..29 -> 'a', 30..49 -> 'm', 50..79 -> 'z'
-            let bucket: u8 = match idx < 30u64 {
+            let bucket: u8 = match index < 30u64 {
                 true -> 97u8,
                 false ->
-                    match idx < 50u64 {
+                    match index < 50u64 {
                         true -> 109u8,
                         false -> 122u8
                     }
             };
-            let hi: u8 = (48u64 + (idx / 10u64)) as u8;
-            let lo: u8 = (48u64 + (idx % 10u64)) as u8;
+            let hi: u8 = (48u64 + (index / 10u64)) as u8;
+            let lo: u8 = (48u64 + (index % 10u64)) as u8;
             // Path: "<bucket>/p<hi><lo>.o" (7 bytes, strictly ascending by idx)
             pool[base] = bucket;
             pool[base + 1u64] = 47u8;
@@ -348,14 +348,14 @@ machine fill_80_span_rows_loop(
             pool[base + 5u64] = 46u8;
             pool[base + 6u64] = 111u8;
             pool[base + 7u64] = 0u8;
-            rows[idx] = |gp|::GitEntrySpanRow {
+            rows[index] = |gp|::GitEntrySpanRow {
                 path_offset: base,
                 path_len: 7u64,
                 kind: |gp|::KIND_FILE,
                 size: 10u64,
-                oid_tag: idx + 1u64
+                oid_tag: index + 1u64
             };
-            fill_80_span_rows_loop(pool, rows, idx + 1u64)
+            fill_80_span_rows_loop(pool, rows, index + 1u64)
         }
     }
 }
@@ -366,18 +366,18 @@ machine insert_80_unique_spans_loop(
     slots: @mutable [u64],
     pool: @[u8],
     rows: @[|gp|::GitEntrySpanRow],
-    idx: u64
+    index: u64
 )
-    requires rows.length == 80u64 && idx <= 80u64
+    requires rows.length == 80u64 && index <= 80u64
     crashes? Trap
-    terminates by 80u64 - idx {
-    transition idx >= 80u64 {
+    terminates by 80u64 - index {
+    transition index >= 80u64 {
         true -> {},
         false -> {
-            let row: |gp|::GitEntrySpanRow = rows[idx];
+            let row: |gp|::GitEntrySpanRow = rows[index];
             assert_true(|ep|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
             assert_true(!|ep|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
-            insert_80_unique_spans_loop(header, entries, slots, pool, rows, idx + 1u64)
+            insert_80_unique_spans_loop(header, entries, slots, pool, rows, index + 1u64)
         }
     }
 }
@@ -388,17 +388,17 @@ machine verify_80_unique_spans_present_loop(
     slots: @[u64],
     pool: @[u8],
     rows: @[|gp|::GitEntrySpanRow],
-    idx: u64
+    index: u64
 )
-    requires pool.length == 640u64 && rows.length == 80u64 && idx <= 80u64
+    requires pool.length == 640u64 && rows.length == 80u64 && index <= 80u64
     crashes? Trap
-    terminates by 80u64 - idx {
-    transition idx >= 80u64 {
+    terminates by 80u64 - index {
+    transition index >= 80u64 {
         true -> {},
         false -> {
-            let base: u64 = idx * 8u64;
+            let base: u64 = index * 8u64;
             assert_true(|ep|::tree_objects_unique_path_slice_contains(header, entries, slots, pool, @pool[base..base + 7u64]));
-            verify_80_unique_spans_present_loop(header, entries, slots, pool, rows, idx + 1u64)
+            verify_80_unique_spans_present_loop(header, entries, slots, pool, rows, index + 1u64)
         }
     }
 }
@@ -468,10 +468,10 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     assert_true(ing_ok.already_sorted && ing_ok.sort_calls == 0u64);
 
     // Swap entries 0 and 79 -> unsorted (sort_calls=1); duplicate entry 0 at 79 -> ERR_DUPLICATE_PATH.
-    let r0: |gp|::GitEntrySpanRow = rows[0u64];
+    let first_value: |gp|::GitEntrySpanRow = rows[0u64];
     let r79: |gp|::GitEntrySpanRow = rows[79u64];
     rows[0u64] = r79;
-    rows[79u64] = r0;
+    rows[79u64] = first_value;
     let ing_unsorted: |gp|::TreeIngestResult = |ep|::tree_objects_ingest_git_tree_entries_slice(
         @pool[..],
         @rows[..],
@@ -483,8 +483,8 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
         @mutable uslots[..]
     );
     assert_true(ing_unsorted.err == |gp|::GIT_OK && !ing_unsorted.already_sorted && ing_unsorted.sort_calls == 1u64);
-    rows[0u64] = r0;
-    rows[79u64] = r0;
+    rows[0u64] = first_value;
+    rows[79u64] = first_value;
     let ing_dup: |gp|::TreeIngestResult = |ep|::tree_objects_ingest_git_tree_entries_slice(
         @pool[..],
         @rows[..],
@@ -561,17 +561,17 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     assert_true(!|ep|::tree_objects_unique_path_slice_contains(@dirty_hdr, @uentries[..], @dirty_slots[..], @pool[..], @pool[8u64..15u64]));
 
     machine fill_dirty_u64_loop(
-        buf: @mutable [u64],
-        idx: u64,
-        val: u64
+        buffer: @mutable [u64],
+        index: u64,
+        value: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx >= buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index >= buffer.length {
             true -> {},
             false -> {
-                buf[idx] = val;
-                fill_dirty_u64_loop(buf, idx + 1u64, val)
+                buffer[index] = value;
+                fill_dirty_u64_loop(buffer, index + 1u64, value)
             }
         }
     }
@@ -582,17 +582,17 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
         slots: @mutable [u64],
         pool: @[u8],
         rows: @[|gp|::GitEntrySpanRow],
-        idx: u64
+        index: u64
     )
-        requires rows.length >= 18u64 && idx <= 18u64
+        requires rows.length >= 18u64 && index <= 18u64
         crashes? Trap
-        terminates by 18u64 - idx {
-        transition idx >= 18u64 {
+        terminates by 18u64 - index {
+        transition index >= 18u64 {
             true -> {},
             false -> {
-                let row: |gp|::GitEntrySpanRow = rows[idx];
+                let row: |gp|::GitEntrySpanRow = rows[index];
                 assert_true(|ep|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
-                insert_18_spans_loop(header, entries, slots, pool, rows, idx + 1u64)
+                insert_18_spans_loop(header, entries, slots, pool, rows, index + 1u64)
             }
         }
     }

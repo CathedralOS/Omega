@@ -166,8 +166,8 @@ public machine test_exact_forward_storage_projection_and_local_expiry()
     c1.callee_id = 1;
     c1.scalar_count = 1;
     c1.scalars[0] = 42;
-    let r1: |ra|::ReturnedActuals = resolve_for_test(@mutable header, @mutable summaries[..], @mutable slots[..], @bodies[..], @c1);
-    require_true(r1.exact && !r1.opaque && !r1.expired && r1.value_count == 1 && r1.values[0] == 42);
+    let second_value: |ra|::ReturnedActuals = resolve_for_test(@mutable header, @mutable summaries[..], @mutable slots[..], @bodies[..], @c1);
+    require_true(second_value.exact && !second_value.opaque && !second_value.expired && second_value.value_count == 1 && second_value.values[0] == 42);
 
     // 2. Borrowed storage call concatenates caller prefix [3] with callee suffix [7] -> [3, 7].
     mutable c2: |ra|::AddressCall;
@@ -555,30 +555,30 @@ public machine test_unbounded_returned_addresses_slices()
     }
 
     machine build_chain_bodies(
-        b: @mutable [|ra|::AddressReturnBody],
-        idx: u64,
+        bytes: @mutable [|ra|::AddressReturnBody],
+        index: u64,
         count: u64
     )
-        requires count <= b.length, idx <= count, count <= 100u64
-        terminates by count - idx
+        requires count <= bytes.length, index <= count, count <= 100u64
+        terminates by count - index
         reaches none {
-        transition idx < count {
+        transition index < count {
             true -> {
-                let mid: u64 = idx + 1u64;
-                b[idx].machine_id = mid;
-                b[idx].formal_count = 1u64;
-                b[idx].formals[0u64] = 1u64;
-                b[idx].result_count = 1u64;
-                b[idx].results[0u64] = 2u64;
-                b[idx].def_count = 2u64;
-                b[idx].definitions[0u64].value_id = 1u64;
-                b[idx].definitions[0u64].kind = |ra|::DEF_PARAMETER;
-                b[idx].definitions[1u64].value_id = 2u64;
-                b[idx].definitions[1u64].kind = |ra|::DEF_CALL;
-                b[idx].definitions[1u64].call.callee_id = mid + 1u64;
-                b[idx].definitions[1u64].call.scalar_count = 1u64;
-                b[idx].definitions[1u64].call.scalars[0u64] = 1u64;
-                build_chain_bodies(b, idx + 1u64, count)
+                let mid: u64 = index + 1u64;
+                bytes[index].machine_id = mid;
+                bytes[index].formal_count = 1u64;
+                bytes[index].formals[0u64] = 1u64;
+                bytes[index].result_count = 1u64;
+                bytes[index].results[0u64] = 2u64;
+                bytes[index].def_count = 2u64;
+                bytes[index].definitions[0u64].value_id = 1u64;
+                bytes[index].definitions[0u64].kind = |ra|::DEF_PARAMETER;
+                bytes[index].definitions[1u64].value_id = 2u64;
+                bytes[index].definitions[1u64].kind = |ra|::DEF_CALL;
+                bytes[index].definitions[1u64].call.callee_id = mid + 1u64;
+                bytes[index].definitions[1u64].call.scalar_count = 1u64;
+                bytes[index].definitions[1u64].call.scalars[0u64] = 1u64;
+                build_chain_bodies(bytes, index + 1u64, count)
             },
             _ -> {}
         }
@@ -648,40 +648,40 @@ public machine test_leaf_and_3_cycle_mutual_recursion_fast_paths()
     require_true(cyc_out.values[0u64] == 11u64 && cyc_out.values[1u64] == 22u64 && cyc_out.values[2u64] == 33u64);
 
     machine init_cycle_body(
-        b: @mutable |ra|::AddressReturnBody,
+        right: @mutable |ra|::AddressReturnBody,
         mid: u64,
         base_formal: u64,
         next_mid: u64
     )
         reaches none {
-        b.machine_id = mid;
-        b.formal_count = 3u64;
-        b.formals[0u64] = 1u64;
-        b.formals[1u64] = 2u64;
-        b.formals[2u64] = 3u64;
-        b.result_count = 1u64;
-        b.results[0u64] = 4u64;
-        b.def_count = 5u64;
-        b.definitions[0u64].value_id = 1u64;
-        b.definitions[0u64].kind = |ra|::DEF_PARAMETER;
-        b.definitions[1u64].value_id = 2u64;
-        b.definitions[1u64].kind = |ra|::DEF_PARAMETER;
-        b.definitions[2u64].value_id = 3u64;
-        b.definitions[2u64].kind = |ra|::DEF_PARAMETER;
-        b.definitions[3u64].value_id = 4u64;
-        b.definitions[3u64].kind = |ra|::DEF_INCOMING;
-        b.definitions[3u64].incoming_count = 2u64;
-        b.definitions[3u64].incoming_has_value[0u64] = true;
-        b.definitions[3u64].incoming_values[0u64] = base_formal;
-        b.definitions[3u64].incoming_has_value[1u64] = true;
-        b.definitions[3u64].incoming_values[1u64] = 5u64;
-        b.definitions[4u64].value_id = 5u64;
-        b.definitions[4u64].kind = |ra|::DEF_CALL;
-        b.definitions[4u64].call.callee_id = next_mid;
-        b.definitions[4u64].call.scalar_count = 3u64;
-        b.definitions[4u64].call.scalars[0u64] = 2u64;
-        b.definitions[4u64].call.scalars[1u64] = 3u64;
-        b.definitions[4u64].call.scalars[2u64] = 1u64;
+        right.machine_id = mid;
+        right.formal_count = 3u64;
+        right.formals[0u64] = 1u64;
+        right.formals[1u64] = 2u64;
+        right.formals[2u64] = 3u64;
+        right.result_count = 1u64;
+        right.results[0u64] = 4u64;
+        right.def_count = 5u64;
+        right.definitions[0u64].value_id = 1u64;
+        right.definitions[0u64].kind = |ra|::DEF_PARAMETER;
+        right.definitions[1u64].value_id = 2u64;
+        right.definitions[1u64].kind = |ra|::DEF_PARAMETER;
+        right.definitions[2u64].value_id = 3u64;
+        right.definitions[2u64].kind = |ra|::DEF_PARAMETER;
+        right.definitions[3u64].value_id = 4u64;
+        right.definitions[3u64].kind = |ra|::DEF_INCOMING;
+        right.definitions[3u64].incoming_count = 2u64;
+        right.definitions[3u64].incoming_has_value[0u64] = true;
+        right.definitions[3u64].incoming_values[0u64] = base_formal;
+        right.definitions[3u64].incoming_has_value[1u64] = true;
+        right.definitions[3u64].incoming_values[1u64] = 5u64;
+        right.definitions[4u64].value_id = 5u64;
+        right.definitions[4u64].kind = |ra|::DEF_CALL;
+        right.definitions[4u64].call.callee_id = next_mid;
+        right.definitions[4u64].call.scalar_count = 3u64;
+        right.definitions[4u64].call.scalars[0u64] = 2u64;
+        right.definitions[4u64].call.scalars[1u64] = 3u64;
+        right.definitions[4u64].call.scalars[2u64] = 1u64;
     }
 }
 
@@ -698,37 +698,37 @@ public machine test_normalize_body_heapsort_32_reverse()
 
     machine fill_rev_defs(
         defs: @mutable [|ra|::AddressDefinition],
-        idx: u64
+        index: u64
     )
-        requires defs.length >= 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
+        requires defs.length >= 32u64 && index <= 32u64
+        terminates by 32u64 - index
         reaches none {
-        transition idx < 32u64 {
+        transition index < 32u64 {
             false -> {},
             true -> {
-                let rev: u64 = 32u64 - idx;
-                defs[idx].value_id = rev;
-                defs[idx].kind = |ra|::DEF_PARAMETER;
-                defs[idx].arg0 = rev * 10u64;
-                fill_rev_defs(defs, idx + 1u64)
+                let rev: u64 = 32u64 - index;
+                defs[index].value_id = rev;
+                defs[index].kind = |ra|::DEF_PARAMETER;
+                defs[index].arg0 = rev * 10u64;
+                fill_rev_defs(defs, index + 1u64)
             }
         }
     }
 
     machine verify_asc_defs(
         defs: @[|ra|::AddressDefinition],
-        idx: u64
+        index: u64
     )
-        requires defs.length >= 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
+        requires defs.length >= 32u64 && index <= 32u64
+        terminates by 32u64 - index
         crashes? Trap
         reaches none {
-        transition idx < 32u64 {
+        transition index < 32u64 {
             false -> {},
             true -> {
-                let expected: u64 = idx + 1u64;
-                require_true(defs[idx].value_id == expected && defs[idx].arg0 == expected * 10u64);
-                verify_asc_defs(defs, idx + 1u64)
+                let expected: u64 = index + 1u64;
+                require_true(defs[index].value_id == expected && defs[index].arg0 == expected * 10u64);
+                verify_asc_defs(defs, index + 1u64)
             }
         }
     }

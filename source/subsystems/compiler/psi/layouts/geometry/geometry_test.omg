@@ -36,8 +36,8 @@ machine test_overlay_nested_intersections()
     let empty: |ov|::FieldBits = |ov|::field_bits_ungrouped(|ov|::bit_pos_u64(2u64), |ov|::bit_pos_u64(2u64), 4u64);
 
     mutable ok_set: [|ov|::FieldBits; 4] = [high, wide, low, empty];
-    let r0: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable ok_set[..]);
-    require_true(!r0.found);
+    let first_value: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable ok_set[..]);
+    require_true(!first_value.found);
 
     // Already-sorted inputs take the no-sort fast path and still skip empty spans.
     mutable sorted_ok_set: [|ov|::FieldBits; 4] = [low, wide, empty, high];
@@ -46,8 +46,8 @@ machine test_overlay_nested_intersections()
 
     let wide_ungrp: |ov|::FieldBits = |ov|::field_bits_ungrouped(|ov|::bit_pos_u64(0u64), |ov|::bit_pos_u64(32u64), 1u64);
     mutable ungrp_set: [|ov|::FieldBits; 3] = [high, low, wide_ungrp];
-    let r1: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable ungrp_set[..]);
-    require_true(r1.found && r1.first == 2u64 && r1.second == 1u64);
+    let second_value: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable ungrp_set[..]);
+    require_true(second_value.found && second_value.first == 2u64 && second_value.second == 1u64);
 
     let high_grp1: |ov|::FieldBits = |ov|::field_bits_grouped(|ov|::bit_pos_u64(16u64), |ov|::bit_pos_u64(24u64), 3u64, 1u64);
     mutable diff_grp_set: [|ov|::FieldBits; 3] = [wide, low, high_grp1];
@@ -289,7 +289,7 @@ machine test_private_callback_placements()
     mutable src_scratch: [|tag|::ByteRange; 4];
     mutable dst_ranges: [|tag|::ByteRange; 4];
 
-    let r0: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    let first_value: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
         @split_gate[..],
         8u64,
         8u64,
@@ -298,7 +298,7 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(r0.error == |sf|::CB_ERR_NONE && r0.count == 3u64);
+    require_true(first_value.error == |sf|::CB_ERR_NONE && first_value.count == 3u64);
     require_true(dst_ranges[0u64].start == 0u64 && dst_ranges[0u64].stop == 16u64);
     require_true(dst_ranges[1u64].start == 48u64 && dst_ranges[1u64].stop == 64u64);
     require_true(dst_ranges[2u64].start == 64u64 && dst_ranges[2u64].stop == 96u64);
@@ -306,7 +306,7 @@ machine test_private_callback_placements()
     mutable composed: [|sf|::LayoutPlacementReport; 3];
     let comp: |sf|::ComposeResult = |sf|::compose_private_callback_placements(@split_gate[..], 24u64, @mutable composed[..]);
     require_true(comp.error == |sf|::CB_ERR_NONE && comp.count == 3u64);
-    let r1: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
+    let second_value: |sf|::PrivateCallbackResult = |sf|::validate_private_callback_placements(
         @composed[..],
         8u64,
         8u64,
@@ -315,7 +315,7 @@ machine test_private_callback_placements()
         @mutable src_scratch[..],
         @mutable dst_ranges[..]
     );
-    require_true(r1.error == |sf|::CB_ERR_NONE && r1.count == 3u64);
+    require_true(second_value.error == |sf|::CB_ERR_NONE && second_value.count == 3u64);
     require_true(dst_ranges[0u64].start == 192u64 && dst_ranges[0u64].stop == 208u64);
     require_true(dst_ranges[1u64].start == 240u64 && dst_ranges[1u64].stop == 256u64);
     require_true(dst_ranges[2u64].start == 256u64 && dst_ranges[2u64].stop == 288u64);
@@ -433,10 +433,10 @@ machine test_packing_and_layout_reports()
         |geom|::storage_geometry(2u64, 2u64)
     ];
     mutable rec_offsets: [u64; 3];
-    let rec: |pack|::PackResult = |pack|::conventional_record_geometry(@rec_fields[..], @mutable rec_offsets[..]);
-    require_true(rec.error == |geom|::AGG_ERR_NONE && rec.count == 3u64);
+    let record: |pack|::PackResult = |pack|::conventional_record_geometry(@rec_fields[..], @mutable rec_offsets[..]);
+    require_true(record.error == |geom|::AGG_ERR_NONE && record.count == 3u64);
     require_true(rec_offsets[0u64] == 0u64 && rec_offsets[1u64] == 8u64 && rec_offsets[2u64] == 16u64);
-    require_true(rec.geometry.byte_size == 24u64 && rec.geometry.byte_alignment == 8u64);
+    require_true(record.geometry.byte_size == 24u64 && record.geometry.byte_alignment == 8u64);
 
     // Non-power-of-two align_up fallback + overflow check.
     let a3: |pack|::AlignResult = |pack|::align_up(7u64, 3u64);

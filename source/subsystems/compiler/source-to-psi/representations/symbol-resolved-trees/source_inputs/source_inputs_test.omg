@@ -389,10 +389,10 @@ public machine test_checked_instance_index_probing_latest_and_full_refusal()
     require_true(|cat|::checked_instance_rebuild(@files[..], 4u64, @mutable hashes[..], @mutable buckets[..]));
 
     // Positive: k0 resolves to latest slot 2; colliding k1 resolves to slot 1; k3 resolves to slot 3.
-    let r0: |cat|::CheckedInstanceLookup = |cat|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k0);
-    require_true(r0.found && r0.source_id == 2u64);
-    let r1: |cat|::CheckedInstanceLookup = |cat|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k1);
-    require_true(r1.found && r1.source_id == 1u64);
+    let first_value: |cat|::CheckedInstanceLookup = |cat|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k0);
+    require_true(first_value.found && first_value.source_id == 2u64);
+    let second_value: |cat|::CheckedInstanceLookup = |cat|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k1);
+    require_true(second_value.found && second_value.source_id == 1u64);
     let r3: |cat|::CheckedInstanceLookup = |cat|::checked_instance_find_latest(@files[..], @hashes[..], @buckets[..], k3);
     require_true(r3.found && r3.source_id == 3u64);
 

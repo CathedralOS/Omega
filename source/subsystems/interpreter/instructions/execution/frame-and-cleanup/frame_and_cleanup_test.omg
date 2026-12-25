@@ -57,10 +57,10 @@ public machine test_frame_store_park_reuse_and_reenter()
     assert_true(f_slot.has_saved && f_slot.saved_tag == 200u64);
     assert_true(n_slot.has_saved && n_slot.saved_tag == 300u64);
 
-    let p1: |fs|::PopSliceResult = |fs|::pop_frame_slice(p_push3.state, @mutable slots[..]);
-    assert_true(p1.ok && p1.saved_tag == 101u64);
+    let second_param: |fs|::PopSliceResult = |fs|::pop_frame_slice(p_push3.state, @mutable slots[..]);
+    assert_true(second_param.ok && second_param.saved_tag == 101u64);
 
-    let p_push4: |fs|::PushSliceResult = |fs|::push_frame_slice(p1.state, @mutable slots[..], 102u64);
+    let p_push4: |fs|::PushSliceResult = |fs|::push_frame_slice(second_param.state, @mutable slots[..], 102u64);
     assert_true(p_push4.ok);
 
     // Re-entering a parked descriptor that collides with current fails closed without mutating slots.
@@ -256,9 +256,9 @@ public machine test_frame_store_rejects_corrupted_freelist_and_cycles()
     mutable slots_8: [|fs|::FrameSlot; 8];
     |entry|::init_frame_slots_slice(@mutable slots_8[..]);
     let st0: |fs|::FrameStoreState = |entry|::new_frame_store_state();
-    let p1: |fs|::PushSliceResult = |entry|::push_frame_slice(st0, @mutable slots_8[..], 100u64);
-    assert_true(p1.ok);
-    let p2: |fs|::PushSliceResult = |entry|::push_frame_slice(p1.state, @mutable slots_8[..], 200u64);
+    let second_param: |fs|::PushSliceResult = |entry|::push_frame_slice(st0, @mutable slots_8[..], 100u64);
+    assert_true(second_param.ok);
+    let p2: |fs|::PushSliceResult = |entry|::push_frame_slice(second_param.state, @mutable slots_8[..], 200u64);
     assert_true(p2.ok);
 
     let bad_vac_state: |fs|::FrameStoreState = |fs|::FrameStoreState { len: p2.state.len, current: p2.state.current, vacant: 42u64 };

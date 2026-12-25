@@ -26,25 +26,25 @@ machine require_true(
 }
 
 machine slice_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    transition a.length == b.length {
-        true -> walk(a, b, 0u64),
+    transition left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0u64),
         _ -> false
     }
 
     machine walk(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires a.length == b.length, byte_index <= a.length
-        terminates by a.length - byte_index {
-        transition byte_index < a.length {
+        requires left_slice.length == bytes.length, byte_index <= left_slice.length
+        terminates by left_slice.length - byte_index {
+        transition byte_index < left_slice.length {
             true -> {
-                transition a[byte_index] == b[byte_index] {
-                    true -> walk(a, b, byte_index + 1u64),
+                transition left_slice[byte_index] == bytes[byte_index] {
+                    true -> walk(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -281,7 +281,7 @@ public machine decl_id_fnv_span_decl_hash_table()
     );
     require_true(!r_zero.ok && table.occupied_count == 0u64);
 
-    let r1: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(
+    let second_value: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(
         @mutable table,
         @mutable buckets[..],
         @mutable dirty_buckets[..],
@@ -297,7 +297,7 @@ public machine decl_id_fnv_span_decl_hash_table()
         k2,
         11u32
     );
-    require_true(r1.ok && !r1.had_previous && r2.ok && !r2.had_previous && table.occupied_count == 2u64);
+    require_true(second_value.ok && !second_value.had_previous && r2.ok && !r2.had_previous && table.occupied_count == 2u64);
     let g1: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(@table, @buckets[..], k1);
     let g2: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(@table, @buckets[..], k2);
     let gm: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(@table, @buckets[..], k_missing);
@@ -332,18 +332,18 @@ public machine decl_id_fnv_span_decl_hash_table()
         buckets: @mutable [|fnv|::SpanDeclBucket],
         dirty_buckets: @mutable [u32],
         saved: @mutable [|fnv|::SpanDeclBucket],
-        idx: u32,
+        index: u32,
         limit: u32
     ) -> bool8
-        requires idx <= limit && limit <= 601u32
-        terminates by limit - idx {
-        transition idx == limit {
+        requires index <= limit && limit <= 601u32
+        terminates by limit - index {
+        transition index == limit {
             true -> true,
             false -> {
-                let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(idx * 8u32, (idx % 31u32) + 1u32, idx % 17u32);
-                let res: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(table, buckets, dirty_buckets, saved, key, idx);
-                transition res.ok {
-                    true -> fill_entries(table, buckets, dirty_buckets, saved, idx + 1u32, limit),
+                let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(index * 8u32, (index % 31u32) + 1u32, index % 17u32);
+                let outcome: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(table, buckets, dirty_buckets, saved, key, index);
+                transition outcome.ok {
+                    true -> fill_entries(table, buckets, dirty_buckets, saved, index + 1u32, limit),
                     false -> false
                 }
             }
@@ -353,18 +353,18 @@ public machine decl_id_fnv_span_decl_hash_table()
     machine verify_entries(
         table: @|fnv|::SpanDeclTableView,
         buckets: @[|fnv|::SpanDeclBucket],
-        idx: u32,
+        index: u32,
         limit: u32
     ) -> bool8
-        requires idx <= limit && limit <= 601u32
-        terminates by limit - idx {
-        transition idx == limit {
+        requires index <= limit && limit <= 601u32
+        terminates by limit - index {
+        transition index == limit {
             true -> true,
             false -> {
-                let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(idx * 8u32, (idx % 31u32) + 1u32, idx % 17u32);
+                let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(index * 8u32, (index % 31u32) + 1u32, index % 17u32);
                 let got: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(table, buckets, key);
-                transition got.found && got.value == idx {
-                    true -> verify_entries(table, buckets, idx + 1u32, limit),
+                transition got.found && got.value == index {
+                    true -> verify_entries(table, buckets, index + 1u32, limit),
                     false -> false
                 }
             }
@@ -385,8 +385,8 @@ public machine decl_id_fnv_span_decl_hash_table()
             true -> true,
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(cycle * 1000u32 + offset * 4u32, 4u32, cycle);
-                let res: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(table, buckets, dirty_buckets, saved, key, offset);
-                transition res.ok {
+                let outcome: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(table, buckets, dirty_buckets, saved, key, offset);
+                transition outcome.ok {
                     true -> insert_cycle(table, buckets, dirty_buckets, saved, cycle, offset + 1u32),
                     false -> false
                 }

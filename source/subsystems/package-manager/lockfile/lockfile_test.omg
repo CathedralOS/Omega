@@ -72,8 +72,8 @@ public machine test_hex_codec_and_canonical_u64_parsing()
     require_true(short_out_hex[0u64] == 0x5Au8);
 
     // Canonical u64 parsing: "0" -> ok(0), "42" -> ok(42), "01" -> err, "9x" -> err, overflow -> err
-    let z: [u8; 1] = [48u8];
-    let r_z: |hc|::CanonicalU64Result = |hc|::parse_canonical_u64(@z[..]);
+    let third_value: [u8; 1] = [48u8];
+    let r_z: |hc|::CanonicalU64Result = |hc|::parse_canonical_u64(@third_value[..]);
     require_true(r_z.ok && r_z.value == 0u64);
 
     let forty_two: [u8; 2] = [52u8, 50u8];
@@ -1045,7 +1045,7 @@ public machine test_canonical_compilation_section_wire_roundtrip()
     mutable out_bindings: [|cw|::CanonicalBindingRecord; 2] = zero_value::<[|cw|::CanonicalBindingRecord; 2]>();
     mutable out_perms: [|cw|::CanonicalPermissionRecord; 2] = zero_value::<[|cw|::CanonicalPermissionRecord; 2]>();
     mutable out_native: [u8; 16] = zero_value::<[u8; 16]>();
-    let rec: |cw|::CompilationRecoveryResult = |lf|::lockfile_recover_compilation_section(
+    let record: |cw|::CompilationRecoveryResult = |lf|::lockfile_recover_compilation_section(
         @wire_buf[0u64..enc.written],
         @pkg_id,
         "product",
@@ -1056,8 +1056,8 @@ public machine test_canonical_compilation_section_wire_roundtrip()
         @mutable out_perms[..],
         @mutable out_native[..]
     );
-    require_true(rec.status == |ct|::COMP_OK && rec.binding_count == 1u64 && rec.permission_count == 1u64 && rec.native_byte_count == 2u64);
-    require_true(|cw|::digests_equal(@rec.compiler_identity, @compiler_id));
+    require_true(record.status == |ct|::COMP_OK && record.binding_count == 1u64 && record.permission_count == 1u64 && record.native_byte_count == 2u64);
+    require_true(|cw|::digests_equal(@record.compiler_identity, @compiler_id));
     require_true(out_native[0u64] == 0xdeu8 && out_native[1u64] == 0xadu8);
 
     // Negative twin: mismatched target refuses with ERR_OCCURRENCE_COVERAGE.
@@ -1110,8 +1110,13 @@ public machine test_canonical_acceptance_section_wire_roundtrip()
     require_true(enc.status == |lab|::TEXT_OK && enc.written > 0u64);
 
     mutable rows_out: [|aw|::CanonicalAcceptanceRow; 4] = zero_value::<[|aw|::CanonicalAcceptanceRow; 4]>();
-    let rec: |aw|::AcceptanceWireRecoveryResult = |lf|::lockfile_recover_acceptance_section(@wire_buf[0u64..enc.written], 4u64, 4096u64, @mutable rows_out[..]);
-    require_true(rec.status == |lab|::TEXT_OK && rec.row_count == 2u64);
+    let record: |aw|::AcceptanceWireRecoveryResult = |lf|::lockfile_recover_acceptance_section(
+        @wire_buf[0u64..enc.written],
+        4u64,
+        4096u64,
+        @mutable rows_out[..]
+    );
+    require_true(record.status == |lab|::TEXT_OK && record.row_count == 2u64);
     require_true(rows_out[0u64].kind == |aw|::ROW_KIND_TERMINAL_PERMISSION && |aw|::digests_equal(@rows_out[0u64].key, @key_a));
     require_true(rows_out[1u64].kind == |aw|::ROW_KIND_DOMAIN_ISSUANCE && |aw|::digests_equal(@rows_out[1u64].key, @key_b));
 
@@ -1128,18 +1133,18 @@ public machine test_canonical_acceptance_section_wire_roundtrip()
 machine copy_into_pool_loop(
     pool: @mutable [u8],
     offset: u64,
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 )
     requires offset <= pool.length
-    requires src.length <= pool.length - offset
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires source.length <= pool.length - offset
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            pool[offset + idx] = src[idx];
-            copy_into_pool_loop(pool, offset, src, idx + 1u64)
+            pool[offset + index] = source[index];
+            copy_into_pool_loop(pool, offset, source, index + 1u64)
         }
     }
 }
@@ -1937,7 +1942,7 @@ public machine test_omega_lock_v4_multi_target_same_source_graph_and_catalog_rou
     mutable rec_cats: [|scw|::WireCatalogDependency; 2] = zero_value::<[|scw|::WireCatalogDependency; 2]>();
     mutable rec_pool: [u8; 1024] = zero_value::<[u8; 1024]>();
 
-    let v0: |lfw|::LockSourceCatalogVerifyResult = |lf|::lockfile_verify_recovered_source_with_catalog(
+    let first_value: |lfw|::LockSourceCatalogVerifyResult = |lf|::lockfile_verify_recovered_source_with_catalog(
         @lock_wire[0u64..lock_enc.written],
         @targets_out[0u64],
         scw_limits,
@@ -1948,9 +1953,9 @@ public machine test_omega_lock_v4_multi_target_same_source_graph_and_catalog_rou
         @mutable rec_cats[..],
         @mutable rec_pool[..]
     );
-    require_true(v0.status == |lfw|::LOCK_WIRE_OK && v0.catalog_count == 1u64 && v0.total_packages == 2u64);
+    require_true(first_value.status == |lfw|::LOCK_WIRE_OK && first_value.catalog_count == 1u64 && first_value.total_packages == 2u64);
 
-    let v1: |lfw|::LockSourceCatalogVerifyResult = |lf|::lockfile_verify_recovered_source_with_catalog(
+    let second_value: |lfw|::LockSourceCatalogVerifyResult = |lf|::lockfile_verify_recovered_source_with_catalog(
         @lock_wire[0u64..lock_enc.written],
         @targets_out[1u64],
         scw_limits,
@@ -1961,7 +1966,7 @@ public machine test_omega_lock_v4_multi_target_same_source_graph_and_catalog_rou
         @mutable rec_cats[..],
         @mutable rec_pool[..]
     );
-    require_true(v1.status == |lfw|::LOCK_WIRE_OK && v1.catalog_count == 1u64 && v1.header.target_id == |scw|::TARGET_WINDOWS_X86_64);
+    require_true(second_value.status == |lfw|::LOCK_WIRE_OK && second_value.catalog_count == 1u64 && second_value.header.target_id == |scw|::TARGET_WINDOWS_X86_64);
     require_true(|lf|::lockfile_verify_targets_same_source_graph(@lock_wire[0u64..lock_enc.written], @targets_out[..], 2u64) == |lfw|::LOCK_WIRE_OK);
 
     // Negative twin: Second target narrows catalog dependency max-reach -> LOCK_WIRE_ERR_SOURCE_GRAPH_MISMATCH.
@@ -2006,56 +2011,56 @@ public machine test_omega_lock_v4_multi_target_same_source_graph_and_catalog_rou
 }
 
 machine init_pkg_keys_step(
-    idx: u64,
+    index: u64,
     count: u64,
     keys: @mutable [u64]
 )
-    requires count <= keys.length && idx <= count && count <= 1000u64
-    terminates by count - idx {
-    transition idx == count {
+    requires count <= keys.length && index <= count && count <= 1000u64
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            keys[idx] = 100u64 + idx;
-            init_pkg_keys_step(idx + 1u64, count, keys)
+            keys[index] = 100u64 + index;
+            init_pkg_keys_step(index + 1u64, count, keys)
         }
     }
 }
 
 machine init_chain_requests_step(
-    idx: u64,
+    index: u64,
     limit: u64,
     requests: @mutable [|oros|::DependencyRequestEdge]
 )
-    requires limit <= requests.length && idx <= limit && limit <= 1000u64
-    terminates by limit - idx {
-    transition idx == limit {
+    requires limit <= requests.length && index <= limit && limit <= 1000u64
+    terminates by limit - index {
+    transition index == limit {
         true -> {},
         false -> {
             // Package idx -> idx + 1 as Product for 0..38; package 0 also has a Build edge to 20 below.
-            requests[idx] = |oros|::DependencyRequestEdge {
-                requester_key_id: 100u64 + idx,
+            requests[index] = |oros|::DependencyRequestEdge {
+                requester_key_id: 100u64 + index,
                 purpose: |oros|::PURPOSE_PRODUCT,
-                selected_key_id: 100u64 + idx + 1u64
+                selected_key_id: 100u64 + index + 1u64
             };
-            init_chain_requests_step(idx + 1u64, limit, requests)
+            init_chain_requests_step(index + 1u64, limit, requests)
         }
     }
 }
 
 machine check_masks_range_step(
-    idx: u64,
+    index: u64,
     end: u64,
     masks: @[u8],
     expected: u8
 ) -> bool8
-    requires end <= masks.length && idx <= end
-    terminates by end - idx {
-    transition idx == end {
+    requires end <= masks.length && index <= end
+    terminates by end - index {
+    transition index == end {
         true -> true,
         false ->
-            match masks[idx] == expected {
+            match masks[index] == expected {
                 false -> false,
-                true -> check_masks_range_step(idx + 1u64, end, masks, expected)
+                true -> check_masks_range_step(index + 1u64, end, masks, expected)
             }
     }
 }
@@ -2249,16 +2254,16 @@ public machine test_wired_lockfile_entrypoints()
 
 machine fill_lock_u64_range(
     out: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64,
     base: u64
 )
-    requires count <= out.length && count <= 64u64 && base <= 100000u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= out.length && count <= 64u64 && base <= 100000u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            out[idx] = base + idx;
-            fill_lock_u64_range(out, idx + 1u64, count, base)
+            out[index] = base + index;
+            fill_lock_u64_range(out, index + 1u64, count, base)
         },
         false -> {}
     }
@@ -2266,26 +2271,26 @@ machine fill_lock_u64_range(
 
 machine fill_lock_occurrences_product_only(
     out: @mutable [|oros|::LockOccurrenceRow],
-    idx: u64,
+    index: u64,
     count: u64,
     base_ident: u64,
     target_profile: u64,
     exec_profile: u64
 )
-    requires count <= out.length && count <= 64u64 && base_ident <= 100000u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= out.length && count <= 64u64 && base_ident <= 100000u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            out[idx] = |oros|::LockOccurrenceRow {
-                package_identity: base_ident + idx,
+            out[index] = |oros|::LockOccurrenceRow {
+                package_identity: base_ident + index,
                 purpose: |oros|::PURPOSE_PRODUCT,
                 target_profile: target_profile,
                 has_build_execution_profile: true,
                 build_execution_profile: exec_profile,
-                has_semantic_binding: idx > 0u64,
+                has_semantic_binding: index > 0u64,
                 bound_package_identity: base_ident
             };
-            fill_lock_occurrences_product_only(out, idx + 1u64, count, base_ident, target_profile, exec_profile)
+            fill_lock_occurrences_product_only(out, index + 1u64, count, base_ident, target_profile, exec_profile)
         },
         false -> {}
     }
@@ -2535,16 +2540,16 @@ machine fill_lock_recovery_24_loop(
     reader_occurrences: @mutable [|lfr|::LockOccurrenceInput],
     acc_rows: @mutable [|lab|::AcceptanceStreamRow],
     dec_rows: @mutable [|hd|::PolicyDecisionRow],
-    idx: u64
+    index: u64
 )
     requires target_summaries.length == 24u64 && reader_targets.length == 24u64 && reader_occurrences.length == 24u64
-    requires acc_rows.length == 24u64 && dec_rows.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition (idx >= 24u64) {
+    requires acc_rows.length == 24u64 && dec_rows.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition (index >= 24u64) {
         true -> {},
         false -> {
-            target_summaries[idx] = |ltv|::LockTargetSummary {
-                target_identity: idx + 1u64,
+            target_summaries[index] = |ltv|::LockTargetSummary {
+                target_identity: index + 1u64,
                 source_graph_hash: 777u64,
                 pkg_count: 1u64,
                 dep_request_count: 0u64,
@@ -2552,31 +2557,31 @@ machine fill_lock_recovery_24_loop(
                 decision_count: 1u64,
                 target_valid: 1u64
             };
-            reader_targets[idx] = |lfr|::LockTargetSectionInput {
-                target_profile_id: idx + 1u64,
-                source_profile_id: idx + 1u64,
+            reader_targets[index] = |lfr|::LockTargetSectionInput {
+                target_profile_id: index + 1u64,
+                source_profile_id: index + 1u64,
                 source_graph_digest: 777u64,
                 package_count: 1u64,
                 dependency_request_count: 0u64,
                 authored_request_count: 0u64,
                 decision_count: 1u64,
-                occurrence_start: idx,
+                occurrence_start: index,
                 occurrence_count: 1u64
             };
-            reader_occurrences[idx] = |lfr|::LockOccurrenceInput { package_index: 0u64, purpose: |lfr|::LOCK_PURPOSE_PRODUCT };
-            acc_rows[idx] = |lab|::AcceptanceStreamRow {
+            reader_occurrences[index] = |lfr|::LockOccurrenceInput { package_index: 0u64, purpose: |lfr|::LOCK_PURPOSE_PRODUCT };
+            acc_rows[index] = |lab|::AcceptanceStreamRow {
                 kind: 1u64,
-                key_id: 100u64 + idx,
+                key_id: 100u64 + index,
                 meaning_len: 8u64,
                 meaning_ends_with_lf: true
             };
-            dec_rows[idx] = |hd|::PolicyDecisionRow {
+            dec_rows[index] = |hd|::PolicyDecisionRow {
                 subject_kind: |hd|::SUBJ_ROW,
                 digest_hi: 0u64,
-                digest_lo: idx,
+                digest_lo: index,
                 disposition: |hd|::DISP_ACCEPT
             };
-            fill_lock_recovery_24_loop(target_summaries, reader_targets, reader_occurrences, acc_rows, dec_rows, idx + 1u64)
+            fill_lock_recovery_24_loop(target_summaries, reader_targets, reader_occurrences, acc_rows, dec_rows, index + 1u64)
         }
     }
 }
@@ -2716,25 +2721,25 @@ public machine test_admit_package_lock_recovery_slice_24()
 machine init_256_policy_membership_loop(
     pkgs: @mutable [u64],
     baselines: @mutable [|pm|::PolicyBaselineRow],
-    idx: u64
+    index: u64
 )
-    requires pkgs.length == 256u64 && baselines.length == 256u64 && idx <= 256u64
-    terminates by 256u64 - idx {
-    transition idx < 256u64 {
+    requires pkgs.length == 256u64 && baselines.length == 256u64 && index <= 256u64
+    terminates by 256u64 - index {
+    transition index < 256u64 {
         false -> {},
         true -> {
-            let rev: u64 = 255u64 - idx;
+            let rev: u64 = 255u64 - index;
             let pkg_id: u64 = rev * 2u64 + 100u64;
             let owner_id: u64 = ((rev + 1u64) % 256u64) * 2u64 + 100u64;
-            pkgs[idx] = pkg_id;
-            baselines[idx] = |pm|::PolicyBaselineRow {
+            pkgs[index] = pkg_id;
+            baselines[index] = |pm|::PolicyBaselineRow {
                 package_id: pkg_id,
                 context_id: 7u32,
                 referenced_pkg: owner_id,
                 has_boundary_owner: true,
                 owner_pkg: owner_id
             };
-            init_256_policy_membership_loop(pkgs, baselines, idx + 1u64)
+            init_256_policy_membership_loop(pkgs, baselines, index + 1u64)
         }
     }
 }

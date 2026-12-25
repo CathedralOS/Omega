@@ -433,27 +433,27 @@ machine make_base_leaf_copy_input(
 }
 
 machine lc_status_is_ok(
-    s: |lcl|::LcStatus
+    slice: |lcl|::LcStatus
 ) -> bool8 {
-    match s {
+    match slice {
         |lcl|::LcStatus::Ok -> true,
         _ -> false
     }
 }
 
 machine lc_status_is_invalid(
-    s: |lcl|::LcStatus
+    slice: |lcl|::LcStatus
 ) -> bool8 {
-    match s {
+    match slice {
         |lcl|::LcStatus::InvalidError -> true,
         _ -> false
     }
 }
 
 machine lc_status_is_custody(
-    s: |lcl|::LcStatus
+    slice: |lcl|::LcStatus
 ) -> bool8 {
-    match s {
+    match slice {
         |lcl|::LcStatus::CustodyError -> true,
         _ -> false
     }
@@ -954,9 +954,9 @@ public machine test_sorted_membership()
 }
 
 machine lc_status_is_capacity(
-    s: |lcl|::LcStatus
+    slice: |lcl|::LcStatus
 ) -> bool8 {
-    match s {
+    match slice {
         |lcl|::LcStatus::CapacityError -> true,
         _ -> false
     }
@@ -965,42 +965,42 @@ machine lc_status_is_capacity(
 machine fill_reverse_fragments_40(
     frags: @mutable [|aliasing|::TransportFragmentEntry],
     place_id: u64,
-    idx: u64
+    index: u64
 )
-    requires frags.length >= 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires frags.length >= 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> {},
         true -> {
             // Insert in reverse byte_offset order (39*8 down to 0) to stress heapsort + 40-fragment contiguous coverage (> former 32 cap).
-            let rev: u64 = 39u64 - idx;
-            frags[idx] = |aliasing|::TransportFragmentEntry {
+            let rev: u64 = 39u64 - index;
+            frags[index] = |aliasing|::TransportFragmentEntry {
                 slot_id: place_id,
                 byte_offset: rev * 8u64,
                 byte_size: 8u64,
                 register_id: 500u64 + rev,
                 class_matches: true
             };
-            fill_reverse_fragments_40(frags, place_id, idx + 1u64)
+            fill_reverse_fragments_40(frags, place_id, index + 1u64)
         }
     }
 }
 
 machine fill_runtime_indices_40(
     indices: @mutable [|lcl|::LcRuntimeIndex],
-    idx: u64
+    index: u64
 )
-    requires indices.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires indices.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> {},
         true -> {
-            indices[idx] = |lcl|::LcRuntimeIndex {
-                value_id: 100u32 + (idx as u32),
-                obligation_id: 200u32 + (idx as u32),
+            indices[index] = |lcl|::LcRuntimeIndex {
+                value_id: 100u32 + (index as u32),
+                obligation_id: 200u32 + (index as u32),
                 stride: 8u32
             };
-            fill_runtime_indices_40(indices, idx + 1u64)
+            fill_runtime_indices_40(indices, index + 1u64)
         }
     }
 }
@@ -1016,16 +1016,16 @@ machine emit_local_slot_copies_20(
     owned_copies: @mutable [|lcl|::LcOwnedCopy],
     pending_ops: @mutable [|lcl|::LcPendingOperation],
     scratch: @mutable [|aliasing|::TransportFragmentEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 20u64
-    terminates by 20u64 - idx {
-    transition idx < 20u64 {
+    requires index <= 20u64
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         false -> true,
         true -> {
             mutable in_row: |lcl|::LcLeafCopyInput = base_input;
-            in_row.operation_id = 7000u64 + idx;
-            in_row.result_place_id = 8000u64 + idx;
+            in_row.operation_id = 7000u64 + index;
+            in_row.result_place_id = 8000u64 + index;
             in_row.is_immutable_result = false;
             in_row.is_immutable_source = false;
             in_row.is_fragment_eligible = false;
@@ -1048,7 +1048,7 @@ machine emit_local_slot_copies_20(
                         owned_copies,
                         pending_ops,
                         scratch,
-                        idx + 1u64
+                        index + 1u64
                     )
             }
         }

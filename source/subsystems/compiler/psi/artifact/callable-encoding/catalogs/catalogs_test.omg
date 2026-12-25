@@ -22,7 +22,7 @@ public machine test_declaration_envelope_catalog_roundtrip_and_trailing_refusal(
     crashes? Trap {
     // Exact payload size mirrors catalogs::tests::declaration_envelopes_keep_parameter_invocations_and_exact_contract_ids:
     // 5 counts (20) + contract_id (4) + service_reach (4+4) + invocations (4+1+4) + suspends (1) + blocks (1) + termination (1) = 44 bytes.
-    mutable buf: [u8; 44];
+    mutable buffer: [u8; 44];
     let row: |cat|::DeclarationEnvelopeRow = |cat|::DeclarationEnvelopeRow {
         contract_id: 7u32,
         envelope: |cat|::EnvelopeRow {
@@ -39,11 +39,11 @@ public machine test_declaration_envelope_catalog_roundtrip_and_trailing_refusal(
             termination: |cat|::TerminationRow { tag: |cat|::TERMINATION_NOT_GUARANTEED, premise_count: 0u32 }
         }
     };
-    let enc: |cat|::WireCursor = |cat|::encode_single_declaration_envelope_catalog(@mutable buf[..], row);
+    let enc: |cat|::WireCursor = |cat|::encode_single_declaration_envelope_catalog(@mutable buffer[..], row);
     assert_true(enc.code == |cat|::OK);
     assert_true(enc.offset == 44u64);
 
-    let dec: |cat|::DecodedDeclarationEnvelope = |cat|::decode_single_declaration_envelope_catalog(@buf[..]);
+    let dec: |cat|::DecodedDeclarationEnvelope = |cat|::decode_single_declaration_envelope_catalog(@buffer[..]);
     assert_true(dec.code == |cat|::OK);
     assert_true(dec.offset == 44u64);
     assert_true(dec.row.contract_id == 7u32);
@@ -67,7 +67,7 @@ public machine test_declaration_envelope_catalog_roundtrip_and_trailing_refusal(
 public machine test_origin_and_tight_element_bounds()
     satisfies CallableCatalogTests::run
     crashes? Trap {
-    mutable buf: [u8; 32];
+    mutable buffer: [u8; 32];
 
     let orig: |cat|::DescriptorOriginRow = |cat|::DescriptorOriginRow {
         application: 15u32,
@@ -76,11 +76,11 @@ public machine test_origin_and_tight_element_bounds()
         has_requirement: false,
         requirement: 0u32
     };
-    let c0: |cat|::WireCursor = |cat|::encode_descriptor_origin(@mutable buf[..], 0u64, orig);
+    let c0: |cat|::WireCursor = |cat|::encode_descriptor_origin(@mutable buffer[..], 0u64, orig);
     assert_true(c0.code == |cat|::OK);
     assert_true(c0.offset == 10u64);
 
-    let d0: |cat|::DecodedDescriptorOrigin = |cat|::decode_descriptor_origin(@buf[..], 0u64);
+    let d0: |cat|::DecodedDescriptorOrigin = |cat|::decode_descriptor_origin(@buffer[..], 0u64);
     assert_true(d0.code == |cat|::OK);
     assert_true(d0.offset == 10u64);
     assert_true(d0.row.application == 15u32);
@@ -89,20 +89,20 @@ public machine test_origin_and_tight_element_bounds()
     assert_true(!d0.row.has_requirement);
 
     // Tight EvidenceLane bound (63 bytes/elem): count=1 in 32-byte buffer must be refused.
-    buf[0] = 1u8;
-    buf[1] = 0u8;
-    buf[2] = 0u8;
-    buf[3] = 0u8;
-    let r_lane: |cat|::ReadU32 = |cat|::read_bounded_count(@buf[..], 0u64, |cat|::MIN_EVIDENCE_LANE_BYTES);
+    buffer[0] = 1u8;
+    buffer[1] = 0u8;
+    buffer[2] = 0u8;
+    buffer[3] = 0u8;
+    let r_lane: |cat|::ReadU32 = |cat|::read_bounded_count(@buffer[..], 0u64, |cat|::MIN_EVIDENCE_LANE_BYTES);
     assert_true(r_lane.code == |cat|::ERR_COUNT_EXCEEDS_REMAINING);
 
     // Terminates with 2 premises (min 16 bytes each = 32 bytes) in a 32-byte buffer (only 27 remaining) refused.
-    buf[0] = |cat|::TERMINATION_TERMINATES;
-    buf[1] = 2u8;
-    buf[2] = 0u8;
-    buf[3] = 0u8;
-    buf[4] = 0u8;
-    let d_term: |cat|::DecodedTermination = |cat|::decode_termination(@buf[..], 0u64);
+    buffer[0] = |cat|::TERMINATION_TERMINATES;
+    buffer[1] = 2u8;
+    buffer[2] = 0u8;
+    buffer[3] = 0u8;
+    buffer[4] = 0u8;
+    let d_term: |cat|::DecodedTermination = |cat|::decode_termination(@buffer[..], 0u64);
     assert_true(d_term.code == |cat|::ERR_COUNT_EXCEEDS_REMAINING);
 }
 

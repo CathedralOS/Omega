@@ -326,8 +326,15 @@ public machine test_command_admission_targets_and_completion(
     bufs.requested[1] = 10;
     bufs.accepted[0] = 20;
     bufs.accepted[1] = 10;
-    let r1: |ps|::AugmentResult = |ps|::augment_command_targets(@bufs.requested[0..2], 32, @bufs.accepted[0..2], false, 0, @mutable bufs.out_targets[..]);
-    require_true(r1.status == |ps|::AUGMENT_OK && r1.len == 3);
+    let second_value: |ps|::AugmentResult = |ps|::augment_command_targets(
+        @bufs.requested[0..2],
+        32,
+        @bufs.accepted[0..2],
+        false,
+        0,
+        @mutable bufs.out_targets[..]
+    );
+    require_true(second_value.status == |ps|::AUGMENT_OK && second_value.len == 3);
     require_true(bufs.out_targets[0] == 10 && bufs.out_targets[1] == 20 && bufs.out_targets[2] == 30);
 
     // Duplicate requested rejected
@@ -431,26 +438,26 @@ public machine test_check_handoffs_cache_and_capture_batch_policy(
 
 machine init_256_command_targets_loop(
     req: @mutable [u64],
-    acc: @mutable [u64],
-    idx: u64
+    accumulator: @mutable [u64],
+    index: u64
 )
-    requires req.length == 256u64 && acc.length == 128u64 && idx <= 256u64
-    terminates by 256u64 - idx {
-    transition idx < 256u64 {
+    requires req.length == 256u64 && accumulator.length == 128u64 && index <= 256u64
+    terminates by 256u64 - index {
+    transition index < 256u64 {
         false -> {},
         true -> {
-            req[idx] = (255u64 - idx) * 2u64 + 10u64;
-            match idx < 128u64 {
+            req[index] = (255u64 - index) * 2u64 + 10u64;
+            match index < 128u64 {
                 true -> {
                     // Half overlap with requested, half new odd targets.
-                    acc[idx] = match (idx % 2u64) == 0u64 {
-                        true -> idx * 2u64 + 10u64,
-                        false -> idx * 2u64 + 11u64
+                    accumulator[index] = match (index % 2u64) == 0u64 {
+                        true -> index * 2u64 + 10u64,
+                        false -> index * 2u64 + 11u64
                     };
                 },
                 false -> {}
             };
-            init_256_command_targets_loop(req, acc, idx + 1u64)
+            init_256_command_targets_loop(req, accumulator, index + 1u64)
         }
     }
 }
@@ -466,8 +473,8 @@ public machine test_augment_command_targets_heapsort_256_reverse_and_dedup(
     init_256_command_targets_loop(@mutable req256[..], @mutable acc128[..], 0u64);
 
     // 256 reverse-ordered requested + 128 accepted (64 overlap + 64 new) -> 320 sorted unique targets.
-    let res: |ps|::AugmentResult = |ps|::augment_command_targets(@req256[..], 256u64, @acc128[..], false, 0u64, @mutable out320[..]);
-    require_true(res.status == |ps|::AUGMENT_OK && res.len == 320u64);
+    let outcome: |ps|::AugmentResult = |ps|::augment_command_targets(@req256[..], 256u64, @acc128[..], false, 0u64, @mutable out320[..]);
+    require_true(outcome.status == |ps|::AUGMENT_OK && outcome.len == 320u64);
     require_true(out320[0u64] == 10u64 && out320[1u64] == 12u64 && out320[2u64] == 13u64 && out320[319u64] == 520u64);
 
     // Duplicate in reverse-ordered requested rejected cleanly.

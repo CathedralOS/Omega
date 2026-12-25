@@ -340,9 +340,9 @@ public machine test_wired_all_payload_retirement_entrypoints()
     let sf: |snap|::SnapshotFrame = |snap|::empty_snapshot_frame();
     assert_true(se.root == 0u64 && sf.depth == 0u64);
 
-    let a: [u64; 2] = [1u64, 2u64];
-    let b: [u64; 1] = [2u64];
-    assert_true(|ret|::contains_rebound_premises(@a[..], 2u64, @b[..], 1u64));
+    let left_slice: [u64; 2] = [1u64, 2u64];
+    let bytes: [u64; 1] = [2u64];
+    assert_true(|ret|::contains_rebound_premises(@left_slice[..], 2u64, @bytes[..], 1u64));
 
     let steps: [u8; 2] = [|ret|::STEP_FIELD, |ret|::STEP_REFERENT];
     assert_true(|ret|::provider_referent_prefix_len(@steps[..]) == 1u64);

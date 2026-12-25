@@ -129,9 +129,9 @@ public machine test_proof_integer_is_not_a_runtime_scalar()
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
-    let x: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let first_value: u32 = |rside|::intern_name(@mutable resolved.names, "x");
     let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 1);
-    let param: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, x, false, 0, 2, 3);
+    let param: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, first_value, false, 0, 2, 3);
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let signed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
@@ -2331,7 +2331,7 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
 
     // Source carries `numeric_policy` (0..14) and `Saturating` (15..25).
-    let src: @[u8] = "numeric_policy Saturating";
+    let source: @[u8] = "numeric_policy Saturating";
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.type_references.names[0] = |ids|::ident_source_backed(
@@ -2459,7 +2459,7 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     mutable clauses: |machines|::ClausePage;
     mutable program: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 7u32);
     // Find the OP_MUL (must carry policy 2) and OP_ADD (must carry policy 0 after `as -`).
@@ -2475,7 +2475,7 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     typed.membership_domains[3] = domain;
     typed.expr_types[3] = |tside|::TYPE_U64;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 4);
     require_ok(program.insts[1].op == |lpir|::OP_CAST && program.insts[1].arg_b == 0);
@@ -2729,7 +2729,7 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
 public machine test_float_literals_zero_value_and_mutable_window_lowering()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
-    let src: @[u8] = "1.25f32";
+    let source: @[u8] = "1.25f32";
     let decoded: @[u8] = "";
 
     // Positive 1: source-backed f32 literal (1.25f32 -> 0x3FA0_0000 = 1067450368u64)
@@ -2852,7 +2852,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
 
     mutable program: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
 
@@ -2861,14 +2861,14 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
     mutable saw_f64_neg2: bool8 = false;
     mutable saw_f64_zero: bool8 = false;
     mutable saw_mut_window: bool8 = false;
-    mutable idx: u64 = 0u64;
-    check_insts(@program, mut_slice_ty, @mutable saw_f32_125, @mutable saw_f64_neg2, @mutable saw_f64_zero, @mutable saw_mut_window, idx);
+    mutable entry_index: u64 = 0u64;
+    check_insts(@program, mut_slice_ty, @mutable saw_f32_125, @mutable saw_f64_neg2, @mutable saw_f64_zero, @mutable saw_mut_window, entry_index);
     require_ok(saw_f32_125 && saw_f64_neg2 && saw_f64_zero && saw_mut_window);
 
     // Negative twin 1: f32-suffixed literal typed as f64 must fail closed.
     typed.expr_types[0] = |tside|::TYPE_F64;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
     typed.expr_types[0] = |tside|::TYPE_F32;
@@ -2876,7 +2876,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
     // Negative twin 2: ZeroValue of a reference type must fail closed.
     typed.expr_types[2] = shared_slice_ty;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
     typed.expr_types[2] = |tside|::TYPE_F64;
@@ -2890,7 +2890,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
     };
     typed.expr_types[6] = write_slice_ty;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
@@ -2901,12 +2901,12 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
     typed.expr_types[5] = |tside|::TYPE_U8;
     typed.expr_types[4] = |tside|::TYPE_U32;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && indexed_count(@program, 0, true));
     typed.expr_types[4] = |tside|::TYPE_U64;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && indexed_count(@program, 0, false));
 
@@ -2968,7 +2968,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
 public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
-    let src: @[u8] = "size_ofstoreGlobalOrder";
+    let source: @[u8] = "size_ofstoreGlobalOrder";
     let decoded: @[u8] = "";
 
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
@@ -3162,7 +3162,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
 
     mutable program: |lpir|::LoweredProgram;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
 
@@ -3177,7 +3177,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     // Negative twin 1: AuthoredAssembly with 0 blocks must fail closed.
     tables.statements.assembly.graphs[0].blocks.count = 0u32;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
     tables.statements.assembly.graphs[0].blocks.count = 1u32;
@@ -3189,14 +3189,14 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     tables.statements.assembly.used.operands = 1u32;
     tables.statements.assembly.operands[0] = make_handle(0u64);
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
     tables.expressions.nodes[12] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0u64, 1u64) };
     tables.expressions.count = 13u64;
     tables.statements.assembly.operands[0] = make_handle(12u64);
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
     tables.expressions.count = 10;
@@ -3206,7 +3206,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     tables.statements.target_count = 1;
     tables.statements.targets[0] = |flow|::TransitionTargetNode::Named { expression: make_handle(4) };
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
@@ -3216,13 +3216,13 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     tables.statements.assembly.used.blocks = 2;
     // The spelling exists, but only outside this graph.
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
     tables.statements.assembly.graphs[0].blocks.count = 2;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
 
@@ -3236,21 +3236,21 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     tables.statements.assembly.blocks[1].label = tables.expressions.path_members[1];
     tables.statements.assembly.blocks[1].label.source_gen = 1;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
 
     tables.statements.assembly.blocks[0].instructions = |rel|::PageHandleSpan { .. };
     tables.statements.assembly.blocks[0].adjacent = tables.expressions.path_members[0];
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
     tables.statements.assembly.blocks[0].adjacent = tables.statements.assembly.blocks[1].label;
     tables.statements.assembly.blocks[1].adjacent = tables.statements.assembly.blocks[2].label;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
 
@@ -3259,7 +3259,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     tables.statements.assembly.blocks[1].adjacent = |ids|::Identifier { .. };
     tables.statements.target_count = 0;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
     tables.statements.assembly.blocks[0].instructions = |rel|::PageHandleSpan { .. };
@@ -3271,7 +3271,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     // Negative twin 2: size_of with missing static type must fail closed.
     typed.static_types[0] = |tside|::TYPE_NONE;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
     typed.static_types[0] = |tside|::TYPE_U64;
@@ -3281,7 +3281,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
         slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(2u64),.. })
     };
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
@@ -3293,7 +3293,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
         slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(6u64), arguments: make_span(1u64, 1u64),.. })
     };
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
 
@@ -3973,7 +3973,7 @@ public machine test_const_value_and_conformance_spec_instances_and_plain_type_re
 public machine test_unqualified_size_of_and_aliased_machine_value_twins()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
-    let src: @[u8] = "main size_of add_one PureStep Plain";
+    let source: @[u8] = "main size_of add_one PureStep Plain";
     // main: 0..4, size_of: 5..12, add_one: 13..20, PureStep: 21..29, Plain: 30..35
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -4056,7 +4056,7 @@ public machine test_unqualified_size_of_and_aliased_machine_value_twins()
 
     // Positive twins: aliased machine value emits OP_MACHINE_VALUE and unqualified size_of emits OP_SIZE_OF.
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 2u32);
     require_ok(program.insts[0].op == |lpir|::OP_MACHINE_VALUE && program.insts[1].op == |lpir|::OP_SIZE_OF && program.insts[1].arg_a == plain_data_ty);
@@ -4064,12 +4064,12 @@ public machine test_unqualified_size_of_and_aliased_machine_value_twins()
     // Lowering must obey the prepared operation even if the bytes spell size_of.
     prepared.calls[1].target = |pside|::CallTarget::Layout { type_argument: 1, alignment: true };
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.insts[1].op == |lpir|::OP_ALIGN_OF && program.insts[1].arg_a == plain_data_ty);
     prepared.calls[1].target = |pside|::CallTarget::Missing;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
     prepared.calls[1].target = |pside|::CallTarget::Layout { type_argument: 1, alignment: false };
@@ -4077,7 +4077,7 @@ public machine test_unqualified_size_of_and_aliased_machine_value_twins()
     // Negative twin: machine name typed with non-callable `Plain` refuses LOWER_REFUSAL_UNRESOLVED_CALL fail-closed.
     typed.expr_types[2] = plain_data_ty;
     |lowerer|::init_lowered_program(@mutable program);
-    |fixtures|::prepare(@mutable tables.spellings, src);
+    |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
 }
@@ -5839,10 +5839,10 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
     let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 7);
     let provider: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONFORMANCE, |rside|::ROOT_SYMBOL, choice, true, 1, 8, 14);
     let caller: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, caller_name, true, 2, 15, 21);
-    let t: u32 = |rside|::intern_name(@mutable resolved.names, "T");
-    let n: u32 = |rside|::intern_name(@mutable resolved.names, "N");
-    let subject: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, t, false, 0, 22, 23);
-    let count: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, n, false, 1, 24, 25);
+    let target: u32 = |rside|::intern_name(@mutable resolved.names, "T");
+    let total_count: u32 = |rside|::intern_name(@mutable resolved.names, "N");
+    let subject: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, target, false, 0, 22, 23);
+    let count: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, total_count, false, 1, 24, 25);
     require_ok(owner > 0 && owner as u64 <= |rside|::MAX_SYMBOLS && provider > 0 && provider as u64 <= |rside|::MAX_SYMBOLS);
     require_ok(count > 0 && count as u64 <= |rside|::MAX_SYMBOLS);
     resolved.type_parameters[(owner - 1) as u64] = make_span(0, 2);
@@ -7410,21 +7410,21 @@ public machine test_generic_field_write_substitutes_rhs_type()
 
     machine scan_writes(
         program: @|lpir|::LoweredProgram,
-        idx: u64,
+        index: u64,
         remaining: u64,
         saw_write: bool8
     ) -> bool8
         terminates by remaining
         crashes? Trap {
-        transition remaining == 0u64 || idx >= program.insts.length {
+        transition remaining == 0u64 || index >= program.insts.length {
             true -> saw_write,
             false -> {
-                match program.insts[idx].op == |lpir|::OP_FIELD_WRITE {
+                match program.insts[index].op == |lpir|::OP_FIELD_WRITE {
                     true -> {
-                        require_ok(program.insts[idx].type_id == |tside|::TYPE_U64);
-                        scan_writes(program, idx + 1u64, remaining - 1u64, true)
+                        require_ok(program.insts[index].type_id == |tside|::TYPE_U64);
+                        scan_writes(program, index + 1u64, remaining - 1u64, true)
                     },
-                    false -> scan_writes(program, idx + 1u64, remaining - 1u64, saw_write)
+                    false -> scan_writes(program, index + 1u64, remaining - 1u64, saw_write)
                 }
             }
         }
@@ -8417,157 +8417,157 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
 public machine test_mutual_and_generic_positivity_twins()
     satisfies InductiveFieldTests::run
     crashes? Trap {
-    mutable r: |rside|::ResolvedSyntaxSideTable;
-    mutable t: |tside|::TypedSyntaxSideTable;
+    mutable range_value: |rside|::ResolvedSyntaxSideTable;
+    mutable type_entry: |tside|::TypedSyntaxSideTable;
     mutable program: |lpir|::LoweredProgram;
 
     // 1. Positive twin: mutually recursive positive data A { b: B } / B { a: A }
-    reset_tables(@mutable r, @mutable t);
-    let a1: u32 = add_data(@mutable r, "A");
-    let b1: u32 = add_data(@mutable r, "B");
-    let a1_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_DATA, a1, 0u32, 0u32);
-    let b1_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_DATA, b1, 0u32, 0u32);
-    add_field(@mutable r, @mutable t, a1, "b", b1_ty);
-    add_field(@mutable r, @mutable t, b1, "a", a1_ty);
-    check_pos(@r, @t, @mutable program, true);
+    reset_tables(@mutable range_value, @mutable type_entry);
+    let second_arg: u32 = add_data(@mutable range_value, "A");
+    let b1: u32 = add_data(@mutable range_value, "B");
+    let a1_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_DATA, second_arg, 0u32, 0u32);
+    let b1_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_DATA, b1, 0u32, 0u32);
+    add_field(@mutable range_value, @mutable type_entry, second_arg, "b", b1_ty);
+    add_field(@mutable range_value, @mutable type_entry, b1, "a", a1_ty);
+    check_pos(@range_value, @type_entry, @mutable program, true);
 
     // 2. Negative twin: mutually recursive negative data A { b: B } / B { f: machine(A) -> Unit }
-    reset_tables(@mutable r, @mutable t);
-    let a2: u32 = add_data(@mutable r, "A");
-    let b2: u32 = add_data(@mutable r, "B");
-    let a2_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_DATA, a2, 0u32, 0u32);
-    let b2_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_DATA, b2, 0u32, 0u32);
-    let fn_a2: u32 = fn1(@mutable t.pool, a2_ty, |tside|::TYPE_UNIT);
-    add_field(@mutable r, @mutable t, a2, "b", b2_ty);
-    add_field(@mutable r, @mutable t, b2, "f", fn_a2);
-    check_pos(@r, @t, @mutable program, false);
+    reset_tables(@mutable range_value, @mutable type_entry);
+    let a2: u32 = add_data(@mutable range_value, "A");
+    let b2: u32 = add_data(@mutable range_value, "B");
+    let a2_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_DATA, a2, 0u32, 0u32);
+    let b2_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_DATA, b2, 0u32, 0u32);
+    let fn_a2: u32 = fn1(@mutable type_entry.pool, a2_ty, |tside|::TYPE_UNIT);
+    add_field(@mutable range_value, @mutable type_entry, a2, "b", b2_ty);
+    add_field(@mutable range_value, @mutable type_entry, b2, "f", fn_a2);
+    check_pos(@range_value, @type_entry, @mutable program, false);
 
     // 3. Positive twin: covariant generic wrapper Co<T> { v: T } / Good { x: Co<Good> }
-    reset_tables(@mutable r, @mutable t);
-    let co: u32 = add_data(@mutable r, "Co");
-    let co_p: u32 = add_tparam(@mutable r, co, "T", 0u32);
-    let co_p_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_GENERIC_PARAM, co_p, 0u32, 0u32);
-    add_field(@mutable r, @mutable t, co, "v", co_p_ty);
-    let good: u32 = add_data(@mutable r, "Good");
-    let good_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_DATA, good, 0u32, 0u32);
-    let co_good: u32 = inst1(@mutable t.pool, co, good_ty);
-    add_field(@mutable r, @mutable t, good, "x", co_good);
-    check_pos(@r, @t, @mutable program, true);
+    reset_tables(@mutable range_value, @mutable type_entry);
+    let co: u32 = add_data(@mutable range_value, "Co");
+    let co_p: u32 = add_tparam(@mutable range_value, co, "T", 0u32);
+    let co_p_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_GENERIC_PARAM, co_p, 0u32, 0u32);
+    add_field(@mutable range_value, @mutable type_entry, co, "v", co_p_ty);
+    let good: u32 = add_data(@mutable range_value, "Good");
+    let good_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_DATA, good, 0u32, 0u32);
+    let co_good: u32 = inst1(@mutable type_entry.pool, co, good_ty);
+    add_field(@mutable range_value, @mutable type_entry, good, "x", co_good);
+    check_pos(@range_value, @type_entry, @mutable program, true);
 
     // 4. Negative twin: contravariant generic wrapper Neg<T> { f: machine(T) -> Unit } / Bad { x: Neg<Bad> }
-    reset_tables(@mutable r, @mutable t);
-    let neg: u32 = add_data(@mutable r, "Neg");
-    let neg_p: u32 = add_tparam(@mutable r, neg, "T", 0u32);
-    let neg_p_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_GENERIC_PARAM, neg_p, 0u32, 0u32);
-    let fn_neg_p: u32 = fn1(@mutable t.pool, neg_p_ty, |tside|::TYPE_UNIT);
-    add_field(@mutable r, @mutable t, neg, "f", fn_neg_p);
-    let bad: u32 = add_data(@mutable r, "Bad");
-    let bad_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_DATA, bad, 0u32, 0u32);
-    let neg_bad: u32 = inst1(@mutable t.pool, neg, bad_ty);
-    add_field(@mutable r, @mutable t, bad, "x", neg_bad);
-    check_pos(@r, @t, @mutable program, false);
+    reset_tables(@mutable range_value, @mutable type_entry);
+    let neg: u32 = add_data(@mutable range_value, "Neg");
+    let neg_p: u32 = add_tparam(@mutable range_value, neg, "T", 0u32);
+    let neg_p_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_GENERIC_PARAM, neg_p, 0u32, 0u32);
+    let fn_neg_p: u32 = fn1(@mutable type_entry.pool, neg_p_ty, |tside|::TYPE_UNIT);
+    add_field(@mutable range_value, @mutable type_entry, neg, "f", fn_neg_p);
+    let bad: u32 = add_data(@mutable range_value, "Bad");
+    let bad_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_DATA, bad, 0u32, 0u32);
+    let neg_bad: u32 = inst1(@mutable type_entry.pool, neg, bad_ty);
+    add_field(@mutable range_value, @mutable type_entry, bad, "x", neg_bad);
+    check_pos(@range_value, @type_entry, @mutable program, false);
 
     // 5. Positive twin: non-recursive contravariant wrapper Holder { h: Neg<u64> }
-    reset_tables(@mutable r, @mutable t);
-    let neg5: u32 = add_data(@mutable r, "Neg");
-    let neg5_p: u32 = add_tparam(@mutable r, neg5, "T", 0u32);
-    let neg5_p_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_GENERIC_PARAM, neg5_p, 0u32, 0u32);
-    let fn_neg5_p: u32 = fn1(@mutable t.pool, neg5_p_ty, |tside|::TYPE_UNIT);
-    add_field(@mutable r, @mutable t, neg5, "f", fn_neg5_p);
-    let holder: u32 = add_data(@mutable r, "Holder");
-    let neg_u64: u32 = inst1(@mutable t.pool, neg5, |tside|::TYPE_U64);
-    add_field(@mutable r, @mutable t, holder, "h", neg_u64);
-    check_pos(@r, @t, @mutable program, true);
+    reset_tables(@mutable range_value, @mutable type_entry);
+    let neg5: u32 = add_data(@mutable range_value, "Neg");
+    let neg5_p: u32 = add_tparam(@mutable range_value, neg5, "T", 0u32);
+    let neg5_p_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_GENERIC_PARAM, neg5_p, 0u32, 0u32);
+    let fn_neg5_p: u32 = fn1(@mutable type_entry.pool, neg5_p_ty, |tside|::TYPE_UNIT);
+    add_field(@mutable range_value, @mutable type_entry, neg5, "f", fn_neg5_p);
+    let holder: u32 = add_data(@mutable range_value, "Holder");
+    let neg_u64: u32 = inst1(@mutable type_entry.pool, neg5, |tside|::TYPE_U64);
+    add_field(@mutable range_value, @mutable type_entry, holder, "h", neg_u64);
+    check_pos(@range_value, @type_entry, @mutable program, true);
 
     // 6. Negative twin: double-negation wrapper Wrap<T> { f: machine(machine(T) -> Unit) -> Unit } / Bad { x: Wrap<Bad> }
-    reset_tables(@mutable r, @mutable t);
-    let w6: u32 = add_data(@mutable r, "Wrap");
-    let w6_p: u32 = add_tparam(@mutable r, w6, "T", 0u32);
-    let w6_p_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_GENERIC_PARAM, w6_p, 0u32, 0u32);
-    let inner6: u32 = fn1(@mutable t.pool, w6_p_ty, |tside|::TYPE_UNIT);
-    let outer6: u32 = fn1(@mutable t.pool, inner6, |tside|::TYPE_UNIT);
-    add_field(@mutable r, @mutable t, w6, "f", outer6);
-    let bad6: u32 = add_data(@mutable r, "Bad");
-    let bad6_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_DATA, bad6, 0u32, 0u32);
-    let w6_bad: u32 = inst1(@mutable t.pool, w6, bad6_ty);
-    add_field(@mutable r, @mutable t, bad6, "x", w6_bad);
-    check_pos(@r, @t, @mutable program, false);
+    reset_tables(@mutable range_value, @mutable type_entry);
+    let w6: u32 = add_data(@mutable range_value, "Wrap");
+    let w6_p: u32 = add_tparam(@mutable range_value, w6, "T", 0u32);
+    let w6_p_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_GENERIC_PARAM, w6_p, 0u32, 0u32);
+    let inner6: u32 = fn1(@mutable type_entry.pool, w6_p_ty, |tside|::TYPE_UNIT);
+    let outer6: u32 = fn1(@mutable type_entry.pool, inner6, |tside|::TYPE_UNIT);
+    add_field(@mutable range_value, @mutable type_entry, w6, "f", outer6);
+    let bad6: u32 = add_data(@mutable range_value, "Bad");
+    let bad6_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_DATA, bad6, 0u32, 0u32);
+    let w6_bad: u32 = inst1(@mutable type_entry.pool, w6, bad6_ty);
+    add_field(@mutable range_value, @mutable type_entry, bad6, "x", w6_bad);
+    check_pos(@range_value, @type_entry, @mutable program, false);
 
     // 7. Negative twin: indirect generic wrapper A<T> { b: B<T> } / B<U> { f: machine(U) -> Unit } / Bad { x: A<Bad> }
-    reset_tables(@mutable r, @mutable t);
-    let a7: u32 = add_data(@mutable r, "A");
-    let a7_p: u32 = add_tparam(@mutable r, a7, "T", 0u32);
-    let a7_p_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_GENERIC_PARAM, a7_p, 0u32, 0u32);
-    let b7: u32 = add_data(@mutable r, "B");
-    let b7_p: u32 = add_tparam(@mutable r, b7, "U", 0u32);
-    let b7_p_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_GENERIC_PARAM, b7_p, 0u32, 0u32);
-    let b7_of_a7: u32 = inst1(@mutable t.pool, b7, a7_p_ty);
-    add_field(@mutable r, @mutable t, a7, "b", b7_of_a7);
-    let fn_b7: u32 = fn1(@mutable t.pool, b7_p_ty, |tside|::TYPE_UNIT);
-    add_field(@mutable r, @mutable t, b7, "f", fn_b7);
-    let bad7: u32 = add_data(@mutable r, "Bad");
-    let bad7_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_DATA, bad7, 0u32, 0u32);
-    let a7_bad: u32 = inst1(@mutable t.pool, a7, bad7_ty);
-    add_field(@mutable r, @mutable t, bad7, "x", a7_bad);
-    check_pos(@r, @t, @mutable program, false);
+    reset_tables(@mutable range_value, @mutable type_entry);
+    let a7: u32 = add_data(@mutable range_value, "A");
+    let a7_p: u32 = add_tparam(@mutable range_value, a7, "T", 0u32);
+    let a7_p_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_GENERIC_PARAM, a7_p, 0u32, 0u32);
+    let b7: u32 = add_data(@mutable range_value, "B");
+    let b7_p: u32 = add_tparam(@mutable range_value, b7, "U", 0u32);
+    let b7_p_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_GENERIC_PARAM, b7_p, 0u32, 0u32);
+    let b7_of_a7: u32 = inst1(@mutable type_entry.pool, b7, a7_p_ty);
+    add_field(@mutable range_value, @mutable type_entry, a7, "b", b7_of_a7);
+    let fn_b7: u32 = fn1(@mutable type_entry.pool, b7_p_ty, |tside|::TYPE_UNIT);
+    add_field(@mutable range_value, @mutable type_entry, b7, "f", fn_b7);
+    let bad7: u32 = add_data(@mutable range_value, "Bad");
+    let bad7_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_DATA, bad7, 0u32, 0u32);
+    let a7_bad: u32 = inst1(@mutable type_entry.pool, a7, bad7_ty);
+    add_field(@mutable range_value, @mutable type_entry, bad7, "x", a7_bad);
+    check_pos(@range_value, @type_entry, @mutable program, false);
 
     // 8. Positive twin: return-position generic wrapper Out<T> { f: machine(u64) -> T } / Good { x: Out<Good> }
-    reset_tables(@mutable r, @mutable t);
-    let o8: u32 = add_data(@mutable r, "Out");
-    let o8_p: u32 = add_tparam(@mutable r, o8, "T", 0u32);
-    let o8_p_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_GENERIC_PARAM, o8_p, 0u32, 0u32);
-    let fn_o8: u32 = fn1(@mutable t.pool, |tside|::TYPE_U64, o8_p_ty);
-    add_field(@mutable r, @mutable t, o8, "f", fn_o8);
-    let g8: u32 = add_data(@mutable r, "Good");
-    let g8_ty: u32 = |tside|::intern_type(@mutable t.pool, |tside|::TY_KIND_DATA, g8, 0u32, 0u32);
-    let o8_g8: u32 = inst1(@mutable t.pool, o8, g8_ty);
-    add_field(@mutable r, @mutable t, g8, "x", o8_g8);
-    check_pos(@r, @t, @mutable program, true);
+    reset_tables(@mutable range_value, @mutable type_entry);
+    let o8: u32 = add_data(@mutable range_value, "Out");
+    let o8_p: u32 = add_tparam(@mutable range_value, o8, "T", 0u32);
+    let o8_p_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_GENERIC_PARAM, o8_p, 0u32, 0u32);
+    let fn_o8: u32 = fn1(@mutable type_entry.pool, |tside|::TYPE_U64, o8_p_ty);
+    add_field(@mutable range_value, @mutable type_entry, o8, "f", fn_o8);
+    let g8: u32 = add_data(@mutable range_value, "Good");
+    let g8_ty: u32 = |tside|::intern_type(@mutable type_entry.pool, |tside|::TY_KIND_DATA, g8, 0u32, 0u32);
+    let o8_g8: u32 = inst1(@mutable type_entry.pool, o8, g8_ty);
+    add_field(@mutable range_value, @mutable type_entry, g8, "x", o8_g8);
+    check_pos(@range_value, @type_entry, @mutable program, true);
 
     machine reset_tables(
-        r: @mutable |rside|::ResolvedSyntaxSideTable,
-        t: @mutable |tside|::TypedSyntaxSideTable
+        range_value: @mutable |rside|::ResolvedSyntaxSideTable,
+        type_entry: @mutable |tside|::TypedSyntaxSideTable
     ) {
-        |rside|::init_side_table(r);
-        |tside|::init_typed_side_table(t);
+        |rside|::init_side_table(range_value);
+        |tside|::init_typed_side_table(type_entry);
     }
 
     machine add_data(
-        r: @mutable |rside|::ResolvedSyntaxSideTable,
+        range_value: @mutable |rside|::ResolvedSyntaxSideTable,
         name: @[u8]
     ) -> u32
         crashes? Trap {
-        let nm: u32 = |rside|::intern_name(@mutable r.names, name);
-        let sym: u32 = |rside|::insert_symbol_raw(r, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, nm, true, 0u32, 0u64, 1u64);
+        let nm: u32 = |rside|::intern_name(@mutable range_value.names, name);
+        let sym: u32 = |rside|::insert_symbol_raw(range_value, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, nm, true, 0u32, 0u64, 1u64);
         require_ok(sym != 0u32);
         sym
     }
 
     machine add_tparam(
-        r: @mutable |rside|::ResolvedSyntaxSideTable,
+        range_value: @mutable |rside|::ResolvedSyntaxSideTable,
         owner: u32,
         name: @[u8],
         index: u32
     ) -> u32
         crashes? Trap {
-        let nm: u32 = |rside|::intern_name(@mutable r.names, name);
-        let sym: u32 = |rside|::insert_symbol_raw(r, |rside|::KIND_GENERIC_PARAM, owner, nm, false, index, 0u64, 1u64);
+        let nm: u32 = |rside|::intern_name(@mutable range_value.names, name);
+        let sym: u32 = |rside|::insert_symbol_raw(range_value, |rside|::KIND_GENERIC_PARAM, owner, nm, false, index, 0u64, 1u64);
         require_ok(sym != 0u32);
         sym
     }
 
     machine add_field(
-        r: @mutable |rside|::ResolvedSyntaxSideTable,
-        t: @mutable |tside|::TypedSyntaxSideTable,
+        range_value: @mutable |rside|::ResolvedSyntaxSideTable,
+        type_entry: @mutable |tside|::TypedSyntaxSideTable,
         owner: u32,
         name: @[u8],
         ty: u32
     )
         crashes? Trap {
-        let nm: u32 = |rside|::intern_name(@mutable r.names, name);
-        let sym: u32 = |rside|::insert_symbol_raw(r, |rside|::KIND_FIELD, owner, nm, false, 0u32, 0u64, 1u64);
-        require_ok(sym != 0u32 && (sym as u64) <= t.sym_types.length && ty != 0u32);
-        t.sym_types[(sym as u64) - 1u64] = ty;
+        let nm: u32 = |rside|::intern_name(@mutable range_value.names, name);
+        let sym: u32 = |rside|::insert_symbol_raw(range_value, |rside|::KIND_FIELD, owner, nm, false, 0u32, 0u64, 1u64);
+        require_ok(sym != 0u32 && (sym as u64) <= type_entry.sym_types.length && ty != 0u32);
+        type_entry.sym_types[(sym as u64) - 1u64] = ty;
     }
 
     machine fn1(
@@ -8593,14 +8593,14 @@ public machine test_mutual_and_generic_positivity_twins()
     }
 
     machine check_pos(
-        r: @|rside|::ResolvedSyntaxSideTable,
-        t: @|tside|::TypedSyntaxSideTable,
+        range_value: @|rside|::ResolvedSyntaxSideTable,
+        type_entry: @|tside|::TypedSyntaxSideTable,
         program: @mutable |lpir|::LoweredProgram,
         expect_ok: bool8
     )
         crashes? Trap {
-        |lpir|::init_lowered_program_for_symbols(program, r.symbol_count as u64);
-        |positivity|::check(r, t, program);
+        |lpir|::init_lowered_program_for_symbols(program, range_value.symbol_count as u64);
+        |positivity|::check(range_value, type_entry, program);
         match expect_ok {
             true -> require_ok(|lpir|::is_ok(program)),
             false -> require_ok(!|lpir|::is_ok(program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR)

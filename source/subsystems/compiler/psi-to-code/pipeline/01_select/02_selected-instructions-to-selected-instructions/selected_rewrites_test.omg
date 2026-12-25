@@ -218,8 +218,8 @@ public machine test_rewrite_progress_measure()
         }
     ];
     mutable slots: [|pm|::RankSlot; 4];
-    let m: |pm|::MeasureResult = |pm|::function_contribution(0u64, 4u64, @blocks[..], @insts[..], @operands[..], @mutable slots[..], 0u64);
-    require_ok(m.ok && m.total == 4u64 && m.next_stamp == 2u64);
+    let mask: |pm|::MeasureResult = |pm|::function_contribution(0u64, 4u64, @blocks[..], @insts[..], @operands[..], @mutable slots[..], 0u64);
+    require_ok(mask.ok && mask.total == 4u64 && mask.next_stamp == 2u64);
 }
 
 machine check_acse_empty_inst(
@@ -230,14 +230,14 @@ machine check_acse_empty_inst(
 
 machine check_ab_zero_s128(
 ) -> bool8 {
-    let z: |algebra|::Signed128 = |algebra|::s128_zero();
-    z.high == 0u64 && z.low == 0u64
+    let third_value: |algebra|::Signed128 = |algebra|::s128_zero();
+    third_value.high == 0u64 && third_value.low == 0u64
 }
 
 machine check_adp_zero_mask(
 ) -> bool8 {
-    let m: |bounded|::Mask128 = |extraction|::dpe_mask128_zero();
-    m.lo == 0u64 && m.hi == 0u64
+    let mask: |bounded|::Mask128 = |extraction|::dpe_mask128_zero();
+    mask.lo == 0u64 && mask.hi == 0u64
 }
 
 machine check_aeg_range_none(
@@ -695,15 +695,15 @@ public machine test_structural_progress_and_call_inlining()
 
 public machine test_range_progress_and_hazards()
     crashes? Trap {
-    let r: |ranges|::AeRange = |ranges|::ae_range_new(1i64, 10i64);
-    require_ok(r.valid && r.min == 1i64 && r.max == 10i64);
+    let range_value: |ranges|::AeRange = |ranges|::ae_range_new(1i64, 10i64);
+    require_ok(range_value.valid && range_value.min == 1i64 && range_value.max == 10i64);
     let empty_b: [|pm|::BlockMeasureSpan; 0] = [];
     let empty_i: [|pm|::InstMeasureRow; 0] = [];
     let empty_o: [|pm|::InstOperandRow; 0] = [];
     mutable slots: [|pm|::RankSlot; 2];
     let meas: |pm|::MeasureResult = |pm|::function_contribution(0u64, 0u64, @empty_b[..], @empty_i[..], @empty_o[..], @mutable slots[..], 1u64);
     require_ok(meas.ok && meas.total == 0u64);
-    let acc: |ps|::MemoryAccessExtent = |ps|::MemoryAccessExtent {
+    let accumulator: |ps|::MemoryAccessExtent = |ps|::MemoryAccessExtent {
         origin: 0u64,
         place: 1u64,
         byte_offset: 8u32,
@@ -713,8 +713,8 @@ public machine test_range_progress_and_hazards()
         const_index: 0u64,
         stride: 0u32
     };
-    require_ok(|ps|::extent_intersects(12u32, 4u32, false, acc));
-    require_ok(!|ps|::extent_intersects(16u32, 4u32, false, acc));
+    require_ok(|ps|::extent_intersects(12u32, 4u32, false, accumulator));
+    require_ok(!|ps|::extent_intersects(16u32, 4u32, false, accumulator));
     let hz: |wh|::InstructionHazardSummary = |wh|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: true,
         is_call_or_barrier: false,
@@ -840,14 +840,14 @@ public machine test_vector_promotion()
     };
     let plan: |sr_div|::DivisibilityPlan = |sr_div|::plan_divisibility(div_in);
     require_ok(plan.folded && plan.rotate == 1u8 && plan.condition == |sr_rs|::COND_ULE);
-    let regs: |sr_div|::DivisibilityRegisters = |sr_div|::DivisibilityRegisters {
+    let registers: |sr_div|::DivisibilityRegisters = |sr_div|::DivisibilityRegisters {
         dividend: 1u32,
         remainder: 2u32,
         inverse: 3u32,
         rotated: 4u32,
         limit: 5u32
     };
-    let rw: |sr_div|::DivisibilityRewrite = |sr_div|::lower_divisibility(div_in, regs);
+    let rw: |sr_div|::DivisibilityRewrite = |sr_div|::lower_divisibility(div_in, registers);
     require_ok(rw.length > 0u8 && rw.condition == |sr_rs|::COND_ULE);
     let div_bad: |sr_div|::DivisibilityInput = |sr_div|::DivisibilityInput {
         is_aarch64: true,
@@ -984,30 +984,30 @@ public machine test_dead_chains_and_return_dependencies(
     machine chain(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
         si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-        i: u64
+        index: u64
     )
-        requires i <= 8 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by 8 - i {
-        transition i < 8 {
+        requires index <= 8 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        terminates by 8 - index {
+        transition index < 8 {
             false -> {},
             true -> {
-                let op: u8 = match i == 0 {
+                let operation: u8 = match index == 0 {
                     true -> |selected_ir|::SEL_OP_MOV_IMM64,
                     false -> |selected_ir|::SEL_OP_COPY_I64
                 };
-                si_instructions[i] = |selected_ir|::SelectedInstructionEntry {
-                    opcode: op,
-                    destination_vreg: (i + 1) as u16,
-                    source_left_vreg: (i) as u16,
+                si_instructions[index] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: operation,
+                    destination_vreg: (index + 1) as u16,
+                    source_left_vreg: (index) as u16,
                     ..
                 };
-                si_instructions[i + 8] = |selected_ir|::SelectedInstructionEntry {
-                    opcode: op,
-                    destination_vreg: (i + 9) as u16,
-                    source_left_vreg: (i + 8) as u16,
+                si_instructions[index + 8] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: operation,
+                    destination_vreg: (index + 9) as u16,
+                    source_left_vreg: (index + 8) as u16,
                     ..
                 };
-                chain(program, si_instructions, i + 1)
+                chain(program, si_instructions, index + 1)
             }
         }
     }

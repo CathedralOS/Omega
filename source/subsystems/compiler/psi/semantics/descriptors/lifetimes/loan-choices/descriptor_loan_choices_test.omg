@@ -376,10 +376,10 @@ public machine test_open_loan_choice_index_and_finalize()
         arrival_count: 0u64
     };
 
-    let r0: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 0u64, @mutable index_table, e_body);
-    require_true(r0.status == |flcn|::FLAT_NODE_INSERTED && r0.new_len == 1u64 && r0.index == 0u64);
-    let r1: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 1u64, @mutable index_table, e_from_2);
-    require_true(r1.status == |flcn|::FLAT_NODE_INSERTED && r1.new_len == 2u64 && r1.index == 1u64);
+    let first_value: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 0u64, @mutable index_table, e_body);
+    require_true(first_value.status == |flcn|::FLAT_NODE_INSERTED && first_value.new_len == 1u64 && first_value.index == 0u64);
+    let second_value: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 1u64, @mutable index_table, e_from_2);
+    require_true(second_value.status == |flcn|::FLAT_NODE_INSERTED && second_value.new_len == 2u64 && second_value.index == 1u64);
     let r2: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 2u64, @mutable index_table, e_header);
     require_true(r2.status == |flcn|::FLAT_NODE_INSERTED && r2.new_len == 3u64 && r2.index == 2u64);
     let r3: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 3u64, @mutable index_table, e_from_1);
@@ -442,80 +442,80 @@ public machine test_normalize_loans_heapsort_and_stable_predecessor_mergesort()
     require_true(span12.start_index == 48u64 && span12.end_index == 52u64);
 
     machine fill_72_loans(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= 72u64 && buf.length == 72u64
-        terminates by 72u64 - idx {
-        match idx < 72u64 {
+        requires index <= 72u64 && buffer.length == 72u64
+        terminates by 72u64 - index {
+        match index < 72u64 {
             false -> {},
             true -> {
-                let rank: u64 = match idx < 48u64 {
-                    true -> ((47u64 - idx) * 7u64 + 13u64) % 48u64,
-                    false -> ((idx - 48u64) * 2u64) % 48u64
+                let rank: u64 = match index < 48u64 {
+                    true -> ((47u64 - index) * 7u64 + 13u64) % 48u64,
+                    false -> ((index - 48u64) * 2u64) % 48u64
                 };
-                buf[idx] = 200u64 + rank;
-                fill_72_loans(buf, idx + 1u64)
+                buffer[index] = 200u64 + rank;
+                fill_72_loans(buffer, index + 1u64)
             }
         }
     }
 
     machine verify_48_loans(
-        buf: @[u64],
-        idx: u64
+        buffer: @[u64],
+        index: u64
     )
-        requires idx <= 48u64 && buf.length == 72u64
-        terminates by 48u64 - idx
+        requires index <= 48u64 && buffer.length == 72u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             false -> {},
             true -> {
-                require_true(buf[idx] == 200u64 + idx);
-                verify_48_loans(buf, idx + 1u64)
+                require_true(buffer[index] == 200u64 + index);
+                verify_48_loans(buffer, index + 1u64)
             }
         }
     }
 
     machine fill_80_edges(
         edges: @mutable [|flcn|::FlowPredecessorEdge],
-        idx: u64
+        index: u64
     )
-        requires idx <= 80u64 && edges.length == 80u64
-        terminates by 80u64 - idx {
-        match idx < 80u64 {
+        requires index <= 80u64 && edges.length == 80u64
+        terminates by 80u64 - index {
+        match index < 80u64 {
             false -> {},
             true -> {
                 // 4 waves (tie_seq = 0..3), each wave visits 20 keys in reverse order (19 down to 0).
                 // Stability requires tie_seq 0, 1, 2, 3 in ascending order for every key!
-                let tie_seq: u64 = idx / 20u64;
-                let key_id: u64 = 19u64 - (idx % 20u64);
-                edges[idx] = |flcn|::FlowPredecessorEdge {
+                let tie_seq: u64 = index / 20u64;
+                let key_id: u64 = 19u64 - (index % 20u64);
+                edges[index] = |flcn|::FlowPredecessorEdge {
                     target_block_id: key_id,
                     target_ordinal: 0u32,
                     from_block_id: 100u64 + tie_seq,
                     from_ordinal: tie_seq as u32,
                     edge_id: key_id * 10u64 + tie_seq
                 };
-                fill_80_edges(edges, idx + 1u64)
+                fill_80_edges(edges, index + 1u64)
             }
         }
     }
 
     machine verify_80_stable_edges(
         edges: @[|flcn|::FlowPredecessorEdge],
-        idx: u64
+        index: u64
     )
-        requires idx <= 80u64 && edges.length == 80u64
-        terminates by 80u64 - idx
+        requires index <= 80u64 && edges.length == 80u64
+        terminates by 80u64 - index
         crashes? Trap {
-        match idx < 80u64 {
+        match index < 80u64 {
             false -> {},
             true -> {
-                let expected_key: u64 = idx / 4u64;
-                let expected_tie: u64 = idx % 4u64;
-                require_true(edges[idx].target_block_id == expected_key);
-                require_true(edges[idx].edge_id == expected_key * 10u64 + expected_tie);
-                verify_80_stable_edges(edges, idx + 1u64)
+                let expected_key: u64 = index / 4u64;
+                let expected_tie: u64 = index % 4u64;
+                require_true(edges[index].target_block_id == expected_key);
+                require_true(edges[index].edge_id == expected_key * 10u64 + expected_tie);
+                verify_80_stable_edges(edges, index + 1u64)
             }
         }
     }

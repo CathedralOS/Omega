@@ -22,22 +22,22 @@ machine assert_true(
 public machine test_arrival_memberships_binary_search_and_cast()
     satisfies BlockBindingsTests::run
     crashes? Trap {
-    let r0: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
+    let first_value: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
         machine_id: 1u64,
         edge_id: 2u64,
         arg_ordinal: 0u64,
         source_place: 10u64,
         dest_place: 20u64
     };
-    let r1: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
+    let second_value: |am|::QualificationChangeRow = |am|::QualificationChangeRow {
         machine_id: 1u64,
         edge_id: 5u64,
         arg_ordinal: 1u64,
         source_place: 11u64,
         dest_place: 21u64
     };
-    let cat: [|am|::QualificationChangeRow; 2] = [r0, r1];
-    let dup_cat: [|am|::QualificationChangeRow; 2] = [r0, r0];
+    let cat: [|am|::QualificationChangeRow; 2] = [first_value, second_value];
+    let dup_cat: [|am|::QualificationChangeRow; 2] = [first_value, first_value];
     let empty_cat: [|am|::QualificationChangeRow; 0] = [];
 
     let empty_miss: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@empty_cat[..], 1u64, 2u64, 0u64, 10u64, 0u64, 20u64, 3u64, 12u64);
@@ -55,9 +55,9 @@ public machine test_arrival_memberships_binary_search_and_cast()
         source_place: 12u64,
         dest_place: 22u64
     };
-    let three: [|am|::QualificationChangeRow; 3] = [r0, middle, r1];
-    let dup_middle: [|am|::QualificationChangeRow; 4] = [r0, middle, middle, r1];
-    let dup_last: [|am|::QualificationChangeRow; 4] = [r0, middle, r1, r1];
+    let three: [|am|::QualificationChangeRow; 3] = [first_value, middle, second_value];
+    let dup_middle: [|am|::QualificationChangeRow; 4] = [first_value, middle, middle, second_value];
+    let dup_last: [|am|::QualificationChangeRow; 4] = [first_value, middle, second_value, second_value];
     let matched: |am|::ArrivalMembershipResult = |am|::present_arrival_memberships_slice(@three[..], 1u64, 5u64, 0u64, 12u64, 0u64, 22u64, 7u64, 1u64);
     assert_true(matched.ok && matched.cast_applied && matched.membership_mask == 1u64);
     assert_true(|am|::present_arrival_memberships_slice(@three[..], 1u64, 5u64, 1u64, 11u64, 0u64, 21u64, 3u64, 12u64).ok);
@@ -140,7 +140,7 @@ public machine test_block_entry_claims_and_cleanup_exit_frontier()
         expected_multiplicity: |am|::MULT_LINEAR,
         active: true
     };
-    let sz: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
+    let size: |bc|::EntryClaimSpec = |bc|::EntryClaimSpec {
         claim_id: 0u64,
         path_tag: 0u64,
         expected_multiplicity: 0u64,
@@ -157,7 +157,7 @@ public machine test_block_entry_claims_and_cleanup_exit_frontier()
     assert_true(!|bc|::check_block_entry_claims_slice(@arrived[..], @specs_missing[..], 20u64));
     let none: [|bc|::EntryClaimSpec; 0] = [];
     let inactive: [|bc|::EntryClaimSpec; 1] = [s1_inactive];
-    let last: [|bc|::EntryClaimSpec; 8] = [sz, sz, sz, sz, sz, sz, sz, s0];
+    let last: [|bc|::EntryClaimSpec; 8] = [size, size, size, size, size, size, size, s0];
     let duplicate: [|bc|::ClaimEntry; 2] = [c0, c0];
     assert_true(|bc|::check_block_entry_claims_slice(@arrived[..], @none[..], 20u64));
     assert_true(!|bc|::check_block_entry_claims_slice(@arrived[..], @inactive[..], 20u64));
@@ -206,36 +206,36 @@ machine fill_block_bindings_72_loop(
     frontier: @mutable [|bc|::FrontierEntry],
     specs: @mutable [|bc|::EntryClaimSpec],
     arrived: @mutable [|bc|::ClaimEntry],
-    idx: u64
+    index: u64
 )
-    requires changes.length == 72u64 && frontier.length == 72u64 && specs.length == 72u64 && arrived.length == 72u64 && idx <= 72u64
-    terminates by 72u64 - idx {
-    transition (idx >= 72u64) {
+    requires changes.length == 72u64 && frontier.length == 72u64 && specs.length == 72u64 && arrived.length == 72u64 && index <= 72u64
+    terminates by 72u64 - index {
+    transition (index >= 72u64) {
         true -> {},
         false -> {
-            changes[idx] = |am|::QualificationChangeRow {
+            changes[index] = |am|::QualificationChangeRow {
                 machine_id: 10u64,
                 edge_id: 2u64,
-                arg_ordinal: idx,
-                source_place: 500u64 + idx,
-                dest_place: 600u64 + idx
+                arg_ordinal: index,
+                source_place: 500u64 + index,
+                dest_place: 600u64 + index
             };
-            frontier[idx] = |bc|::FrontierEntry {
-                place: 100u64 + idx,
-                path_len: match idx == 68u64 {
+            frontier[index] = |bc|::FrontierEntry {
+                place: 100u64 + index,
+                path_len: match index == 68u64 {
                     true -> 2u64,
                     false -> 0u64
                 }
             };
-            specs[idx] = |bc|::EntryClaimSpec {
-                claim_id: idx,
-                path_tag: 1000u64 + idx,
+            specs[index] = |bc|::EntryClaimSpec {
+                claim_id: index,
+                path_tag: 1000u64 + index,
                 expected_multiplicity: |am|::MULT_LINEAR,
-                active: idx != 70u64
+                active: index != 70u64
             };
             // Reversed arrival order; slot for inactive spec 70 belongs to a different place.
-            let rev: u64 = 71u64 - idx;
-            arrived[idx] = |bc|::ClaimEntry {
+            let rev: u64 = 71u64 - index;
+            arrived[index] = |bc|::ClaimEntry {
                 claim_id: rev,
                 place: match rev == 70u64 {
                     true -> 999u64,
@@ -245,7 +245,7 @@ machine fill_block_bindings_72_loop(
                 multiplicity: |am|::MULT_LINEAR,
                 kept: false
             };
-            fill_block_bindings_72_loop(changes, frontier, specs, arrived, idx + 1u64)
+            fill_block_bindings_72_loop(changes, frontier, specs, arrived, index + 1u64)
         }
     }
 }

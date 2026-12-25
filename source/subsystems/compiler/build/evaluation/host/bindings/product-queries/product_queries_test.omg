@@ -432,14 +432,14 @@ public machine test_wired_all_product_queries_entrypoints()
     satisfies BuildEvaluationHostProductQueriesTests::run
     crashes? Trap {
     let no_fields: [|contents|::Field; 0] = [];
-    mutable rec: |records|::CaseInfoDescription;
+    mutable record_entry: |records|::CaseInfoDescription;
     mutable agg: |contents|::Aggregate;
     require_true(!|entry|::product_queries_project_description_contents(
         |product_queries|::QUERY_OPERATION_ENTRY,
         1u64,
         "",
         @no_fields[..],
-        |contents|::Description::Case { record: rec },
+        |contents|::Description::Case { record: record_entry },
         "",
         @mutable agg
     ));

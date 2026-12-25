@@ -135,8 +135,8 @@ public machine test_formal_place_result_owner_and_formation()
         }
     ];
 
-    let p1: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 1u64);
-    assert_true(p1.status == |contracts|::STATUS_OK && p1.place_id == 1u64);
+    let second_param: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 1u64);
+    assert_true(second_param.status == |contracts|::STATUS_OK && second_param.place_id == 1u64);
     let p2: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 2u64);
     assert_true(p2.status == |contracts|::STATUS_OK && p2.place_id == 2u64);
     let res_place: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 5u64);
@@ -223,22 +223,7 @@ public machine test_connective_flattening_and_guarded_false_fastpath()
         }
     ];
     mutable stack: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
@@ -259,8 +244,8 @@ public machine test_connective_flattening_and_guarded_false_fastpath()
     assert_true(p4.ok && p4.matched);
     let p6: |reading|::PredicateScanResult = |reading|::is_clause_predicate(@exprs[..], 6u64, @mutable stack[..]);
     assert_true(p6.ok && p6.matched);
-    let p0: |reading|::PredicateScanResult = |reading|::is_clause_predicate(@exprs[..], 0u64, @mutable stack[..]);
-    assert_true(p0.ok && !p0.matched);
+    let first_param: |reading|::PredicateScanResult = |reading|::is_clause_predicate(@exprs[..], 0u64, @mutable stack[..]);
+    assert_true(first_param.ok && !first_param.matched);
 
     // Stack overflow (1-slot stack cannot expand binary Or node) and OOB root fail closed with ok = false.
     mutable tiny_stack: [u64; 1] = [0u64];
@@ -364,23 +349,23 @@ public machine test_contract_reading_entrypoints_wiring()
 
 machine init_left_skewed_clause_tree(
     exprs: @mutable [|reading|::ClauseExpr],
-    op: u64,
-    idx: u64
+    operation: u64,
+    index: u64
 )
-    requires exprs.length == 161u64 && idx <= 161u64
-    terminates by 161u64 - idx {
-    transition idx < 161u64 {
+    requires exprs.length == 161u64 && index <= 161u64
+    terminates by 161u64 - index {
+    transition index < 161u64 {
         false -> {},
         true -> {
             // Nodes 0..79: binary(op, left = idx + 1, right = 160 - idx).
             // Node 80: leftmost leaf. Nodes 81..160: right leaves (node 160 is rightmost).
-            exprs[idx] = match idx < 80u64 {
+            exprs[index] = match index < 80u64 {
                 true ->
                     |reading|::ClauseExpr {
                         kind: |reading|::EXPR_BINARY,
-                        op: op,
-                        left: idx + 1u64,
-                        right: 160u64 - idx,
+                        op: operation,
+                        left: index + 1u64,
+                        right: 160u64 - index,
                         guarded_false: false,
                         static_true: false
                     },
@@ -393,28 +378,28 @@ machine init_left_skewed_clause_tree(
                         static_true: false
                     }
             };
-            init_left_skewed_clause_tree(exprs, op, idx + 1u64)
+            init_left_skewed_clause_tree(exprs, operation, index + 1u64)
         }
     }
 }
 
 machine init_1100_clause_slots(
     slots: @mutable [|contracts|::ClauseSlot],
-    idx: u64
+    index: u64
 )
-    requires slots.length == 1100u64 && idx <= 1100u64
-    terminates by 1100u64 - idx {
-    transition idx < 1100u64 {
+    requires slots.length == 1100u64 && index <= 1100u64
+    terminates by 1100u64 - index {
+    transition index < 1100u64 {
         false -> {},
         true -> {
-            let is_even: bool8 = (idx % 2u64) == 0u64;
-            slots[idx] = |contracts|::ClauseSlot {
-                symbol: idx + 1u64,
-                erased: idx == 1099u64,
+            let is_even: bool8 = (index % 2u64) == 0u64;
+            slots[index] = |contracts|::ClauseSlot {
+                symbol: index + 1u64,
+                erased: index == 1099u64,
                 is_record: is_even,
                 is_borrowed: false
             };
-            init_1100_clause_slots(slots, idx + 1u64)
+            init_1100_clause_slots(slots, index + 1u64)
         }
     }
 }

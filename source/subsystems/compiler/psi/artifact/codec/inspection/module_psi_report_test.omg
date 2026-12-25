@@ -869,27 +869,27 @@ machine slices_equal(
     }
 
     machine eq_loop(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        right_slice: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx {
+        requires left_slice.length == right_slice.length && index <= left_slice.length
+        terminates by left_slice.length - index {
         transition {
-            idx == a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> eq_loop(a, b, idx + 1u64)
+            index == left_slice.length -> true,
+            left_slice[index] != right_slice[index] -> false,
+            _ -> eq_loop(left_slice, right_slice, index + 1u64)
         }
     }
 }
 
 machine expect_segment(
     actual: @[u8],
-    pos: @mutable u64,
+    position: @mutable u64,
     expected: @[u8]
 )
     crashes? Trap {
-    let start: u64 = $pos;
+    let start: u64 = $position;
     match start <= actual.length && expected.length <= actual.length - start {
         false -> {
             crash Trap;
@@ -897,7 +897,7 @@ machine expect_segment(
         true -> {
             let end: u64 = start + expected.length;
             require_ok(slices_equal(@actual[start..end], expected));
-            $pos = end;
+            $position = end;
         }
     }
 }
@@ -910,118 +910,122 @@ machine verify_populated_report_with_header(
     fixture: ReportFixture
 )
     crashes? Trap {
-    mutable pos: u64 = 0u64;
+    mutable position: u64 = 0u64;
     match artifact {
-        true -> expect_segment(actual, @mutable pos, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n"),
-        false -> expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n")
+        true -> expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n"),
+        false -> expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n")
     };
-    expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+    expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
     );
-    expect_segment(actual, @mutable pos, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
-    expect_segment(actual, @mutable pos, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
-    expect_segment(actual, @mutable pos, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
-    expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
-    expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
-    expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable position, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
+    expect_segment(actual, @mutable position, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable position, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable position, "service id=service:1 identity=Borrow parents=[]\n");
+    expect_segment(actual, @mutable position, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+    expect_segment(actual, @mutable position, "machine id=machine:1 attachment=none result=unit services=[]\n");
     match fixture {
         ReportFixture::Sealed ->
             expect_segment(
                 actual,
-                @mutable pos,
+                @mutable position,
                 "signature machine=machine:1 runtime_scalars=[ValueDeclaration { id: ValueId(1), scalar_type: Integer(IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }), qualifications: ScalarQualificationSetId(0) }] erased_scalars=[] erased_proofs=[]\n"
             ),
-        _ -> expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n")
+        _ -> expect_segment(actual, @mutable position, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n")
     };
-    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(actual, @mutable position, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     match fixture {
         ReportFixture::Membership { .. } ->
             expect_segment(
                 actual,
-                @mutable pos,
+                @mutable position,
                 "operation machine=machine:1 block=block:1 id=operation:2 kind=StructuralCaseMembership { source: PlaceId(7), path: [Field(TerminalIdentityIndex(2))], case: StructuralCaseId(5) }\n"
             ),
         ReportFixture::Trapping { primitive } -> {
-            expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:2 kind=TrappingInteger { operation: ");
+            expect_segment(actual, @mutable position, "operation machine=machine:1 block=block:1 id=operation:2 kind=TrappingInteger { operation: ");
             match primitive {
-                1u8 -> expect_segment(actual, @mutable pos, "Add { left: ValueId(1), right: ValueId(3) }"),
-                2u8 -> expect_segment(actual, @mutable pos, "Subtract { left: ValueId(1), right: ValueId(3) }"),
-                3u8 -> expect_segment(actual, @mutable pos, "Multiply { left: ValueId(1), right: ValueId(3) }"),
-                4u8 -> expect_segment(actual, @mutable pos, "Divide { left: ValueId(1), right: ValueId(3) }"),
-                5u8 -> expect_segment(actual, @mutable pos, "Remainder { left: ValueId(1), right: ValueId(3) }"),
-                6u8 -> expect_segment(actual, @mutable pos, "ShiftLeft { value: ValueId(1), count: ValueId(3) }"),
-                7u8 -> expect_segment(actual, @mutable pos, "ShiftRight { value: ValueId(1), count: ValueId(3) }"),
-                8u8 -> expect_segment(actual, @mutable pos, "Convert { operand: ValueId(1) }"),
+                1u8 -> expect_segment(actual, @mutable position, "Add { left: ValueId(1), right: ValueId(3) }"),
+                2u8 -> expect_segment(actual, @mutable position, "Subtract { left: ValueId(1), right: ValueId(3) }"),
+                3u8 -> expect_segment(actual, @mutable position, "Multiply { left: ValueId(1), right: ValueId(3) }"),
+                4u8 -> expect_segment(actual, @mutable position, "Divide { left: ValueId(1), right: ValueId(3) }"),
+                5u8 -> expect_segment(actual, @mutable position, "Remainder { left: ValueId(1), right: ValueId(3) }"),
+                6u8 -> expect_segment(actual, @mutable position, "ShiftLeft { value: ValueId(1), count: ValueId(3) }"),
+                7u8 -> expect_segment(actual, @mutable position, "ShiftRight { value: ValueId(1), count: ValueId(3) }"),
+                8u8 -> expect_segment(actual, @mutable position, "Convert { operand: ValueId(1) }"),
                 _ -> {
                     crash Trap;
                 }
             };
-            expect_segment(actual, @mutable pos, " }\n");
+            expect_segment(actual, @mutable position, " }\n");
         },
         ReportFixture::Sealed ->
             expect_segment(
                 actual,
-                @mutable pos,
+                @mutable position,
                 "operation machine=machine:1 block=block:1 id=operation:2 kind=ExactIntegerShiftRight { value: ValueId(1), count: ValueId(3), obligation: ObligationId(101) }\n"
             ),
         _ ->
             expect_segment(
                 actual,
-                @mutable pos,
+                @mutable position,
                 "operation machine=machine:1 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
             )
     };
     match fixture {
         ReportFixture::Crash { cause } -> {
-            expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:1 kind=Crash { edge: EdgeId(1), cause: ");
+            expect_segment(actual, @mutable position, "terminator machine=machine:1 block=block:1 kind=Crash { edge: EdgeId(1), cause: ");
             match cause {
-                |tags|::CRASH_CAUSE_TRAP -> expect_segment(actual, @mutable pos, "Trap"),
-                |tags|::CRASH_CAUSE_ABORT -> expect_segment(actual, @mutable pos, "Abort"),
+                |tags|::CRASH_CAUSE_TRAP -> expect_segment(actual, @mutable position, "Trap"),
+                |tags|::CRASH_CAUSE_ABORT -> expect_segment(actual, @mutable position, "Abort"),
                 _ -> {
                     crash Trap;
                 }
             };
             expect_segment(
                 actual,
-                @mutable pos,
+                @mutable position,
                 ", site_guard: [CrashPredicateTerm(LessOrEqual(Value { id: ValueId(3), scalar_type: Integer(IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }) }, "
             );
-            expect_segment(actual, @mutable pos, "Integer { scalar_type: IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }, value: Unsigned(1) })), ");
-            expect_segment(actual, @mutable pos, "CrashPredicateTerm(Equal(Boolean(false), Boolean(false)))], frontier_lower_bound: [ClaimId(3)] }\n");
+            expect_segment(actual, @mutable position, "Integer { scalar_type: IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }, value: Unsigned(1) })), ");
+            expect_segment(actual, @mutable position, "CrashPredicateTerm(Equal(Boolean(false), Boolean(false)))], frontier_lower_bound: [ClaimId(3)] }\n");
         },
         _ ->
             expect_segment(
                 actual,
-                @mutable pos,
+                @mutable position,
                 "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n"
             )
     };
-    expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
-    expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "operation machine=machine:2 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(actual, @mutable position, "machine id=machine:2 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable position, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "operation machine=machine:2 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:2 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
     );
-    expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
-    expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
+    expect_segment(
+        actual,
+        @mutable position,
+        "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n"
+    );
+    expect_segment(actual, @mutable position, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
     match fixture {
-        ReportFixture::Crash { cause as _ } -> expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,a;2:1:0/1,l,l,r\n"),
-        _ -> expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,r;2:1:0/1,l,l,r\n")
+        ReportFixture::Crash { cause as _ } -> expect_segment(actual, @mutable position, "psi control-v1 1:1:0/1,l,l,a;2:1:0/1,l,l,r\n"),
+        _ -> expect_segment(actual, @mutable position, "psi control-v1 1:1:0/1,l,l,r;2:1:0/1,l,l,r\n")
     };
-    expect_segment(actual, @mutable pos, "psi program_fingerprint=");
+    expect_segment(actual, @mutable position, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
     require_ok(enc.ok && enc.out_len == 64u64);
-    expect_segment(actual, @mutable pos, @hex[..]);
-    expect_segment(actual, @mutable pos, "\n");
-    require_ok(pos == actual.length);
+    expect_segment(actual, @mutable position, @hex[..]);
+    expect_segment(actual, @mutable position, "\n");
+    require_ok(position == actual.length);
 }
 
 machine verify_populated_report(
@@ -1043,10 +1047,10 @@ machine check_operation_report(
     let artifact: @[u8] = @bufs.artifact[0..art_len];
     let limits: |cm|::PsiLoadLimits = |cm|::default_load_limits();
     let result: |report|::ReportWriteResult = |report|::inspect_non_scalar(artifact, limits, @mutable bufs.report[..]);
-    let n: u64 = result.written;
+    let count: u64 = result.written;
     match {
-        !valid -> require_ok(!result.ok && n == 0),
-        result.ok && n <= bufs.report.length -> {
+        !valid -> require_ok(!result.ok && count == 0),
+        result.ok && count <= bufs.report.length -> {
             match |mi|::read(
                     artifact,
                     limits,
@@ -1057,7 +1061,7 @@ machine check_operation_report(
                 ) {
                 |mi|::ModuleInspection::Module { summary } -> {
                     let fp: [u8; 32] = summary.identity.program_fingerprint;
-                    verify_populated_report_with_header(@bufs.report[0..n], @fp, true, fixture);
+                    verify_populated_report_with_header(@bufs.report[0..count], @fp, true, fixture);
                 },
                 _ -> {
                     crash Trap;
@@ -1115,17 +1119,17 @@ public machine test_control_conditional_cleanup(
     check_branch(bufs, true, @mutable unknown[..], "/1,l,l,?");
 
     machine check_branch(
-        b: @mutable ModuleReportTestBufs,
+        right: @mutable ModuleReportTestBufs,
         nested: bool8,
         out: @mutable [u8],
         expected: @[u8]
     )
         crashes? Trap {
         mutable writer: |wire|::WireWriter = |wire|::writer_new();
-        put_machine_body(@mutable writer, @mutable b.semantic[..], 1u64, ReportFixture::Conditional { nested: nested });
+        put_machine_body(@mutable writer, @mutable right.semantic[..], 1u64, ReportFixture::Conditional { nested: nested });
         mutable state: |body|::MachineSyncScanState = |body|::zero_machine_sync_scan_state();
         require_ok(expected.length == out.length);
-        let status: u8 = |body|::scan_machine_body_sync(@b.semantic[..], 0u64, writer.offset, false, |body|::SYNC_SCAN_CONTROL, @mutable state, out);
+        let status: u8 = |body|::scan_machine_body_sync(@right.semantic[..], 0u64, writer.offset, false, |body|::SYNC_SCAN_CONTROL, @mutable state, out);
         require_ok(status == |codec|::CODEC_OK && state.out_ok && state.out_pos == expected.length);
         require_ok(slices_equal(@out[..], expected));
     }
@@ -1170,14 +1174,14 @@ public machine test_module_report_populated_and_fail_closed(
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Populated);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..art_len], |cm|::default_load_limits(), @mutable bufs.report[..]);
-    let n: u64 = inspected.written;
-    require_ok(inspected.ok && n > 0 && n <= bufs.report.length);
+    let count: u64 = inspected.written;
+    require_ok(inspected.ok && count > 0 && count <= bufs.report.length);
     mutable offset: u64 = 0;
-    expect_segment(@bufs.report[0..n], @mutable offset, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(@bufs.report[0..count], @mutable offset, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
     let short: |report|::ReportWriteResult = |report|::inspect_non_scalar(
         @bufs.artifact[0..art_len],
         |cm|::default_load_limits(),
-        @mutable bufs.report[0..n - 1]
+        @mutable bufs.report[0..count - 1]
     );
     require_ok(!short.ok && short.written == 0);
     let invalid: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..1], |cm|::default_load_limits(), @mutable bufs.report[..]);
@@ -1431,15 +1435,15 @@ public machine test_module_report_proof_sealed(
             match s_start <= art_len && s_len <= art_len - s_start {
                 true -> {
                     let s_end: u64 = s_start + s_len;
-                    let res: |report|::ReportWriteResult = |report|::format_module_summary(
+                    let outcome: |report|::ReportWriteResult = |report|::format_module_summary(
                         @bufs.artifact[s_start..s_end],
                         @bufs.identities[..],
                         @summary,
                         @bufs.tables,
                         @mutable bufs.report[..]
                     );
-                    let written: u64 = res.written;
-                    match res.ok && written > 64u64 && written <= 4096u64 {
+                    let written: u64 = outcome.written;
+                    match outcome.ok && written > 64u64 && written <= 4096u64 {
                         true -> {
                             verify_populated_report_with_header(@bufs.report[0u64..written], @fp, false, ReportFixture::Sealed);
 
@@ -1610,63 +1614,71 @@ machine verify_boundary_and_contract_report(
     fingerprint: @[u8; 32]
 )
     crashes? Trap {
-    mutable pos: u64 = 0u64;
-    expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
-    expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+    mutable position: u64 = 0u64;
+    expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
     );
-    expect_segment(actual, @mutable pos, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
-    expect_segment(actual, @mutable pos, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
-    expect_segment(actual, @mutable pos, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
-    expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
-    expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+    expect_segment(actual, @mutable position, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
+    expect_segment(actual, @mutable position, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable position, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable position, "service id=service:1 identity=Borrow parents=[]\n");
+    expect_segment(actual, @mutable position, "service id=service:3 identity=ServiceA parents=[service:1]\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "boundary id=boundary:10 identity=ServiceA attachment=none services=[service:3:ServiceA] requirements=[argument:0:domain:1:path:[Field(TerminalIdentityIndex(2))]]\n"
     );
-    expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[service:3:ServiceA]\n");
+    expect_segment(actual, @mutable position, "machine id=machine:1 attachment=none result=unit services=[service:3:ServiceA]\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "signature machine=machine:1 runtime_scalars=[ValueDeclaration { id: ValueId(1), scalar_type: Boolean, qualifications: ScalarQualificationSetId(0) }] erased_scalars=[ValueDeclaration { id: ValueId(2), scalar_type: Integer(IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }), qualifications: ScalarQualificationSetId(0) }] erased_proofs=[source:parameter:0:ServiceA]\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "parameter machine=machine:1 index=0 place=place:1 type=ServiceA multiplicity=Unrestricted qualifications=[domain:1] projected_qualifications=[StructuralPathQualification { path: [Field(TerminalIdentityIndex(2))], domain: StructuralDomainId(2) }]\n"
     );
-    expect_segment(actual, @mutable pos, "claim machine=machine:1 id=claim:7 input=place:1\n");
-    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(actual, @mutable position, "claim machine=machine:1 id=claim:7 input=place:1\n");
+    expect_segment(actual, @mutable position, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
     );
-    expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
-    expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
-    expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "operation machine=machine:2 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
+        "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n"
+    );
+    expect_segment(actual, @mutable position, "machine id=machine:2 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable position, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "operation machine=machine:2 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(
+        actual,
+        @mutable position,
         "operation machine=machine:2 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
     );
-    expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
-    expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
-    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,r;2:1:0/1,l,l,r\n");
-    expect_segment(actual, @mutable pos, "psi program_fingerprint=");
+    expect_segment(
+        actual,
+        @mutable position,
+        "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n"
+    );
+    expect_segment(actual, @mutable position, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
+    expect_segment(actual, @mutable position, "psi control-v1 1:1:0/1,l,l,r;2:1:0/1,l,l,r\n");
+    expect_segment(actual, @mutable position, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
     require_ok(enc.ok && enc.out_len == 64u64);
-    expect_segment(actual, @mutable pos, @hex[..]);
-    expect_segment(actual, @mutable pos, "\n");
-    require_ok(pos == actual.length);
+    expect_segment(actual, @mutable position, @hex[..]);
+    expect_segment(actual, @mutable position, "\n");
+    require_ok(position == actual.length);
 }
 
 public machine test_module_report_boundary_and_contract_details(
@@ -1814,56 +1826,64 @@ machine verify_content_projection_and_sync_report(
     fingerprint: @[u8; 32]
 )
     crashes? Trap {
-    mutable pos: u64 = 0u64;
-    expect_segment(actual, @mutable pos, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
-    expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+    mutable position: u64 = 0u64;
+    expect_segment(actual, @mutable position, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
     );
-    expect_segment(actual, @mutable pos, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
+    expect_segment(actual, @mutable position, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=Some(StructuralContentProjection { identity: ContentProjectionIdentity { domain: ContentDomainId(2), projection_report_fingerprint: 1631101860602234222 }, algebra: ContentAlgebra { kind: IntervalSet, parameter: \"named(name(nominal\\\\(toolchain-owner\\\\,path\\\\(Nat\\\\)\\\\)))\" }, expression: IntervalSet([(RuntimeScalarEmbedding([\"base\"]), Add(RuntimeScalarEmbedding([\"base\"]), RuntimeScalarEmbedding([\"length\"])))]) })\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=Some(StructuralContentProjection { identity: ContentProjectionIdentity { domain: ContentDomainId(9), projection_report_fingerprint: 42 }, algebra: ContentAlgebra { kind: Quantity, parameter: \"p\\\"q\\\\r\\ns\" }, expression: Quantity(Subtract(Successor(SubjectField([\"items\"])), Natural(\"1\"))) })\n"
     );
-    expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
-    expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
-    expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
-    expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(actual, @mutable position, "service id=service:1 identity=Borrow parents=[]\n");
+    expect_segment(actual, @mutable position, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+    expect_segment(actual, @mutable position, "machine id=machine:1 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable position, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:1 id=operation:2 kind=Call { callee: MachineId(2), arguments: [], erased_arguments: [], erased_proof_arguments: [], requirement_obligations: [], crash_continuations: [] }\n"
     );
-    expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
-    expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
-    expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "operation machine=machine:2 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
+        "terminator machine=machine:1 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n"
+    );
+    expect_segment(actual, @mutable position, "machine id=machine:2 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable position, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "operation machine=machine:2 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
+    expect_segment(
+        actual,
+        @mutable position,
         "operation machine=machine:2 block=block:1 id=operation:2 kind=WrappingIntegerAdd { left: ValueId(1), right: ValueId(3) }\n"
     );
-    expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
-    expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0:2,2:3 map=000000000000\n");
-    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,c:2,r;2:1:0/1,l,l,r\n");
-    expect_segment(actual, @mutable pos, "psi program_fingerprint=");
+    expect_segment(
+        actual,
+        @mutable position,
+        "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n"
+    );
+    expect_segment(actual, @mutable position, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0:2,2:3 map=000000000000\n");
+    expect_segment(actual, @mutable position, "psi control-v1 1:1:0/1,l,c:2,r;2:1:0/1,l,l,r\n");
+    expect_segment(actual, @mutable position, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
     require_ok(enc.ok && enc.out_len == 64u64);
-    expect_segment(actual, @mutable pos, @hex[..]);
-    expect_segment(actual, @mutable pos, "\n");
-    require_ok(pos == actual.length);
+    expect_segment(actual, @mutable position, @hex[..]);
+    expect_segment(actual, @mutable position, "\n");
+    require_ok(position == actual.length);
 }
 
 public machine test_module_report_content_projection_and_sync_layout(
@@ -2327,178 +2347,182 @@ machine verify_machine_bodies_report(
     fingerprint: @[u8; 32]
 )
     crashes? Trap {
-    mutable pos: u64 = 0u64;
-    expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
-    expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+    mutable position: u64 = 0u64;
+    expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
     );
-    expect_segment(actual, @mutable pos, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
-    expect_segment(actual, @mutable pos, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
-    expect_segment(actual, @mutable pos, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
-    expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
-    expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+    expect_segment(actual, @mutable position, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
+    expect_segment(actual, @mutable position, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable position, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable position, "service id=service:1 identity=Borrow parents=[]\n");
+    expect_segment(actual, @mutable position, "service id=service:3 identity=ServiceA parents=[service:1]\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "boundary id=boundary:10 identity=ServiceA attachment=none services=[service:3:ServiceA] requirements=[argument:0:domain:1:path:[Field(TerminalIdentityIndex(2))]]\n"
     );
-    expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
-    expect_segment(actual, @mutable pos, "control_cycle machine=machine:1 component=15387056629775174655 ranking=natural\n");
-    expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=EstablishZeroedStructural\n");
-    expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:2 kind=EstablishStructuralLocal\n");
+    expect_segment(actual, @mutable position, "machine id=machine:1 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable position, "control_cycle machine=machine:1 component=15387056629775174655 ranking=natural\n");
+    expect_segment(actual, @mutable position, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "operation machine=machine:1 block=block:1 id=operation:1 kind=EstablishZeroedStructural\n");
+    expect_segment(actual, @mutable position, "operation machine=machine:1 block=block:1 id=operation:2 kind=EstablishStructuralLocal\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:1 id=operation:3 kind=EstablishByteSequenceLiteral { destination: PlaceId(2), bytes: [72, 105], qualifications: [StructuralDomainId(1)] }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "structural_result machine=machine:1 operation=operation:4 result=StructuralOperationResult { place: PlaceId(3), structural_type: StructuralTypeId(1), multiplicity: Affine, qualifications: [], projected_qualifications: [StructuralPathQualification { path: [Field(TerminalIdentityIndex(2))], domain: StructuralDomainId(1) }], additional_input_qualifications: [], qualification_establishments: [], claims: [] }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:1 id=operation:4 kind=EstablishRecord { fields: [RecordFieldInitializer { field: StructuralFieldId(5), value: Structural(StructuralArgument { place: PlaceId(2), path: [], access: Owned }) }] }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:1 id=operation:5 kind=StoreStructuralField { streaming: false, disposition: ReplaceDiscardable, destination: PlaceId(3), path: [Field(TerminalIdentityIndex(2))], field: None, value: StructuralArgument { place: PlaceId(2), path: [], access: Owned } }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:1 id=operation:6 kind=MoveStructuralValue { source: StructuralArgument { place: PlaceId(3), path: [], access: Owned } }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:1 id=operation:7 kind=PrimitiveScalarRead { source: PlaceId(1), path: [Field(TerminalIdentityIndex(2))] }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "call_lanes machine=machine:1 block=block:1 operation=operation:8 runtime_scalars=[ValueId(1)] erased_scalars=[] erased_proofs=[]\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:1 id=operation:8 kind=CallUnit callee=machine:2 callee_attachment=ServiceA arguments=[place:3] transfers=[claim:9->argument:0]\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "terminator machine=machine:1 block=block:1 kind=StructuralCase { source: PlaceId(3), path: [], cases: [StructuralCaseSuccessorEdge { edge: EdgeId(1), target: BlockId(2), case: StructuralCaseId(4), payload_fields: [], structural_arguments: [], cleanup_actions: [] }] }\n"
     );
-    expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "block_signature machine=machine:1 block=block:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "block_parameter machine=machine:1 block=block:2 index=0 declaration=StructuralParameterDeclaration { place: PlaceId(4), position: 0, structural_type: StructuralTypeId(1), multiplicity: Unrestricted, access: Owned, qualifications: [StructuralDomainId(1)], projected_qualifications: [], additional_input_qualifications: [] }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:9 kind=BoundaryCall boundary=boundary:10 boundary_identity=ServiceA arguments=[place:4] completion_receipts=[claim:7->argument:0]\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:10 kind=PortWrite service=service:3 service_identity=ServiceA port=0x03f8 value=0x41\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:11 kind=EstablishScalarArray { elements: [ValueId(2), ValueId(4)] }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:12 kind=EstablishPrimitiveLocal { value: ValueId(7), range_obligation: Some(ObligationId(5)) }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:13 kind=ByteSequenceLength { source: StructuralArgument { place: PlaceId(4), path: [], access: SharedBorrow } }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:14 kind=ByteSequenceSubslice { source: StructuralArgument { place: PlaceId(4), path: [], access: SharedBorrow }, start: ValueId(1), end: ValueId(3), length: ValueId(6), obligation: ObligationId(7) }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:15 kind=ByteSequenceRead { source: StructuralArgument { place: PlaceId(4), path: [], access: SharedBorrow }, index: ValueId(2), length: ValueId(6), obligation: ObligationId(8) }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:16 kind=ByteSequenceWrite { destination: StructuralArgument { place: PlaceId(4), path: [], access: MutableBorrow }, index: ValueId(2), value: ValueId(9), length: ValueId(6), obligation: ObligationId(10) }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:17 kind=EstablishMutableElementView { destination: PlaceId(11), source: StructuralArgument { place: PlaceId(4), path: [], access: MutableBorrow }, element: StructuralTypeId(1), region: WholeCollection }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:18 kind=EstablishElementView { destination: PlaceId(12), source: StructuralArgument { place: PlaceId(4), path: [], access: SharedBorrow }, element: StructuralTypeId(1), region: RepresentationBytes { start: ValueId(2), end: ValueId(4), obligation: ObligationId(11) } }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:19 kind=EstablishElementView { destination: PlaceId(13), source: StructuralArgument { place: PlaceId(4), path: [], access: SharedBorrow }, element: StructuralTypeId(1), region: WholeRepresentation { source_length: ValueId(6), obligation: ObligationId(12) } }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:20 kind=ElementViewSubslice { source: StructuralArgument { place: PlaceId(4), path: [], access: SharedBorrow }, start: ValueId(1), end: ValueId(3), length: ValueId(6), obligation: ObligationId(13) }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:21 kind=EstablishPrimitiveLocal { value: ValueId(8), range_obligation: None }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:22 kind=EstablishStructuralArray { elements: [StructuralArgument { place: PlaceId(4), path: [], access: Owned }, StructuralArgument { place: PlaceId(3), path: [], access: Owned }] }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "operation machine=machine:1 block=block:2 id=operation:23 kind=FixedArrayLength { source: StructuralArgument { place: PlaceId(4), path: [], access: SharedBorrow } }\n"
     );
-    expect_segment(actual, @mutable pos, "terminator machine=machine:1 block=block:2 kind=ReturnUnit edge=edge:2 cleanup_actions=[RetireHome(PlaceId(4))]\n");
-    expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=ServiceA result=unit services=[]\n");
-    expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
-    expect_segment(actual, @mutable pos, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
+        "terminator machine=machine:1 block=block:2 kind=ReturnUnit edge=edge:2 cleanup_actions=[RetireHome(PlaceId(4))]\n"
+    );
+    expect_segment(actual, @mutable position, "machine id=machine:2 attachment=ServiceA result=unit services=[]\n");
+    expect_segment(actual, @mutable position, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable position, "block_signature machine=machine:2 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(
+        actual,
+        @mutable position,
         "terminator machine=machine:2 block=block:1 kind=ReturnStructural { edge: EdgeId(1), source: PlaceId(1), returned_claims: [], cleanup_actions: [] }\n"
     );
     expect_segment(
         actual,
-        @mutable pos,
+        @mutable position,
         "psisync-v6.1 report rows=26 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:25 slots=10:0 map=000000000000000000268d000000000000000000000000000000\n"
     );
-    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,l,l,l,l,l,c:2,s:1:2/2,b:10,?,l,l,l,l,l,l,l,l,l,l,l,l,l,u;2:1:0/1,r\n");
-    expect_segment(actual, @mutable pos, "psi program_fingerprint=");
+    expect_segment(actual, @mutable position, "psi control-v1 1:1:0/1,l,l,l,l,l,l,l,c:2,s:1:2/2,b:10,?,l,l,l,l,l,l,l,l,l,l,l,l,l,u;2:1:0/1,r\n");
+    expect_segment(actual, @mutable position, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
     require_ok(enc.ok && enc.out_len == 64u64);
-    expect_segment(actual, @mutable pos, @hex[..]);
-    expect_segment(actual, @mutable pos, "\n");
-    require_ok(pos == actual.length);
+    expect_segment(actual, @mutable position, @hex[..]);
+    expect_segment(actual, @mutable position, "\n");
+    require_ok(position == actual.length);
 }
 
 public machine test_module_report_machine_bodies_and_control_cycle(
@@ -2765,37 +2789,37 @@ public machine test_module_report_sync_retry_skips_control_cycle_and_fails_close
             match s_start <= art_len && s_len <= art_len - s_start {
                 true -> {
                     let s_end: u64 = s_start + s_len;
-                    let res: |report|::ReportWriteResult = |report|::format_module_summary(
+                    let outcome: |report|::ReportWriteResult = |report|::format_module_summary(
                         @bufs.artifact[s_start..s_end],
                         @bufs.identities[..],
                         @summary,
                         @bufs.tables,
                         @mutable bufs.report[..]
                     );
-                    let written: u64 = res.written;
-                    match res.ok && written > 64u64 && written <= 8192u64 {
+                    let written: u64 = outcome.written;
+                    match outcome.ok && written > 64u64 && written <= 8192u64 {
                         true -> {
                             // Positive twin: tag-4 SynchronizationRetry skips cleanly and emits no control_cycle line.
                             let actual: @[u8] = @bufs.report[0u64..written];
-                            mutable pos: u64 = 0u64;
-                            expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
-                            expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+                            mutable position: u64 = 0u64;
+                            expect_segment(actual, @mutable position, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+                            expect_segment(actual, @mutable position, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
                             expect_segment(
                                 actual,
-                                @mutable pos,
+                                @mutable position,
                                 "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
                             );
                             expect_segment(
                                 actual,
-                                @mutable pos,
+                                @mutable position,
                                 "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n"
                             );
-                            expect_segment(actual, @mutable pos, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
-                            expect_segment(actual, @mutable pos, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
-                            expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
-                            expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
-                            expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
-                            expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+                            expect_segment(actual, @mutable position, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
+                            expect_segment(actual, @mutable position, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
+                            expect_segment(actual, @mutable position, "service id=service:1 identity=Borrow parents=[]\n");
+                            expect_segment(actual, @mutable position, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+                            expect_segment(actual, @mutable position, "machine id=machine:1 attachment=none result=unit services=[]\n");
+                            expect_segment(actual, @mutable position, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
                         },
                         false -> {
                             crash Trap;

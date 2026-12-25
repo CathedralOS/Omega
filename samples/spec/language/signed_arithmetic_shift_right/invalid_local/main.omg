@@ -9,25 +9,25 @@ machine consume(
 }
 
 machine shift_right(
-    val: i64,
+    value: i64,
     shift: u32
 ) -> i64
-    requires val >= 300i64 && val <= 400i64 && shift >= 2u32 && shift <= 2u32 {
-    let v: i64 = val;
-    let s: u32 = shift;
-    let shifted: i64 = v >> s;
+    requires value >= 300i64 && value <= 400i64 && shift >= 2u32 && shift <= 2u32 {
+    let entry_value: i64 = value;
+    let slice: u32 = shift;
+    let shifted: i64 = entry_value >> slice;
     let diff: i64 = shifted - 100i64;
     consume(diff)
 }
 
 machine probe(
-    val: i64,
+    value: i64,
     shift: u32
 ) -> i64
-    requires val >= 300i64 && val <= 400i64 && shift >= 2u32 && shift <= 2u32 {
-    shift_right(val, shift)
+    requires value >= 300i64 && value <= 400i64 && shift >= 2u32 && shift <= 2u32 {
+    shift_right(value, shift)
 }
 
 machine main() {
-    let res: i64 = probe(400i64, 2u32);
+    let outcome: i64 = probe(400i64, 2u32);
 }

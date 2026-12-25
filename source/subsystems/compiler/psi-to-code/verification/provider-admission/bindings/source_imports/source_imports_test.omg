@@ -467,25 +467,25 @@ machine fill_unbounded_source_imports_fixture(
     plan_rows: @mutable [|si|::SelectedPlanRow],
     externals: @mutable [|si|::ExternalRow],
     callbacks: @mutable [|si|::CallbackProposal],
-    i: u64
+    index: u64
 )
-    requires i <= 20
+    requires index <= 20
         && boundaries.length >= 20
         && ops.length >= 36
         && targets.length >= 20
         && plan_rows.length >= 20
         && externals.length >= 18
         && callbacks.length >= 20
-    terminates by 20 - i {
-    transition i < 20 {
+    terminates by 20 - index {
+    transition index < 20 {
         true -> {
-            let rev_idx: u64 = 19 - i;
-            let bid: u64 = (i + 1) * 10;
-            let req_id: u64 = (i + 1) * 100;
-            let exp_req: u64 = (i + 1) * 1000;
-            let abi_id: u64 = (i + 1) * 10000;
+            let rev_idx: u64 = 19 - index;
+            let bid: u64 = (index + 1) * 10;
+            let req_id: u64 = (index + 1) * 100;
+            let exp_req: u64 = (index + 1) * 1000;
+            let abi_id: u64 = (index + 1) * 10000;
             let decl_req: u64 = req_id + 1;
-            let fp: u64 = 500 + i;
+            let fp: u64 = 500 + index;
             // Store boundaries in reverse order to exercise heapsort past 16.
             boundaries[rev_idx] = |si|::BoundaryInfo {
                 boundary_id: bid,
@@ -495,9 +495,9 @@ machine fill_unbounded_source_imports_fixture(
                 abi_id: abi_id,
                 abi_requirement_id: decl_req
             };
-            ops[i] = |si|::PlanOp {
+            ops[index] = |si|::PlanOp {
                 machine_id: 1,
-                site_id: 100 + i,
+                site_id: 100 + index,
                 kind: |si|::OP_BOUNDARY_CALL,
                 boundary_id: bid
             };
@@ -507,11 +507,11 @@ machine fill_unbounded_source_imports_fixture(
                 has_expected_fingerprint: true,
                 expected_fingerprint: fp
             };
-            match i < 18 {
+            match index < 18 {
                 true -> {
-                    plan_rows[i] = |si|::SelectedPlanRow {
+                    plan_rows[index] = |si|::SelectedPlanRow {
                         plan_fingerprint: fp,
-                        selected: selected(exp_req, 7000 + i, false),
+                        selected: selected(exp_req, 7000 + index, false),
                         declared_requirement_id: decl_req,
                         has_calling_signature: true,
                         calling_signature: abi_id,
@@ -519,16 +519,16 @@ machine fill_unbounded_source_imports_fixture(
                         schema_method_matches: 1,
                         schema_calling_present: true,
                         schema_calling_abi_id: abi_id,
-                        schema_calling_report_fp: 8000 + i,
-                        schema_calling_commitment: 9000 + i,
-                        darwin_clock_row_id: 400 + i
+                        schema_calling_report_fp: 8000 + index,
+                        schema_calling_commitment: 9000 + index,
+                        darwin_clock_row_id: 400 + index
                     };
-                    externals[i] = |si|::ExternalRow { requirement_id: exp_req, boundary_entry_plan_id: 600 + i };
+                    externals[index] = |si|::ExternalRow { requirement_id: exp_req, boundary_entry_plan_id: 600 + index };
                 },
                 _ -> {
-                    plan_rows[i] = |si|::SelectedPlanRow {
+                    plan_rows[index] = |si|::SelectedPlanRow {
                         plan_fingerprint: fp,
-                        selected: selected(exp_req, 7000 + i, true),
+                        selected: selected(exp_req, 7000 + index, true),
                         declared_requirement_id: decl_req,
                         has_calling_signature: true,
                         calling_signature: abi_id,
@@ -538,18 +538,18 @@ machine fill_unbounded_source_imports_fixture(
                         schema_calling_abi_id: 0,
                         schema_calling_report_fp: 0,
                         schema_calling_commitment: 0,
-                        darwin_clock_row_id: 400 + i
+                        darwin_clock_row_id: 400 + index
                     };
                 }
             };
             // Attach 20 callbacks: 10 on boundary index 0 (past the old 8-cap) and 10 across indices 1..10.
-            let cb_target: u64 = match i < 10 {
+            let cb_target: u64 = match index < 10 {
                 true -> 0,
-                _ -> i - 9
+                _ -> index - 9
             };
             let cb_decl: u64 = (cb_target + 1) * 100 + 1;
             let cb_abi: u64 = (cb_target + 1) * 10000;
-            callbacks[i] = |si|::CallbackProposal {
+            callbacks[index] = |si|::CallbackProposal {
                 registrar_machine: 1,
                 terminal_operation: 100 + cb_target,
                 app_abi_id: cb_abi,
@@ -564,7 +564,7 @@ machine fill_unbounded_source_imports_fixture(
                 expected_geometry_commitment: 9000 + cb_target,
                 geometry_matches: true
             };
-            fill_unbounded_source_imports_fixture(boundaries, ops, targets, plan_rows, externals, callbacks, i + 1)
+            fill_unbounded_source_imports_fixture(boundaries, ops, targets, plan_rows, externals, callbacks, index + 1)
         },
         _ -> {}
     }
@@ -572,19 +572,19 @@ machine fill_unbounded_source_imports_fixture(
 
 machine fill_extra_noop_ops(
     ops: @mutable [|si|::PlanOp],
-    i: u64
+    index: u64
 )
-    requires i >= 20 && i <= 36 && ops.length >= 36
-    terminates by 36 - i {
-    transition i < 36 {
+    requires index >= 20 && index <= 36 && ops.length >= 36
+    terminates by 36 - index {
+    transition index < 36 {
         true -> {
-            ops[i] = |si|::PlanOp {
+            ops[index] = |si|::PlanOp {
                 machine_id: 9,
-                site_id: i,
+                site_id: index,
                 kind: |si|::OP_OTHER,
                 boundary_id: 9999
             };
-            fill_extra_noop_ops(ops, i + 1)
+            fill_extra_noop_ops(ops, index + 1)
         },
         _ -> {}
     }
@@ -824,23 +824,23 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
         targets_out: @mutable [|si|::RequirementTarget],
         plans_out: @mutable [|si|::SelectedPlanRow],
         exts_out: @mutable [|si|::ExternalRow],
-        i: u64
+        index: u64
     )
-        requires i <= 24u64
+        requires index <= 24u64
             && bounds_out.length == 24u64
             && ops_out.length == 48u64
             && targets_out.length == 22u64
             && plans_out.length == 22u64
             && exts_out.length == 22u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> done(),
             true -> {
-                let bid: u64 = (i + 1u64) * 10u64;
-                let req_id: u64 = (i + 1u64) * 100u64;
-                let abi_id: u64 = (i + 1u64) * 10000u64;
+                let bid: u64 = (index + 1u64) * 10u64;
+                let req_id: u64 = (index + 1u64) * 100u64;
+                let abi_id: u64 = (index + 1u64) * 10000u64;
                 let decl_req: u64 = req_id + 1u64;
-                bounds_out[i] = |si|::BoundaryInfo {
+                bounds_out[index] = |si|::BoundaryInfo {
                     boundary_id: bid,
                     has_identity: true,
                     requirement_id: req_id,
@@ -849,7 +849,7 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
                     abi_requirement_id: decl_req
                 };
                 // Emit two consecutive calls to each boundary to exercise the O(1) repeated-last-boundary fast path.
-                let op_base: u64 = i * 2u64;
+                let op_base: u64 = index * 2u64;
                 ops_out[op_base] = |si|::PlanOp {
                     machine_id: 1u64,
                     site_id: op_base + 1u64,
@@ -862,20 +862,20 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
                     kind: |si|::OP_BOUNDARY_CALL,
                     boundary_id: bid
                 };
-                match i >= 1u64 && i <= 22u64 {
+                match index >= 1u64 && index <= 22u64 {
                     true -> {
-                        let t: u64 = i - 1u64;
-                        let exp_req: u64 = (i + 1u64) * 1000u64;
-                        let fp: u64 = 700u64 + i;
-                        targets_out[t] = |si|::RequirementTarget {
+                        let target: u64 = index - 1u64;
+                        let exp_req: u64 = (index + 1u64) * 1000u64;
+                        let fp: u64 = 700u64 + index;
+                        targets_out[target] = |si|::RequirementTarget {
                             source_requirement_id: req_id,
                             expected_requirement_id: exp_req,
                             has_expected_fingerprint: true,
                             expected_fingerprint: fp
                         };
-                        plans_out[t] = |si|::SelectedPlanRow {
+                        plans_out[target] = |si|::SelectedPlanRow {
                             plan_fingerprint: fp,
-                            selected: selected(exp_req, 8000u64 + i, false),
+                            selected: selected(exp_req, 8000u64 + index, false),
                             declared_requirement_id: decl_req,
                             has_calling_signature: true,
                             calling_signature: abi_id,
@@ -887,11 +887,14 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
                             schema_calling_commitment: 0u64,
                             darwin_clock_row_id: 0u64
                         };
-                        exts_out[t] = |si|::ExternalRow { requirement_id: exp_req, boundary_entry_plan_id: 900u64 + i };
+                        exts_out[target] = |si|::ExternalRow {
+                            requirement_id: exp_req,
+                            boundary_entry_plan_id: 900u64 + index
+                        };
                     },
                     false -> {}
                 };
-                fill_sorted_24_fixture(bounds_out, ops_out, targets_out, plans_out, exts_out, i + 1u64)
+                fill_sorted_24_fixture(bounds_out, ops_out, targets_out, plans_out, exts_out, index + 1u64)
             }
         }
 
@@ -984,25 +987,25 @@ public machine test_buffered_demanded_heapsort_compaction_and_capacity()
         targets_out: @mutable [|si|::RequirementTarget],
         plans_out: @mutable [|si|::SelectedPlanRow],
         exts_out: @mutable [|si|::ExternalRow],
-        i: u64
+        index: u64
     )
-        requires i <= 24u64
+        requires index <= 24u64
             && bounds_out.length == 24u64
             && ops_out.length == 72u64
             && targets_out.length == 24u64
             && plans_out.length == 24u64
             && exts_out.length == 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                let bid: u64 = (i + 1u64) * 10u64;
-                let req_id: u64 = (i + 1u64) * 100u64;
-                let abi_id: u64 = (i + 1u64) * 10000u64;
+                let bid: u64 = (index + 1u64) * 10u64;
+                let req_id: u64 = (index + 1u64) * 100u64;
+                let abi_id: u64 = (index + 1u64) * 10000u64;
                 let decl_req: u64 = req_id + 1u64;
-                let exp_req: u64 = (i + 1u64) * 1000u64;
-                let fp: u64 = 700u64 + i;
-                bounds_out[i] = |si|::BoundaryInfo {
+                let exp_req: u64 = (index + 1u64) * 1000u64;
+                let fp: u64 = 700u64 + index;
+                bounds_out[index] = |si|::BoundaryInfo {
                     boundary_id: bid,
                     has_identity: true,
                     requirement_id: req_id,
@@ -1011,34 +1014,34 @@ public machine test_buffered_demanded_heapsort_compaction_and_capacity()
                     abi_requirement_id: decl_req
                 };
                 // Emit three reversed, non-adjacent waves so the buffer fills and compacts mid-scan.
-                let rev_bid: u64 = (24u64 - i) * 10u64;
-                ops_out[i] = |si|::PlanOp {
+                let rev_bid: u64 = (24u64 - index) * 10u64;
+                ops_out[index] = |si|::PlanOp {
                     machine_id: 1u64,
-                    site_id: i + 1u64,
+                    site_id: index + 1u64,
                     kind: |si|::OP_BOUNDARY_CALL,
                     boundary_id: rev_bid
                 };
-                ops_out[24u64 + i] = |si|::PlanOp {
+                ops_out[24u64 + index] = |si|::PlanOp {
                     machine_id: 1u64,
-                    site_id: 25u64 + i,
+                    site_id: 25u64 + index,
                     kind: |si|::OP_BOUNDARY_CALL,
                     boundary_id: rev_bid
                 };
-                ops_out[48u64 + i] = |si|::PlanOp {
+                ops_out[48u64 + index] = |si|::PlanOp {
                     machine_id: 1u64,
-                    site_id: 49u64 + i,
+                    site_id: 49u64 + index,
                     kind: |si|::OP_BOUNDARY_CALL,
                     boundary_id: bid
                 };
-                targets_out[i] = |si|::RequirementTarget {
+                targets_out[index] = |si|::RequirementTarget {
                     source_requirement_id: req_id,
                     expected_requirement_id: exp_req,
                     has_expected_fingerprint: true,
                     expected_fingerprint: fp
                 };
-                plans_out[i] = |si|::SelectedPlanRow {
+                plans_out[index] = |si|::SelectedPlanRow {
                     plan_fingerprint: fp,
-                    selected: selected(exp_req, 8000u64 + i, false),
+                    selected: selected(exp_req, 8000u64 + index, false),
                     declared_requirement_id: decl_req,
                     has_calling_signature: true,
                     calling_signature: abi_id,
@@ -1050,8 +1053,11 @@ public machine test_buffered_demanded_heapsort_compaction_and_capacity()
                     schema_calling_commitment: 0u64,
                     darwin_clock_row_id: 0u64
                 };
-                exts_out[i] = |si|::ExternalRow { requirement_id: exp_req, boundary_entry_plan_id: 900u64 + i };
-                fill_interleaved_fixture(bounds_out, ops_out, targets_out, plans_out, exts_out, i + 1u64)
+                exts_out[index] = |si|::ExternalRow {
+                    requirement_id: exp_req,
+                    boundary_entry_plan_id: 900u64 + index
+                };
+                fill_interleaved_fixture(bounds_out, ops_out, targets_out, plans_out, exts_out, index + 1u64)
             }
         }
     }

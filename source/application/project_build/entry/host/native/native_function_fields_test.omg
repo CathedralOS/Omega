@@ -39,20 +39,20 @@ data Fixture {
 }
 
 machine name(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     id: u64,
     text: @[u8]
 )
-    requires id < f.names.length
+    requires id < field_value.names.length
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    let start: u64 = f.writer.offset;
-    |imports|::check(|wire|::write_bytes(@mutable f.writer, @mutable f.bytes[..], text) == |codec|::CODEC_OK);
-    f.names[id] = |prefix|::IdentitySlot { start: start, end: f.writer.offset };
+    let start: u64 = field_value.writer.offset;
+    |imports|::check(|wire|::write_bytes(@mutable field_value.writer, @mutable field_value.bytes[..], text) == |codec|::CODEC_OK);
+    field_value.names[id] = |prefix|::IdentitySlot { start: start, end: field_value.writer.offset };
 }
 
 machine declaration(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     row: u64,
     ids: @[u32]
 )
@@ -60,17 +60,17 @@ machine declaration(
     requires ids.length <= 11
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    f.records[row].header.type_id = 8 + row;
-    f.records[row].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
-    f.records[row].header.shape.offset = f.writer.offset;
-    f.records[row].field_count = ids.length;
-    |imports|::check(|wire|::write_u32(@mutable f.writer, @mutable f.bytes[..], ids.length as u32) == |codec|::CODEC_OK);
-    encode(f, ids, 0);
-    f.records[row].payload_end = f.writer.offset;
+    field_value.records[row].header.type_id = 8 + row;
+    field_value.records[row].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    field_value.records[row].header.shape.offset = field_value.writer.offset;
+    field_value.records[row].field_count = ids.length;
+    |imports|::check(|wire|::write_u32(@mutable field_value.writer, @mutable field_value.bytes[..], ids.length as u32) == |codec|::CODEC_OK);
+    encode(field_value, ids, 0);
+    field_value.records[row].payload_end = field_value.writer.offset;
 }
 
 machine encode(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     ids: @[u32],
     index: u64
 )
@@ -116,8 +116,8 @@ machine encode(
                     }
                 }
             };
-            |imports|::check(|fields|::encode_field(@mutable f.writer, @mutable f.bytes[..], @field) == |codec|::CODEC_OK);
-            encode(f, ids, index + 1)
+            |imports|::check(|fields|::encode_field(@mutable field_value.writer, @mutable field_value.bytes[..], @field) == |codec|::CODEC_OK);
+            encode(field_value, ids, index + 1)
         }
     }
 }
@@ -163,35 +163,35 @@ machine prepare(
 }
 
 machine stage(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     buffers: @mutable |fixtures|::Buffers
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    name(f, 1, "table");
-    name(f, 2, "field");
-    name(f, 3, "requirement_identity");
-    name(f, 4, "requirement_application");
-    name(f, 5, "parameter_identity");
-    name(f, 6, "qualified_type");
-    name(f, 7, "declaration_position");
-    name(f, 8, "source_revision");
-    name(f, 9, "member_identity");
-    name(f, 10, "case_identity");
-    name(f, 11, "owner_identity");
-    name(f, 12, "owner_application");
-    name(f, 13, "name");
-    name(f, 14, "has_stable_number");
-    name(f, 15, "is_erased");
-    name(f, 16, "stable_number");
+    name(field_value, 1, "table");
+    name(field_value, 2, "field");
+    name(field_value, 3, "requirement_identity");
+    name(field_value, 4, "requirement_application");
+    name(field_value, 5, "parameter_identity");
+    name(field_value, 6, "qualified_type");
+    name(field_value, 7, "declaration_position");
+    name(field_value, 8, "source_revision");
+    name(field_value, 9, "member_identity");
+    name(field_value, 10, "case_identity");
+    name(field_value, 11, "owner_identity");
+    name(field_value, 12, "owner_application");
+    name(field_value, 13, "name");
+    name(field_value, 14, "has_stable_number");
+    name(field_value, 15, "is_erased");
+    name(field_value, 16, "stable_number");
     // Field IDs and names are distinct. Both descriptions use a different
     // order and contain their own qualified_type and source_revision.
     let locator: [u32; 2] = [2, 1];
     let table: [u32; 6] = [8, 7, 6, 5, 4, 3];
     let field: [u32; 11] = [6, 7, 14, 15, 16, 8, 9, 10, 11, 12, 13];
-    declaration(f, 0, @locator[..]);
-    declaration(f, 1, @table[..]);
-    declaration(f, 2, @field[..]);
+    declaration(field_value, 0, @locator[..]);
+    declaration(field_value, 1, @table[..]);
+    declaration(field_value, 2, @field[..]);
     |imports|::publish(@mutable buffers.companion, 5, 1, 0);
     buffers.companion.entry_id = 1;
     buffers.companion.calls[2].request = |source|::Request::CommitNative {
@@ -260,7 +260,7 @@ machine pause(
 }
 
 machine commit(
-    f: @Fixture,
+    field_value: @Fixture,
     buffers: @mutable |fixtures|::Buffers
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
@@ -270,9 +270,9 @@ machine commit(
         @mutable buffers.session.host.roots,
         @mutable buffers.session_buffers.activation,
         issuer,
-        @f.bytes[..],
-        @f.names[..],
-        @f.records[..],
+        @field_value.bytes[..],
+        @field_value.names[..],
+        @field_value.records[..],
         @buffers.vm
     ) in |sites|::Outcome::Committed
 }
@@ -284,14 +284,14 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable f: Fixture;
-    stage(@mutable f, buffers);
-    |imports|::check(commit(@f, buffers));
-    |imports|::check(!commit(@f, buffers));
+    mutable field_value: Fixture;
+    stage(@mutable field_value, buffers);
+    |imports|::check(commit(@field_value, buffers));
+    |imports|::check(!commit(@field_value, buffers));
     prepare(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
     |fixtures|::set_byte(@mutable buffers.vm, 0, 66u8);
-    |imports|::check(commit(@f, buffers));
+    |imports|::check(commit(@field_value, buffers));
     |returned|::finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     |imports|::check(|returned|::retain(buffers, 2, 7));
     |imports|::check(buffers.session.native.count == 2 && buffers.session.native.pool.used == 24);
@@ -320,9 +320,9 @@ public machine test_function_field_commit_at_the_activation_byte_limit(
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable f: Fixture;
-    stage(@mutable f, buffers);
-    |imports|::check(commit(@f, buffers));
+    mutable field_value: Fixture;
+    stage(@mutable field_value, buffers);
+    |imports|::check(commit(@field_value, buffers));
     prepare(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
 
@@ -330,13 +330,13 @@ public machine test_function_field_commit_at_the_activation_byte_limit(
     // need twelve bytes. Refusal must preserve the prefix and the ticket.
     let limit: u64 = |storage|::MAX_BYTE_ARENA;
     buffers.session.host.native_bindings.pool.used = limit - 11;
-    |imports|::check(!commit(@f, buffers));
+    |imports|::check(!commit(@field_value, buffers));
     |imports|::check(buffers.session.host.native_bindings.pool.used == limit - 11);
     |imports|::check(buffers.session.host.roots.native_count == 1);
     |imports|::check(buffers.session.host.native_bindings.pool.bytes[0] == 65);
 
     buffers.session.host.native_bindings.pool.used = limit - 12;
-    |imports|::check(commit(@f, buffers));
+    |imports|::check(commit(@field_value, buffers));
     |imports|::check(buffers.session.host.roots.native_count == 2);
     |imports|::check(buffers.session.host.native_bindings.pool.used == limit);
     |imports|::check(buffers.session.host.native_bindings.pool.bytes[limit - 12] == 65);
@@ -350,24 +350,24 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
     reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable f: Fixture;
-    stage(@mutable f, buffers);
-    let alias: |prefix|::IdentitySlot = f.names[3];
-    f.names[3] = f.names[4];
-    |imports|::check(!commit(@f, buffers));
-    f.names[3] = alias;
-    f.records[1].field_count = 5;
-    |imports|::check(!commit(@f, buffers));
-    f.records[1].field_count = 6;
+    mutable field_value: Fixture;
+    stage(@mutable field_value, buffers);
+    let alias: |prefix|::IdentitySlot = field_value.names[3];
+    field_value.names[3] = field_value.names[4];
+    |imports|::check(!commit(@field_value, buffers));
+    field_value.names[3] = alias;
+    field_value.records[1].field_count = 5;
+    |imports|::check(!commit(@field_value, buffers));
+    field_value.records[1].field_count = 6;
     buffers.vm.byte_arena_used = 11;
-    |imports|::check(!commit(@f, buffers));
+    |imports|::check(!commit(@field_value, buffers));
     buffers.vm.byte_arena_used = 12;
     |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), |values|::u64_val(1)));
-    |imports|::check(!commit(@f, buffers));
+    |imports|::check(!commit(@field_value, buffers));
     mutable packed: |values|::ScalarVal = |values|::bool_val(true);
     packed.width_bits = 1;
     |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), packed));
-    |imports|::check(!commit(@f, buffers));
+    |imports|::check(!commit(@field_value, buffers));
     |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), |values|::bool_val(true)));
     match true {
         true -> {
@@ -380,7 +380,7 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
 
         false -> {}
     };
-    |imports|::check(!commit(@f, buffers));
+    |imports|::check(!commit(@field_value, buffers));
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
@@ -393,10 +393,10 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
         false -> {}
     };
     buffers.vm.waiting.summary.identity.program_fingerprint[1] = 1;
-    |imports|::check(!commit(@f, buffers));
+    |imports|::check(!commit(@field_value, buffers));
     buffers.vm.waiting.summary.identity.program_fingerprint[1] = 0;
     |imports|::check(buffers.session.host.native_bindings.pool.used == 0 && buffers.session.host.roots.native_count == 0);
-    |imports|::check(commit(@f, buffers));
+    |imports|::check(commit(@field_value, buffers));
     let native_rows: @mutable [|tickets|::Native] = |tickets|::native_mut(@mutable buffers.session_buffers.activation);
     match native_rows.length >= 1u64 {
         false -> {

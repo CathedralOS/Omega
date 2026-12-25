@@ -12,9 +12,9 @@ machine remainder(
 
 machine compute(
 ) -> i32 {
-    let r: u64 = remainder(500u64, 200u64);
-    let rem: u64 = r;
-    let diff: u64 = rem - 100u64;
+    let range_value: u64 = remainder(500u64, 200u64);
+    let remaining: u64 = range_value;
+    let diff: u64 = remaining - 100u64;
     diff as i32
 }
 

@@ -845,15 +845,15 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
     ) == |vi|::ID_NOT_UNCHANGED);
 
     machine init_steps(
-        buf: @mutable [|vi|::PositionStep],
-        idx: u64
+        buffer: @mutable [|vi|::PositionStep],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = |vi|::PositionStep {
+                buffer[index] = |vi|::PositionStep {
                     op_kind: |vi|::OP_OTHER,
                     unresolved_write: false,
                     def_mask: 0u64,
@@ -861,48 +861,48 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
                     deriv_src_loc: 0u64,
                     deriv_dst_loc: 0u64
                 };
-                init_steps(buf, idx + 1u64)
+                init_steps(buffer, index + 1u64)
             }
         }
     }
 
     machine init_chain_edges(
-        buf: @mutable [|vi|::CutEdge],
-        idx: u64
+        buffer: @mutable [|vi|::CutEdge],
+        index: u64
     )
-        requires idx <= buf.length && buf.length <= 72u64
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length && buffer.length <= 72u64
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                let dst: u64 = match idx + 1u64 < 72u64 {
-                    true -> idx + 1u64,
+                let destination: u64 = match index + 1u64 < 72u64 {
+                    true -> index + 1u64,
                     _ -> 0u64
                 };
-                buf[idx] = |vi|::CutEdge {
-                    src: idx,
-                    dst: dst,
+                buffer[index] = |vi|::CutEdge {
+                    src: index,
+                    dst: destination,
                     has_binding: false,
                     bind_src_loc: 0u64,
                     bind_dst_loc: 0u64
                 };
-                init_chain_edges(buf, idx + 1u64)
+                init_chain_edges(buffer, index + 1u64)
             }
         }
     }
 
     machine fill_bool(
-        buf: @mutable [bool8],
-        val: bool8,
-        idx: u64
+        buffer: @mutable [bool8],
+        value: bool8,
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = val;
-                fill_bool(buf, val, idx + 1u64)
+                buffer[index] = value;
+                fill_bool(buffer, value, index + 1u64)
             }
         }
     }
@@ -911,26 +911,26 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
         indegree: @mutable [u64],
         offsets: @mutable [u64],
         targets: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires indegree.length == 72u64 && offsets.length == 73u64 && targets.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx {
-        transition idx < 72u64 {
+        requires indegree.length == 72u64 && offsets.length == 73u64 && targets.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                indegree[idx] = match idx == 0u64 {
+                indegree[index] = match index == 0u64 {
                     true -> 0u64,
                     _ -> 1u64
                 };
-                offsets[idx] = match idx < 71u64 {
-                    true -> idx,
+                offsets[index] = match index < 71u64 {
+                    true -> index,
                     _ -> 71u64
                 };
-                targets[idx] = match idx < 71u64 {
-                    true -> idx + 1u64,
+                targets[index] = match index < 71u64 {
+                    true -> index + 1u64,
                     _ -> 0u64
                 };
-                init_chain_csr(indegree, offsets, targets, idx + 1u64)
+                init_chain_csr(indegree, offsets, targets, index + 1u64)
             }
         }
     }

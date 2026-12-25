@@ -85,20 +85,20 @@ machine sample_digest(
     digest
 
     machine fill_loop(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         base: u8,
         byte_index: u64
     )
-        requires byte_index <= dst.length && dst.length <= 32u64
-        terminates by dst.length - byte_index {
-        transition byte_index < dst.length {
+        requires byte_index <= destination.length && destination.length <= 32u64
+        terminates by destination.length - byte_index {
+        transition byte_index < destination.length {
             true -> {
                 let raw: u8 = base +% (byte_index as u8);
-                dst[byte_index] = match raw == 0u8 {
+                destination[byte_index] = match raw == 0u8 {
                     true -> 1u8,
                     _ -> raw
                 };
-                fill_loop(dst, base, byte_index + 1u64)
+                fill_loop(destination, base, byte_index + 1u64)
             },
             _ -> {}
         }
@@ -117,18 +117,18 @@ machine has_error_kind(
     scan(errors, limit, target_kind, 0u64)
 
     machine scan(
-        arr: @[|ft|::FactTransportValidationError],
-        lim: u64,
+        array: @[|ft|::FactTransportValidationError],
+        limit: u64,
         kind: u8,
         err_index: u64
     ) -> bool8
-        requires err_index <= lim && lim <= arr.length
-        terminates by lim - err_index {
-        transition err_index < lim {
+        requires err_index <= limit && limit <= array.length
+        terminates by limit - err_index {
+        transition err_index < limit {
             true ->
-                match arr[err_index].kind == kind {
+                match array[err_index].kind == kind {
                     true -> true,
-                    _ -> scan(arr, lim, kind, err_index + 1u64)
+                    _ -> scan(array, limit, kind, err_index + 1u64)
                 },
             _ -> false
         }

@@ -112,12 +112,12 @@ machine main(
         main: @mutable Main
     )
         terminates? {
-        let x: i32 in |numeric_policy|::Wrapping = main.config.grid.x + main.column * main.config.grid.width;
-        let y: i32 in |numeric_policy|::Wrapping = main.config.grid.y + main.row * main.config.grid.height;
+        let first_value: i32 in |numeric_policy|::Wrapping = main.config.grid.x + main.column * main.config.grid.width;
+        let second_value: i32 in |numeric_policy|::Wrapping = main.config.grid.y + main.row * main.config.grid.height;
         |resampling|::resample(
             @mutable main.cell,
-            x,
-            y,
+            first_value,
+            second_value,
             main.config.grid.width,
             main.config.grid.height,
             main.config.a,

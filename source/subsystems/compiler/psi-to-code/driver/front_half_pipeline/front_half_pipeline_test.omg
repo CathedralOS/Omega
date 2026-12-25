@@ -1433,7 +1433,7 @@ public machine test_front_half_empty_selections_disables_optional_optimizations(
         @mutable bufs.ad_ops[..],
         |abstract_ir|::TARGET_ARCH_X86_64
     );
-    let res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+    let outcome: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1462,9 +1462,9 @@ public machine test_front_half_empty_selections_disables_optional_optimizations(
         @mutable bufs.si_arg_vregs[..],
         @mutable bufs.si_arg_param_bits[..]
     );
-    require_ok(res.admitted && res.failed_stage == |driver|::FRONT_HALF_STAGE_NONE);
-    require_ok(res.shifted_alu_fusions == 0u64 && res.branch_fusions == 0u64 && res.immediate_folds == 0u64);
-    require_ok(res.strength_reductions == 0u64 && res.address_mode_folds == 0u64 && res.redundant_copies_removed == 0u64);
+    require_ok(outcome.admitted && outcome.failed_stage == |driver|::FRONT_HALF_STAGE_NONE);
+    require_ok(outcome.shifted_alu_fusions == 0u64 && outcome.branch_fusions == 0u64 && outcome.immediate_folds == 0u64);
+    require_ok(outcome.strength_reductions == 0u64 && outcome.address_mode_folds == 0u64 && outcome.redundant_copies_removed == 0u64);
 }
 
 public machine test_admission_finds_entry_after_first_128_functions(

@@ -40,17 +40,17 @@ machine make_caller(
     }
 
     machine fill(
-        buf: @mutable [u8],
-        b: u8,
-        idx: u64
+        buffer: @mutable [u8],
+        byte: u8,
+        index: u64
     )
-        requires idx <= 32u64, buf.length == 32u64
+        requires index <= 32u64, buffer.length == 32u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                buf[idx] = b;
-                fill(buf, b, idx + 1u64)
+                buffer[index] = byte;
+                fill(buffer, byte, index + 1u64)
             },
             _ -> {}
         }
@@ -99,17 +99,17 @@ public machine test_absent_and_unknown_vocabulary_identities_reject()
     require_true(!zero_res.valid && !|fi|::identity_is_valid(absent) && !absent_dec.valid && valid_res.valid && !bad_vocab_dec.valid);
 
     machine copy_42(
-        src: @[u8],
-        dst: @mutable [u8],
-        idx: u64
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64
     )
-        requires idx <= 42u64, src.length == 42u64, dst.length == 42u64
+        requires index <= 42u64, source.length == 42u64, destination.length == 42u64
         reaches none
-        terminates by 42u64 - idx {
-        transition idx < 42u64 {
+        terminates by 42u64 - index {
+        transition index < 42u64 {
             true -> {
-                dst[idx] = src[idx];
-                copy_42(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_42(source, destination, index + 1u64)
             },
             _ -> {}
         }

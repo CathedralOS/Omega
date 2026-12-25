@@ -793,26 +793,26 @@ public machine test_primitive_binding_preserves_slot_and_error_order()
     params[1u64].expected_scalar_type = 8u32;
     params[2u64].argument_index = 2u32;
     params[2u64].place_id = 3u64;
-    let a: |ab|::PrimitiveValueArgument = |ab|::PrimitiveValueArgument {
+    let left: |ab|::PrimitiveValueArgument = |ab|::PrimitiveValueArgument {
         argument_index: 0u32,
         scalar_type: 4u32,
         belongs_to_type: true
     };
-    let b: |ab|::PrimitiveValueArgument = |ab|::PrimitiveValueArgument {
+    let right: |ab|::PrimitiveValueArgument = |ab|::PrimitiveValueArgument {
         argument_index: 1u32,
         scalar_type: 8u32,
         belongs_to_type: true
     };
-    let c: |ab|::PrimitiveValueArgument = |ab|::PrimitiveValueArgument {
+    let count: |ab|::PrimitiveValueArgument = |ab|::PrimitiveValueArgument {
         argument_index: 2u32,
         scalar_type: 4u32,
         belongs_to_type: true
     };
-    let ordered: [|ab|::PrimitiveValueArgument; 3] = [a, b, c];
+    let ordered: [|ab|::PrimitiveValueArgument; 3] = [left, right, count];
     assert_true(|ab|::bind_structural_primitive_values(@params[..], @ordered[..]).status == |ab|::BIND_OK);
-    mutable reordered: [|ab|::PrimitiveValueArgument; 3] = [b, a, c];
+    mutable reordered: [|ab|::PrimitiveValueArgument; 3] = [right, left, count];
     assert_true(|ab|::bind_structural_primitive_values(@params[..], @reordered[..]).status == |ab|::BIND_OK);
-    reordered[2u64] = b;
+    reordered[2u64] = right;
     let duplicate: |ab|::PrimitiveBindResult = |ab|::bind_structural_primitive_values(@params[..], @reordered[..]);
     assert_true(duplicate.status == |ab|::BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID && duplicate.bound_count == 2u64 && duplicate.offending_argument_index == 1u32);
     reordered[2u64].argument_index = 4294967295u32;
@@ -1414,39 +1414,39 @@ machine seed_unbounded_transfer_fixture_loop(
     callee_params: @mutable [|cu|::StructuralParamSpec],
     callee_entries: @mutable [|cu|::EntryClaimSpec],
     transfers: @mutable [|cu|::ClaimTransferSpec],
-    idx: u64
+    index: u64
 )
     requires caller_claims.length >= 24u64 && caller_args.length >= 20u64 && callee_params.length >= 20u64
-    requires callee_entries.length >= 24u64 && transfers.length >= 24u64 && idx <= 20u64
-    terminates by 20u64 - idx {
-    transition idx >= 20u64 {
+    requires callee_entries.length >= 24u64 && transfers.length >= 24u64 && index <= 20u64
+    terminates by 20u64 - index {
+    transition index >= 20u64 {
         true -> {},
         false -> {
             let p_empty: |sp|::PathSpan = |af|::empty_path();
-            caller_args[idx] = |cu|::StructuralArgSpec {
-                place: 100u64 + idx,
+            caller_args[index] = |cu|::StructuralArgSpec {
+                place: 100u64 + index,
                 path: p_empty,
                 access: |af|::ACCESS_OWNED
             };
-            callee_params[idx] = |cu|::StructuralParamSpec {
-                place: 200u64 + idx,
+            callee_params[index] = |cu|::StructuralParamSpec {
+                place: 200u64 + index,
                 multiplicity: |af|::MULT_LINEAR,
                 has_value: true
             };
-            caller_claims[idx] = |cu|::live_claim_at(1000u64 + idx, 100u64 + idx, p_empty, |af|::MULT_LINEAR);
-            callee_entries[idx] = |cu|::EntryClaimSpec {
-                claim_id: 2000u64 + idx,
-                input_place: 200u64 + idx,
+            caller_claims[index] = |cu|::live_claim_at(1000u64 + index, 100u64 + index, p_empty, |af|::MULT_LINEAR);
+            callee_entries[index] = |cu|::EntryClaimSpec {
+                claim_id: 2000u64 + index,
+                input_place: 200u64 + index,
                 path: p_empty,
                 is_active: true
             };
-            transfers[idx] = |cu|::ClaimTransferSpec {
-                claim_id: 1000u64 + idx,
-                argument_index: idx,
+            transfers[index] = |cu|::ClaimTransferSpec {
+                claim_id: 1000u64 + index,
+                argument_index: index,
                 path: p_empty,
                 is_active: true
             };
-            seed_unbounded_transfer_fixture_loop(caller_claims, caller_args, callee_params, callee_entries, transfers, idx + 1u64)
+            seed_unbounded_transfer_fixture_loop(caller_claims, caller_args, callee_params, callee_entries, transfers, index + 1u64)
         }
     }
 }

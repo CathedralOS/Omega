@@ -1174,12 +1174,12 @@ public machine string_map_insert_or_set(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        mutable rec: [u8; 32];
-        |byte_obs|::store_u64_le(@mutable rec[..], 0, key_offset);
-        |byte_obs|::store_u64_le(@mutable rec[..], 8, key_length);
-        |byte_obs|::store_u64_le(@mutable rec[..], 16, key_hash);
-        |byte_obs|::store_u64_le(@mutable rec[..], 24, value);
-        |byte_helpers|::buffer_append_bytes(move entries, @rec[..])
+        mutable record: [u8; 32];
+        |byte_obs|::store_u64_le(@mutable record[..], 0, key_offset);
+        |byte_obs|::store_u64_le(@mutable record[..], 8, key_length);
+        |byte_obs|::store_u64_le(@mutable record[..], 16, key_hash);
+        |byte_obs|::store_u64_le(@mutable record[..], 24, value);
+        |byte_helpers|::buffer_append_bytes(move entries, @record[..])
     }
 }
 

@@ -209,16 +209,16 @@ public machine test_unbounded_chains_and_full_i64_range()
     assert_true(|frc|::classify_forbidden_root_branches(rev_sol, rev_ref, 0i64, 1000i64, i64_min, 9223372036854775807i64, false, 0i64) == |frc|::VERDICT_SAFE_REFUTED_OR_OUTSIDE);
 
     machine fill_true_20(
-        buf: @mutable [bool8],
-        idx: u64
+        buffer: @mutable [bool8],
+        index: u64
     )
-        requires buf.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx {
-        transition idx == 20u64 {
+        requires buffer.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index == 20u64 {
             true -> {},
             false -> {
-                buf[idx] = true;
-                fill_true_20(buf, idx + 1u64)
+                buffer[index] = true;
+                fill_true_20(buffer, index + 1u64)
             }
         }
     }

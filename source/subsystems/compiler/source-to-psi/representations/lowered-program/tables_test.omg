@@ -52,13 +52,13 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
     let st0: |kn|::MachineKnowledgeSliceState = |kn|::mk_slice_init();
     require_true(|kn|::mk_slice_len(st0) == 0u64);
 
-    let r1: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 1u8, subject_id: 10u64, proposition_id: 100u64 };
+    let second_value: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 1u8, subject_id: 10u64, proposition_id: 100u64 };
     let r2: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 2u8, subject_id: 20u64, proposition_id: 200u64 };
     let r3: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 3u8, subject_id: 30u64, proposition_id: 300u64 };
 
-    let p1: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(st0, 4u64, @mutable bufs.kn_phase[..], r1);
-    require_true(p1.id == 1u64);
-    let p2: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(p1.state, 4u64, @mutable bufs.kn_phase[..], r2);
+    let second_param: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(st0, 4u64, @mutable bufs.kn_phase[..], second_value);
+    require_true(second_param.id == 1u64);
+    let p2: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(second_param.state, 4u64, @mutable bufs.kn_phase[..], r2);
     require_true(p2.id == 2u64);
     let sh1: |kn|::KnowledgeShareSliceResult = |kn|::mk_slice_share_body(p2.state, @mutable bufs.kn_body[..], @bufs.kn_phase[..]);
     require_true(sh1.ok);
@@ -82,7 +82,7 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
 
     // Mutation in both body prefix and phase tail
     require_true(|kn|::mk_slice_set(p3.state, @mutable bufs.kn_body[..], @mutable bufs.kn_phase[..], 1u64, r3));
-    require_true(|kn|::mk_slice_set(p3.state, @mutable bufs.kn_body[..], @mutable bufs.kn_phase[..], 3u64, r1));
+    require_true(|kn|::mk_slice_set(p3.state, @mutable bufs.kn_body[..], @mutable bufs.kn_phase[..], 3u64, second_value));
     require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.subject_id == 30u64);
     require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.subject_id == 10u64);
 }
@@ -207,11 +207,11 @@ public machine test_lowered_program_machine_spec_o1_index_epoch_and_fallback(
     require_true(|lpir|::find_machine_by_spec(@bufs.program, 77u32) == |lpir|::MACHINE_NONE);
 
     // 3. Append distinct specs, a zero spec, and a duplicate spec (first wins, matching linear scan).
-    let a: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 12u32,.. });
-    let b: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 0u32,.. });
-    let c: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 3u32, spec_id: 25u32,.. });
-    let d: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 4u32, spec_id: 12u32,.. });
-    require_true(a == 1u32 && b == 2u32 && c == 3u32 && d == 4u32);
+    let left: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 12u32,.. });
+    let right: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 0u32,.. });
+    let count: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 3u32, spec_id: 25u32,.. });
+    let depth: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 4u32, spec_id: 12u32,.. });
+    require_true(left == 1u32 && right == 2u32 && count == 3u32 && depth == 4u32);
     require_true(|lpir|::find_machine_by_spec(@bufs.program, 12u32) == 1u32);
     require_true(|lpir|::find_machine_by_spec(@bufs.program, 25u32) == 3u32);
     require_true(|lpir|::find_machine_by_spec(@bufs.program, 99u32) == |lpir|::MACHINE_NONE);
@@ -296,9 +296,9 @@ public machine test_lowered_program_comparison_and_crash_route_indices(
     ));
     require_true(|lpir|::crash_route_index_ready(@bufs.program, false));
     require_true(!|lpir|::crash_route_index_ready(@bufs.program, true));
-    let r1: u64 = |lpir|::first_crash_route_for_machine(@bufs.program, 1u32);
-    let r1_next: u64 = |lpir|::next_crash_route_for_machine(@bufs.program, r1);
-    require_true(r1 == 1u64 && r1_next == 3u64 && |lpir|::next_crash_route_for_machine(@bufs.program, r1_next) == 0u64);
+    let second_value: u64 = |lpir|::first_crash_route_for_machine(@bufs.program, 1u32);
+    let r1_next: u64 = |lpir|::next_crash_route_for_machine(@bufs.program, second_value);
+    require_true(second_value == 1u64 && r1_next == 3u64 && |lpir|::next_crash_route_for_machine(@bufs.program, r1_next) == 0u64);
     require_true(|lpir|::first_crash_route_for_machine(@bufs.program, 2u32) == 2u64);
 
     // Epoch bump via init_lowered_program clears chains in O(1).
@@ -379,11 +379,11 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
         }
     ));
     require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
-    let p0: u64 = |lpir|::first_param_field_bound_for_owner(@bufs.program, 0u64);
-    let p0_next: u64 = |lpir|::next_param_field_bound_for_owner(@bufs.program, p0);
-    require_true(p0 == 1u64 && p0_next == 3u64 && |lpir|::next_param_field_bound_for_owner(@bufs.program, p0_next) == 0u64);
-    let p1: u64 = |lpir|::first_param_field_bound_for_owner(@bufs.program, 1u64);
-    require_true(p1 == 2u64 && |lpir|::next_param_field_bound_for_owner(@bufs.program, p1) == 0u64);
+    let first_param: u64 = |lpir|::first_param_field_bound_for_owner(@bufs.program, 0u64);
+    let p0_next: u64 = |lpir|::next_param_field_bound_for_owner(@bufs.program, first_param);
+    require_true(first_param == 1u64 && p0_next == 3u64 && |lpir|::next_param_field_bound_for_owner(@bufs.program, p0_next) == 0u64);
+    let second_param: u64 = |lpir|::first_param_field_bound_for_owner(@bufs.program, 1u64);
+    require_true(second_param == 2u64 && |lpir|::next_param_field_bound_for_owner(@bufs.program, second_param) == 0u64);
 
     // Direct param_field_bounds mutation invalidates readiness; rebuild restores it.
     bufs.program.param_field_bounds[3u64] = |lpir|::ParameterFieldBound {
@@ -631,22 +631,22 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     require_true(!|lpe|::lp_entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_LOCAL, 0u64, false, true, false, 0u64));
 
     machine dirty_slots(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        match idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        match index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 777u64;
-                dirty_slots(buf, idx + 1u64)
+                buffer[index] = 777u64;
+                dirty_slots(buffer, index + 1u64)
             }
         }
     }
 
     machine intern_odd_desc(
-        m: @mutable |bnd|::PlaceSliceMeta,
+        mask: @mutable |bnd|::PlaceSliceMeta,
         ns: @mutable [|bnd|::PlaceNode],
         sl: @mutable [u64],
         parent: u64,
@@ -658,18 +658,18 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
         match step < 20u64 {
             false -> {},
             true -> {
-                let v: u64 = (19u64 - step) * 2u64 + 1u64;
-                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: v };
-                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                let entry_value: u64 = (19u64 - step) * 2u64 + 1u64;
+                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: entry_value };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(mask, ns, sl, parent, seg);
                 require_true(cid > 0u64);
-                require_true(|lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg) == cid);
-                intern_odd_desc(m, ns, sl, parent, step + 1u64)
+                require_true(|lpe|::lp_intern_projection_slices(mask, ns, sl, parent, seg) == cid);
+                intern_odd_desc(mask, ns, sl, parent, step + 1u64)
             }
         }
     }
 
     machine intern_even_asc(
-        m: @mutable |bnd|::PlaceSliceMeta,
+        mask: @mutable |bnd|::PlaceSliceMeta,
         ns: @mutable [|bnd|::PlaceNode],
         sl: @mutable [u64],
         parent: u64,
@@ -681,52 +681,52 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
         match step < 20u64 {
             false -> {},
             true -> {
-                let v: u64 = step * 2u64;
-                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: v };
-                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                let entry_value: u64 = step * 2u64;
+                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: entry_value };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(mask, ns, sl, parent, seg);
                 require_true(cid > 0u64);
-                intern_even_asc(m, ns, sl, parent, step + 1u64)
+                intern_even_asc(mask, ns, sl, parent, step + 1u64)
             }
         }
     }
 
     machine intern_tail_asc(
-        m: @mutable |bnd|::PlaceSliceMeta,
+        mask: @mutable |bnd|::PlaceSliceMeta,
         ns: @mutable [|bnd|::PlaceNode],
         sl: @mutable [u64],
         parent: u64,
-        cur: u64,
+        current: u64,
         limit: u64
     )
-        requires cur <= limit && limit <= 50u64
-        terminates by limit - cur
+        requires current <= limit && limit <= 50u64
+        terminates by limit - current
         crashes? Trap {
-        match cur < limit {
+        match current < limit {
             false -> {},
             true -> {
-                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: cur };
-                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: current };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(mask, ns, sl, parent, seg);
                 require_true(cid > 0u64);
-                intern_tail_asc(m, ns, sl, parent, cur + 1u64, limit)
+                intern_tail_asc(mask, ns, sl, parent, current + 1u64, limit)
             }
         }
     }
 
     machine verify_sorted_root_children(
-        m: @|bnd|::PlaceSliceMeta,
+        mask: @|bnd|::PlaceSliceMeta,
         ns: @[|bnd|::PlaceNode],
         sl: @[u64],
         parent: u64,
         sorted: @[u64],
-        idx: u64
+        index: u64
     )
-        requires sorted.length == 50u64 && idx <= 50u64
-        terminates by 50u64 - idx
+        requires sorted.length == 50u64 && index <= 50u64
+        terminates by 50u64 - index
         crashes? Trap {
-        match idx < 50u64 {
+        match index < 50u64 {
             false -> {},
             true -> {
-                let cid: u64 = sorted[idx];
+                let cid: u64 = sorted[index];
                 match cid > 0u64 {
                     false -> {
                         crash Trap;
@@ -738,10 +738,10 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
                                 crash Trap;
                             },
                             true -> {
-                                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: idx };
-                                require_true(ns[node_idx].segment.kind == |bnd|::SEG_FIELD && ns[node_idx].segment.value == idx);
-                                require_true(|lpe|::lp_place_child_slices(m, ns, sl, parent, seg) == cid);
-                                verify_sorted_root_children(m, ns, sl, parent, sorted, idx + 1u64)
+                                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: index };
+                                require_true(ns[node_idx].segment.kind == |bnd|::SEG_FIELD && ns[node_idx].segment.value == index);
+                                require_true(|lpe|::lp_place_child_slices(mask, ns, sl, parent, seg) == cid);
+                                verify_sorted_root_children(mask, ns, sl, parent, sorted, index + 1u64)
                             }
                         }
                     }
@@ -751,7 +751,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     }
 
     machine intern_nested(
-        m: @mutable |bnd|::PlaceSliceMeta,
+        mask: @mutable |bnd|::PlaceSliceMeta,
         ns: @mutable [|bnd|::PlaceNode],
         sl: @mutable [u64],
         parent: u64,
@@ -765,15 +765,15 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
             false -> {},
             true -> {
                 let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIXED_INDEX, value: step };
-                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                let cid: u64 = |lpe|::lp_intern_projection_slices(mask, ns, sl, parent, seg);
                 require_true(cid > 0u64);
-                intern_nested(m, ns, sl, parent, step + 1u64, limit)
+                intern_nested(mask, ns, sl, parent, step + 1u64, limit)
             }
         }
     }
 
     machine verify_nested(
-        m: @|bnd|::PlaceSliceMeta,
+        mask: @|bnd|::PlaceSliceMeta,
         ns: @[|bnd|::PlaceNode],
         sl: @[u64],
         parent: u64,
@@ -787,7 +787,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
             false -> {},
             true -> {
                 let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIXED_INDEX, value: step };
-                let cid: u64 = |lpe|::lp_place_child_slices(m, ns, sl, parent, seg);
+                let cid: u64 = |lpe|::lp_place_child_slices(mask, ns, sl, parent, seg);
                 match cid > 0u64 {
                     false -> {
                         crash Trap;
@@ -800,7 +800,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
                             },
                             true -> {
                                 require_true(ns[node_idx].parent_exact_id == parent && ns[node_idx].segment.value == step);
-                                verify_nested(m, ns, sl, parent, step + 1u64, limit)
+                                verify_nested(mask, ns, sl, parent, step + 1u64, limit)
                             }
                         }
                     }

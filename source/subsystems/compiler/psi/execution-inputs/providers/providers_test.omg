@@ -124,19 +124,19 @@ machine make_exec_id(
 }
 
 machine setup_fixture(
-    m: @mutable TestModule,
+    module_entry: @mutable TestModule,
     boundary_terminates: bool8,
     candidate_terminates: bool8
 ) -> |prov|::ProviderInstallationSelection {
-    m.identities.byte_len = 0u64;
-    m.identities.count = 0u64;
-    let req_id: u32 = |prov|::intern_identity(@mutable m.identities, @REQ_WORK_RUN[..]);
-    let prov_id: u32 = |prov|::intern_identity(@mutable m.identities, @PROV_IMPL_RUN[..]);
-    let prov_decl: u32 = |prov|::intern_identity(@mutable m.identities, @PROV_IMPL_DECL[..]);
-    let owner_id: u32 = |prov|::intern_identity(@mutable m.identities, @OWNER_WORK[..]);
+    module_entry.identities.byte_len = 0u64;
+    module_entry.identities.count = 0u64;
+    let req_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @REQ_WORK_RUN[..]);
+    let prov_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @PROV_IMPL_RUN[..]);
+    let prov_decl: u32 = |prov|::intern_identity(@mutable module_entry.identities, @PROV_IMPL_DECL[..]);
+    let owner_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @OWNER_WORK[..]);
 
-    m.boundary_count = 1u64;
-    m.boundaries[0u64] = |prov|::BoundaryMachineDecl {
+    module_entry.boundary_count = 1u64;
+    module_entry.boundaries[0u64] = |prov|::BoundaryMachineDecl {
         id: 1u32,
         identity: req_id,
         owner: owner_id,
@@ -150,20 +150,20 @@ machine setup_fixture(
         ..
     };
 
-    m.machine_count = 1u64;
-    m.machines[0u64] = |prov|::MachineDecl {
+    module_entry.machine_count = 1u64;
+    module_entry.machines[0u64] = |prov|::MachineDecl {
         id: 1u32,
         terminates: candidate_terminates,
         has_callable_formal: false,
         ..
     };
 
-    m.region_arg_count = 2u64;
-    m.region_args[0u64] = 100u32;
-    m.region_args[1u64] = 200u32;
+    module_entry.region_arg_count = 2u64;
+    module_entry.region_args[0u64] = 100u32;
+    module_entry.region_args[1u64] = 200u32;
 
-    m.candidate_count = 1u64;
-    m.candidates[0u64] = |contracts|::ProviderCandidateConformance {
+    module_entry.candidate_count = 1u64;
+    module_entry.candidates[0u64] = |contracts|::ProviderCandidateConformance {
         boundary: 1u32,
         requirement_identity: req_id,
         source_requirement_identity: req_id,
@@ -186,30 +186,30 @@ machine setup_fixture(
 }
 
 machine install_fixture(
-    m: @TestModule,
+    module_entry: @TestModule,
     selected: @[|prov|::ProviderInstallationSelection],
     out: @mutable TestInstallation
 ) -> |prov|::AdmitProvidersResult {
     mutable mappings: [|cons|::FormalMapping; 2];
     |prov|::admit_provider_selections(
         make_exec_id(3u8),
-        @m.identities.bytes[..],
-        @m.identities.spans[..],
-        m.identities.count,
-        @m.boundaries[..],
-        m.boundary_count,
-        @m.machines[..],
-        m.machine_count,
-        @m.candidates[..],
-        m.candidate_count,
-        @m.region_args[..],
-        m.region_arg_count,
-        @m.parameters[..],
-        @m.positions[..],
-        @m.laws[..],
-        @m.claims[..],
-        @m.operations[..],
-        @m.returns[..],
+        @module_entry.identities.bytes[..],
+        @module_entry.identities.spans[..],
+        module_entry.identities.count,
+        @module_entry.boundaries[..],
+        module_entry.boundary_count,
+        @module_entry.machines[..],
+        module_entry.machine_count,
+        @module_entry.candidates[..],
+        module_entry.candidate_count,
+        @module_entry.region_args[..],
+        module_entry.region_arg_count,
+        @module_entry.parameters[..],
+        @module_entry.positions[..],
+        @module_entry.laws[..],
+        @module_entry.claims[..],
+        @module_entry.operations[..],
+        @module_entry.returns[..],
         @mutable mappings[..],
         selected,
         @mutable out.providers[..],
@@ -249,8 +249,8 @@ public machine test_provider_admission_enforces_boundary_termination_guarantee(
 
     // Terminating candidate satisfies terminating boundary.
     sels[0u64] = setup_fixture(@mutable bufs.prov_mod, true, true);
-    let r1: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @sels[..], @mutable bufs.admitted_a);
-    require_true(r1.error == |prov|::PROV_OK);
+    let second_value: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @sels[..], @mutable bufs.admitted_a);
+    require_true(second_value.error == |prov|::PROV_OK);
     require_true(bufs.admitted_a.providers[0].receiving_application == 9u32);
 
     // Non-terminating candidate is refused for terminating boundary.
@@ -873,10 +873,10 @@ machine setup_domain_fixture(
 }
 
 machine test_admit_memberships(
-    src: @TestDomainModuleView,
+    source: @TestDomainModuleView,
     src_type: u32,
     src_req: @[u32],
-    dst: @TestDomainModuleView,
+    destination: @TestDomainModuleView,
     dst_type: u32,
     dst_req: @[u32],
     input_index: u32,
@@ -884,14 +884,14 @@ machine test_admit_memberships(
     sc: @mutable TestMembershipScratch
 ) -> |mem|::AdmitMembershipsResult {
     |mem|::admit_memberships_slice(
-        @src.identities,
-        @src.domains[..],
-        src.domain_count,
+        @source.identities,
+        @source.domains[..],
+        source.domain_count,
         src_type,
         src_req,
-        @dst.identities,
-        @dst.domains[..],
-        dst.domain_count,
+        @destination.identities,
+        @destination.domains[..],
+        destination.domain_count,
         dst_type,
         dst_req,
         input_index,
@@ -1270,15 +1270,18 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
     satisfies ProviderSelectionsTests::run
     crashes? Trap {
     // 1. normalize_accessor_boundaries handles both unsorted duplicates and already-sorted input.
-    mutable acc: [u32; 5] = [9u32, 3u32, 9u32, 1u32, 3u32];
-    let n1: u64 = |dr|::normalize_accessor_boundaries(@mutable acc[..], 5u64);
-    require_true(n1 == 3u64 && acc[0u64] == 1u32 && acc[1u64] == 3u32 && acc[2u64] == 9u32);
-    let n2: u64 = |dr|::normalize_accessor_boundaries(@mutable acc[..], n1);
-    require_true(n2 == 3u64 && |dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 1u32) && |dr|::is_generated_accessor_boundary_sorted(
-        @acc[0u64..n2],
+    mutable accumulator: [u32; 5] = [9u32, 3u32, 9u32, 1u32, 3u32];
+    let n1: u64 = |dr|::normalize_accessor_boundaries(@mutable accumulator[..], 5u64);
+    require_true(n1 == 3u64 && accumulator[0u64] == 1u32 && accumulator[1u64] == 3u32 && accumulator[2u64] == 9u32);
+    let n2: u64 = |dr|::normalize_accessor_boundaries(@mutable accumulator[..], n1);
+    require_true(n2 == 3u64 && |dr|::is_generated_accessor_boundary_sorted(@accumulator[0u64..n2], 1u32) && |dr|::is_generated_accessor_boundary_sorted(
+        @accumulator[0u64..n2],
         3u32
-    ) && |dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 9u32) && !|dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 0u32)
-        && !|dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 5u32) && !|dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 12u32));
+    ) && |dr|::is_generated_accessor_boundary_sorted(@accumulator[0u64..n2], 9u32) && !|dr|::is_generated_accessor_boundary_sorted(@accumulator[0u64..n2], 0u32)
+        && !|dr|::is_generated_accessor_boundary_sorted(@accumulator[0u64..n2], 5u32) && !|dr|::is_generated_accessor_boundary_sorted(
+        @accumulator[0u64..n2],
+        12u32
+    ));
 
     // 2. Adaptive dense-probe + endpoint-guarded sorted vs unsorted implementation lookup.
     let sorted_impls: [|dr|::ImplementationBinding; 3] = [
@@ -1368,50 +1371,50 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
 machine fill_unbounded_csr_chain(
     edge_offsets: @mutable [u64],
     edge_callees: @mutable [|cp|::CallableId],
-    i: u64
+    index: u64
 )
-    requires i <= 161u64 && edge_offsets.length == 161u64 && edge_callees.length == 144u64
-    terminates by 161u64 - i {
-    transition i < 161u64 {
+    requires index <= 161u64 && edge_offsets.length == 161u64 && edge_callees.length == 144u64
+    terminates by 161u64 - index {
+    transition index < 161u64 {
         true -> {
             // Slots 0..69 (machines m0..m69): each m_i calls m_{i+1} and back-edge m_0 (2 edges each -> 138 edges for i=0..68).
             // Slot 150 (boundary b70 -> b71), slot 151 (boundary b71 -> b72) -> 2 edges.
-            match i <= 69u64 {
+            match index <= 69u64 {
                 true -> {
-                    edge_offsets[i] = i * 2u64;
-                    match i < 69u64 {
+                    edge_offsets[index] = index * 2u64;
+                    match index < 69u64 {
                         true -> {
-                            edge_callees[i * 2u64] = |cp|::CallableId { is_boundary: false, id: (i + 1u64) as u32 };
-                            edge_callees[i * 2u64 + 1u64] = |cp|::CallableId { is_boundary: false, id: 0u32 };
+                            edge_callees[index * 2u64] = |cp|::CallableId { is_boundary: false, id: (index + 1u64) as u32 };
+                            edge_callees[index * 2u64 + 1u64] = |cp|::CallableId { is_boundary: false, id: 0u32 };
                         },
                         _ -> {}
                     };
                 },
                 _ ->
-                    match i <= 150u64 {
+                    match index <= 150u64 {
                         true -> {
-                            edge_offsets[i] = 138u64;
+                            edge_offsets[index] = 138u64;
                         },
                         _ ->
-                            match i == 151u64 {
+                            match index == 151u64 {
                                 true -> {
                                     edge_callees[138u64] = |cp|::CallableId { is_boundary: true, id: 71u32 };
-                                    edge_offsets[i] = 139u64;
+                                    edge_offsets[index] = 139u64;
                                 },
                                 _ ->
-                                    match i == 152u64 {
+                                    match index == 152u64 {
                                         true -> {
                                             edge_callees[139u64] = |cp|::CallableId { is_boundary: true, id: 72u32 };
-                                            edge_offsets[i] = 140u64;
+                                            edge_offsets[index] = 140u64;
                                         },
                                         _ -> {
-                                            edge_offsets[i] = 140u64;
+                                            edge_offsets[index] = 140u64;
                                         }
                                     }
                             }
                     }
             };
-            fill_unbounded_csr_chain(edge_offsets, edge_callees, i + 1u64)
+            fill_unbounded_csr_chain(edge_offsets, edge_callees, index + 1u64)
         },
         _ -> {}
     }
@@ -1419,17 +1422,17 @@ machine fill_unbounded_csr_chain(
 
 machine fill_unbounded_flat_chain(
     edges: @mutable [|cp|::CallEdge],
-    i: u64
+    index: u64
 )
-    requires i <= 69u64 && edges.length >= 69u64
-    terminates by 69u64 - i {
-    transition i < 69u64 {
+    requires index <= 69u64 && edges.length >= 69u64
+    terminates by 69u64 - index {
+    transition index < 69u64 {
         true -> {
-            edges[i] = |cp|::CallEdge {
-                caller: |cp|::CallableId { is_boundary: false, id: i as u32 },
-                callee: |cp|::CallableId { is_boundary: false, id: (i + 1u64) as u32 }
+            edges[index] = |cp|::CallEdge {
+                caller: |cp|::CallableId { is_boundary: false, id: index as u32 },
+                callee: |cp|::CallableId { is_boundary: false, id: (index + 1u64) as u32 }
             };
-            fill_unbounded_flat_chain(edges, i + 1u64)
+            fill_unbounded_flat_chain(edges, index + 1u64)
         },
         _ -> {}
     }
@@ -1594,15 +1597,15 @@ public machine test_unbounded_call_paths_csr_and_slices(
 machine fill_unbounded_dep_gate_fixture(
     edges: @mutable [|cp|::CallEdge],
     owners: @mutable [|dr|::CallablePackageOwner],
-    i: u64
+    index: u64
 )
-    requires i <= 70u64 && edges.length >= 70u64 && owners.length >= 71u64
-    terminates by 70u64 - i {
-    transition i < 70u64 {
+    requires index <= 70u64 && edges.length >= 70u64 && owners.length >= 71u64
+    terminates by 70u64 - index {
+    transition index < 70u64 {
         true -> {
-            let node: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: i as u32 };
-            let is_last: bool8 = i == 69u64;
-            owners[i] = |dr|::CallablePackageOwner {
+            let node: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: index as u32 };
+            let is_last: bool8 = index == 69u64;
+            owners[index] = |dr|::CallablePackageOwner {
                 node: node,
                 has_package: true,
                 package_id: 2u64,
@@ -1616,16 +1619,16 @@ machine fill_unbounded_dep_gate_fixture(
                     _ -> 0u64
                 }
             };
-            match i < 69u64 {
+            match index < 69u64 {
                 true -> {
-                    edges[i + 1u64] = |cp|::CallEdge {
+                    edges[index + 1u64] = |cp|::CallEdge {
                         caller: node,
-                        callee: |cp|::CallableId { is_boundary: false, id: (i + 1u64) as u32 }
+                        callee: |cp|::CallableId { is_boundary: false, id: (index + 1u64) as u32 }
                     };
                 },
                 _ -> {}
             };
-            fill_unbounded_dep_gate_fixture(edges, owners, i + 1u64)
+            fill_unbounded_dep_gate_fixture(edges, owners, index + 1u64)
         },
         _ -> {}
     }
@@ -1633,17 +1636,17 @@ machine fill_unbounded_dep_gate_fixture(
 
 machine fill_wide_toolchain_edges(
     edges: @mutable [|cp|::CallEdge],
-    i: u64
+    index: u64
 )
-    requires i <= 258u64 && edges.length >= 260u64
-    terminates by 258u64 - i {
-    transition i < 258u64 {
+    requires index <= 258u64 && edges.length >= 260u64
+    terminates by 258u64 - index {
+    transition index < 258u64 {
         true -> {
-            edges[i] = |cp|::CallEdge {
+            edges[index] = |cp|::CallEdge {
                 caller: |cp|::CallableId { is_boundary: false, id: 900u32 },
-                callee: |cp|::CallableId { is_boundary: false, id: (i + 1000u64) as u32 }
+                callee: |cp|::CallableId { is_boundary: false, id: (index + 1000u64) as u32 }
             };
-            fill_wide_toolchain_edges(edges, i + 1u64)
+            fill_wide_toolchain_edges(edges, index + 1u64)
         },
         _ -> {}
     }
@@ -1805,21 +1808,21 @@ machine fill_unbounded_domains(
     dom_ident: u32,
     carrier_ident: u32,
     reverse_order: bool8,
-    i: u64
+    index: u64
 )
-    requires i <= 20u64 && domains.length >= 20u64 && base_id < 1000u32
-    terminates by 20u64 - i {
-    transition i < 20u64 {
+    requires index <= 20u64 && domains.length >= 20u64 && base_id < 1000u32
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         true -> {
             let slot: u64 = match reverse_order {
-                true -> 19u64 - i,
-                _ -> i
+                true -> 19u64 - index,
+                _ -> index
             };
-            let local_id: u32 = base_id + (i as u32);
+            let local_id: u32 = base_id + (index as u32);
             mutable req_parents: [u32; 4];
-            let req_cnt: u64 = match i > 0u64 {
+            let req_cnt: u64 = match index > 0u64 {
                 true -> {
-                    req_parents[0u64] = base_id + ((i - 1u64) as u32);
+                    req_parents[0u64] = base_id + ((index - 1u64) as u32);
                     1u64
                 },
                 _ -> 0u64
@@ -1834,7 +1837,7 @@ machine fill_unbounded_domains(
                 complete_predicate_theory: true,
                 has_predicate: true,
                 predicate_observes_no_storage: true,
-                predicate_hash: 1000u64 + i,
+                predicate_hash: 1000u64 + index,
                 has_byte_predicate: false,
                 byte_predicate_hash: 0u64,
                 has_content_projection: false,
@@ -1848,7 +1851,7 @@ machine fill_unbounded_domains(
                 route_count: 0u64,
                 routes: routes_arr
             };
-            fill_unbounded_domains(domains, base_id, carrier_id, dom_ident, carrier_ident, reverse_order, i + 1u64)
+            fill_unbounded_domains(domains, base_id, carrier_id, dom_ident, carrier_ident, reverse_order, index + 1u64)
         },
         _ -> {}
     }
@@ -2046,20 +2049,20 @@ machine fill_unbounded_provider_fixture(
     owner_id: u32,
     prov_id: u32,
     decl_id: u32,
-    i: u64
+    index: u64
 )
-    requires i <= 70u64
+    requires index <= 70u64
         && boundaries.length >= 70u64
         && machines.length >= 70u64
         && candidates.length >= 130u64
         && region_args.length >= 280u64
         && selections.length >= 70u64
-    terminates by 70u64 - i {
-    transition i < 70u64 {
+    terminates by 70u64 - index {
+    transition index < 70u64 {
         true -> {
-            let b_id: u32 = (i + 1u64) as u32;
-            let m_id: u32 = (i + 1u64) as u32;
-            boundaries[i] = |prov|::BoundaryMachineDecl {
+            let b_id: u32 = (index + 1u64) as u32;
+            let m_id: u32 = (index + 1u64) as u32;
+            boundaries[index] = |prov|::BoundaryMachineDecl {
                 id: b_id,
                 identity: req_id,
                 owner: owner_id,
@@ -2067,13 +2070,13 @@ machine fill_unbounded_provider_fixture(
                 unconditional_termination: true,
                 has_declaration: true,
                 completion: 1u8,
-                contract_hash: 5000u64 + i,
+                contract_hash: 5000u64 + index,
                 memberships_ok: true,
                 lifetimes_ok: true,
                 ..
             };
-            machines[i] = |prov|::MachineDecl { id: m_id, terminates: true, has_callable_formal: false, .. };
-            let r_base: u64 = i * 4u64;
+            machines[index] = |prov|::MachineDecl { id: m_id, terminates: true, has_callable_formal: false, .. };
+            let r_base: u64 = index * 4u64;
             region_args[r_base] = b_id;
             region_args[r_base + 1u64] = b_id + 100u32;
             region_args[r_base + 2u64] = b_id + 200u32;
@@ -2081,9 +2084,9 @@ machine fill_unbounded_provider_fixture(
 
             // 130 total candidates (> MAX_CANDIDATES = 128), sorted by boundary:
             // boundaries 1..60 get 2 candidates each (120 rows), boundaries 61..70 get 1 each (10 rows).
-            match i < 60u64 {
+            match index < 60u64 {
                 true -> {
-                    let c_idx: u64 = i * 2u64;
+                    let c_idx: u64 = index * 2u64;
                     candidates[c_idx] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
                         requirement_identity: req_id,
@@ -2112,7 +2115,7 @@ machine fill_unbounded_provider_fixture(
                     };
                 },
                 _ -> {
-                    let c_idx: u64 = 120u64 + (i - 60u64);
+                    let c_idx: u64 = 120u64 + (index - 60u64);
                     candidates[c_idx] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
                         requirement_identity: req_id,
@@ -2129,14 +2132,14 @@ machine fill_unbounded_provider_fixture(
                 }
             };
             // Reverse selection order to exercise sorted insertion past 64.
-            let sel_slot: u64 = 69u64 - i;
+            let sel_slot: u64 = 69u64 - index;
             selections[sel_slot] = |prov|::ProviderInstallationSelection {
                 boundary: b_id,
                 provider_identity: prov_id,
                 provider_declaration: decl_id,
                 candidate: m_id
             };
-            fill_unbounded_provider_fixture(boundaries, machines, candidates, region_args, selections, req_id, owner_id, prov_id, decl_id, i + 1u64)
+            fill_unbounded_provider_fixture(boundaries, machines, candidates, region_args, selections, req_id, owner_id, prov_id, decl_id, index + 1u64)
         },
         _ -> {}
     }
@@ -2144,18 +2147,18 @@ machine fill_unbounded_provider_fixture(
 
 machine fill_unbounded_membership_map(
     entries: @mutable [|comp|::MembershipMapEntry],
-    i: u64
+    index: u64
 )
-    requires i <= 70u64 && entries.length >= 70u64
-    terminates by 70u64 - i {
-    transition i < 70u64 {
+    requires index <= 70u64 && entries.length >= 70u64
+    terminates by 70u64 - index {
+    transition index < 70u64 {
         true -> {
-            entries[i] = |comp|::MembershipMapEntry {
+            entries[index] = |comp|::MembershipMapEntry {
                 input_index: 2u32,
-                source_domain: (i + 1u64) as u32,
-                target_domain: (i + 201u64) as u32
+                source_domain: (index + 1u64) as u32,
+                target_domain: (index + 201u64) as u32
             };
-            fill_unbounded_membership_map(entries, i + 1u64)
+            fill_unbounded_membership_map(entries, index + 1u64)
         },
         _ -> {}
     }

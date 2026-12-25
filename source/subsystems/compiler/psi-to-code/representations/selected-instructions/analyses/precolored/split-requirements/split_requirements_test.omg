@@ -204,7 +204,7 @@ public machine test_intra_block_split_and_cross_block_transition()
             destination_view: 0u16
         }
     ];
-    let res: |sr|::SplitResult = |sr|::partition_register_splits(
+    let outcome: |sr|::SplitResult = |sr|::partition_register_splits(
         @frags[..],
         3u64,
         @conns[..],
@@ -219,9 +219,9 @@ public machine test_intra_block_split_and_cross_block_transition()
         @mutable closing[..],
         @mutable segs[..]
     );
-    assert_eq_u8(res.status, |sr|::SPLIT_OK);
+    assert_eq_u8(outcome.status, |sr|::SPLIT_OK);
     // 4 segments: [0..2) start, [2..4) cut, [4..6) incoming edge, [6..8) cut.
-    assert_eq_u64(res.segment_count, 4u64);
+    assert_eq_u64(outcome.segment_count, 4u64);
     assert_eq_u8(segs[0].opening_kind, |sr|::OPENING_SOURCE_START);
     assert_eq_u64(segs[0].candidates_mask, m01);
     assert_eq_u8(segs[1].opening_kind, |sr|::OPENING_INCOMPATIBLE_CUT);
@@ -239,7 +239,7 @@ public machine test_intra_block_split_and_cross_block_transition()
         |sr|::BlockDomainEntry { block_id: 0u32, domain_index: 0u64 },
         |sr|::BlockDomainEntry { block_id: 0u32, domain_index: 0u64 }
     ];
-    let dres: |sr|::DomainBuildResult = |sr|::build_home_domains(@segs[..], res.segment_count, @mutable dom_masks[..], @mutable dom_closing[..]);
+    let dres: |sr|::DomainBuildResult = |sr|::build_home_domains(@segs[..], outcome.segment_count, @mutable dom_masks[..], @mutable dom_closing[..]);
     assert_eq_u8(dres.status, |sr|::SPLIT_OK);
     assert_eq_u64(dres.domain_count, 3u64);
     assert_eq_u64(dom_masks[0], m01);

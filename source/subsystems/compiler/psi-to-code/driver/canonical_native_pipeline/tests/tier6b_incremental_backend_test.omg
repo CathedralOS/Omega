@@ -72,24 +72,24 @@ machine all_opts(
 }
 
 machine bytes32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    loop (a, b, 0u64)
+    loop (left_slice, bytes, 0u64)
 
     machine loop(
         left: @[u8; 32],
         right: @[u8; 32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx >= 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index >= 32u64 {
             true -> true,
             false ->
-                match left[idx] != right[idx] {
+                match left[index] != right[index] {
                     true -> false,
-                    false -> loop (left, right, idx + 1u64)
+                    false -> loop (left, right, index + 1u64)
                 }
         }
     }
@@ -98,11 +98,11 @@ machine bytes32_eq(
 machine image_sha256(
     enc: @mutable |de|::DomainDigestEncoder,
     image: @[u8],
-    len: u64
+    byte_length: u64
 ) -> [u8; 32]
     crashes? Trap {
-    match len <= image.length {
-        true -> |de|::dde_content(enc, "omega-tier6b-test-image-sha\0", @image[..len]),
+    match byte_length <= image.length {
+        true -> |de|::dde_content(enc, "omega-tier6b-test-image-sha\0", @image[..byte_length]),
         false -> {
             crash Trap;
         }
@@ -217,34 +217,34 @@ machine seed_24_machine_program(
         digs: @mutable [[u8; 32]; TEST_MACHINES],
         drt: @mutable [bool8; TEST_MACHINES],
         leaf_val: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= TEST_MACHINES
+        requires index <= TEST_MACHINES
             && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
             && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
             && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        terminates by TEST_MACHINES - idx {
-        transition idx >= TEST_MACHINES {
+        terminates by TEST_MACHINES - index {
+        transition index >= TEST_MACHINES {
             true -> {},
             false -> {
-                let mid: u64 = idx + 1u64;
-                let op_base: u64 = idx * 3u64;
-                let const_a: u64 = match idx == (TEST_MACHINES - 1u64) {
+                let mid: u64 = index + 1u64;
+                let op_base: u64 = index * 3u64;
+                let const_a: u64 = match index == (TEST_MACHINES - 1u64) {
                     true -> leaf_val,
-                    false -> 10u64 + idx
+                    false -> 10u64 + index
                 };
-                ad_fns[idx] = |abstract_ir|::AdmittedFunctionInput {
+                ad_fns[index] = |abstract_ir|::AdmittedFunctionInput {
                     machine_id: mid,
                     entry_block_id: 1u64,
                     assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
                     parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
                     result_kind: 1u8,
                     result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-                    blocks_start: idx,
+                    blocks_start: index,
                     blocks_len: 1u64,
                     ..
                 };
-                ad_blks[idx] = |abstract_ir|::AdmittedBlockInput {
+                ad_blks[index] = |abstract_ir|::AdmittedBlockInput {
                     block_id: 1u64,
                     scalar_param_count: 0u64,
                     structural_param_count: 0u64,
@@ -288,8 +288,8 @@ machine seed_24_machine_program(
                     overflow_policy: 0u8,
                     ..
                 };
-                sums[idx] = |sec6|::MachineSummary { decl_id: mid, abi_hash: 1000u64 + mid, .. };
-                digs[idx] = [
+                sums[index] = |sec6|::MachineSummary { decl_id: mid, abi_hash: 1000u64 + mid, .. };
+                digs[index] = [
                     (const_a & 255u64) as u8,
                     mid as u8,
                     0x5au8,
@@ -323,26 +323,26 @@ machine seed_24_machine_program(
                     0u8,
                     0u8
                 ];
-                drt[idx] = false;
-                seed_loop(prog, ad_fns, ad_blks, ad_ops, sums, digs, drt, leaf_val, idx + 1u64)
+                drt[index] = false;
+                seed_loop(prog, ad_fns, ad_blks, ad_ops, sums, digs, drt, leaf_val, index + 1u64)
             }
         }
     }
 }
 
 machine copy_snap(
-    src: @[u8],
-    dst: @mutable [u8],
-    len: u64,
-    idx: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= len && len <= src.length && len <= dst.length
-    terminates by len - idx {
-    transition idx >= len {
+    requires index <= byte_length && byte_length <= source.length && byte_length <= destination.length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_snap(src, dst, len, idx + 1u64)
+            destination[index] = source[index];
+            copy_snap(source, destination, byte_length, index + 1u64)
         }
     }
 }

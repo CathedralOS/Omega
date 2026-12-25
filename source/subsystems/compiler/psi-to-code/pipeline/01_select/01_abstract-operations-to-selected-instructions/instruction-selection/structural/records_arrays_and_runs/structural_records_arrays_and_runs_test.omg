@@ -226,7 +226,7 @@ machine test_ra_keys(
 machine scalar_field(
     offset: u32,
     bytes: u32,
-    reg: u32,
+    register: u32,
     is_gpr: bool8
 ) -> |ral|::RaFieldSpec {
     |ral|::RaFieldSpec {
@@ -234,8 +234,8 @@ machine scalar_field(
         byte_offset: offset,
         field_byte_size: bytes,
         field_alignment: bytes,
-        value_id: reg,
-        scalar_reg: reg,
+        value_id: register,
+        scalar_reg: register,
         scalar_resolved: true,
         scalar_is_gpr_class: is_gpr,
         scalar_is_wide: false,
@@ -685,56 +685,56 @@ public machine test_wired_records_arrays_and_runs_entrypoints()
 
 machine init_20_reversed_fragments(
     frags: @mutable [|ral|::RaTransportFragment],
-    idx: u64
+    index: u64
 )
-    requires frags.length == 20u64 && idx <= 20u64
-    terminates by 20u64 - idx {
-    transition idx < 20u64 {
+    requires frags.length == 20u64 && index <= 20u64
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         false -> {},
         true -> {
-            let rev: u64 = 19u64 - idx;
-            frags[idx] = |ral|::RaTransportFragment {
+            let rev: u64 = 19u64 - index;
+            frags[index] = |ral|::RaTransportFragment {
                 place: 9u32,
                 byte_offset: (rev * 4u64) as u32,
                 byte_size: 4u32,
-                register: (100u64 + idx) as u32,
+                register: (100u64 + index) as u32,
                 is_gpr_class: true
             };
-            init_20_reversed_fragments(frags, idx + 1u64)
+            init_20_reversed_fragments(frags, index + 1u64)
         }
     }
 }
 
 machine init_40_scalar_record_fields(
     fields: @mutable [|ral|::RaFieldSpec],
-    idx: u64
+    index: u64
 )
-    requires fields.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires fields.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> {},
         true -> {
-            fields[idx] = scalar_field((idx * 8u64) as u32, 8u32, (200u64 + idx) as u32, true);
-            init_40_scalar_record_fields(fields, idx + 1u64)
+            fields[index] = scalar_field((index * 8u64) as u32, 8u32, (200u64 + index) as u32, true);
+            init_40_scalar_record_fields(fields, index + 1u64)
         }
     }
 }
 
 machine init_40_array_elements(
     elems: @mutable [|ral|::StructuralArrayElementSpec],
-    idx: u64
+    index: u64
 )
-    requires elems.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires elems.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> {},
         true -> {
-            elems[idx] = |ral|::StructuralArrayElementSpec {
+            elems[index] = |ral|::StructuralArrayElementSpec {
                 src_place: 9u32,
                 src_path_len: 0u32,
-                byte_offset: (8u64 + idx * 80u64) as u32
+                byte_offset: (8u64 + index * 80u64) as u32
             };
-            init_40_array_elements(elems, idx + 1u64)
+            init_40_array_elements(elems, index + 1u64)
         }
     }
 }
@@ -750,17 +750,17 @@ machine is_zero_bytes_kind(
 
 machine has_zero_bytes_inst(
     insts: @[|ral|::RaInst],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= insts.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= insts.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false ->
-            match is_zero_bytes_kind(insts[idx].kind) {
+            match is_zero_bytes_kind(insts[index].kind) {
                 true -> true,
-                false -> has_zero_bytes_inst(insts, len, idx + 1u64)
+                false -> has_zero_bytes_inst(insts, byte_length, index + 1u64)
             }
     }
 }

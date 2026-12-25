@@ -44,16 +44,16 @@ machine require_true(
 
 // Writes "a/b.omg" (7 bytes) into `buf`.
 machine write_sample_path(
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 )
-    requires buf.length >= 7u64 {
-    buf[0u64] = 97u8;
-    buf[1u64] = 47u8;
-    buf[2u64] = 98u8;
-    buf[3u64] = 46u8;
-    buf[4u64] = 111u8;
-    buf[5u64] = 109u8;
-    buf[6u64] = 103u8;
+    requires buffer.length >= 7u64 {
+    buffer[0u64] = 97u8;
+    buffer[1u64] = 47u8;
+    buffer[2u64] = 98u8;
+    buffer[3u64] = 46u8;
+    buffer[4u64] = 111u8;
+    buffer[5u64] = 109u8;
+    buffer[6u64] = 103u8;
 }
 
 public machine test_withheld_and_revealed_formatting_and_equality(
@@ -96,16 +96,16 @@ public machine test_withheld_and_revealed_formatting_and_equality(
 }
 
 machine fill_long_path_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = (97u64 + (idx % 26u64)) as u8;
-            fill_long_path_loop(buf, idx + 1u64)
+            buffer[index] = (97u64 + (index % 26u64)) as u8;
+            fill_long_path_loop(buffer, index + 1u64)
         }
     }
 }

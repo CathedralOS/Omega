@@ -236,7 +236,7 @@ public machine test_dependency_selection_kind_rules()
 public machine test_subject_order_and_alias_uniqueness()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap {
-    let p0: |sv|::SubjectPackageRow = empty_pkg();
+    let first_param: |sv|::SubjectPackageRow = empty_pkg();
     let e0: |sv|::SubjectEdgeRow = empty_edge();
 
     // Valid 2-package closure: pkg 10 has 2 product deps (aliases 100, 101) + 1 build dep (alias 100 - allowed across purpose!)
@@ -251,20 +251,20 @@ public machine test_subject_order_and_alias_uniqueness()
             product_authored_count: 0u64,
             build_authored_count: 0u64
         },
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param
     ];
     let edges_ok: [|sv|::SubjectEdgeRow; 32] = [
         |sv|::SubjectEdgeRow {
@@ -802,24 +802,24 @@ public machine test_unified_subject_validation_and_pins_entrypoints()
 machine fill_chain_csr(
     ranges: @mutable [|sw|::PackageEdgeRange],
     targets: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count >= 1u64 && count <= ranges.length && count - 1u64 <= targets.length && count <= 100u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count >= 1u64 && count <= ranges.length && count - 1u64 <= targets.length && count <= 100u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            match idx + 1u64 < count {
+            match index + 1u64 < count {
                 true -> {
-                    ranges[idx] = |sw|::PackageEdgeRange { start_edge: idx, end_edge: idx + 1u64 };
-                    targets[idx] = idx + 1u64;
+                    ranges[index] = |sw|::PackageEdgeRange { start_edge: index, end_edge: index + 1u64 };
+                    targets[index] = index + 1u64;
                 },
                 false -> {
-                    ranges[idx] = |sw|::PackageEdgeRange { start_edge: idx, end_edge: idx };
+                    ranges[index] = |sw|::PackageEdgeRange { start_edge: index, end_edge: index };
                 }
             };
-            fill_chain_csr(ranges, targets, idx + 1u64, count)
+            fill_chain_csr(ranges, targets, index + 1u64, count)
         }
     }
 }
@@ -869,24 +869,24 @@ machine fill_forty_pins_and_entries(
     accepted: @mutable [u64],
     updates: @mutable [u64],
     entries: @mutable [|gpp|::AcceptedGitEntry],
-    idx: u64
+    index: u64
 )
-    requires 40u64 <= accepted.length && 40u64 <= updates.length && 40u64 <= entries.length && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx == 40u64 {
+    requires 40u64 <= accepted.length && 40u64 <= updates.length && 40u64 <= entries.length && index <= 40u64
+    terminates by 40u64 - index {
+    transition index == 40u64 {
         true -> {},
         false -> {
-            accepted[idx] = 100u64 + idx;
-            updates[idx] = 139u64 - idx;
-            entries[idx] = |gpp|::AcceptedGitEntry {
+            accepted[index] = 100u64 + index;
+            updates[index] = 139u64 - index;
+            entries[index] = |gpp|::AcceptedGitEntry {
                 is_git_request: true,
-                locator_id: 500u64 + idx,
-                revision_id: 600u64 + idx,
+                locator_id: 500u64 + index,
+                revision_id: 600u64 + index,
                 resolution_is_git: true,
-                commit_id: 7000u64 + idx,
-                tree_id: 8000u64 + idx
+                commit_id: 7000u64 + index,
+                tree_id: 8000u64 + index
             };
-            fill_forty_pins_and_entries(accepted, updates, entries, idx + 1u64)
+            fill_forty_pins_and_entries(accepted, updates, entries, index + 1u64)
         }
     }
 }
@@ -895,36 +895,36 @@ machine fill_forty_subject_and_catalog(
     pkgs: @mutable [|sv|::SubjectPackageRow],
     edges: @mutable [|sv|::SubjectEdgeRow],
     cat_rows: @mutable [|sv|::CatalogDependencyRow],
-    idx: u64
+    index: u64
 )
-    requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cat_rows.length && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx == 40u64 {
+    requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cat_rows.length && index <= 40u64
+    terminates by 40u64 - index {
+    transition index == 40u64 {
         true -> {},
         false -> {
-            let k: u64 = (idx + 1u64) * 10u64;
-            pkgs[idx] = |sv|::SubjectPackageRow {
-                key_id: k,
+            let key: u64 = (index + 1u64) * 10u64;
+            pkgs[index] = |sv|::SubjectPackageRow {
+                key_id: key,
                 product_authored_count: 1u64,
                 build_authored_count: 0u64
             };
-            edges[idx] = |sv|::SubjectEdgeRow {
-                requester_key: k,
+            edges[index] = |sv|::SubjectEdgeRow {
+                requester_key: key,
                 purpose: 0u64,
                 dependency_index: 0u64,
-                alias_id: 2000u64 + idx
+                alias_id: 2000u64 + index
             };
-            cat_rows[idx] = |sv|::CatalogDependencyRow {
+            cat_rows[index] = |sv|::CatalogDependencyRow {
                 observer_id: 1u64,
                 has_preparation: true,
                 preparation_ordinal: 0u64,
                 successor_id: 99u64,
                 purpose: 1u64,
-                ordinal: idx,
+                ordinal: index,
                 provider_packages: 1u64,
                 provider_requests: 1u64
             };
-            fill_forty_subject_and_catalog(pkgs, edges, cat_rows, idx + 1u64)
+            fill_forty_subject_and_catalog(pkgs, edges, cat_rows, index + 1u64)
         }
     }
 }

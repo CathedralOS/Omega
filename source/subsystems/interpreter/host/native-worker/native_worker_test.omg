@@ -38,21 +38,21 @@ machine require_true(
 }
 
 machine slice_eq(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= a.length
-    terminates by a.length - idx {
-    transition a.length != b.length {
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition left_slice.length != bytes.length {
         true -> false,
         false -> {
-            transition idx < a.length {
+            transition index < left_slice.length {
                 false -> true,
                 true -> {
-                    transition a[idx] == b[idx] {
+                    transition left_slice[index] == bytes[index] {
                         false -> false,
-                        true -> slice_eq(a, b, idx + 1u64)
+                        true -> slice_eq(left_slice, bytes, index + 1u64)
                     }
                 }
             }
@@ -63,7 +63,7 @@ machine slice_eq(
 public machine test_ipc_wire_geometry_and_frames()
     satisfies NativeWorkerTests::run
     crashes? Trap {
-    mutable buf: [u8; 128];
+    mutable buffer: [u8; 128];
 
     // 1. Roundtrip Fixed borrow geometry and ByteView geometry in one packet.
     let g_fixed: |wire|::Geometry = |wire|::Geometry {
@@ -80,18 +80,18 @@ public machine test_ipc_wire_geometry_and_frames()
         referent_extent: 0u64,
         referent_alignment: 0u64
     };
-    let w0: |wire|::PacketWriter = |wire|::packet_new(@mutable buf[..], 7u8);
-    let w1: |wire|::PacketWriter = |wire|::geometry_write(w0, @mutable buf[..], g_fixed);
-    let w2: |wire|::PacketWriter = |wire|::geometry_write(w1, @mutable buf[..], g_view);
+    let w0: |wire|::PacketWriter = |wire|::packet_new(@mutable buffer[..], 7u8);
+    let w1: |wire|::PacketWriter = |wire|::geometry_write(w0, @mutable buffer[..], g_fixed);
+    let w2: |wire|::PacketWriter = |wire|::geometry_write(w1, @mutable buffer[..], g_view);
     require_true(w2.err == |wire|::WIRE_OK && w2.len == 51u64);
 
     let c0: |wire|::PacketCursor = |wire|::cursor_new(w2.len);
-    let rt: |wire|::ByteReadResult = |wire|::cursor_byte(c0, @buf[..]);
+    let rt: |wire|::ByteReadResult = |wire|::cursor_byte(c0, @buffer[..]);
     require_true(rt.err == |wire|::WIRE_OK && rt.value == 7u8);
-    let r1: |wire|::GeometryReadResult = |wire|::geometry_read(rt.cursor, @buf[..]);
-    require_true(r1.err == |wire|::WIRE_OK && r1.geometry.extent == 8u64 && r1.geometry.referent_kind == |wire|::BORROW_FIXED && r1.geometry.referent_extent == 24u64
-        && r1.geometry.referent_alignment == 8u64);
-    let r2: |wire|::GeometryReadResult = |wire|::geometry_read(r1.cursor, @buf[..]);
+    let second_value: |wire|::GeometryReadResult = |wire|::geometry_read(rt.cursor, @buffer[..]);
+    require_true(second_value.err == |wire|::WIRE_OK && second_value.geometry.extent == 8u64 && second_value.geometry.referent_kind == |wire|::BORROW_FIXED
+        && second_value.geometry.referent_extent == 24u64 && second_value.geometry.referent_alignment == 8u64);
+    let r2: |wire|::GeometryReadResult = |wire|::geometry_read(second_value.cursor, @buffer[..]);
     require_true(r2.err == |wire|::WIRE_OK && r2.geometry.referent_kind == |wire|::BORROW_BYTE_VIEW);
     require_true(|wire|::cursor_finish(r2.cursor) == |wire|::WIRE_OK);
 
@@ -103,8 +103,8 @@ public machine test_ipc_wire_geometry_and_frames()
         referent_extent: 0u64,
         referent_alignment: 0u64
     };
-    let wb1: |wire|::PacketWriter = |wire|::geometry_write(|wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_OK }, @mutable buf[..], g_bad_align);
-    require_true(|wire|::geometry_read(|wire|::cursor_new(wb1.len), @buf[..]).err == |wire|::WIRE_ERR_GEOMETRY_BUDGET);
+    let wb1: |wire|::PacketWriter = |wire|::geometry_write(|wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_OK }, @mutable buffer[..], g_bad_align);
+    require_true(|wire|::geometry_read(|wire|::cursor_new(wb1.len), @buffer[..]).err == |wire|::WIRE_ERR_GEOMETRY_BUDGET);
 
     let g_bad_fixed: |wire|::Geometry = |wire|::Geometry {
         extent: 16u64,
@@ -113,8 +113,8 @@ public machine test_ipc_wire_geometry_and_frames()
         referent_extent: 8u64,
         referent_alignment: 8u64
     };
-    let wb2: |wire|::PacketWriter = |wire|::geometry_write(|wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_OK }, @mutable buf[..], g_bad_fixed);
-    require_true(|wire|::geometry_read(|wire|::cursor_new(wb2.len), @buf[..]).err == |wire|::WIRE_ERR_BORROW_GEOMETRY);
+    let wb2: |wire|::PacketWriter = |wire|::geometry_write(|wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_OK }, @mutable buffer[..], g_bad_fixed);
+    require_true(|wire|::geometry_read(|wire|::cursor_new(wb2.len), @buffer[..]).err == |wire|::WIRE_ERR_BORROW_GEOMETRY);
 
     let g_bad_view: |wire|::Geometry = |wire|::Geometry {
         extent: 8u64,
@@ -123,25 +123,25 @@ public machine test_ipc_wire_geometry_and_frames()
         referent_extent: 0u64,
         referent_alignment: 0u64
     };
-    let wb3: |wire|::PacketWriter = |wire|::geometry_write(|wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_OK }, @mutable buf[..], g_bad_view);
-    require_true(|wire|::geometry_read(|wire|::cursor_new(wb3.len), @buf[..]).err == |wire|::WIRE_ERR_BYTE_VIEW_GEOMETRY);
+    let wb3: |wire|::PacketWriter = |wire|::geometry_write(|wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_OK }, @mutable buffer[..], g_bad_view);
+    require_true(|wire|::geometry_read(|wire|::cursor_new(wb3.len), @buffer[..]).err == |wire|::WIRE_ERR_BYTE_VIEW_GEOMETRY);
 
     // 3. Response frame validation: ok, trailing bytes rejected, remote error detected.
     let payload: [u8; 3] = [10u8, 20u8, 30u8];
-    let wr0: |wire|::PacketWriter = |wire|::packet_new(@mutable buf[..], |wire|::RESPONSE_OK);
-    let wr1: |wire|::PacketWriter = |wire|::packet_bytes(wr0, @mutable buf[..], @payload[..]);
+    let wr0: |wire|::PacketWriter = |wire|::packet_new(@mutable buffer[..], |wire|::RESPONSE_OK);
+    let wr1: |wire|::PacketWriter = |wire|::packet_bytes(wr0, @mutable buffer[..], @payload[..]);
     require_true(wr1.err == |wire|::WIRE_OK && wr1.len == 12u64);
-    let rf_ok: |wire|::ResponseFrameResult = |wire|::validate_response_frame(@buf[0..12]);
+    let rf_ok: |wire|::ResponseFrameResult = |wire|::validate_response_frame(@buffer[0..12]);
     require_true(rf_ok.err == |wire|::WIRE_OK && rf_ok.payload_start == 9u64 && rf_ok.payload_len == 3u64);
 
-    let wr_trail: |wire|::PacketWriter = |wire|::packet_byte(wr1, @mutable buf[..], 99u8);
+    let wr_trail: |wire|::PacketWriter = |wire|::packet_byte(wr1, @mutable buffer[..], 99u8);
     require_true(wr_trail.err == |wire|::WIRE_OK && wr_trail.len == 13u64);
-    require_true(|wire|::validate_response_frame(@buf[0..13]).err == |wire|::WIRE_ERR_TRAILING);
+    require_true(|wire|::validate_response_frame(@buffer[0..13]).err == |wire|::WIRE_ERR_TRAILING);
 
-    let we0: |wire|::PacketWriter = |wire|::packet_new(@mutable buf[..], |wire|::RESPONSE_ERROR);
-    let we1: |wire|::PacketWriter = |wire|::packet_bytes(we0, @mutable buf[..], @payload[..]);
+    let we0: |wire|::PacketWriter = |wire|::packet_new(@mutable buffer[..], |wire|::RESPONSE_ERROR);
+    let we1: |wire|::PacketWriter = |wire|::packet_bytes(we0, @mutable buffer[..], @payload[..]);
     require_true(we1.err == |wire|::WIRE_OK && we1.len == 12u64);
-    require_true(|wire|::validate_response_frame(@buf[0..12]).err == |wire|::WIRE_ERR_REMOTE);
+    require_true(|wire|::validate_response_frame(@buffer[0..12]).err == |wire|::WIRE_ERR_REMOTE);
 }
 
 public machine test_private_fs_abi_and_paths()
@@ -225,19 +225,7 @@ public machine test_private_fs_abi_and_paths()
 
     // 4. Single-buffer lexical path canonicalization: "///a/./b/../c" -> "/a/c", "/../.." -> "/".
     let raw_p: [u8; 13] = [
-        47u8,
-        47u8,
-        47u8,
-        97u8,
-        47u8,
-        46u8,
-        47u8,
-        98u8,
-        47u8,
-        46u8,
-        46u8,
-        47u8,
-        99u8
+        47u8, 47u8, 47u8, 97u8, 47u8, 46u8, 47u8, 98u8, 47u8, 46u8, 46u8, 47u8, 99u8
     ];
     let exp_p: [u8; 4] = [47u8, 97u8, 47u8, 99u8];
     mutable out_buf: [u8; 64];
@@ -325,9 +313,9 @@ public machine test_private_fs_freelists_resize_lseek_flock_and_ancestry()
     // 1. O(1) free-list allocation & recycling.
     mutable free_stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let s0: |pfo|::FreeListState = |pfo|::FreeListState { allocated_slot_count: 1u64, free_count: 0u64 };
-    let a1: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(s0, @free_stack[..], 4u64);
-    let a2: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(a1.state, @free_stack[..], 4u64);
-    require_true(a1.slot_index == 1u64 && a2.slot_index == 2u64);
+    let second_arg: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(s0, @free_stack[..], 4u64);
+    let a2: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(second_arg.state, @free_stack[..], 4u64);
+    require_true(second_arg.slot_index == 1u64 && a2.slot_index == 2u64);
     let s_freed: |pfo|::SlotRecycleResult = |pfo|::recycle_slot_to_free_list(a2.state, @mutable free_stack[..], 1u64);
     require_true(s_freed.ok);
     let a3: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(s_freed.state, @free_stack[..], 4u64);
@@ -1022,16 +1010,7 @@ public machine test_mapped_realpath_confinement_and_errno_mapping()
     let p_empty: [u8; 0] = [];
     let p_double_slash: [u8; 11] = "/view//file";
     let p_backslash: [u8; 10] = [
-        47u8,
-        118u8,
-        105u8,
-        101u8,
-        119u8,
-        92u8,
-        102u8,
-        105u8,
-        108u8,
-        101u8
+        47u8, 118u8, 105u8, 101u8, 119u8, 92u8, 102u8, 105u8, 108u8, 101u8
     ];
 
     mutable out_buf: [u8; 64];
@@ -1119,10 +1098,7 @@ public machine test_macos_gui_and_windows_proc_info_adapters()
     // IEEE 754 bits: 10.5 = 0x4025000000000000, 20.25 = 0x4034400000000000,
     // 256.0 = 0x4070000000000000, 192.0 = 0x4068000000000000.
     let expected_bits: [u64; 4] = [
-        4622100592565682176u64,
-        4626393086053548032u64,
-        4643211215818981376u64,
-        4640959416005296128u64
+        4622100592565682176u64, 4626393086053548032u64, 4643211215818981376u64, 4640959416005296128u64
     ];
     mutable rect_buf: [u8; 32];
     |hpa|::pack_cocoa_rect_bits(@expected_bits, @mutable rect_buf);
@@ -1398,9 +1374,9 @@ public machine test_darwin_mapped_fs_descriptors_paths_and_syscalls()
     // Close modeled stdout (1) -> reused as 1, next goes to 5.
     let c1: |hfs|::DarwinDescriptorCloseResult = |hfs|::close_darwin_guest_descriptor(@mutable slots[..], r3.table_state, 1i32, true, 0i32);
     require_true(c1.errno == |hfs|::DARWIN_OK && c1.closed_modeled_standard && !|hfs|::darwin_models_standard(c1.table_state.modeled_standard_mask, 1i32));
-    let r1: |hfs|::DarwinDescriptorIssueResult = |hfs|::issue_darwin_guest_descriptor(@mutable slots[..], c1.table_state, 13i32, false);
-    require_true(r1.errno == |hfs|::DARWIN_OK && r1.guest_fd == 1i32);
-    let r5: |hfs|::DarwinDescriptorIssueResult = |hfs|::issue_darwin_guest_descriptor(@mutable slots[..], r1.table_state, 14i32, false);
+    let second_value: |hfs|::DarwinDescriptorIssueResult = |hfs|::issue_darwin_guest_descriptor(@mutable slots[..], c1.table_state, 13i32, false);
+    require_true(second_value.errno == |hfs|::DARWIN_OK && second_value.guest_fd == 1i32);
+    let r5: |hfs|::DarwinDescriptorIssueResult = |hfs|::issue_darwin_guest_descriptor(@mutable slots[..], second_value.table_state, 14i32, false);
     require_true(r5.errno == |hfs|::DARWIN_OK && r5.guest_fd == 5i32);
 
     // Close fd 4 with OS failure -> Uncertain tombstone, lookup EBADF, not reused -> EMFILE when full.
@@ -1502,17 +1478,17 @@ public machine test_private_fs_guests_openat_transfers_and_mutations()
         |pfo|::PrivateGuestSlot { state: |pfo|::GUEST_STATE_FREE, description_index: 0u64 }
     ];
     require_true(|pfo|::private_models_standard(@guests[..], 3u64, 1i32));
-    let a0: |pfo|::PrivateGuestAllocResult = |pfo|::allocate_private_guest_fd(@mutable guests[..], 3u64, 7u64);
-    require_true(a0.errno == |pfo|::FS_OK && a0.guest_fd == 3i64 && a0.next_active_length == 4u64);
-    let lk3: |pfo|::PrivateGuestLookupResult = |pfo|::lookup_private_guest_description(@guests[..], a0.next_active_length, 3i32);
+    let first_arg: |pfo|::PrivateGuestAllocResult = |pfo|::allocate_private_guest_fd(@mutable guests[..], 3u64, 7u64);
+    require_true(first_arg.errno == |pfo|::FS_OK && first_arg.guest_fd == 3i64 && first_arg.next_active_length == 4u64);
+    let lk3: |pfo|::PrivateGuestLookupResult = |pfo|::lookup_private_guest_description(@guests[..], first_arg.next_active_length, 3i32);
     require_true(lk3.errno == |pfo|::FS_OK && lk3.description_index == 7u64);
 
     // Close modeled stdout (1) -> frees slot 1 for next allocation.
-    let cl1: |pfo|::PrivateGuestCloseResult = |pfo|::close_private_guest_fd(@mutable guests[..], a0.next_active_length, 1i32);
-    require_true(cl1.errno == |pfo|::FS_OK && !cl1.was_open_description && !|pfo|::private_models_standard(@guests[..], a0.next_active_length, 1i32));
-    let a1: |pfo|::PrivateGuestAllocResult = |pfo|::allocate_private_guest_fd(@mutable guests[..], a0.next_active_length, 9u64);
-    require_true(a1.errno == |pfo|::FS_OK && a1.guest_fd == 1i64);
-    let cl3: |pfo|::PrivateGuestCloseResult = |pfo|::close_private_guest_fd(@mutable guests[..], a1.next_active_length, 3i32);
+    let cl1: |pfo|::PrivateGuestCloseResult = |pfo|::close_private_guest_fd(@mutable guests[..], first_arg.next_active_length, 1i32);
+    require_true(cl1.errno == |pfo|::FS_OK && !cl1.was_open_description && !|pfo|::private_models_standard(@guests[..], first_arg.next_active_length, 1i32));
+    let second_arg: |pfo|::PrivateGuestAllocResult = |pfo|::allocate_private_guest_fd(@mutable guests[..], first_arg.next_active_length, 9u64);
+    require_true(second_arg.errno == |pfo|::FS_OK && second_arg.guest_fd == 1i64);
+    let cl3: |pfo|::PrivateGuestCloseResult = |pfo|::close_private_guest_fd(@mutable guests[..], second_arg.next_active_length, 3i32);
     require_true(cl3.errno == |pfo|::FS_OK && cl3.was_open_description && cl3.description_index == 7u64);
 
     // 3. openat ABI flag decoding (arm64 vs x64) and existing/create validation.
@@ -1597,15 +1573,15 @@ public machine test_private_fs_guests_openat_transfers_and_mutations()
 
 machine init_300_call_args_loop(
     args: @mutable [|pr|::CallArgumentSummary],
-    idx: u64
+    index: u64
 )
-    requires args.length == 300u64 && idx <= 300u64
-    terminates by 300u64 - idx {
-    transition idx < 300u64 {
+    requires args.length == 300u64 && index <= 300u64
+    terminates by 300u64 - index {
+    transition index < 300u64 {
         false -> {},
         true -> {
-            let rem: u64 = idx % 3u64;
-            args[idx] = match rem == 0u64 {
+            let remaining: u64 = index % 3u64;
+            args[index] = match remaining == 0u64 {
                 true -> |pr|::CallArgumentSummary {
                         kind: |pr|::CallArgumentKind::ValuePayload,
                         payload_byte_length: 4u64,
@@ -1613,7 +1589,7 @@ machine init_300_call_args_loop(
                         home_ordinal: 0u64
                     },
                 false ->
-                    match rem == 1u64 {
+                    match remaining == 1u64 {
                         true ->
                             |pr|::CallArgumentSummary {
                                 kind: |pr|::CallArgumentKind::BorrowedHome,
@@ -1630,22 +1606,22 @@ machine init_300_call_args_loop(
                             }
                     }
             };
-            init_300_call_args_loop(args, idx + 1u64)
+            init_300_call_args_loop(args, index + 1u64)
         }
     }
 }
 
 machine init_1100_quarantine_entries_loop(
     entries: @mutable [|pr|::QuarantinedProviderEntry],
-    idx: u64
+    index: u64
 )
-    requires entries.length == 1100u64 && idx <= 1100u64
-    terminates by 1100u64 - idx {
-    transition idx < 1100u64 {
+    requires entries.length == 1100u64 && index <= 1100u64
+    terminates by 1100u64 - index {
+    transition index < 1100u64 {
         false -> {},
         true -> {
-            entries[idx] = |pr|::QuarantinedProviderEntry { reaped: (idx % 2u64) == 0u64, retained_home_bytes: 100u64 };
-            init_1100_quarantine_entries_loop(entries, idx + 1u64)
+            entries[index] = |pr|::QuarantinedProviderEntry { reaped: (index % 2u64) == 0u64, retained_home_bytes: 100u64 };
+            init_1100_quarantine_entries_loop(entries, index + 1u64)
         }
     }
 }

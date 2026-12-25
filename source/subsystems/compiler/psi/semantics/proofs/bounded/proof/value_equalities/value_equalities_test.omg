@@ -168,10 +168,10 @@ public machine test_value_equalities_sorted_values_and_subject_filter(
     assert_check(test_ve_add_equality(@mutable bufs.eqs, v3, lit3) == |ve|::VE_OK);
     assert_check(bufs.eqs.h.def_len == 3u64 && bufs.eqs.h.value_def_len == 3u64);
 
-    let r1: |ve|::LookupDefResult = test_ve_lookup(@bufs.eqs, v10_i32);
+    let second_value: |ve|::LookupDefResult = test_ve_lookup(@bufs.eqs, v10_i32);
     let r2: |ve|::LookupDefResult = test_ve_lookup(@bufs.eqs, v10_u64);
     let r3: |ve|::LookupDefResult = test_ve_lookup(@bufs.eqs, v3);
-    assert_check(r1.found && r1.right.payload == 100u64);
+    assert_check(second_value.found && second_value.right.payload == 100u64);
     assert_check(r2.found && r2.right.payload == 200u64);
     assert_check(r3.found && r3.right.payload == 300u64);
     // Negative twin: below first, interior gap, above last, and non-subject literal return not found.
@@ -264,27 +264,27 @@ public machine test_other_subjects_spill_to_open_addressed_index(
 
     machine insert_fields(
         eqs: @mutable TestValueEqualities,
-        i: u64
+        index: u64
     )
-        requires i <= 12u64
+        requires index <= 12u64
         crashes? Trap
-        terminates by 12u64 - i {
-        transition i < 12u64 {
+        terminates by 12u64 - index {
+        transition index < 12u64 {
             true -> {
-                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                let key: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_INTEGER_FIELD,
-                    value_id: i,
+                    value_id: index,
                     type_tag: 1u32,
-                    payload: i * 10u64
+                    payload: index * 10u64
                 };
-                let r: |ve|::ScalarKey = |ve|::ScalarKey {
+                let range_value: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_LITERAL,
                     value_id: 0u64,
                     type_tag: 1u32,
-                    payload: 1000u64 + i
+                    payload: 1000u64 + index
                 };
-                assert_check(test_ve_add_equality(eqs, k, r) == |ve|::VE_OK);
-                insert_fields(eqs, i + 1u64)
+                assert_check(test_ve_add_equality(eqs, key, range_value) == |ve|::VE_OK);
+                insert_fields(eqs, index + 1u64)
             },
             _ -> {}
         }
@@ -292,22 +292,22 @@ public machine test_other_subjects_spill_to_open_addressed_index(
 
     machine verify_fields(
         eqs: @TestValueEqualities,
-        i: u64
+        index: u64
     )
-        requires i <= 12u64
+        requires index <= 12u64
         crashes? Trap
-        terminates by 12u64 - i {
-        transition i < 12u64 {
+        terminates by 12u64 - index {
+        transition index < 12u64 {
             true -> {
-                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                let key: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_INTEGER_FIELD,
-                    value_id: i,
+                    value_id: index,
                     type_tag: 1u32,
-                    payload: i * 10u64
+                    payload: index * 10u64
                 };
-                let res: |ve|::LookupDefResult = test_ve_lookup(eqs, k);
-                assert_check(res.found && res.right.payload == 1000u64 + i);
-                verify_fields(eqs, i + 1u64)
+                let outcome: |ve|::LookupDefResult = test_ve_lookup(eqs, key);
+                assert_check(outcome.found && outcome.right.payload == 1000u64 + index);
+                verify_fields(eqs, index + 1u64)
             },
             _ -> {}
         }
@@ -347,15 +347,15 @@ public machine test_dense_index_set_and_replacement_memo_spill(
 
     machine fill_memo(
         memo: @mutable TestReplacementMemo,
-        i: u32
+        index: u32
     )
-        requires i <= 12u32
+        requires index <= 12u32
         crashes? Trap
-        terminates by 12u32 - i {
-        transition i < 12u32 {
+        terminates by 12u32 - index {
+        transition index < 12u32 {
             true -> {
-                assert_check(test_rmemo_insert(memo, i, i % 3u32, 100u32 + i, 200u32 + i) == |ve|::VE_OK);
-                fill_memo(memo, i + 1u32)
+                assert_check(test_rmemo_insert(memo, index, index % 3u32, 100u32 + index, 200u32 + index) == |ve|::VE_OK);
+                fill_memo(memo, index + 1u32)
             },
             _ -> {}
         }
@@ -363,16 +363,16 @@ public machine test_dense_index_set_and_replacement_memo_spill(
 
     machine check_memo(
         memo: @TestReplacementMemo,
-        i: u32
+        index: u32
     )
-        requires i <= 12u32
+        requires index <= 12u32
         crashes? Trap
-        terminates by 12u32 - i {
-        transition i < 12u32 {
+        terminates by 12u32 - index {
+        transition index < 12u32 {
             true -> {
-                let got: |ve|::ReplacementMemoLookup = test_rmemo_get(memo, i, i % 3u32);
-                assert_check(got.found && got.rewritten == 100u32 + i && got.context == 200u32 + i);
-                check_memo(memo, i + 1u32)
+                let got: |ve|::ReplacementMemoLookup = test_rmemo_get(memo, index, index % 3u32);
+                assert_check(got.found && got.rewritten == 100u32 + index && got.context == 200u32 + index);
+                check_memo(memo, index + 1u32)
             },
             _ -> {}
         }
@@ -492,195 +492,195 @@ public machine test_value_equalities_unbounded_slices(
     assert_check(!|ve|::rmemo_get_slice(@mh, @m_entries[..], @m_buckets[0u64..0u64], 10u32, 1u32).found);
 
     machine insert_values(
-        h: @mutable |ve|::ValueEqualitiesHeader,
+        handle: @mutable |ve|::ValueEqualitiesHeader,
         defs: @mutable [|ve|::ScalarDef],
         vdefs: @mutable [|ve|::ValueDefEntry],
         odefs: @mutable [u64],
         entries: @mutable [|ve|::TermBucketEntry],
         buckets: @mutable [u32],
-        i: u64
+        index: u64
     )
-        requires i <= 40u64
+        requires index <= 40u64
         crashes? Trap
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
                 // Insert in descending order to stress lower_bound + shift_value_defs beyond 32.
-                let vid: u64 = 100u64 - i * 2u64;
-                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                let vid: u64 = 100u64 - index * 2u64;
+                let key: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_VALUE,
                     value_id: vid,
                     type_tag: 1u32,
                     payload: 0u64
                 };
-                let r: |ve|::ScalarKey = |ve|::ScalarKey {
+                let range_value: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_LITERAL,
                     value_id: 0u64,
                     type_tag: 1u32,
                     payload: 5000u64 + vid
                 };
-                assert_check(|ve|::ve_add_equality_slice(h, defs, vdefs, odefs, entries, buckets, k, r) == |ve|::VE_OK);
-                insert_values(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+                assert_check(|ve|::ve_add_equality_slice(handle, defs, vdefs, odefs, entries, buckets, key, range_value) == |ve|::VE_OK);
+                insert_values(handle, defs, vdefs, odefs, entries, buckets, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine verify_values(
-        h: @|ve|::ValueEqualitiesHeader,
+        handle: @|ve|::ValueEqualitiesHeader,
         defs: @[|ve|::ScalarDef],
         vdefs: @[|ve|::ValueDefEntry],
         odefs: @[u64],
         entries: @[|ve|::TermBucketEntry],
         buckets: @[u32],
-        i: u64
+        index: u64
     )
-        requires i <= 40u64
+        requires index <= 40u64
         crashes? Trap
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                let vid: u64 = 100u64 - i * 2u64;
-                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                let vid: u64 = 100u64 - index * 2u64;
+                let key: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_VALUE,
                     value_id: vid,
                     type_tag: 1u32,
                     payload: 0u64
                 };
-                let res: |ve|::LookupDefResult = |ve|::ve_lookup_slice(h, defs, vdefs, odefs, entries, buckets, k);
-                assert_check(res.found && res.right.payload == 5000u64 + vid);
-                verify_values(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+                let outcome: |ve|::LookupDefResult = |ve|::ve_lookup_slice(handle, defs, vdefs, odefs, entries, buckets, key);
+                assert_check(outcome.found && outcome.right.payload == 5000u64 + vid);
+                verify_values(handle, defs, vdefs, odefs, entries, buckets, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine insert_others(
-        h: @mutable |ve|::ValueEqualitiesHeader,
+        handle: @mutable |ve|::ValueEqualitiesHeader,
         defs: @mutable [|ve|::ScalarDef],
         vdefs: @mutable [|ve|::ValueDefEntry],
         odefs: @mutable [u64],
         entries: @mutable [|ve|::TermBucketEntry],
         buckets: @mutable [u32],
-        i: u64
+        index: u64
     )
-        requires i <= 40u64
+        requires index <= 40u64
         crashes? Trap
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                let key: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_INTEGER_FIELD,
-                    value_id: i,
+                    value_id: index,
                     type_tag: 2u32,
-                    payload: i * 17u64
+                    payload: index * 17u64
                 };
-                let r: |ve|::ScalarKey = |ve|::ScalarKey {
+                let range_value: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_LITERAL,
                     value_id: 0u64,
                     type_tag: 2u32,
-                    payload: 9000u64 + i
+                    payload: 9000u64 + index
                 };
-                assert_check(|ve|::ve_add_equality_slice(h, defs, vdefs, odefs, entries, buckets, k, r) == |ve|::VE_OK);
-                insert_others(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+                assert_check(|ve|::ve_add_equality_slice(handle, defs, vdefs, odefs, entries, buckets, key, range_value) == |ve|::VE_OK);
+                insert_others(handle, defs, vdefs, odefs, entries, buckets, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine verify_others(
-        h: @|ve|::ValueEqualitiesHeader,
+        handle: @|ve|::ValueEqualitiesHeader,
         defs: @[|ve|::ScalarDef],
         vdefs: @[|ve|::ValueDefEntry],
         odefs: @[u64],
         entries: @[|ve|::TermBucketEntry],
         buckets: @[u32],
-        i: u64
+        index: u64
     )
-        requires i <= 40u64
+        requires index <= 40u64
         crashes? Trap
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                let key: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_INTEGER_FIELD,
-                    value_id: i,
+                    value_id: index,
                     type_tag: 2u32,
-                    payload: i * 17u64
+                    payload: index * 17u64
                 };
-                let res: |ve|::LookupDefResult = |ve|::ve_lookup_slice(h, defs, vdefs, odefs, entries, buckets, k);
-                assert_check(res.found && res.right.payload == 9000u64 + i);
-                verify_others(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+                let outcome: |ve|::LookupDefResult = |ve|::ve_lookup_slice(handle, defs, vdefs, odefs, entries, buckets, key);
+                assert_check(outcome.found && outcome.right.payload == 9000u64 + index);
+                verify_others(handle, defs, vdefs, odefs, entries, buckets, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine insert_seven_others(
-        h: @mutable |ve|::ValueEqualitiesHeader,
+        handle: @mutable |ve|::ValueEqualitiesHeader,
         defs: @mutable [|ve|::ScalarDef],
         vdefs: @mutable [|ve|::ValueDefEntry],
         odefs: @mutable [u64],
         entries: @mutable [|ve|::TermBucketEntry],
         buckets: @mutable [u32],
-        i: u64
+        index: u64
     )
-        requires i <= 7u64
+        requires index <= 7u64
         crashes? Trap
-        terminates by 7u64 - i {
-        transition i < 7u64 {
+        terminates by 7u64 - index {
+        transition index < 7u64 {
             true -> {
-                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                let key: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_INTEGER_FIELD,
-                    value_id: i,
+                    value_id: index,
                     type_tag: 3u32,
-                    payload: i
+                    payload: index
                 };
-                let r: |ve|::ScalarKey = |ve|::ScalarKey {
+                let range_value: |ve|::ScalarKey = |ve|::ScalarKey {
                     kind: |ve|::SCALAR_LITERAL,
                     value_id: 0u64,
                     type_tag: 3u32,
-                    payload: i + 1u64
+                    payload: index + 1u64
                 };
-                assert_check(|ve|::ve_add_equality_slice(h, defs, vdefs, odefs, entries, buckets, k, r) == |ve|::VE_OK);
-                insert_seven_others(h, defs, vdefs, odefs, entries, buckets, i + 1u64)
+                assert_check(|ve|::ve_add_equality_slice(handle, defs, vdefs, odefs, entries, buckets, key, range_value) == |ve|::VE_OK);
+                insert_seven_others(handle, defs, vdefs, odefs, entries, buckets, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_rmemo_slice(
-        h: @mutable |ve|::ReplacementMemoHeader,
+        handle: @mutable |ve|::ReplacementMemoHeader,
         entries: @mutable [|ve|::ReplacementMemoEntry],
         buckets: @mutable [u32],
-        i: u32
+        index: u32
     )
-        requires i <= 50u32
+        requires index <= 50u32
         crashes? Trap
-        terminates by 50u32 - i {
-        transition i < 50u32 {
+        terminates by 50u32 - index {
+        transition index < 50u32 {
             true -> {
-                assert_check(|ve|::rmemo_insert_slice(h, entries, buckets, i, i % 3u32, 300u32 + i, 400u32 + i) == |ve|::VE_OK);
-                fill_rmemo_slice(h, entries, buckets, i + 1u32)
+                assert_check(|ve|::rmemo_insert_slice(handle, entries, buckets, index, index % 3u32, 300u32 + index, 400u32 + index) == |ve|::VE_OK);
+                fill_rmemo_slice(handle, entries, buckets, index + 1u32)
             },
             _ -> {}
         }
     }
 
     machine check_rmemo_slice(
-        h: @|ve|::ReplacementMemoHeader,
+        handle: @|ve|::ReplacementMemoHeader,
         entries: @[|ve|::ReplacementMemoEntry],
         buckets: @[u32],
-        i: u32
+        index: u32
     )
-        requires i <= 50u32
+        requires index <= 50u32
         crashes? Trap
-        terminates by 50u32 - i {
-        transition i < 50u32 {
+        terminates by 50u32 - index {
+        transition index < 50u32 {
             true -> {
-                let got: |ve|::ReplacementMemoLookup = |ve|::rmemo_get_slice(h, entries, buckets, i, i % 3u32);
-                assert_check(got.found && got.rewritten == 300u32 + i && got.context == 400u32 + i);
-                check_rmemo_slice(h, entries, buckets, i + 1u32)
+                let got: |ve|::ReplacementMemoLookup = |ve|::rmemo_get_slice(handle, entries, buckets, index, index % 3u32);
+                assert_check(got.found && got.rewritten == 300u32 + index && got.context == 400u32 + index);
+                check_rmemo_slice(handle, entries, buckets, index + 1u32)
             },
             _ -> {}
         }

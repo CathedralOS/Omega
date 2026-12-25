@@ -280,7 +280,7 @@ public machine test_service_closure_and_sort_dedup_fast_paths()
     mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Single-leaf-parent fast path collects [1, 0] without touching stack or visited.
-    let r1: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
+    let second_value: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
         @services[..],
         @pool[..],
         1u64,
@@ -290,7 +290,7 @@ public machine test_service_closure_and_sort_dedup_fast_paths()
         0u64,
         16u64
     );
-    require_true(r1.ok && r1.count == 2u64 && out[0u64] == 1u64 && out[1u64] == 0u64 && stack[0u64] == 77u64 && visited[0u64] == 88u64);
+    require_true(second_value.ok && second_value.count == 2u64 && out[0u64] == 1u64 && out[1u64] == 0u64 && stack[0u64] == 77u64 && visited[0u64] == 88u64);
 
     // Diamond closure from 3 collects all 4 unique services {3, 2, 1, 0}.
     let r3: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(

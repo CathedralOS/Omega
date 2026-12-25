@@ -63,11 +63,11 @@ public DevicePolicy satisfies |layout|::AccessPolicy {
 
 machine main()
     crashes? Trap {
-    mutable regs: DeviceRegs = DeviceRegs { status: 41u32, command: 0u8 };
-    let view: @mutable DeviceStorage in DeviceRegs::Mmio = |access|::view_mut::<DeviceRegs, DeviceStorage in DeviceRegs::Mmio>(@mutable regs);
-    let s: u32 = |layout|::read::<|layout|::Accessor<u32>, u32>(@view.status);
+    mutable registers: DeviceRegs = DeviceRegs { status: 41u32, command: 0u8 };
+    let view: @mutable DeviceStorage in DeviceRegs::Mmio = |access|::view_mut::<DeviceRegs, DeviceStorage in DeviceRegs::Mmio>(@mutable registers);
+    let slice: u32 = |layout|::read::<|layout|::Accessor<u32>, u32>(@view.status);
     |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.command, 7u8);
-    transition s == 41u32 && regs.command == 7u8 {
+    transition slice == 41u32 && registers.command == 7u8 {
         true -> done(),
         false -> bad()
     }

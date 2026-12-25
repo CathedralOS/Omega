@@ -40,34 +40,34 @@ data Fixture {
 }
 
 machine fixture(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     sign: u8
 )
     crashes? Trap {
     // Deliberately reorder the members. Field IDs, name IDs, and physical
     // positions occupy different namespaces.
     let text: @[u8] = "source_revision declaration_position qualified_type parameter_identity requirement_application requirement_identity";
-    f.names[1] = |prefix|::IdentitySlot { start: 0, end: 15 };
-    f.names[2] = |prefix|::IdentitySlot { start: 16, end: 36 };
-    f.names[3] = |prefix|::IdentitySlot { start: 37, end: 51 };
-    f.names[4] = |prefix|::IdentitySlot { start: 52, end: 70 };
-    f.names[5] = |prefix|::IdentitySlot { start: 71, end: 94 };
-    f.names[6] = |prefix|::IdentitySlot { start: 95, end: 115 };
+    field_value.names[1] = |prefix|::IdentitySlot { start: 0, end: 15 };
+    field_value.names[2] = |prefix|::IdentitySlot { start: 16, end: 36 };
+    field_value.names[3] = |prefix|::IdentitySlot { start: 37, end: 51 };
+    field_value.names[4] = |prefix|::IdentitySlot { start: 52, end: 70 };
+    field_value.names[5] = |prefix|::IdentitySlot { start: 71, end: 94 };
+    field_value.names[6] = |prefix|::IdentitySlot { start: 95, end: 115 };
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    check(|wire|::write_bytes(@mutable writer, @mutable f.bytes[..], text) == |codec|::CODEC_OK);
-    check(|wire|::write_u32(@mutable writer, @mutable f.bytes[..], 6) == |codec|::CODEC_OK);
-    write_fields(@mutable writer, @mutable f.bytes[..], sign, 1);
-    f.rows[0].header.type_id = 9;
-    f.rows[1].header.type_id = 12;
-    f.rows[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
-    f.rows[1].header.no_code_affine_cleanup = true;
-    f.rows[1].header.descriptor_cleanup = true;
-    f.rows[1].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
-    f.rows[1].header.shape.offset = text.length;
-    f.rows[1].field_count = 6;
-    f.rows[1].payload_end = writer.offset;
-    f.rows[1].storage_start = 0;
-    f.call = |requests|::Pending {
+    check(|wire|::write_bytes(@mutable writer, @mutable field_value.bytes[..], text) == |codec|::CODEC_OK);
+    check(|wire|::write_u32(@mutable writer, @mutable field_value.bytes[..], 6) == |codec|::CODEC_OK);
+    write_fields(@mutable writer, @mutable field_value.bytes[..], sign, 1);
+    field_value.rows[0].header.type_id = 9;
+    field_value.rows[1].header.type_id = 12;
+    field_value.rows[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    field_value.rows[1].header.no_code_affine_cleanup = true;
+    field_value.rows[1].header.descriptor_cleanup = true;
+    field_value.rows[1].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    field_value.rows[1].header.shape.offset = text.length;
+    field_value.rows[1].field_count = 6;
+    field_value.rows[1].payload_end = writer.offset;
+    field_value.rows[1].storage_start = 0;
+    field_value.call = |requests|::Pending {
         available: true,
         aggregate: true,
         serial: 15,
@@ -76,7 +76,7 @@ machine fixture(
         result_place: 4,
         ..
     };
-    f.answer = |contents|::Description::Parameter {
+    field_value.answer = |contents|::Description::Parameter {
         record: |records|::ParameterDescription {
             declaration_position: 18446744073709551615,
             source_revision: |records|::ByteSpan { start: 1, len: 2 },
@@ -131,58 +131,68 @@ machine write_fields(
 }
 
 machine project(
-    f: @mutable Fixture,
+    field_value: @mutable Fixture,
     operation: u8
 ) -> bool8 {
-    |results|::project(operation, 12, f.call, @f.bytes[..], @f.names[..], @f.rows[..], f.answer, "abc", @mutable f.result)
+    |results|::project(
+        operation,
+        12,
+        field_value.call,
+        @field_value.bytes[..],
+        @field_value.names[..],
+        @field_value.rows[..],
+        field_value.answer,
+        "abc",
+        @mutable field_value.result
+    )
 }
 
 public machine test_checked_query_preserves_declared_field_ids_and_exact_scalars()
     satisfies QueryResultTests::run
     crashes? Trap {
-    mutable f: Fixture;
-    fixture(@mutable f, |places|::INT_WIRE_UNSIGNED);
-    check(project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
-    check(f.result.serial == 15 && f.result.structural_type == 12 && f.result.count == 6);
-    check(f.result.fields[0].id == 90 && f.result.fields[1].id == 91);
+    mutable field_value: Fixture;
+    fixture(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
+    check(project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(field_value.result.serial == 15 && field_value.result.structural_type == 12 && field_value.result.count == 6);
+    check(field_value.result.fields[0].id == 90 && field_value.result.fields[1].id == 91);
     check(
-        match f.result.fields[0].value {
+        match field_value.result.fields[0].value {
             |aggregate|::Value::Bytes { offset, length } -> offset == 1 && length == 2,
             _ -> false
         }
     );
     check(
-        match f.result.fields[1].value {
+        match field_value.result.fields[1].value {
             |aggregate|::Value::Word { value } -> value == 18446744073709551615,
             _ -> false
         }
     );
-    fixture(@mutable f, |places|::INT_WIRE_SIGNED);
-    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
-    check(f.result.count == 0 && f.result.structural_type == 0);
+    fixture(@mutable field_value, |places|::INT_WIRE_SIGNED);
+    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(field_value.result.count == 0 && field_value.result.structural_type == 0);
 }
 
 public machine test_no_query_result_survives_another_call_or_a_damaged_row()
     satisfies QueryResultTests::run
     crashes? Trap {
-    mutable f: Fixture;
-    fixture(@mutable f, |places|::INT_WIRE_UNSIGNED);
-    check(project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
-    check(!project(@mutable f, |ops|::BUILD_OP_FIELD_DESCRIPTION));
-    check(f.result.count == 0 && f.result.structural_type == 0);
-    f.call.aggregate = false;
-    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
-    check(f.result.serial == 0);
-    f.call.aggregate = true;
-    f.call.result_type = 9;
-    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
-    f.call.result_type = 12;
-    f.call.structural_count = 1;
-    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
-    f.call.structural_count = 0;
-    f.names[6] = f.names[1];
-    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
-    fixture(@mutable f, |places|::INT_WIRE_UNSIGNED);
-    f.rows[1].payload_end = f.rows[1].payload_end -| 1;
-    check(!project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    mutable field_value: Fixture;
+    fixture(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
+    check(project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(!project(@mutable field_value, |ops|::BUILD_OP_FIELD_DESCRIPTION));
+    check(field_value.result.count == 0 && field_value.result.structural_type == 0);
+    field_value.call.aggregate = false;
+    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(field_value.result.serial == 0);
+    field_value.call.aggregate = true;
+    field_value.call.result_type = 9;
+    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    field_value.call.result_type = 12;
+    field_value.call.structural_count = 1;
+    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    field_value.call.structural_count = 0;
+    field_value.names[6] = field_value.names[1];
+    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    fixture(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
+    field_value.rows[1].payload_end = field_value.rows[1].payload_end -| 1;
+    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
 }

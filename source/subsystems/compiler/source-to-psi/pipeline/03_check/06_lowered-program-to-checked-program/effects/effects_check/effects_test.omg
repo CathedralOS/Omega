@@ -198,8 +198,8 @@ public machine test_fx_control_save_restore_invalidation_and_join()
     mutable states: [|fx|::FxState; 2] = [ef, ef];
     mutable worklist: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let r1: |fx|::FxCheckResult = |fx|::validate_fx_control(1u64, 0u64, @blocks[..], @ops[..], @succs[..], @mutable states[..], @mutable worklist[..]);
-    require_true(r1.error_code == 0u8);
+    let second_value: |fx|::FxCheckResult = |fx|::validate_fx_control(1u64, 0u64, @blocks[..], @ops[..], @succs[..], @mutable states[..], @mutable worklist[..]);
+    require_true(second_value.error_code == 0u8);
 
     // Scenario 2 (invalidated image): overwrite root 4 before restoring slot 2 ->
     // fxrstor64 at op 102 leaves Arbitrary(102), and op 103 (float/call) refuses!

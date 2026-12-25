@@ -59,8 +59,8 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         structural_args_hash: 777
     };
 
-    mutable regs: [|iih|::InterruptRegistration; 1];
-    regs[0] = |iih|::InterruptRegistration { machine_id: 1, op_id: 20, installer_boundary: 60 };
+    mutable registers: [|iih|::InterruptRegistration; 1];
+    registers[0] = |iih|::InterruptRegistration { machine_id: 1, op_id: 20, installer_boundary: 60 };
 
     mutable cbs: [|iih|::InterruptCallback; 1];
     cbs[0] = |iih|::InterruptCallback {
@@ -106,7 +106,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         99,
         @helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable op_order[..],
         @mutable reg_order[..],
@@ -123,7 +123,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         100,
         @helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable op_order[..],
         @mutable reg_order[..],
@@ -140,7 +140,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         99,
         @helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable op_order[..],
         @mutable reg_order[..],
@@ -156,7 +156,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         99,
         @helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable op_order[..],
         @mutable reg_order[..],
@@ -171,7 +171,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         99,
         @helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable small_op_order[..],
         @mutable reg_order[..],
@@ -192,7 +192,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         99,
         @helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @bad_cbs[..],
         @mutable op_order[..],
         @mutable reg_order[..],
@@ -209,7 +209,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         99,
         @bad_helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable op_order[..],
         @mutable reg_order[..],
@@ -224,7 +224,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         99,
         @helpers[..],
         @bad_ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable op_order[..],
         @mutable reg_order[..],
@@ -238,11 +238,11 @@ public machine test_sync_provider_adapters()
     crashes? Trap
     reaches none {
     // ProgramProviderContext checks.
-    let ctx: |iih|::ProgramProviderContext = |iih|::ProgramProviderContext { psi: 10, profile: 2, selected_plans_digest: 555 };
-    require_true(|iih|::require_program_provider_context(ctx, 10, 2, 555) == |iih|::IIH_OK);
-    require_true(|iih|::require_program_provider_context(ctx, 11, 2, 555) == |iih|::ERR_CTX_PSI_MISMATCH);
-    require_true(|iih|::require_program_provider_context(ctx, 10, 3, 555) == |iih|::ERR_CTX_PROFILE_MISMATCH);
-    require_true(|iih|::require_program_provider_context(ctx, 10, 2, 556) == |iih|::ERR_CTX_PLANS_MISMATCH);
+    let context: |iih|::ProgramProviderContext = |iih|::ProgramProviderContext { psi: 10, profile: 2, selected_plans_digest: 555 };
+    require_true(|iih|::require_program_provider_context(context, 10, 2, 555) == |iih|::IIH_OK);
+    require_true(|iih|::require_program_provider_context(context, 11, 2, 555) == |iih|::ERR_CTX_PSI_MISMATCH);
+    require_true(|iih|::require_program_provider_context(context, 10, 3, 555) == |iih|::ERR_CTX_PROFILE_MISMATCH);
+    require_true(|iih|::require_program_provider_context(context, 10, 2, 556) == |iih|::ERR_CTX_PLANS_MISMATCH);
 
     let targets: [u64; 2] = [7u64, 8u64];
     mutable calls: [|iih|::BoundaryCallPair; 2] = [
@@ -260,18 +260,19 @@ public machine test_sync_provider_adapters()
 
 machine init_unbounded_helpers_80(
     ops: @mutable [|iih|::ModuleOperation],
-    regs: @mutable [|iih|::InterruptRegistration],
+    registers: @mutable [|iih|::InterruptRegistration],
     cbs: @mutable [|iih|::InterruptCallback],
     helpers: @mutable [|iih|::CohortHelper],
-    idx: u64
+    index: u64
 )
-    requires 160u64 <= ops.length && 80u64 <= regs.length && 80u64 <= cbs.length && 80u64 <= helpers.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires 160u64 <= ops.length && 80u64 <=
+    registers.length && 80u64 <= cbs.length && 80u64 <= helpers.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         true -> {
-            let rev: u64 = 79u64 - idx;
+            let rev: u64 = 79u64 - index;
             // Helper call site op at (machine=10+rev, op=100+rev)
-            ops[idx] = |iih|::ModuleOperation {
+            ops[index] = |iih|::ModuleOperation {
                 machine_id: 10u64 + rev,
                 op_id: 100u64 + rev,
                 kind: |iih|::OP_BOUNDARY_CALL,
@@ -281,7 +282,7 @@ machine init_unbounded_helpers_80(
                 structural_args_hash: 900u64 + rev
             };
             // Installation scope op at (machine=10+rev, op=200+rev)
-            ops[80u64 + idx] = |iih|::ModuleOperation {
+            ops[80u64 + index] = |iih|::ModuleOperation {
                 machine_id: 10u64 + rev,
                 op_id: 200u64 + rev,
                 kind: |iih|::OP_BOUNDARY_CALL,
@@ -290,12 +291,12 @@ machine init_unbounded_helpers_80(
                 scalar_arg_count: 0u64,
                 structural_args_hash: 777u64 + rev
             };
-            regs[idx] = |iih|::InterruptRegistration {
+            registers[index] = |iih|::InterruptRegistration {
                 machine_id: 10u64 + rev,
                 op_id: 200u64 + rev,
                 installer_boundary: 600u64 + rev
             };
-            cbs[idx] = |iih|::InterruptCallback {
+            cbs[index] = |iih|::InterruptCallback {
                 machine_id: 10u64 + rev,
                 op_id: 200u64 + rev,
                 application_index: rev,
@@ -306,7 +307,7 @@ machine init_unbounded_helpers_80(
                 requirement_id: 800u64 + rev,
                 contract_commitment: 12345u64 + rev
             };
-            helpers[idx] = |iih|::CohortHelper {
+            helpers[index] = |iih|::CohortHelper {
                 site_machine: 10u64 + rev,
                 site_op: 100u64 + rev,
                 interrupt_kind: 3u64,
@@ -323,7 +324,7 @@ machine init_unbounded_helpers_80(
                 entry_thunk_placement_index: 2u64 + rev,
                 has_thunk_placement: 1u64
             };
-            init_unbounded_helpers_80(ops, regs, cbs, helpers, idx + 1u64)
+            init_unbounded_helpers_80(ops, registers, cbs, helpers, index + 1u64)
         },
         false -> {}
     }
@@ -332,16 +333,16 @@ machine init_unbounded_helpers_80(
 machine init_sync_80(
     target_machines: @mutable [u64],
     installed: @mutable [|iih|::BoundaryCallPair],
-    idx: u64
+    index: u64
 )
-    requires 80u64 <= target_machines.length && 80u64 <= installed.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires 80u64 <= target_machines.length && 80u64 <= installed.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         true -> {
-            let rev: u64 = 79u64 - idx;
-            target_machines[idx] = 1000u64 + rev;
-            installed[idx] = |iih|::BoundaryCallPair { boundary_id: 100u64 + idx, machine_id: 1000u64 + idx };
-            init_sync_80(target_machines, installed, idx + 1u64)
+            let rev: u64 = 79u64 - index;
+            target_machines[index] = 1000u64 + rev;
+            installed[index] = |iih|::BoundaryCallPair { boundary_id: 100u64 + index, machine_id: 1000u64 + index };
+            init_sync_80(target_machines, installed, index + 1u64)
         },
         false -> {}
     }
@@ -352,10 +353,10 @@ public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
     crashes? Trap
     reaches none {
     mutable ops: [|iih|::ModuleOperation; 160];
-    mutable regs: [|iih|::InterruptRegistration; 80];
+    mutable registers: [|iih|::InterruptRegistration; 80];
     mutable cbs: [|iih|::InterruptCallback; 80];
     mutable helpers: [|iih|::CohortHelper; 80];
-    init_unbounded_helpers_80(@mutable ops[..], @mutable regs[..], @mutable cbs[..], @mutable helpers[..], 0u64);
+    init_unbounded_helpers_80(@mutable ops[..], @mutable registers[..], @mutable cbs[..], @mutable helpers[..], 0u64);
 
     mutable op_order: [u64; 160];
     mutable reg_order: [u64; 80];
@@ -367,7 +368,7 @@ public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
         99u64,
         @helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable op_order[..],
         @mutable reg_order[..],
@@ -387,7 +388,7 @@ public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
         99u64,
         @helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable op_order[..],
         @mutable reg_order[..],
@@ -404,7 +405,7 @@ public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
         99u64,
         @helpers[..],
         @ops[..],
-        @regs[..],
+        @registers[..],
         @cbs[..],
         @mutable small_op_order[..],
         @mutable reg_order[..],

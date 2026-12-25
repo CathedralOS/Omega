@@ -43,55 +43,55 @@ public machine maximum(
 }
 
 public machine analyze(
-    a: @mutable Analysis
+    left_value: @mutable Analysis
 )
     terminates? {
-    a.status = 0 as + |numeric_policy|::Wrapping;
+    left_value.status = 0 as + |numeric_policy|::Wrapping;
     transition {
-        _ -> mean(a, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0)
+        _ -> mean(left_value, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0)
     }
 
     machine mean(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         column: u64 in |numeric_policy|::Wrapping,
         row: u64 in |numeric_policy|::Wrapping,
         sum: f64
     )
         terminates? {
         transition column < 4 {
-            true -> mean_row(a, column, row, sum),
-            false -> covariance(a, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0)
+            true -> mean_row(left, column, row, sum),
+            false -> covariance(left, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0)
         }
     }
 
     machine mean_row(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         column: u64 in |numeric_policy|::Wrapping,
         row: u64 in |numeric_policy|::Wrapping,
         sum: f64
     )
         terminates? {
-        let next: f64 = sum + (a.values[((row * 4 + column) % 64) as - |numeric_policy|::Wrapping] - a.values[(column % 4) as - |numeric_policy|::Wrapping]) / |float_operations|::F64::from_u64(a.rows as - |numeric_policy|::Wrapping);
-        transition row < a.rows && row < 16 {
-            true -> mean(a, column, row + 1, next),
-            false -> store_mean(a, column, sum)
+        let next: f64 = sum + (left.values[((row * 4 + column) % 64) as - |numeric_policy|::Wrapping] - left.values[(column % 4) as - |numeric_policy|::Wrapping]) / |float_operations|::F64::from_u64(left.rows as - |numeric_policy|::Wrapping);
+        transition row < left.rows && row < 16 {
+            true -> mean(left, column, row + 1, next),
+            false -> store_mean(left, column, sum)
         }
     }
 
     machine store_mean(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         column: u64 in |numeric_policy|::Wrapping,
         sum: f64
     )
         terminates? {
-        a.means[(column % 4) as - |numeric_policy|::Wrapping] = sum + a.values[(column % 4) as - |numeric_policy|::Wrapping];
+        left.means[(column % 4) as - |numeric_policy|::Wrapping] = sum + left.values[(column % 4) as - |numeric_policy|::Wrapping];
         transition {
-            _ -> mean(a, column + 1, 0 as + |numeric_policy|::Wrapping, 0.0)
+            _ -> mean(left, column + 1, 0 as + |numeric_policy|::Wrapping, 0.0)
         }
     }
 
     machine covariance(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
         row: u64 in |numeric_policy|::Wrapping,
@@ -99,209 +99,209 @@ public machine analyze(
     )
         terminates? {
         transition {
-            left >= 4 -> scale_column(a, 0 as + |numeric_policy|::Wrapping),
-            right >= 4 -> covariance(a, left + 1, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0),
-            row < a.rows && row < 16 -> product(a, left, right, row, sum),
-            _ -> store_covariance(a, left, right, sum)
+            left >= 4 -> scale_column(first, 0 as + |numeric_policy|::Wrapping),
+            right >= 4 -> covariance(first, left + 1, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0),
+            row < first.rows && row < 16 -> product(first, left, right, row, sum),
+            _ -> store_covariance(first, left, right, sum)
         }
     }
 
     machine product(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
         row: u64 in |numeric_policy|::Wrapping,
         sum: f64
     )
         terminates? {
-        let x: f64 = a.values[((row * 4 + left) % 64) as - |numeric_policy|::Wrapping] - a.means[(left % 4) as - |numeric_policy|::Wrapping];
-        let y: f64 = a.values[((row * 4 + right) % 64) as - |numeric_policy|::Wrapping] - a.means[(right % 4) as - |numeric_policy|::Wrapping];
-        let next: f64 = sum + x * y / (|float_operations|::F64::from_u64(a.rows as - |numeric_policy|::Wrapping) - 1.0);
+        let first_value: f64 = first.values[((row * 4 + left) % 64) as - |numeric_policy|::Wrapping] - first.means[(left % 4) as - |numeric_policy|::Wrapping];
+        let second_value: f64 = first.values[((row * 4 + right) % 64) as - |numeric_policy|::Wrapping] - first.means[(right % 4) as - |numeric_policy|::Wrapping];
+        let next: f64 = sum + first_value * second_value / (|float_operations|::F64::from_u64(first.rows as - |numeric_policy|::Wrapping) - 1.0);
         transition {
-            _ -> covariance(a, left, right, row + 1, next)
+            _ -> covariance(first, left, right, row + 1, next)
         }
     }
 
     machine store_covariance(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
         sum: f64
     )
         terminates? {
-        a.covariance[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping] = sum;
+        first.covariance[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping] = sum;
         transition sum - sum == 0.0 {
-            true -> covariance(a, left, right + 1, 0 as + |numeric_policy|::Wrapping, 0.0),
-            false -> numerical(a)
+            true -> covariance(first, left, right + 1, 0 as + |numeric_policy|::Wrapping, 0.0),
+            false -> numerical(first)
         }
     }
 
     machine scale_column(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition column < 4 {
-            true -> select_scale(a, column),
-            false -> matrix(a, 0 as + |numeric_policy|::Wrapping)
+            true -> select_scale(left, column),
+            false -> matrix(left, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine select_scale(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition a.mode == 1 && column < a.features {
-            true -> correlation_scale(a, column),
-            false -> unit_scale(a, column)
+        transition left.mode == 1 && column < left.features {
+            true -> correlation_scale(left, column),
+            false -> unit_scale(left, column)
         }
     }
 
     machine correlation_scale(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition a.covariance[((column * 5) % 16) as - |numeric_policy|::Wrapping] > 0.0 {
-            true -> nonconstant(a, column),
-            false -> constant(a)
+        transition left.covariance[((column * 5) % 16) as - |numeric_policy|::Wrapping] > 0.0 {
+            true -> nonconstant(left, column),
+            false -> constant(left)
         }
     }
 
     machine nonconstant(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        a.scales[(column % 4) as - |numeric_policy|::Wrapping] = |math|::sqrt_f64(a.covariance[((column * 5) % 16) as - |numeric_policy|::Wrapping]);
+        left.scales[(column % 4) as - |numeric_policy|::Wrapping] = |math|::sqrt_f64(left.covariance[((column * 5) % 16) as - |numeric_policy|::Wrapping]);
         transition {
-            _ -> scale_column(a, column + 1)
+            _ -> scale_column(left, column + 1)
         }
     }
 
     machine unit_scale(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        a.scales[(column % 4) as - |numeric_policy|::Wrapping] = 1.0;
+        left.scales[(column % 4) as - |numeric_policy|::Wrapping] = 1.0;
         transition {
-            _ -> scale_column(a, column + 1)
+            _ -> scale_column(left, column + 1)
         }
     }
 
     machine matrix(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition index < 16 {
-            true -> matrix_element(a, index),
-            false -> center(a, 0 as + |numeric_policy|::Wrapping)
+            true -> matrix_element(left, index),
+            false -> center(left, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine matrix_element(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let value: f64 = a.covariance[(index % 16) as - |numeric_policy|::Wrapping] / a.scales[((index / 4) % 4) as - |numeric_policy|::Wrapping] / a.scales[(index % 4) as - |numeric_policy|::Wrapping];
-        a.matrix[(index % 16) as - |numeric_policy|::Wrapping] = value;
-        a.work[(index % 16) as - |numeric_policy|::Wrapping] = value;
+        let value: f64 = left.covariance[(index % 16) as - |numeric_policy|::Wrapping] / left.scales[((index / 4) % 4) as - |numeric_policy|::Wrapping] / left.scales[(index % 4) as - |numeric_policy|::Wrapping];
+        left.matrix[(index % 16) as - |numeric_policy|::Wrapping] = value;
+        left.work[(index % 16) as - |numeric_policy|::Wrapping] = value;
         transition index / 4 == index % 4 {
-            true -> diagonal(a, index),
-            false -> off_diagonal(a, index)
+            true -> diagonal(left, index),
+            false -> off_diagonal(left, index)
         }
     }
 
     machine diagonal(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        a.vectors[(index % 16) as - |numeric_policy|::Wrapping] = 1.0;
+        left.vectors[(index % 16) as - |numeric_policy|::Wrapping] = 1.0;
         transition {
-            _ -> matrix(a, index + 1)
+            _ -> matrix(left, index + 1)
         }
     }
 
     machine off_diagonal(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        a.vectors[(index % 16) as - |numeric_policy|::Wrapping] = 0.0;
+        left.vectors[(index % 16) as - |numeric_policy|::Wrapping] = 0.0;
         transition {
-            _ -> matrix(a, index + 1)
+            _ -> matrix(left, index + 1)
         }
     }
 
     machine center(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition index < 64 {
-            true -> centered(a, index),
-            false -> sweep(a, 0 as + |numeric_policy|::Wrapping)
+            true -> centered(left, index),
+            false -> sweep(left, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine centered(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        a.centered[(index % 64) as - |numeric_policy|::Wrapping] = (a.values[(index % 64) as - |numeric_policy|::Wrapping] - a.means[(index % 4) as - |numeric_policy|::Wrapping]) / a.scales[(index % 4) as - |numeric_policy|::Wrapping];
+        left.centered[(index % 64) as - |numeric_policy|::Wrapping] = (left.values[(index % 64) as - |numeric_policy|::Wrapping] - left.means[(index % 4) as - |numeric_policy|::Wrapping]) / left.scales[(index % 4) as - |numeric_policy|::Wrapping];
         transition {
-            _ -> center(a, index + 1)
+            _ -> center(left, index + 1)
         }
     }
 
     machine sweep(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         iteration: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition iteration < 40 {
-            true -> pair(a, iteration, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping),
-            false -> eigenvalues(a, 0 as + |numeric_policy|::Wrapping)
+            true -> pair(left, iteration, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping),
+            false -> eigenvalues(left, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine pair(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         iteration: u64 in |numeric_policy|::Wrapping,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition {
-            left >= 3 -> sweep(a, iteration + 1),
-            right >= 4 -> pair(a, iteration, left + 1, left + 2),
-            _ -> rotation(a, iteration, left, right)
+            left >= 3 -> sweep(first, iteration + 1),
+            right >= 4 -> pair(first, iteration, left + 1, left + 2),
+            _ -> rotation(first, iteration, left, right)
         }
     }
 
     machine rotation(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         iteration: u64 in |numeric_policy|::Wrapping,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping
     )
         requires left < 4 && right < 4
         terminates? {
-        let cross: f64 = a.work[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping];
+        let cross: f64 = first.work[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping];
         transition cross != 0.0 {
-            true -> parameters(a, iteration, left, right, cross),
-            false -> pair(a, iteration, left, right + 1)
+            true -> parameters(first, iteration, left, right, cross),
+            false -> pair(first, iteration, left, right + 1)
         }
     }
 
     machine parameters(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         iteration: u64 in |numeric_policy|::Wrapping,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
@@ -309,19 +309,19 @@ public machine analyze(
     )
         requires left < 4 && right < 4
         terminates? {
-        let difference: f64 = (a.work[((right * 5) % 16) as - |numeric_policy|::Wrapping] - a.work[((left * 5) % 16) as - |numeric_policy|::Wrapping]) / 2.0;
+        let difference: f64 = (first.work[((right * 5) % 16) as - |numeric_policy|::Wrapping] - first.work[((left * 5) % 16) as - |numeric_policy|::Wrapping]) / 2.0;
         let norm: f64 = maximum(absolute(difference), absolute(cross));
-        let d: f64 = difference / norm;
-        let b: f64 = cross / norm;
-        let length: f64 = |math|::sqrt_f64(d * d + b * b);
-        transition d >= 0.0 {
-            true -> tangent(a, iteration, left, right, b / (d + length)),
-            false -> tangent(a, iteration, left, right, b / (d - length))
+        let depth: f64 = difference / norm;
+        let second: f64 = cross / norm;
+        let length: f64 = |math|::sqrt_f64(depth * depth + second * second);
+        transition depth >= 0.0 {
+            true -> tangent(first, iteration, left, right, second / (depth + length)),
+            false -> tangent(first, iteration, left, right, second / (depth - length))
         }
     }
 
     machine tangent(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         iteration: u64 in |numeric_policy|::Wrapping,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
@@ -331,18 +331,18 @@ public machine analyze(
         terminates? {
         let cosine: f64 = 1.0 / |math|::sqrt_f64(1.0 + tangent * tangent);
         let sine: f64 = tangent * cosine;
-        let cross: f64 = a.work[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping];
-        a.work[((left * 5) % 16) as - |numeric_policy|::Wrapping] = a.work[((left * 5) % 16) as - |numeric_policy|::Wrapping] - tangent * cross;
-        a.work[((right * 5) % 16) as - |numeric_policy|::Wrapping] = a.work[((right * 5) % 16) as - |numeric_policy|::Wrapping] + tangent * cross;
-        a.work[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping] = 0.0;
-        a.work[((right * 4 + left) % 16) as - |numeric_policy|::Wrapping] = 0.0;
+        let cross: f64 = first.work[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping];
+        first.work[((left * 5) % 16) as - |numeric_policy|::Wrapping] = first.work[((left * 5) % 16) as - |numeric_policy|::Wrapping] - tangent * cross;
+        first.work[((right * 5) % 16) as - |numeric_policy|::Wrapping] = first.work[((right * 5) % 16) as - |numeric_policy|::Wrapping] + tangent * cross;
+        first.work[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping] = 0.0;
+        first.work[((right * 4 + left) % 16) as - |numeric_policy|::Wrapping] = 0.0;
         transition {
-            _ -> rotate_row(a, iteration, left, right, cosine, sine, 0 as + |numeric_policy|::Wrapping)
+            _ -> rotate_row(first, iteration, left, right, cosine, sine, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine rotate_row(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         iteration: u64 in |numeric_policy|::Wrapping,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
@@ -352,13 +352,13 @@ public machine analyze(
     )
         terminates? {
         transition row < 4 {
-            true -> rotate_vector(a, iteration, left, right, cosine, sine, row),
-            false -> pair(a, iteration, left, right + 1)
+            true -> rotate_vector(first, iteration, left, right, cosine, sine, row),
+            false -> pair(first, iteration, left, right + 1)
         }
     }
 
     machine rotate_vector(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         iteration: u64 in |numeric_policy|::Wrapping,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
@@ -367,18 +367,18 @@ public machine analyze(
         row: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let x: f64 = a.vectors[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping];
-        let y: f64 = a.vectors[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping];
-        a.vectors[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping] = cosine * x - sine * y;
-        a.vectors[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping] = sine * x + cosine * y;
+        let first_value: f64 = first.vectors[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping];
+        let second_value: f64 = first.vectors[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping];
+        first.vectors[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping] = cosine * first_value - sine * second_value;
+        first.vectors[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping] = sine * first_value + cosine * second_value;
         transition row != left && row != right {
-            true -> rotate_matrix(a, iteration, left, right, cosine, sine, row),
-            false -> rotate_row(a, iteration, left, right, cosine, sine, row + 1)
+            true -> rotate_matrix(first, iteration, left, right, cosine, sine, row),
+            false -> rotate_row(first, iteration, left, right, cosine, sine, row + 1)
         }
     }
 
     machine rotate_matrix(
-        a: @mutable Analysis,
+        left_value: @mutable Analysis,
         iteration: u64 in |numeric_policy|::Wrapping,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
@@ -387,191 +387,191 @@ public machine analyze(
         row: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let x: f64 = a.work[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping];
-        let y: f64 = a.work[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping];
-        let first: f64 = cosine * x - sine * y;
-        let second: f64 = sine * x + cosine * y;
-        a.work[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping] = first;
-        a.work[((left * 4 + row) % 16) as - |numeric_policy|::Wrapping] = first;
-        a.work[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping] = second;
-        a.work[((right * 4 + row) % 16) as - |numeric_policy|::Wrapping] = second;
+        let first_value: f64 = left_value.work[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping];
+        let second_value: f64 = left_value.work[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping];
+        let first: f64 = cosine * first_value - sine * second_value;
+        let second: f64 = sine * first_value + cosine * second_value;
+        left_value.work[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping] = first;
+        left_value.work[((left * 4 + row) % 16) as - |numeric_policy|::Wrapping] = first;
+        left_value.work[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping] = second;
+        left_value.work[((right * 4 + row) % 16) as - |numeric_policy|::Wrapping] = second;
         transition {
-            _ -> rotate_row(a, iteration, left, right, cosine, sine, row + 1)
+            _ -> rotate_row(left_value, iteration, left, right, cosine, sine, row + 1)
         }
     }
 
     machine eigenvalues(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition index < 4 {
-            true -> eigenvalue(a, index),
-            false -> sort(a, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping)
+            true -> eigenvalue(left, index),
+            false -> sort(left, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine eigenvalue(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        a.eigenvalues[(index % 4) as - |numeric_policy|::Wrapping] = maximum(0.0, a.work[((index * 5) % 16) as - |numeric_policy|::Wrapping]);
+        left.eigenvalues[(index % 4) as - |numeric_policy|::Wrapping] = maximum(0.0, left.work[((index * 5) % 16) as - |numeric_policy|::Wrapping]);
         transition {
-            _ -> eigenvalues(a, index + 1)
+            _ -> eigenvalues(left, index + 1)
         }
     }
 
     machine sort(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition {
-            left >= 3 -> fractions(a, 0 as + |numeric_policy|::Wrapping),
-            right >= 4 -> sort(a, left + 1, left + 2),
-            _ -> compare(a, left, right)
+            left >= 3 -> fractions(first, 0 as + |numeric_policy|::Wrapping),
+            right >= 4 -> sort(first, left + 1, left + 2),
+            _ -> compare(first, left, right)
         }
     }
 
     machine compare(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition a.eigenvalues[(right % 4) as - |numeric_policy|::Wrapping] > a.eigenvalues[(left % 4) as - |numeric_policy|::Wrapping] {
-            true -> swap(a, left, right),
-            false -> sort(a, left, right + 1)
+        transition first.eigenvalues[(right % 4) as - |numeric_policy|::Wrapping] > first.eigenvalues[(left % 4) as - |numeric_policy|::Wrapping] {
+            true -> swap(first, left, right),
+            false -> sort(first, left, right + 1)
         }
     }
 
     machine swap(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let value: f64 = a.eigenvalues[(left % 4) as - |numeric_policy|::Wrapping];
-        a.eigenvalues[(left % 4) as - |numeric_policy|::Wrapping] = a.eigenvalues[(right % 4) as - |numeric_policy|::Wrapping];
-        a.eigenvalues[(right % 4) as - |numeric_policy|::Wrapping] = value;
+        let value: f64 = first.eigenvalues[(left % 4) as - |numeric_policy|::Wrapping];
+        first.eigenvalues[(left % 4) as - |numeric_policy|::Wrapping] = first.eigenvalues[(right % 4) as - |numeric_policy|::Wrapping];
+        first.eigenvalues[(right % 4) as - |numeric_policy|::Wrapping] = value;
         transition {
-            _ -> swap_vector(a, left, right, 0 as + |numeric_policy|::Wrapping)
+            _ -> swap_vector(first, left, right, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine swap_vector(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
         row: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition row < 4 {
-            true -> swap_element(a, left, right, row),
-            false -> sort(a, left, right + 1)
+            true -> swap_element(first, left, right, row),
+            false -> sort(first, left, right + 1)
         }
     }
 
     machine swap_element(
-        a: @mutable Analysis,
+        first: @mutable Analysis,
         left: u64 in |numeric_policy|::Wrapping,
         right: u64 in |numeric_policy|::Wrapping,
         row: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let value: f64 = a.vectors[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping];
-        a.vectors[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping] = a.vectors[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping];
-        a.vectors[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping] = value;
+        let value: f64 = first.vectors[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping];
+        first.vectors[((row * 4 + left) % 16) as - |numeric_policy|::Wrapping] = first.vectors[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping];
+        first.vectors[((row * 4 + right) % 16) as - |numeric_policy|::Wrapping] = value;
         transition {
-            _ -> swap_vector(a, left, right, row + 1)
+            _ -> swap_vector(first, left, right, row + 1)
         }
     }
 
     machine fractions(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition index < 4 {
-            true -> fraction(a, index),
-            false -> scores(a, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0)
+            true -> fraction(left, index),
+            false -> scores(left, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0)
         }
     }
 
     machine fraction(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let total: f64 = normalized_total(a);
+        let total: f64 = normalized_total(left);
         transition total > 0.0 {
-            true -> nonzero_fraction(a, index, total),
-            false -> zero_fraction(a, index)
+            true -> nonzero_fraction(left, index, total),
+            false -> zero_fraction(left, index)
         }
     }
 
     machine nonzero_fraction(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping,
         total: f64
     )
         terminates? {
-        a.explained[(index % 4) as - |numeric_policy|::Wrapping] = (a.eigenvalues[(index % 4) as - |numeric_policy|::Wrapping] / a.eigenvalues[0]) / total;
+        left.explained[(index % 4) as - |numeric_policy|::Wrapping] = (left.eigenvalues[(index % 4) as - |numeric_policy|::Wrapping] / left.eigenvalues[0]) / total;
         transition {
-            _ -> fractions(a, index + 1)
+            _ -> fractions(left, index + 1)
         }
     }
 
     machine zero_fraction(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        a.explained[(index % 4) as - |numeric_policy|::Wrapping] = 0.0;
+        left.explained[(index % 4) as - |numeric_policy|::Wrapping] = 0.0;
         transition {
-            _ -> fractions(a, index + 1)
+            _ -> fractions(left, index + 1)
         }
     }
 
     machine scores(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping,
         column: u64 in |numeric_policy|::Wrapping,
         sum: f64
     )
         terminates? {
-        let next: f64 = sum + a.centered[(((index / 4) * 4 + column) % 64) as - |numeric_policy|::Wrapping] * a.vectors[((column * 4 + index % 4) % 16) as - |numeric_policy|::Wrapping];
+        let next: f64 = sum + left.centered[(((index / 4) * 4 + column) % 64) as - |numeric_policy|::Wrapping] * left.vectors[((column * 4 + index % 4) % 16) as - |numeric_policy|::Wrapping];
         transition {
             index >= 64 -> done(),
-            column < 4 -> scores(a, index, column + 1, next),
-            _ -> score(a, index, sum)
+            column < 4 -> scores(left, index, column + 1, next),
+            _ -> score(left, index, sum)
         }
     }
 
     machine score(
-        a: @mutable Analysis,
+        left: @mutable Analysis,
         index: u64 in |numeric_policy|::Wrapping,
         sum: f64
     )
         terminates? {
-        a.scores[(index % 64) as - |numeric_policy|::Wrapping] = sum;
+        left.scores[(index % 64) as - |numeric_policy|::Wrapping] = sum;
         transition {
-            _ -> scores(a, index + 1, 0 as + |numeric_policy|::Wrapping, 0.0)
+            _ -> scores(left, index + 1, 0 as + |numeric_policy|::Wrapping, 0.0)
         }
     }
 
     machine constant(
-        a: @mutable Analysis
+        left: @mutable Analysis
     ) {
-        a.status = 65 as + |numeric_policy|::Wrapping;
+        left.status = 65 as + |numeric_policy|::Wrapping;
     }
 
     machine numerical(
-        a: @mutable Analysis
+        left: @mutable Analysis
     ) {
-        a.status = 66 as + |numeric_policy|::Wrapping;
+        left.status = 66 as + |numeric_policy|::Wrapping;
     }
 
     machine done() {
@@ -580,17 +580,17 @@ public machine analyze(
 
 // Normalize before summing: a finite spectrum can have an unrepresentable trace.
 machine normalized_total(
-    a: @Analysis
+    left: @Analysis
 ) -> f64 {
-    transition a.eigenvalues[0] > 0.0 {
-        true -> sum(a),
+    transition left.eigenvalues[0] > 0.0 {
+        true -> sum(left),
         false -> zero()
     }
 
     machine sum(
-        a: @Analysis
+        left: @Analysis
     ) -> f64 {
-        1.0 + a.eigenvalues[1] / a.eigenvalues[0] + a.eigenvalues[2] / a.eigenvalues[0] + a.eigenvalues[3] / a.eigenvalues[0]
+        1.0 + left.eigenvalues[1] / left.eigenvalues[0] + left.eigenvalues[2] / left.eigenvalues[0] + left.eigenvalues[3] / left.eigenvalues[0]
     }
 
     machine zero(

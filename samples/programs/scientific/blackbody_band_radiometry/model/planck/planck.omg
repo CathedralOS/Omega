@@ -83,24 +83,24 @@ public machine integral(
 }
 
 machine kernel(
-    x: f64,
+    first_value: f64,
     contrast: f64,
     difference: bool8
 ) -> f64 {
-    let decay: f64 = exponential(0.0 - x);
-    let numerator: f64 = x * x * x * decay;
+    let decay: f64 = exponential(0.0 - first_value);
+    let numerator: f64 = first_value * first_value * first_value * decay;
     transition difference {
-        true -> net(x, contrast, decay, numerator),
+        true -> net(first_value, contrast, decay, numerator),
         false -> (numerator / (1.0 - decay))
     }
 
     machine net(
-        x: f64,
+        first_value: f64,
         contrast: f64,
         decay: f64,
         numerator: f64
     ) -> f64 {
-        let delta: f64 = x * contrast;
+        let delta: f64 = first_value * contrast;
         let excess: f64 = one_minus_decay(delta);
         let denominator: f64 = (1.0 - decay) * (1.0 - decay + decay * excess);
         numerator * excess / denominator

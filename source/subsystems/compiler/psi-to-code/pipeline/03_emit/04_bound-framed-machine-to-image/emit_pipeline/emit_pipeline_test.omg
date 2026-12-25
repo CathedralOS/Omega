@@ -1297,7 +1297,7 @@ public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
 
     // 1. Unadmitted bound program fails closed.
     bufs.bound.admitted = false;
-    let r1: |emitter|::EmittedNativeImage = emit_image(
+    let second_value: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         @bufs.bf_functions[..],
         @bufs.bf_parameter_moves[..],
@@ -1310,7 +1310,7 @@ public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(!r1.admitted && r1.status == |emitter|::EMIT_REFUSAL_NOT_ADMITTED);
+    require_ok(!second_value.admitted && second_value.status == |emitter|::EMIT_REFUSAL_NOT_ADMITTED);
 
     // 2. Arch mismatch (x86-64 bound program with macOS ARM64 profile) fails closed.
     bufs.bound.admitted = true;
@@ -1898,9 +1898,9 @@ public machine test_hosted_frame_growth(
     bufs.bf_functions[1].frame_size_bytes = 8208;
     bufs.bf_functions[1].callee_saved_mask = 1u32 << 3u32;
     bufs.bf_functions[1].callee_saved_count = 1;
-    let x: u64 = helper_start(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
-    require_ok(x <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - x >= 31);
-    let code: @[u8] = @bufs.workspace.text_bytes[x..x + 31];
+    let first_value: u64 = helper_start(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_ok(first_value <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - first_value >= 31);
+    let code: @[u8] = @bufs.workspace.text_bytes[first_value..first_value + 31];
     require_ok(checked_word(code, 0) == 0xec814853);
     require_ok(checked_word(code, 4) == 4088 && checked_word(code, 8) == 0x00243c80);
     require_ok(checked_word(code, 15) == 4096 && checked_word(code, 19) == 0x00243c80);
@@ -2368,8 +2368,8 @@ public machine test_packed_memory_spilled_pointer_value_and_result(
         require_ok(image.admitted && image.encoded_instruction_count == 6);
 
         // A malformed bound row cannot use the byte scratch as the pointer.
-        let regs: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
-        bufs.bf_instructions[3].source_left_preg = regs.right;
+        let registers: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
+        bufs.bf_instructions[3].source_left_preg = registers.right;
         bufs.bf_instructions[3].source_left_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
         let invalid: |emitter|::EmittedNativeImage = emit_image(
             @bufs.bound,
@@ -3737,30 +3737,30 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     require_ok(!bad_cond_x64.admitted && bad_cond_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 
     machine verify_all_conds(
-        b: @mutable EmitTestBuffers,
+        buffer: @mutable EmitTestBuffers,
         x64_jccs: @[u8],
         arm_conds: @[u8],
-        idx: u64
+        index: u64
     )
-        requires x64_jccs.length <= 16u64 && x64_jccs.length == arm_conds.length && idx <= x64_jccs.length
-        terminates by x64_jccs.length - idx
+        requires x64_jccs.length <= 16u64 && x64_jccs.length == arm_conds.length && index <= x64_jccs.length
+        terminates by x64_jccs.length - index
         crashes? Trap {
-        transition idx < x64_jccs.length {
+        transition index < x64_jccs.length {
             false -> {},
             true -> {
-                let cond_kind: u64 = idx + 2u64;
+                let cond_kind: u64 = index + 2u64;
                 seed_three_block_branch_cfg(
                     |bound_ir|::BOUND_ARCH_X86_64,
-                    @mutable b.bound,
-                    @mutable b.bf_functions[..],
-                    @mutable b.bf_parameter_moves[..],
-                    @mutable b.bf_blocks[..],
-                    @mutable b.bf_instructions[..],
-                    @mutable b.bf_terminators[..],
-                    @mutable b.bf_trapping[..],
-                    @mutable b.bf_arg_rows[..]
+                    @mutable buffer.bound,
+                    @mutable buffer.bf_functions[..],
+                    @mutable buffer.bf_parameter_moves[..],
+                    @mutable buffer.bf_blocks[..],
+                    @mutable buffer.bf_instructions[..],
+                    @mutable buffer.bf_terminators[..],
+                    @mutable buffer.bf_trapping[..],
+                    @mutable buffer.bf_arg_rows[..]
                 );
-                b.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+                buffer.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
                     opcode: |machine_forms|::OP_CMP_RR,
                     destination_preg: |bound_ir|::PHYS_REG_NONE,
                     destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -3770,7 +3770,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
                     ..
                 };
-                b.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
+                buffer.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
                     terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
                     branch_condition_kind: cond_kind,
                     taken_target_block: 3u64,
@@ -3778,33 +3778,33 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     ..
                 };
                 let x64_res: |emitter|::EmittedNativeImage = emit_image(
-                    @b.bound,
-                    @b.bf_functions[..],
-                    @b.bf_parameter_moves[..],
-                    @b.bf_blocks[..],
-                    @b.bf_instructions[..],
-                    @b.bf_terminators[..],
-                    @b.bf_trapping[..],
-                    @b.bf_arg_rows[..],
+                    @buffer.bound,
+                    @buffer.bf_functions[..],
+                    @buffer.bf_parameter_moves[..],
+                    @buffer.bf_blocks[..],
+                    @buffer.bf_instructions[..],
+                    @buffer.bf_terminators[..],
+                    @buffer.bf_trapping[..],
+                    @buffer.bf_arg_rows[..],
                     |target_profile_mod|::PROFILE_LINUX_X64,
-                    @mutable b.workspace,
-                    @mutable b.image_output[..]
+                    @mutable buffer.workspace,
+                    @mutable buffer.image_output[..]
                 );
-                require_ok(x64_res.admitted && b.workspace.state.patch_count == 1u64);
-                require_ok(b.workspace.text_bytes[3] == 15u8 && b.workspace.text_bytes[4] == x64_jccs[idx]);
+                require_ok(x64_res.admitted && buffer.workspace.state.patch_count == 1u64);
+                require_ok(buffer.workspace.text_bytes[3] == 15u8 && buffer.workspace.text_bytes[4] == x64_jccs[index]);
 
                 seed_three_block_branch_cfg(
                     |bound_ir|::BOUND_ARCH_AARCH64,
-                    @mutable b.bound,
-                    @mutable b.bf_functions[..],
-                    @mutable b.bf_parameter_moves[..],
-                    @mutable b.bf_blocks[..],
-                    @mutable b.bf_instructions[..],
-                    @mutable b.bf_terminators[..],
-                    @mutable b.bf_trapping[..],
-                    @mutable b.bf_arg_rows[..]
+                    @mutable buffer.bound,
+                    @mutable buffer.bf_functions[..],
+                    @mutable buffer.bf_parameter_moves[..],
+                    @mutable buffer.bf_blocks[..],
+                    @mutable buffer.bf_instructions[..],
+                    @mutable buffer.bf_terminators[..],
+                    @mutable buffer.bf_trapping[..],
+                    @mutable buffer.bf_arg_rows[..]
                 );
-                b.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
+                buffer.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
                     opcode: |machine_forms|::OP_CMP_RR,
                     destination_preg: |bound_ir|::PHYS_REG_NONE,
                     destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -3814,7 +3814,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
                     ..
                 };
-                b.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
+                buffer.bf_terminators[0] = |bound_ir|::BoundTerminatorEntry {
                     terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
                     branch_condition_kind: cond_kind,
                     taken_target_block: 3u64,
@@ -3822,22 +3822,22 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     ..
                 };
                 let arm_res: |emitter|::EmittedNativeImage = emit_image(
-                    @b.bound,
-                    @b.bf_functions[..],
-                    @b.bf_parameter_moves[..],
-                    @b.bf_blocks[..],
-                    @b.bf_instructions[..],
-                    @b.bf_terminators[..],
-                    @b.bf_trapping[..],
-                    @b.bf_arg_rows[..],
+                    @buffer.bound,
+                    @buffer.bf_functions[..],
+                    @buffer.bf_parameter_moves[..],
+                    @buffer.bf_blocks[..],
+                    @buffer.bf_instructions[..],
+                    @buffer.bf_terminators[..],
+                    @buffer.bf_trapping[..],
+                    @buffer.bf_arg_rows[..],
                     |target_profile_mod|::PROFILE_LINUX_ARM64,
-                    @mutable b.workspace,
-                    @mutable b.image_output[..]
+                    @mutable buffer.workspace,
+                    @mutable buffer.image_output[..]
                 );
-                require_ok(arm_res.admitted && b.workspace.state.patch_count == 1u64);
+                require_ok(arm_res.admitted && buffer.workspace.state.patch_count == 1u64);
                 // CMP x0, x1 is 4 bytes; B.cond starts at byte 4, low nibble is cond[3:0].
-                require_ok((b.workspace.text_bytes[4] & 15u8) == arm_conds[idx]);
-                verify_all_conds(b, x64_jccs, arm_conds, idx + 1u64)
+                require_ok((buffer.workspace.text_bytes[4] & 15u8) == arm_conds[index]);
+                verify_all_conds(buffer, x64_jccs, arm_conds, index + 1u64)
             }
         }
     }
@@ -8101,14 +8101,14 @@ machine check_shift_series(
 machine fill_page(
     bound: @mutable |bound_ir|::BoundFramedMachineProgram,
     bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    i: u64
+    index: u64
 )
-    requires i <= 412 && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    terminates by 412 - i {
-    transition i < 412 {
+    requires index <= 412 && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    terminates by 412 - index {
+    transition index < 412 {
         true -> {
-            bf_instructions[i] = |bound_ir|::BoundInstructionEntry {
-                opcode: match i < 409 {
+            bf_instructions[index] = |bound_ir|::BoundInstructionEntry {
+                opcode: match index < 409 {
                     true -> |machine_forms|::OP_MOV_IMM64,
                     false -> |machine_forms|::OP_NOP
                 },
@@ -8118,7 +8118,7 @@ machine fill_page(
                 immediate_value: 0x1234567887654321u64,
                 ..
             };
-            fill_page(bound, bf_instructions, i + 1)
+            fill_page(bound, bf_instructions, index + 1)
         },
         false -> {}
     }
@@ -8761,10 +8761,10 @@ public machine test_direct_result_pair_swaps_and_spills(
         @mutable bufs.image_output[..]
     );
     require_ok(x64.admitted);
-    let x: u64 = (bufs.workspace.call_patch_offsets[0] as u64) +| 4;
+    let first_value: u64 = (bufs.workspace.call_patch_offsets[0] as u64) +| 4;
     // mov r11,rax / mov rax,rdx / mov rdx,r11
     let x_swap: [u8; 9] = [0x49, 0x89, 0xc3, 0x48, 0x89, 0xd0, 0x4c, 0x89, 0xda];
-    require_ok(matches(@bufs.workspace.text_bytes[..], x, @x_swap[..], 0));
+    require_ok(matches(@bufs.workspace.text_bytes[..], first_value, @x_swap[..], 0));
     seed_two_function_call_program(
         |bound_ir|::BOUND_ARCH_AARCH64,
         @mutable bufs.bound,
@@ -8794,12 +8794,12 @@ public machine test_direct_result_pair_swaps_and_spills(
         @mutable bufs.image_output[..]
     );
     require_ok(arm.admitted);
-    let a: u64 = (bufs.workspace.call_patch_offsets[0] as u64) +| 4;
+    let left: u64 = (bufs.workspace.call_patch_offsets[0] as u64) +| 4;
     // mov x15,x0 / mov x0,x1 / mov x1,x15
     let a_swap: [u8; 12] = [
         0xef, 0x03, 0x00, 0xaa, 0xe0, 0x03, 0x01, 0xaa, 0xe1, 0x03, 0x0f, 0xaa
     ];
-    require_ok(matches(@bufs.workspace.text_bytes[..], a, @a_swap[..], 0));
+    require_ok(matches(@bufs.workspace.text_bytes[..], left, @a_swap[..], 0));
     bufs.bf_instructions[0].high_result = |bound_ir|::ResultHome {
         present: true,
         preg: |bound_ir|::PHYS_REG_NONE,
@@ -9617,7 +9617,7 @@ machine run_alpha_chain_batches(
     mutable no_slots: [|thk|::SlotCallSite; 0];
     let _no_opts_chain: |selections|::OptimizationSelections = no_opts;
     let _no_slots_len: u64 = no_slots.length;
-    let res: |emitter|::EmittedNativeImage = |alpha_image|::emit_alpha_batched_image(
+    let outcome: |emitter|::EmittedNativeImage = |alpha_image|::emit_alpha_batched_image(
         text_store,
         bound,
         bf_functions,
@@ -9635,7 +9635,7 @@ machine run_alpha_chain_batches(
         first_index,
         total_functions
     );
-    transition batch_count < remaining && !res.admitted && res.status == |emitter|::EMIT_BATCH_PENDING {
+    transition batch_count < remaining && !outcome.admitted && outcome.status == |emitter|::EMIT_BATCH_PENDING {
         true ->
             run_alpha_chain_batches(
                 bound,
@@ -9662,7 +9662,7 @@ machine run_alpha_chain_batches(
                 first_index + batch_count,
                 total_functions
             ),
-        false -> res
+        false -> outcome
     }
 }
 
@@ -9987,16 +9987,16 @@ machine bytes_contain_at(
     machine match_here(
         hay: @[u8],
         ndl: @[u8],
-        off: u64,
-        idx: u64
+        offset: u64,
+        index: u64
     ) -> bool8
-        requires idx <= ndl.length && off <= hay.length && ndl.length <= hay.length - off
-        terminates by ndl.length - idx {
-        transition idx < ndl.length {
+        requires index <= ndl.length && offset <= hay.length && ndl.length <= hay.length - offset
+        terminates by ndl.length - index {
+        transition index < ndl.length {
             false -> true,
             true ->
-                match hay[off + idx] == ndl[idx] {
-                    true -> match_here(hay, ndl, off, idx + 1u64),
+                match hay[offset + index] == ndl[index] {
+                    true -> match_here(hay, ndl, offset, index + 1u64),
                     false -> false
                 }
         }
@@ -10446,39 +10446,39 @@ public machine test_emit_macho_external_imports_and_refusals(
 
     machine find_call_ind(
         bytes: @[u8],
-        pos: u64,
+        position: u64,
         end: u64
     ) -> u64
-        requires pos <= end, end <= bytes.length
-        terminates by end - pos {
-        transition pos < end && end - pos >= 6u64 && bytes.length >= 2u64 && pos <= bytes.length - 2u64 {
+        requires position <= end, end <= bytes.length
+        terminates by end - position {
+        transition position < end && end - position >= 6u64 && bytes.length >= 2u64 && position <= bytes.length - 2u64 {
             false -> end,
             true ->
-                match bytes[pos] == 255u8 && bytes[pos + 1u64] == 21u8 {
-                    true -> pos,
-                    false -> find_call_ind(bytes, pos + 1u64, end)
+                match bytes[position] == 255u8 && bytes[position + 1u64] == 21u8 {
+                    true -> position,
+                    false -> find_call_ind(bytes, position + 1u64, end)
                 }
         }
     }
 
     machine has_load_cmd(
         bytes: @[u8],
-        pos: u64,
+        position: u64,
         remaining: u32,
         wanted: u32
     ) -> bool8
         terminates by remaining as u64 {
-        transition remaining == 0u32 || bytes.length < 8u64 || pos > bytes.length - 8u64 {
+        transition remaining == 0u32 || bytes.length < 8u64 || position > bytes.length - 8u64 {
             true -> false,
             false -> {
-                let cmd: u32 = read_le_u32_test(bytes, pos);
-                let cmdsize: u64 = read_le_u32_test(bytes, pos + 4u64) as u64;
+                let cmd: u32 = read_le_u32_test(bytes, position);
+                let cmdsize: u64 = read_le_u32_test(bytes, position + 4u64) as u64;
                 match cmd == wanted {
                     true -> true,
                     false ->
-                        match cmdsize < 8u64 || cmdsize > bytes.length - pos {
+                        match cmdsize < 8u64 || cmdsize > bytes.length - position {
                             true -> false,
-                            false -> has_load_cmd(bytes, pos + cmdsize, remaining - 1u32, wanted)
+                            false -> has_load_cmd(bytes, position + cmdsize, remaining - 1u32, wanted)
                         }
                 }
             }
@@ -10487,25 +10487,26 @@ public machine test_emit_macho_external_imports_and_refusals(
 
     machine find_segment_vmaddr(
         bytes: @[u8],
-        pos: u64,
+        position: u64,
         remaining: u32,
         segname: @[u8]
     ) -> u64
         requires segname.length == 6u64
         terminates by remaining as u64 {
-        transition remaining == 0u32 || bytes.length < 32u64 || pos > bytes.length - 32u64 {
+        transition remaining == 0u32 || bytes.length < 32u64 || position > bytes.length - 32u64 {
             true -> 0u64,
             false -> {
-                let cmd: u32 = read_le_u32_test(bytes, pos);
-                let cmdsize: u64 = read_le_u32_test(bytes, pos + 4u64) as u64;
-                let matches: bool8 = cmd == 0x19u32 && bytes[pos + 8u64] == segname[0] && bytes[pos + 9u64] == segname[1] && bytes[pos + 10u64] == segname[2]
-                    && bytes[pos + 11u64] == segname[3] && bytes[pos + 12u64] == segname[4] && bytes[pos + 13u64] == segname[5] && bytes[pos + 14u64] == 0u8;
+                let cmd: u32 = read_le_u32_test(bytes, position);
+                let cmdsize: u64 = read_le_u32_test(bytes, position + 4u64) as u64;
+                let matches: bool8 = cmd == 0x19u32 && bytes[position + 8u64] == segname[0] && bytes[position + 9u64] == segname[1] && bytes[position + 10u64] == segname[2]
+                    && bytes[position + 11u64] == segname[3] && bytes[position + 12u64] == segname[4] && bytes[position + 13u64] == segname[5]
+                    && bytes[position + 14u64] == 0u8;
                 match matches {
-                    true -> read_le_u64_test(bytes, pos + 24u64),
+                    true -> read_le_u64_test(bytes, position + 24u64),
                     false ->
-                        match cmdsize < 8u64 || cmdsize > bytes.length - pos {
+                        match cmdsize < 8u64 || cmdsize > bytes.length - position {
                             true -> 0u64,
-                            false -> find_segment_vmaddr(bytes, pos + cmdsize, remaining - 1u32, segname)
+                            false -> find_segment_vmaddr(bytes, position + cmdsize, remaining - 1u32, segname)
                         }
                 }
             }
@@ -10872,8 +10873,8 @@ public machine test_live_emit_pipeline_runs_aarch64_stp_and_store_to_load_forwar
     let w1: u32 = 0xf900_27e4u32;
     let w2: u32 = 0xf940_23e5u32;
     let w3: u32 = 0xf940_27e5u32;
-    let p1: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
-    let p2: u64 = |text|::append_u32_le_text(w1, p1, @mutable bufs.workspace.text_bytes[..]);
+    let second_param: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
+    let p2: u64 = |text|::append_u32_le_text(w1, second_param, @mutable bufs.workspace.text_bytes[..]);
     let p3: u64 = |text|::append_u32_le_text(w2, p2, @mutable bufs.workspace.text_bytes[..]);
     let p4: u64 = |text|::append_u32_le_text(w3, p3, @mutable bufs.workspace.text_bytes[..]);
     let after_opt: u64 = |hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, p4);
@@ -10889,8 +10890,8 @@ public machine test_live_emit_pipeline_runs_aarch64_stp_and_store_to_load_forwar
     require_ok(checked_word(@bufs.workspace.text_bytes[..], 8u64) == w2);
 
     // 3. Negative twin: block containing an `adrp` (0x9000_0000) is left byte-for-byte untouched.
-    let r1: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
-    let r2: u64 = |text|::append_u32_le_text(0x9000_0000u32, r1, @mutable bufs.workspace.text_bytes[..]);
+    let second_value: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
+    let r2: u64 = |text|::append_u32_le_text(0x9000_0000u32, second_value, @mutable bufs.workspace.text_bytes[..]);
     let r3: u64 = |text|::append_u32_le_text(w2, r2, @mutable bufs.workspace.text_bytes[..]);
     require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, r3) == r3);
 }

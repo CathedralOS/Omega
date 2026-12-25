@@ -260,9 +260,9 @@ public machine test_service_reach_lineage_canonicalization_and_cycles(
     // must canonicalize to the first reach ID (1), while closing over boundary
     // parent (symbol=3, gen=1, identity=30) with a cycle back to (2, 20) and
     // ignoring a non-boundary parent (symbol=99).
-    let r1: u32 = |sr|::sr_push_row_slice(@mutable bufs.rows[..], @mutable rows_len, true, 2u32, 1u32, 20u32);
+    let second_value: u32 = |sr|::sr_push_row_slice(@mutable bufs.rows[..], @mutable rows_len, true, 2u32, 1u32, 20u32);
     let r2: u32 = |sr|::sr_push_row_slice(@mutable bufs.rows[..], @mutable rows_len, true, 2u32, 1u32, 20u32);
-    assert_ok(r1 == 1u32 && r2 == 2u32);
+    assert_ok(second_value == 1u32 && r2 == 2u32);
 
     bufs.parent_specs[0u64] = |sr|::ServiceParentSpec {
         child_symbol_index: 2u32,
@@ -418,7 +418,7 @@ machine fill_canonical_services_loop(
             let ident_id: u32 = (step + 10u64) as u32;
             let first_id: u32 = (step + 1u64) as u32;
             let dup_id: u32 = (step + 100u64) as u32;
-            let r1: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
+            let second_value: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
                 entries,
                 $entry_count,
                 $use_slots,
@@ -428,9 +428,9 @@ machine fill_canonical_services_loop(
                 ident_id,
                 first_id
             );
-            assert_ok(r1.status == |sr|::SR_OK && r1.service_id == first_id);
-            $entry_count = r1.entry_count;
-            $use_slots = r1.use_slots;
+            assert_ok(second_value.status == |sr|::SR_OK && second_value.service_id == first_id);
+            $entry_count = second_value.entry_count;
+            $use_slots = second_value.use_slots;
             let r2: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
                 entries,
                 $entry_count,
@@ -464,7 +464,7 @@ machine verify_canonical_services_loop(
             let sym_idx: u32 = (48u64 - step) as u32;
             let ident_id: u32 = (step + 10u64) as u32;
             let first_id: u32 = (step + 1u64) as u32;
-            let r: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
+            let range_value: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
                 entries,
                 entry_count,
                 use_slots,
@@ -474,7 +474,7 @@ machine verify_canonical_services_loop(
                 ident_id,
                 999u32
             );
-            assert_ok(r.status == |sr|::SR_OK && r.service_id == first_id);
+            assert_ok(range_value.status == |sr|::SR_OK && range_value.service_id == first_id);
             verify_canonical_services_loop(entries, entry_count, use_slots, slots, step + 1u64, limit)
         }
     }
@@ -499,23 +499,23 @@ machine seed_unbounded_sr_rows(
     rows: @mutable [|sr|::ServiceReachRow],
     rows_len: @mutable u64,
     specs: @mutable [|sr|::ServiceParentSpec],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 72u64 && i <= n && specs.length >= 72u64
+    requires count <= 72u64 && index <= count && specs.length >= 72u64
     crashes? Trap
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let sym: u32 = (i + 1u64) as u32;
-            let ident: u32 = (i + 100u64) as u32;
+            let sym: u32 = (index + 1u64) as u32;
+            let ident: u32 = (index + 100u64) as u32;
             let rid: u32 = |sr|::sr_push_row_slice(rows, rows_len, true, sym, 1u32, ident);
-            assert_ok(rid == (i as u32));
-            let next_i: u64 = match i + 1u64 < n {
-                true -> i + 1u64,
+            assert_ok(rid == (index as u32));
+            let next_i: u64 = match index + 1u64 < count {
+                true -> index + 1u64,
                 false -> 0u64
             };
-            specs[i] = |sr|::ServiceParentSpec {
+            specs[index] = |sr|::ServiceParentSpec {
                 child_symbol_index: sym,
                 child_identity_id: ident,
                 parent_symbol_index: (next_i + 1u64) as u32,
@@ -523,7 +523,7 @@ machine seed_unbounded_sr_rows(
                 parent_identity_id: (next_i + 100u64) as u32,
                 is_boundary: true
             };
-            seed_unbounded_sr_rows(rows, rows_len, specs, i + 1u64, n)
+            seed_unbounded_sr_rows(rows, rows_len, specs, index + 1u64, count)
         },
         _ -> {}
     }
@@ -532,20 +532,20 @@ machine seed_unbounded_sr_rows(
 machine verify_unbounded_sr_rows(
     rows: @[|sr|::ServiceReachRow],
     parents: @[u32],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= rows.length && n <= 72u64 && i <= n
+    requires count <= rows.length && count <= 72u64 && index <= count
     crashes? Trap
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            assert_ok(rows[i].canonical_id == (i as u32));
-            assert_ok(rows[i].parents_len == 1u32);
-            let pstart: u64 = rows[i].parents_start as u64;
-            let expected_parent: u32 = (i + 1u64) as u32;
+            assert_ok(rows[index].canonical_id == (index as u32));
+            assert_ok(rows[index].parents_len == 1u32);
+            let pstart: u64 = rows[index].parents_start as u64;
+            let expected_parent: u32 = (index + 1u64) as u32;
             assert_ok(pstart < parents.length && parents[pstart] == expected_parent);
-            verify_unbounded_sr_rows(rows, parents, i + 1u64, n)
+            verify_unbounded_sr_rows(rows, parents, index + 1u64, count)
         },
         _ -> {}
     }
@@ -556,18 +556,18 @@ machine fill_unbounded_canonical_slices(
     entry_count: @mutable u64,
     use_slots: @mutable bool8,
     slots: @mutable [u32],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 80u64 && i <= n
+    requires count <= 80u64 && index <= count
     crashes? Trap
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let sym: u32 = (100u64 - i) as u32;
-            let ident: u32 = (i + 50u64) as u32;
-            let svc: u32 = (i + 1u64) as u32;
-            let r1: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
+            let sym: u32 = (100u64 - index) as u32;
+            let ident: u32 = (index + 50u64) as u32;
+            let svc: u32 = (index + 1u64) as u32;
+            let second_value: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
                 entries,
                 $entry_count,
                 $use_slots,
@@ -577,9 +577,9 @@ machine fill_unbounded_canonical_slices(
                 ident,
                 svc
             );
-            assert_ok(r1.status == |sr|::SR_OK && r1.service_id == svc && r1.entry_count == i + 1u64);
-            $entry_count = r1.entry_count;
-            $use_slots = r1.use_slots;
+            assert_ok(second_value.status == |sr|::SR_OK && second_value.service_id == svc && second_value.entry_count == index + 1u64);
+            $entry_count = second_value.entry_count;
+            $use_slots = second_value.use_slots;
             let r2: |sr|::CanonicalServiceInsertOutcome = |sr|::canonical_service_get_or_insert_slices(
                 entries,
                 $entry_count,
@@ -590,8 +590,8 @@ machine fill_unbounded_canonical_slices(
                 ident,
                 svc + 500u32
             );
-            assert_ok(r2.status == |sr|::SR_OK && r2.service_id == svc && r2.entry_count == i + 1u64);
-            fill_unbounded_canonical_slices(entries, entry_count, use_slots, slots, i + 1u64, n)
+            assert_ok(r2.status == |sr|::SR_OK && r2.service_id == svc && r2.entry_count == index + 1u64);
+            fill_unbounded_canonical_slices(entries, entry_count, use_slots, slots, index + 1u64, count)
         },
         _ -> {}
     }
@@ -692,20 +692,20 @@ public machine test_service_reach_and_canonical_unbounded_slices_above_64(
 
 machine seed_unbounded_pattern_chain(
     nodes: @mutable [|pc|::PatternExprNode],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 76u64 && i <= n && nodes.length >= 80u64
+    requires count <= 76u64 && index <= count && nodes.length >= 80u64
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let kind: u8 = match (i & 1u64) == 0u64 {
+            let kind: u8 = match (index & 1u64) == 0u64 {
                 true -> |pc|::EXPR_BORROW,
                 false -> |pc|::EXPR_CAST
             };
-            nodes[i + 1u64] = mk_node(kind, |pc|::PC_FIELDS, i as u32);
-            seed_unbounded_pattern_chain(nodes, i + 1u64, n)
+            nodes[index + 1u64] = mk_node(kind, |pc|::PC_FIELDS, index as u32);
+            seed_unbounded_pattern_chain(nodes, index + 1u64, count)
         },
         _ -> {}
     }

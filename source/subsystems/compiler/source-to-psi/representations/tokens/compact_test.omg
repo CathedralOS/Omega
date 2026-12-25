@@ -263,27 +263,27 @@ public machine test_last_token_and_literal_slots(
 )
     satisfies CompactTests::run
     crashes? Trap {
-    let n: u64 = |cm|::COMPACT_MAX_TOKENS;
-    |cm|::stream_init(@mutable bufs.stream, n as u32);
-    bufs.stream.token_len = n - 1;
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, (n - 1) as u32));
-    require_true(!|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, n as u32));
-    require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, n as u32, 0));
+    let count: u64 = |cm|::COMPACT_MAX_TOKENS;
+    |cm|::stream_init(@mutable bufs.stream, count as u32);
+    bufs.stream.token_len = count - 1;
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, (count - 1) as u32));
+    require_true(!|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, count as u32));
+    require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, count as u32, 0));
     |cm|::stream_finish(@mutable bufs.stream);
-    let last: |cm|::TokenSpan = |cm|::stream_span(@bufs.stream, n - 1);
-    require_true(bufs.stream.finished && bufs.stream.token_len == n);
-    require_true(last.start == (n - 1) as u32 && last.end == n as u32);
-    let k: u64 = |cm|::COMPACT_MAX_LITERALS;
+    let last: |cm|::TokenSpan = |cm|::stream_span(@bufs.stream, count - 1);
+    require_true(bufs.stream.finished && bufs.stream.token_len == count);
+    require_true(last.start == (count - 1) as u32 && last.end == count as u32);
+    let key: u64 = |cm|::COMPACT_MAX_LITERALS;
     let bytes: u64 = |cm|::COMPACT_MAX_LITERAL_BYTES;
     |cm|::stream_init(@mutable bufs.stream, 500000u32);
-    bufs.stream.token_len = k - 1;
-    bufs.stream.decoded_len = k - 1;
+    bufs.stream.token_len = key - 1;
+    bufs.stream.decoded_len = key - 1;
     bufs.stream.decoded_byte_len = bytes - 1;
     require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, 400000u32, 2));
-    require_true(bufs.stream.token_len == k - 1 && bufs.stream.decoded_len == k - 1 && bufs.stream.decoded_byte_len == bytes - 1);
+    require_true(bufs.stream.token_len == key - 1 && bufs.stream.decoded_len == key - 1 && bufs.stream.decoded_byte_len == bytes - 1);
     require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 400000u32, 1));
     require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, 400003u32, 0));
-    require_true(bufs.stream.token_len == k && bufs.stream.decoded_len == k && bufs.stream.decoded_byte_len == bytes);
+    require_true(bufs.stream.token_len == key && bufs.stream.decoded_len == key && bufs.stream.decoded_byte_len == bytes);
 }
 
 // A file can have few quoted tokens and a large decoded payload. Exercise

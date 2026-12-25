@@ -50,9 +50,9 @@ public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
         requirement_id: 3u64
     };
     let calls: [|clauses|::ClauseCallRow; 3] = [c0, c1, c2];
-    let z: |clauses|::ClauseCheckpointHeader = |clauses|::empty_checkpoint_header();
+    let third_value: |clauses|::ClauseCheckpointHeader = |clauses|::empty_checkpoint_header();
     mutable active_words: [u64; 1] = [0u64];
-    mutable cps: [|clauses|::ClauseCheckpointHeader; 4] = [z, z, z, z];
+    mutable cps: [|clauses|::ClauseCheckpointHeader; 4] = [third_value, third_value, third_value, third_value];
     mutable cp_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
         @calls[..],
@@ -133,9 +133,9 @@ public machine test_clause_checkpoint_respects_completion_phase()
         requirement_id: 35u64
     };
     let calls: [|clauses|::ClauseCallRow; 2] = [c0, c1];
-    let z: |clauses|::ClauseCheckpointHeader = |clauses|::empty_checkpoint_header();
+    let third_value: |clauses|::ClauseCheckpointHeader = |clauses|::empty_checkpoint_header();
     mutable active_words: [u64; 1] = [0u64];
-    mutable cps: [|clauses|::ClauseCheckpointHeader; 2] = [z, z];
+    mutable cps: [|clauses|::ClauseCheckpointHeader; 2] = [third_value, third_value];
     mutable cp_words: [u64; 2] = [0u64, 0u64];
     let out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
         @calls[..],
@@ -292,8 +292,8 @@ public machine test_clause_applications_slices_beyond_64_facts_and_dirty_scratch
     // stale scratch never leaks false-positive fact proofs.
     let all_ones: u64 = 18446744073709551615u64;
     mutable active_words: [u64; 4] = [all_ones, all_ones, all_ones, all_ones];
-    let z: |clauses|::ClauseCheckpointHeader = |ep|::formation_empty_checkpoint_header();
-    mutable cps: [|clauses|::ClauseCheckpointHeader; 4] = [z, z, z, z];
+    let third_value: |clauses|::ClauseCheckpointHeader = |ep|::formation_empty_checkpoint_header();
+    mutable cps: [|clauses|::ClauseCheckpointHeader; 4] = [third_value, third_value, third_value, third_value];
     mutable cp_words: [u64; 16] = [
         all_ones,
         all_ones,

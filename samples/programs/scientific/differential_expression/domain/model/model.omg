@@ -315,18 +315,18 @@ public machine average(
 public machine dispersion(
     study: @Study,
     gene: u64,
-    a: f64,
-    b: f64
+    left: f64,
+    right: f64
 ) -> f64 {
     transition {
-        _ -> scan(study, gene, a, b, 0, 0.0, 0.0)
+        _ -> scan(study, gene, left, right, 0, 0.0, 0.0)
     }
 
     machine scan(
         study: @Study,
         gene: u64,
-        a: f64,
-        b: f64,
+        left: f64,
+        right: f64,
         sample: u64,
         numerator: f64,
         denominator: f64
@@ -334,7 +334,7 @@ public machine dispersion(
         requires sample <= 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition sample < 6 {
-            true -> add(study, gene, a, b, sample, numerator, denominator),
+            true -> add(study, gene, left, right, sample, numerator, denominator),
             false -> finish(numerator, denominator)
         }
     }
@@ -342,8 +342,8 @@ public machine dispersion(
     machine add(
         study: @Study,
         gene: u64,
-        a: f64,
-        b: f64,
+        left: f64,
+        right: f64,
         sample: u64,
         numerator: f64,
         denominator: f64
@@ -351,16 +351,16 @@ public machine dispersion(
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition group(study, sample) == 0 {
-            true -> residual(study, gene, a, b, sample, numerator, denominator, a),
-            false -> residual(study, gene, a, b, sample, numerator, denominator, b)
+            true -> residual(study, gene, left, right, sample, numerator, denominator, left),
+            false -> residual(study, gene, left, right, sample, numerator, denominator, right)
         }
     }
 
     machine residual(
         study: @Study,
         gene: u64,
-        a: f64,
-        b: f64,
+        left: f64,
+        right: f64,
         sample: u64,
         numerator: f64,
         denominator: f64,
@@ -368,10 +368,10 @@ public machine dispersion(
     ) -> f64
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        let s: f64 = factor(study, sample);
-        let difference: f64 = count(study, gene, sample) / s - mean;
+        let slice: f64 = factor(study, sample);
+        let difference: f64 = count(study, gene, sample) / slice - mean;
         transition {
-            _ -> scan(study, gene, a, b, sample + 1, numerator + difference * difference - mean / s, denominator + mean * mean * (4.0 / 6.0))
+            _ -> scan(study, gene, left, right, sample + 1, numerator + difference * difference - mean / slice, denominator + mean * mean * (4.0 / 6.0))
         }
     }
 
@@ -537,31 +537,31 @@ public machine information(
 // NB log PMF. Shifted Stirling log Gamma is evaluated independently against
 // SciPy's gammaln. Near the Poisson boundary, log1p avoids cancellation.
 machine log_probability(
-    y: f64,
+    second_value: f64,
     mu: f64,
     alpha: f64
 ) -> f64 {
-    let r: f64 = 1.0 / alpha;
-    let combination: f64 = |math|::log_gamma(y + r) - |math|::log_gamma(r) - |math|::log_gamma(y + 1.0);
-    combination - r * |math|::log_one_plus(alpha * mu) + y * |math|::logarithm(mu / (r + mu))
+    let range_value: f64 = 1.0 / alpha;
+    let combination: f64 = |math|::log_gamma(second_value + range_value) - |math|::log_gamma(range_value) - |math|::log_gamma(second_value + 1.0);
+    combination - range_value * |math|::log_one_plus(alpha * mu) + second_value * |math|::logarithm(mu / (range_value + mu))
 }
 
 public machine log_likelihood(
     study: @Study,
     gene: u64,
-    a: f64,
-    b: f64,
+    left: f64,
+    right: f64,
     alpha: f64
 ) -> f64 {
     transition {
-        _ -> scan(study, gene, a, b, alpha, 0, 0.0)
+        _ -> scan(study, gene, left, right, alpha, 0, 0.0)
     }
 
     machine scan(
         study: @Study,
         gene: u64,
-        a: f64,
-        b: f64,
+        left: f64,
+        right: f64,
         alpha: f64,
         sample: u64,
         total: f64
@@ -569,7 +569,7 @@ public machine log_likelihood(
         requires sample <= 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition sample < 6 {
-            true -> choose(study, gene, a, b, alpha, sample, total),
+            true -> choose(study, gene, left, right, alpha, sample, total),
             false -> total
         }
     }
@@ -577,8 +577,8 @@ public machine log_likelihood(
     machine choose(
         study: @Study,
         gene: u64,
-        a: f64,
-        b: f64,
+        left: f64,
+        right: f64,
         alpha: f64,
         sample: u64,
         total: f64
@@ -586,16 +586,16 @@ public machine log_likelihood(
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition group(study, sample) == 0 {
-            true -> add(study, gene, a, b, alpha, sample, total, a),
-            false -> add(study, gene, a, b, alpha, sample, total, b)
+            true -> add(study, gene, left, right, alpha, sample, total, left),
+            false -> add(study, gene, left, right, alpha, sample, total, right)
         }
     }
 
     machine add(
         study: @Study,
         gene: u64,
-        a: f64,
-        b: f64,
+        left: f64,
+        right: f64,
         alpha: f64,
         sample: u64,
         total: f64,
@@ -604,7 +604,7 @@ public machine log_likelihood(
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition {
-            _ -> scan(study, gene, a, b, alpha, sample + 1, total + log_probability(count(study, gene, sample), factor(study, sample) * mean, alpha))
+            _ -> scan(study, gene, left, right, alpha, sample + 1, total + log_probability(count(study, gene, sample), factor(study, sample) * mean, alpha))
         }
     }
 }

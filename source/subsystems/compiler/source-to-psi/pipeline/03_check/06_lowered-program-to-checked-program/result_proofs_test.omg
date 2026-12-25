@@ -1239,8 +1239,8 @@ machine build_collection_length_linear_relation_program(
     let t_start: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, u64_ty, c_start, 0u32, 0u64);
     let t_name: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, ref_slice_u8, c_name, 0u32, 0u64);
     let t_nlen: u32 = |ir|::append_inst(program, b_then, |ir|::OP_COLLECTION_LENGTH, u64_ty, t_name, 0u32, 0u64);
-    let idx: u32 = |ir|::append_inst(program, b_then, |ir|::OP_ADD, u64_ty, t_start, t_nlen, 0u64);
-    _ = |ir|::append_inst(program, b_then, |ir|::OP_INDEX_READ, |types|::TYPE_U8, t_raw, idx, 0u64);
+    let index: u32 = |ir|::append_inst(program, b_then, |ir|::OP_ADD, u64_ty, t_start, t_nlen, 0u64);
+    _ = |ir|::append_inst(program, b_then, |ir|::OP_INDEX_READ, |types|::TYPE_U8, t_raw, index, 0u64);
 
     let t_start_call: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, u64_ty, c_start, 0u32, 0u64);
     let t_name_call: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, ref_slice_u8, c_name, 0u32, 0u64);
@@ -1249,7 +1249,7 @@ machine build_collection_length_linear_relation_program(
     _ = |ir|::append_inst(program, b_then, |ir|::OP_CALL, |types|::TYPE_UNIT, 411u32, a1_base, 2u64);
 
     let c_shift: u32 = |ir|::append_inst(program, b_then, |ir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 1u64 + extra_shift);
-    let next_start: u32 = |ir|::append_inst(program, b_then, |ir|::OP_ADD, u64_ty, idx, c_shift, 0u64);
+    let next_start: u32 = |ir|::append_inst(program, b_then, |ir|::OP_ADD, u64_ty, index, c_shift, 0u64);
     let t_elen: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, u64_ty, c_elen, 0u32, 0u64);
     let t_name2: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, ref_slice_u8, c_name, 0u32, 0u64);
     let t_nlen2: u32 = |ir|::append_inst(program, b_then, |ir|::OP_COLLECTION_LENGTH, u64_ty, t_name2, 0u32, 0u64);
@@ -2044,23 +2044,23 @@ machine build_window_length_local_program(
     let m_other: u32 = |ir|::append_local(program, 2, mut_slice_u8, true, true);
     let m_pos: u32 = |ir|::append_local(program, 3, |types|::TYPE_U64, true, false);
     let m_cap: u32 = |ir|::append_local(program, 4, |types|::TYPE_U64, false, mutable_cap);
-    let blk: u32 = |ir|::append_block(program);
-    _ = |ir|::append_inst(program, blk, |ir|::OP_PARAM, mut_slice_u8, m_buf, 0u32, 0u64);
-    _ = |ir|::append_inst(program, blk, |ir|::OP_PARAM, mut_slice_u8, m_other, 0u32, 0u64);
-    _ = |ir|::append_inst(program, blk, |ir|::OP_PARAM, |types|::TYPE_U64, m_pos, 0u32, 0u64);
-    let l_buf: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_buf, 0u32, 0u64);
-    let l_other: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_other, 0u32, 0u64);
+    let block: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, block, |ir|::OP_PARAM, mut_slice_u8, m_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, block, |ir|::OP_PARAM, mut_slice_u8, m_other, 0u32, 0u64);
+    _ = |ir|::append_inst(program, block, |ir|::OP_PARAM, |types|::TYPE_U64, m_pos, 0u32, 0u64);
+    let l_buf: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_buf, 0u32, 0u64);
+    let l_other: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_other, 0u32, 0u64);
     let len_src: u32 = match use_other_slice {
         true -> l_other,
         false -> l_buf
     };
-    let len_val: u32 = |ir|::append_inst(program, blk, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, len_src, 0u32, 0u64);
-    _ = |ir|::append_inst(program, blk, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, m_cap, len_val, 0u64);
-    let l_pos: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_pos, 0u32, 0u64);
-    let l_cap: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_cap, 0u32, 0u64);
-    let l_win_base: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_buf, 0u32, 0u64);
-    _ = |ir|::append_inst(program, blk, |ir|::OP_COLLECTION_WINDOW, mut_slice_u8, l_win_base, l_pos, l_cap as u64);
-    |ir|::set_block_terminator(program, blk, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    let len_val: u32 = |ir|::append_inst(program, block, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, len_src, 0u32, 0u64);
+    _ = |ir|::append_inst(program, block, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, m_cap, len_val, 0u64);
+    let l_pos: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_pos, 0u32, 0u64);
+    let l_cap: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_cap, 0u32, 0u64);
+    let l_win_base: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, block, |ir|::OP_COLLECTION_WINDOW, mut_slice_u8, l_win_base, l_pos, l_cap as u64);
+    |ir|::set_block_terminator(program, block, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
 
     program.machines[0] = |ir|::LoweredMachine {
         sym_id: 10,
@@ -2070,7 +2070,7 @@ machine build_window_length_local_program(
         local_start: 0,
         local_count: 4,
         return_type: |types|::TYPE_UNIT,
-        entry_block: blk,
+        entry_block: block,
         block_start: 0,
         block_count: 1,
         ..
@@ -2713,16 +2713,16 @@ machine build_named_bool_comparison_branch_program(
     let l_flag: u32 = |ir|::append_local(program, 3u32, |types|::TYPE_BOOL, false, mutable_flag);
 
     let b_entry: u32 = |ir|::append_block(program);
-    let a0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, p_avail, 0u32, 0u64);
+    let first_arg: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, p_avail, 0u32, 0u64);
     let o0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, p_overhead, 0u32, 0u64);
-    let cmp_ge: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_GE, |types|::TYPE_BOOL, a0, o0, 0u64);
+    let cmp_ge: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_GE, |types|::TYPE_BOOL, first_arg, o0, 0u64);
     _ = |ir|::append_inst(program, b_entry, |ir|::OP_STORE_LOCAL, |types|::TYPE_BOOL, l_flag, cmp_ge, 0u64);
     let flag_val: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, l_flag, 0u32, 0u64);
 
     let b_true: u32 = |ir|::append_block(program);
-    let a1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_avail, 0u32, 0u64);
+    let second_arg: u32 = |ir|::append_inst(program, b_true, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_avail, 0u32, 0u64);
     let o1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_overhead, 0u32, 0u64);
-    let diff: u32 = |ir|::append_inst(program, b_true, |ir|::OP_SUB, |types|::TYPE_U64, a1, o1, 0u64);
+    let diff: u32 = |ir|::append_inst(program, b_true, |ir|::OP_SUB, |types|::TYPE_U64, second_arg, o1, 0u64);
     |ir|::set_block_terminator(program, b_true, |ir|::TERM_RETURN, diff, 0u32, 0u32, 0u32);
 
     let b_false: u32 = |ir|::append_block(program);
@@ -2794,10 +2794,10 @@ machine build_nested_call_result_field_identity_program(
     let m0_lim: u32 = |ir|::append_local(program, 101u32, |types|::TYPE_U64, true, false);
     let b0: u32 = |ir|::append_block(program);
     _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, m0_lim, 0u32, 0u64);
-    let p0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_lim, 0u32, 0u64);
+    let first_param: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_lim, 0u32, 0u64);
     let z0: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     let s0_base: u32 = program.arg_count;
-    require_ok(|ir|::append_arg(program, p0) && |ir|::append_arg(program, z0));
+    require_ok(|ir|::append_arg(program, first_param) && |ir|::append_arg(program, z0));
     let mk0: u32 = |ir|::append_inst(program, b0, |ir|::OP_STRUCT_INIT, inner_ty, s0_base, 2u32, 0u64);
     |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, mk0, 0u32, 0u32, 0u32);
 
@@ -2805,8 +2805,8 @@ machine build_nested_call_result_field_identity_program(
     let m1_sk: u32 = |ir|::append_local(program, 102u32, inner_ty, true, false);
     let b1: u32 = |ir|::append_block(program);
     _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, inner_ty, m1_sk, 0u32, 0u64);
-    let p1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, inner_ty, m1_sk, 0u32, 0u64);
-    let rd1: u32 = |ir|::append_inst(program, b1, |ir|::OP_FIELD_READ, |types|::TYPE_U64, p1, source_field, 0u64);
+    let second_param: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, inner_ty, m1_sk, 0u32, 0u64);
+    let rd1: u32 = |ir|::append_inst(program, b1, |ir|::OP_FIELD_READ, |types|::TYPE_U64, second_param, source_field, 0u64);
     let s1_base: u32 = program.arg_count;
     require_ok(|ir|::append_arg(program, rd1));
     let mk1: u32 = |ir|::append_inst(program, b1, |ir|::OP_STRUCT_INIT, outer_ty, s1_base, 1u32, 0u64);
@@ -2964,8 +2964,8 @@ machine build_branch_window_length_eq_program(
             let win: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_COLLECTION_WINDOW, ref_slice_u8_ty, l_buf, l_split, l_count as u64);
             let base: u32 = program.arg_count;
             require_ok(|ir|::append_arg(program, l_edges) && |ir|::append_arg(program, win));
-            let res: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_CALL, |types|::TYPE_U64, 701u32, base, 2u64);
-            |ir|::set_block_terminator(program, b1_entry, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+            let outcome: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_CALL, |types|::TYPE_U64, 701u32, base, 2u64);
+            |ir|::set_block_terminator(program, b1_entry, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
             1u32
         },
         true -> {
@@ -2988,8 +2988,8 @@ machine build_branch_window_length_eq_program(
             let win: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_COLLECTION_WINDOW, ref_slice_u8_ty, l_buf, l_split, l_count as u64);
             let base: u32 = program.arg_count;
             require_ok(|ir|::append_arg(program, l_edges) && |ir|::append_arg(program, win));
-            let res: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_CALL, |types|::TYPE_U64, 701u32, base, 2u64);
-            |ir|::set_block_terminator(program, b1_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+            let computed: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_CALL, |types|::TYPE_U64, 701u32, base, 2u64);
+            |ir|::set_block_terminator(program, b1_call, |ir|::TERM_RETURN, computed, 0u32, 0u32, 0u32);
 
             match wrong_sense {
                 true -> |ir|::set_block_terminator(program, b1_entry, |ir|::TERM_BRANCH, ne_cmp, 0u32, b1_call, b1_zero),
@@ -3226,10 +3226,10 @@ machine build_field_difference_bound_window_program(
     _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, shared_slice, p_other, 0u32, 0u64);
     _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, span_ty, p_alias, 0u32, 0u64);
     let src_v: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, shared_slice, p_pool, 0u32, 0u64);
-    let a0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, span_ty, p_alias, 0u32, 0u64);
-    let off0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, a0, 0u32, 0u64);
-    let a1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, span_ty, p_alias, 0u32, 0u64);
-    let off1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, a1, 0u32, 0u64);
+    let first_arg: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, span_ty, p_alias, 0u32, 0u64);
+    let off0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, first_arg, 0u32, 0u64);
+    let second_arg: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, span_ty, p_alias, 0u32, 0u64);
+    let off1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, second_arg, 0u32, 0u64);
     let a2: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, span_ty, p_alias, 0u32, 0u64);
     let len1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, a2, 1u32, 0u64);
     let stop: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_ADD, |types|::TYPE_U64, off1, len1, 0u64);
@@ -4213,13 +4213,13 @@ machine build_chained_identity_and_joined_peer_precond_program(
     require_ok(|ir|::append_arg(program, s0));
     let call0: u32 = |ir|::append_inst(program, b2_entry, |ir|::OP_CALL, state_ty, 901u32, c0_base, 1u64);
     _ = |ir|::append_inst(program, b2_entry, |ir|::OP_STORE_LOCAL, state_ty, m2_after, call0, 0u64);
-    let a0: u32 = |ir|::append_inst(program, b2_entry, |ir|::OP_LOAD_LOCAL, state_ty, m2_after, 0u32, 0u64);
-    let ok0: u32 = |ir|::append_inst(program, b2_entry, |ir|::OP_FIELD_READ, |types|::TYPE_BOOL, a0, 0u32, 0u64);
+    let first_arg: u32 = |ir|::append_inst(program, b2_entry, |ir|::OP_LOAD_LOCAL, state_ty, m2_after, 0u32, 0u64);
+    let ok0: u32 = |ir|::append_inst(program, b2_entry, |ir|::OP_FIELD_READ, |types|::TYPE_BOOL, first_arg, 0u32, 0u64);
 
     let b2_arm_t: u32 = |ir|::append_block(program);
-    let a1: u32 = |ir|::append_inst(program, b2_arm_t, |ir|::OP_LOAD_LOCAL, state_ty, m2_after, 0u32, 0u64);
+    let second_arg: u32 = |ir|::append_inst(program, b2_arm_t, |ir|::OP_LOAD_LOCAL, state_ty, m2_after, 0u32, 0u64);
     let c1_base: u32 = program.arg_count;
-    require_ok(|ir|::append_arg(program, a1));
+    require_ok(|ir|::append_arg(program, second_arg));
     let call1: u32 = |ir|::append_inst(program, b2_arm_t, |ir|::OP_CALL, state_ty, 901u32, c1_base, 1u64);
 
     let b2_arm_f: u32 = |ir|::append_block(program);
@@ -4870,22 +4870,22 @@ machine build_result_upper_param_field_program(
     let b_entry: u32 = |ir|::append_block(program);
     _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, rec_ty, p_rec, 0u32, 0u64);
     _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, p_sz, 0u32, 0u64);
-    let r0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, rec_ty, p_rec, 0u32, 0u64);
-    let cur0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, r0, 1u32, 0u64);
+    let first_value: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, rec_ty, p_rec, 0u32, 0u64);
+    let cur0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, first_value, 1u32, 0u64);
     let sz0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_sz, 0u32, 0u64);
     let cond: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LE, |types|::TYPE_BOOL, sz0, cur0, 0u64);
 
     let b_true: u32 = |ir|::append_block(program);
-    let r1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_LOAD_LOCAL, rec_ty, p_rec, 0u32, 0u64);
+    let second_value: u32 = |ir|::append_inst(program, b_true, |ir|::OP_LOAD_LOCAL, rec_ty, p_rec, 0u32, 0u64);
     let t_val: u32 = match mode {
-        1u8 -> |ir|::append_inst(program, b_true, |ir|::OP_FIELD_READ, |types|::TYPE_U64, r1, 2u32, 0u64),
+        1u8 -> |ir|::append_inst(program, b_true, |ir|::OP_FIELD_READ, |types|::TYPE_U64, second_value, 2u32, 0u64),
         2u8 -> {
-            let cur1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_FIELD_READ, |types|::TYPE_U64, r1, 1u32, 0u64);
+            let cur1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_FIELD_READ, |types|::TYPE_U64, second_value, 1u32, 0u64);
             let one1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
             |ir|::append_inst(program, b_true, |ir|::OP_ADD, |types|::TYPE_U64, cur1, one1, 2u64)
         },
         _ -> {
-            let cur1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_FIELD_READ, |types|::TYPE_U64, r1, 1u32, 0u64);
+            let cur1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_FIELD_READ, |types|::TYPE_U64, second_value, 1u32, 0u64);
             let sz1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_sz, 0u32, 0u64);
             |ir|::append_inst(program, b_true, |ir|::OP_SUB, |types|::TYPE_U64, cur1, sz1, 0u64)
         }
@@ -5783,8 +5783,8 @@ machine build_nested_immutable_record_projection_program(
     let lcur2: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_LOAD_LOCAL, entry_ty, m1_cur, 0u32, 0u64);
     let gp2: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_FIELD_READ, span_ty, lcur2, guard_field, 0u64);
     let gstart1: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_FIELD_READ, |types|::TYPE_U64, gp2, 0u32, 0u64);
-    let rem: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_SUB, |types|::TYPE_U64, plen1, gstart1, 0u64);
-    let cmp2: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_LE, |types|::TYPE_BOOL, glen1, rem, 0u64);
+    let remaining: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_SUB, |types|::TYPE_U64, plen1, gstart1, 0u64);
+    let cmp2: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_LE, |types|::TYPE_BOOL, glen1, remaining, 0u64);
 
     let b_call: u32 = |ir|::append_block(program);
     let lpool2: u32 = |ir|::append_inst(program, b_call, |ir|::OP_LOAD_LOCAL, ref_slice_ty, m1_pool, 0u32, 0u64);
@@ -6365,7 +6365,7 @@ machine build_case_payload_index_bound_program(
     let is_rem: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_CASE_TEST, |types|::TYPE_BOOL, lout, 0u32, 76u64);
 
     let b_rem: u32 = |ir|::append_block(program);
-    let cnt: u32 = |ir|::append_inst(program, b_rem, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lout, 0u32, 76u64);
+    let item_count: u32 = |ir|::append_inst(program, b_rem, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lout, 0u32, 76u64);
     let lchk: u32 = |ir|::append_inst(
         program,
         b_rem,
@@ -6387,7 +6387,7 @@ machine build_case_payload_index_bound_program(
             false -> |ir|::OP_LT
         },
         |types|::TYPE_BOOL,
-        cnt,
+        item_count,
         clen,
         0u64
     );
@@ -6395,7 +6395,7 @@ machine build_case_payload_index_bound_program(
     let b_write: u32 = |ir|::append_block(program);
     let lbuf: u32 = |ir|::append_inst(program, b_write, |ir|::OP_LOAD_LOCAL, mut_slice_ty, m0_buf, 0u32, 0u64);
     let val0: u32 = |ir|::append_inst(program, b_write, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    _ = |ir|::append_inst(program, b_write, |ir|::OP_INDEX_WRITE, |types|::TYPE_UNIT, lbuf, cnt, val0 as u64);
+    _ = |ir|::append_inst(program, b_write, |ir|::OP_INDEX_WRITE, |types|::TYPE_UNIT, lbuf, item_count, val0 as u64);
     let ret1: u32 = |ir|::append_inst(program, b_write, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
     |ir|::set_block_terminator(program, b_write, |ir|::TERM_RETURN, ret1, 0u32, 0u32, 0u32);
 
@@ -6527,8 +6527,8 @@ machine build_branch_bounded_const_index_program(
 
     let b_read: u32 = |ir|::append_block(program);
     let lbuf: u32 = |ir|::append_inst(program, b_read, |ir|::OP_LOAD_LOCAL, mut_slice_ty, m0_buf, 0u32, 0u64);
-    let idx1: u32 = |ir|::append_inst(program, b_read, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
-    let b1: u32 = |ir|::append_inst(program, b_read, |ir|::OP_INDEX_READ, |types|::TYPE_U8, lbuf, idx1, 0u64);
+    let second_index: u32 = |ir|::append_inst(program, b_read, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let b1: u32 = |ir|::append_inst(program, b_read, |ir|::OP_INDEX_READ, |types|::TYPE_U8, lbuf, second_index, 0u64);
     |ir|::set_block_terminator(program, b_read, |ir|::TERM_RETURN, b1, 0u32, 0u32, 0u32);
 
     let b_ret: u32 = |ir|::append_block(program);
@@ -6685,8 +6685,8 @@ machine build_affine_entry_window_program(
     |ir|::set_block_terminator(program, b_win, |ir|::TERM_RETURN, wlen, 0u32, 0u32, 0u32);
 
     let b_ret: u32 = |ir|::append_block(program);
-    let z: u32 = |ir|::append_inst(program, b_ret, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |ir|::set_block_terminator(program, b_ret, |ir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    let third_value: u32 = |ir|::append_inst(program, b_ret, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_ret, |ir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
 
     |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, cond, 0u32, b_win, b_ret);
 
@@ -6825,9 +6825,9 @@ machine build_guarded_join_diff_window_program(
     let lwin: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, win_ty, m0_win, 0u32, 0u64);
     let wlen: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lwin, 0u32, 0u64);
     let lpos: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_pos, 0u32, 0u64);
-    let rem: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_SUB, |types|::TYPE_U64, wlen, lpos, 0u64);
+    let remaining: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_SUB, |types|::TYPE_U64, wlen, lpos, 0u64);
     let c64k: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 65536u64);
-    let gt64k: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_GT, |types|::TYPE_BOOL, rem, c64k, 0u64);
+    let gt64k: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_GT, |types|::TYPE_BOOL, remaining, c64k, 0u64);
 
     let b_cap: u32 = |ir|::append_block(program);
     let c64k_arm: u32 = |ir|::append_inst(program, b_cap, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 65536u64);
@@ -6845,7 +6845,7 @@ machine build_guarded_join_diff_window_program(
 
     |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, gt64k, 0u32, b_cap, b_rem);
     |ir|::set_block_terminator(program, b_cap, |ir|::TERM_JUMP, c64k_arm, 0u32, b_join, 0u32);
-    |ir|::set_block_terminator(program, b_rem, |ir|::TERM_JUMP, rem, 0u32, b_join, 0u32);
+    |ir|::set_block_terminator(program, b_rem, |ir|::TERM_JUMP, remaining, 0u32, b_join, 0u32);
 
     program.machines[0] = |ir|::LoweredMachine {
         sym_id: 1026u32,
@@ -6985,9 +6985,9 @@ machine build_diff_bound_field_order_call_program(
         0u64
     );
     let lpos: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_pos, 0u32, 0u64);
-    let rem: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_SUB, |types|::TYPE_U64, flen, lpos, 0u64);
+    let remaining: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_SUB, |types|::TYPE_U64, flen, lpos, 0u64);
     let lcnt: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_cnt, 0u32, 0u64);
-    let ok: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_LE, |types|::TYPE_BOOL, lcnt, rem, 0u64);
+    let ok: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_LE, |types|::TYPE_BOOL, lcnt, remaining, 0u64);
 
     let b0_call: u32 = |ir|::append_block(program);
     let lwin: u32 = |ir|::append_inst(program, b0_call, |ir|::OP_LOAD_LOCAL, win_ty, m0_win, 0u32, 0u64);
@@ -6997,8 +6997,8 @@ machine build_diff_bound_field_order_call_program(
     let arg_start: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, lwin);
     _ = |ir|::append_arg(program, next_pos);
-    let res: u32 = |ir|::append_inst(program, b0_call, |ir|::OP_CALL, |types|::TYPE_U64, 1034u32, arg_start, 2u64);
-    |ir|::set_block_terminator(program, b0_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let outcome: u32 = |ir|::append_inst(program, b0_call, |ir|::OP_CALL, |types|::TYPE_U64, 1034u32, arg_start, 2u64);
+    |ir|::set_block_terminator(program, b0_call, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
 
     let b0_ret: u32 = |ir|::append_block(program);
     let z0: u32 = |ir|::append_inst(program, b0_ret, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
@@ -7186,7 +7186,7 @@ machine build_boundary_call_diff_field_order_program(
     );
     let wlen: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lwin0, 0u32, 0u64);
     let lpos0: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_pos, 0u32, 0u64);
-    let rem: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_SUB, |types|::TYPE_U64, wlen, lpos0, 0u64);
+    let remaining: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_SUB, |types|::TYPE_U64, wlen, lpos0, 0u64);
     let b_arg: u32 = match mode == 1u8 {
         true -> |ir|::append_inst(program, b0_entry, |ir|::OP_LOAD_LOCAL, mut_win_ty, m0_win, 0u32, 0u64),
         false -> |ir|::append_inst(program, b0_entry, |ir|::OP_LOAD_LOCAL, mut_slice_ty, m0_buf, 0u32, 0u64)
@@ -7196,7 +7196,7 @@ machine build_boundary_call_diff_field_order_program(
     let cnt_raw: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, 1u32, b_start, 1u64);
     _ = |ir|::append_inst(program, b0_entry, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, m0_cnt, cnt_raw, 0u64);
     let cnt0: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_cnt, 0u32, 0u64);
-    let ok: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_LE, |types|::TYPE_BOOL, cnt0, rem, 0u64);
+    let ok: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_LE, |types|::TYPE_BOOL, cnt0, remaining, 0u64);
 
     let b0_call: u32 = |ir|::append_block(program);
     let lwin1: u32 = |ir|::append_inst(
@@ -7217,8 +7217,8 @@ machine build_boundary_call_diff_field_order_program(
     let c_start: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, lwin1);
     _ = |ir|::append_arg(program, next_pos);
-    let res: u32 = |ir|::append_inst(program, b0_call, |ir|::OP_CALL, |types|::TYPE_U64, 1039u32, c_start, 2u64);
-    |ir|::set_block_terminator(program, b0_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let outcome: u32 = |ir|::append_inst(program, b0_call, |ir|::OP_CALL, |types|::TYPE_U64, 1039u32, c_start, 2u64);
+    |ir|::set_block_terminator(program, b0_call, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
 
     let b0_ret: u32 = |ir|::append_block(program);
     let z0: u32 = |ir|::append_inst(program, b0_ret, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
@@ -7332,8 +7332,8 @@ machine build_deferred_single_use_local_loan_program(
     _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_box_ty, m0_b, 0u32, 0u64);
     let lb0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, mut_box_ty, m0_b, 0u32, 0u64);
     let f0: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lb0, 0u32, 0u64);
-    let r0: u32 = |ir|::append_inst(program, b0, |ir|::OP_BORROW, mut_u64_ty, f0, |types|::REF_ACCESS_MUTABLE, 0u64);
-    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
+    let first_value: u32 = |ir|::append_inst(program, b0, |ir|::OP_BORROW, mut_u64_ty, f0, |types|::REF_ACCESS_MUTABLE, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, first_value, 0u32, 0u32, 0u32);
 
     // Machine 1 (`use_two`, sym 1051): (a: @u64, s: @mutable u64) -> u64 (or @mutable u64 in mode 2)
     let m1_a: u32 = |ir|::append_local(program, 1051u32, shared_u64_ty, true, false);
@@ -7366,21 +7366,21 @@ machine build_deferred_single_use_local_loan_program(
     _ = |ir|::append_inst(program, b3, |ir|::OP_STORE_LOCAL, box_ty, m3_scratch, linit, 0u64);
     let lscr0: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, box_ty, m3_scratch, 0u32, 0u64);
     let bscr: u32 = |ir|::append_inst(program, b3, |ir|::OP_BORROW, mut_box_ty, lscr0, |types|::REF_ACCESS_MUTABLE, 0u64);
-    let a0: u32 = program.arg_count as u32;
+    let first_arg: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, bscr);
-    let s_raw: u32 = |ir|::append_inst(program, b3, |ir|::OP_CALL, mut_u64_ty, 1050u32, a0, 1u64);
+    let s_raw: u32 = |ir|::append_inst(program, b3, |ir|::OP_CALL, mut_u64_ty, 1050u32, first_arg, 1u64);
     _ = |ir|::append_inst(program, b3, |ir|::OP_STORE_LOCAL, mut_u64_ty, m3_s, s_raw, 0u64);
     let lx: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_x, 0u32, 0u64);
     let bx: u32 = |ir|::append_inst(program, b3, |ir|::OP_BORROW, shared_u64_ty, lx, |types|::REF_ACCESS_SHARED, 0u64);
     let ls0: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, mut_u64_ty, m3_s, 0u32, 0u64);
-    let a1: u32 = program.arg_count as u32;
+    let second_arg: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, bx);
     _ = |ir|::append_arg(program, ls0);
     let call_ret_ty: u32 = match mode == 2u8 {
         true -> mut_u64_ty,
         false -> |types|::TYPE_U64
     };
-    _ = |ir|::append_inst(program, b3, |ir|::OP_CALL, call_ret_ty, 1051u32, a1, 2u64);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_CALL, call_ret_ty, 1051u32, second_arg, 2u64);
     let lscr1: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, box_ty, m3_scratch, 0u32, 0u64);
     let bscr2: u32 = |ir|::append_inst(program, b3, |ir|::OP_BORROW, mut_box_ty, lscr1, |types|::REF_ACCESS_MUTABLE, 0u64);
     let a2: u32 = program.arg_count as u32;
@@ -7723,8 +7723,8 @@ machine build_linear_relation_rhs_order_call_program(
     _ = |ir|::append_arg(program, lraw);
     _ = |ir|::append_arg(program, lstart);
     _ = |ir|::append_arg(program, llen);
-    let res: u32 = |ir|::append_inst(program, b0, |ir|::OP_CALL, |types|::TYPE_U64, 1074u32, astart, 3u64);
-    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let outcome: u32 = |ir|::append_inst(program, b0, |ir|::OP_CALL, |types|::TYPE_U64, 1074u32, astart, 3u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
 
     let b1: u32 = |ir|::append_block(program);
     _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, shared_slice_ty, m1_raw, 0u32, 0u64);
@@ -7913,8 +7913,8 @@ machine build_flipped_linear_equality_call_program(
     _ = |ir|::append_arg(program, lraw);
     _ = |ir|::append_arg(program, cstart);
     _ = |ir|::append_arg(program, llen);
-    let res: u32 = |ir|::append_inst(program, b0, |ir|::OP_CALL, |types|::TYPE_U64, 1083u32, astart, 3u64);
-    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let outcome: u32 = |ir|::append_inst(program, b0, |ir|::OP_CALL, |types|::TYPE_U64, 1083u32, astart, 3u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
 
     let b1: u32 = |ir|::append_block(program);
     _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, shared_slice_ty, m1_raw, 0u32, 0u64);
@@ -8090,11 +8090,11 @@ machine build_indirect_linear_slice_index_program(
     let elem: u32 = |ir|::append_inst(program, b_idx, |ir|::OP_INDEX_READ, |types|::TYPE_U8, l_raw, sum, 0u64);
 
     let b_zero: u32 = |ir|::append_block(program);
-    let z: u32 = |ir|::append_inst(program, b_zero, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 0u64);
+    let third_value: u32 = |ir|::append_inst(program, b_zero, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 0u64);
 
     |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, cond, 0u32, b_idx, b_zero);
     |ir|::set_block_terminator(program, b_idx, |ir|::TERM_RETURN, elem, 0u32, 0u32, 0u32);
-    |ir|::set_block_terminator(program, b_zero, |ir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    |ir|::set_block_terminator(program, b_zero, |ir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
 
     program.machines[0] = |ir|::LoweredMachine {
         sym_id: 1090u32,
@@ -8250,10 +8250,10 @@ machine build_guarded_then_in_guards_call_program(
     let astart: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, l_raw);
     _ = |ir|::append_arg(program, l_name1);
-    let res: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 1105u32, astart, 2u64);
+    let outcome: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 1105u32, astart, 2u64);
 
     let b_zero: u32 = |ir|::append_block(program);
-    let z: u32 = |ir|::append_inst(program, b_zero, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let third_value: u32 = |ir|::append_inst(program, b_zero, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
 
     let b1: u32 = |ir|::append_block(program);
     _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, shared_slice_ty, m1_raw, 0u32, 0u64);
@@ -8261,8 +8261,8 @@ machine build_guarded_then_in_guards_call_program(
     let m1_z: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
 
     |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, cond, 0u32, b_call, b_zero);
-    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
-    |ir|::set_block_terminator(program, b_zero, |ir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
+    |ir|::set_block_terminator(program, b_zero, |ir|::TERM_RETURN, third_value, 0u32, 0u32, 0u32);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, m1_z, 0u32, 0u32, 0u32);
 
     program.machines[0] = |ir|::LoweredMachine {
@@ -8402,7 +8402,7 @@ machine build_strict_length_bound_program(
     let astart: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, c_s);
     _ = |ir|::append_arg(program, c_st);
-    let res: u32 = |ir|::append_inst(program, b0_call, |ir|::OP_CALL, |types|::TYPE_U64, 1112u32, astart, 2u64);
+    let outcome: u32 = |ir|::append_inst(program, b0_call, |ir|::OP_CALL, |types|::TYPE_U64, 1112u32, astart, 2u64);
 
     let b0_fail: u32 = |ir|::append_block(program);
     let z0: u32 = |ir|::append_inst(program, b0_fail, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
@@ -8429,7 +8429,7 @@ machine build_strict_length_bound_program(
     let m1_inc: u32 = |ir|::append_inst(program, b1, |ir|::OP_ADD, |types|::TYPE_U64, m1_d1, m1_one, 0u64);
 
     |ir|::set_block_terminator(program, b0_entry, |ir|::TERM_BRANCH, cond, 0u32, b0_call, b0_fail);
-    |ir|::set_block_terminator(program, b0_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    |ir|::set_block_terminator(program, b0_call, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
     |ir|::set_block_terminator(program, b0_fail, |ir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, m1_inc, 0u32, 0u32, 0u32);
 
@@ -8594,7 +8594,7 @@ machine build_shifted_length_bound_program(
     let astart: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, c_s);
     _ = |ir|::append_arg(program, c_st);
-    let res: u32 = |ir|::append_inst(program, b0_call, |ir|::OP_CALL, |types|::TYPE_I32, 1122u32, astart, 2u64);
+    let outcome: u32 = |ir|::append_inst(program, b0_call, |ir|::OP_CALL, |types|::TYPE_I32, 1122u32, astart, 2u64);
 
     let b0_fail: u32 = |ir|::append_block(program);
     let z0: u32 = |ir|::append_inst(program, b0_fail, |ir|::OP_CONST_INT, |types|::TYPE_I32, 0u32, 0u32, 0u64);
@@ -8619,7 +8619,7 @@ machine build_shifted_length_bound_program(
 
     |ir|::set_block_terminator(program, b0_entry, |ir|::TERM_BRANCH, cond1, 0u32, b0_chk2, b0_fail);
     |ir|::set_block_terminator(program, b0_chk2, |ir|::TERM_BRANCH, cond2, 0u32, b0_call, b0_fail);
-    |ir|::set_block_terminator(program, b0_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    |ir|::set_block_terminator(program, b0_call, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
     |ir|::set_block_terminator(program, b0_fail, |ir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, m1_elem, 0u32, 0u32, 0u32);
 
@@ -10017,9 +10017,9 @@ machine build_immutable_projected_field_across_call_program(
 
     |ir|::begin_block_insts(program, b4_ok);
     let v_buf: u32 = |ir|::append_inst(program, b4_ok, |ir|::OP_LOAD_LOCAL, mut_slice_ty, m4_buf, 0u32, 0u64);
-    let a1: u32 = program.arg_count;
+    let second_arg: u32 = program.arg_count;
     require_ok(|ir|::append_arg(program, v_buf));
-    let v_ms: u32 = |ir|::append_inst(program, b4_ok, |ir|::OP_CALL, mut_slice_ty, 1u32, a1, 1u64);
+    let v_ms: u32 = |ir|::append_inst(program, b4_ok, |ir|::OP_CALL, mut_slice_ty, 1u32, second_arg, 1u64);
     let a2: u32 = program.arg_count;
     require_ok(|ir|::append_arg(program, v_ms));
     _ = |ir|::append_inst(program, b4_ok, |ir|::OP_CALL, |types|::TYPE_U64, 2u32, a2, 1u64);
@@ -10547,9 +10547,9 @@ machine build_shared_ref_aggregate_temp_borrow_program(
     let v_c0: u32 = |ir|::append_inst(program, b4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     let v_c4: u32 = |ir|::append_inst(program, b4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64);
     let v_win1: u32 = |ir|::append_inst(program, b4, |ir|::OP_COLLECTION_WINDOW, origin_field_ty, v_pool1, v_c0, v_c4 as u64);
-    let a1: u32 = program.arg_count;
+    let right_arg: u32 = program.arg_count;
     require_ok(|ir|::append_arg(program, v_win1));
-    let v_orig: u32 = |ir|::append_inst(program, b4, |ir|::OP_CALL, origin_ty, 1u32, a1, 1u64);
+    let v_orig: u32 = |ir|::append_inst(program, b4, |ir|::OP_CALL, origin_ty, 1u32, right_arg, 1u64);
     _ = |ir|::append_inst(program, b4, |ir|::OP_STORE_LOCAL, origin_ty, c_orig, v_orig, 0u64);
     let v_orig_ld: u32 = |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, origin_ty, c_orig, 0u32, 0u64);
     let v_p2: u32 = |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, mut_product_ty, c_prod, 0u32, 0u64);
@@ -11289,8 +11289,8 @@ machine build_mod_projected_divisor_precond_program(
     |ir|::begin_block_insts(program, b0);
     _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, m0_slots, 0u32, 0u64);
     _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, m0_slot, 0u32, 0u64);
-    let r0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_slot, 0u32, 0u64);
-    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
+    let first_value: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_slot, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, first_value, 0u32, 0u32, 0u32);
 
     // Machine 1 (`caller`): (index: Index | @mutable Index, id: u64) -> u64
     let param_ty: u32 = match mode == 2u8 {
@@ -11318,7 +11318,7 @@ machine build_mod_projected_divisor_precond_program(
     let l_id1: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m1_id, 0u32, 0u64);
     let l_idx1: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_LOAD_LOCAL, param_ty, m1_idx, 0u32, 0u64);
     let f_slots1: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_FIELD_READ, |types|::TYPE_U64, l_idx1, 0u32, 0u64);
-    let rem: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_MOD, |types|::TYPE_U64, l_id1, f_slots1, 0u64);
+    let remaining: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_MOD, |types|::TYPE_U64, l_id1, f_slots1, 0u64);
     match mode == 2u8 {
         true -> {
             let l_idx_w: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_LOAD_LOCAL, param_ty, m1_idx, 0u32, 0u64);
@@ -11334,9 +11334,9 @@ machine build_mod_projected_divisor_precond_program(
     };
     let f_slots2: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_FIELD_READ, |types|::TYPE_U64, l_idx2, second_field, 0u64);
     let base: u32 = program.arg_count;
-    require_ok(|ir|::append_arg(program, f_slots2) && |ir|::append_arg(program, rem));
-    let res: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, base, 2u64);
-    |ir|::set_block_terminator(program, b1_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    require_ok(|ir|::append_arg(program, f_slots2) && |ir|::append_arg(program, remaining));
+    let outcome: u32 = |ir|::append_inst(program, b1_call, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, base, 2u64);
+    |ir|::set_block_terminator(program, b1_call, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
 
     |ir|::set_block_terminator(program, b1_entry, |ir|::TERM_BRANCH, cmp_nz, 0u32, b1_call, b1_zero);
 

@@ -47,8 +47,8 @@ public machine test_step_replace_inputs_and_transport_plan()
         }
     ];
     let repls: [u64; 2] = [30u64, 40u64];
-    let n: u64 = |dfe|::replace_step_value_inputs(@mutable inputs[..], 2u64, @repls[..]);
-    assert_true(n == 3u64);
+    let count: u64 = |dfe|::replace_step_value_inputs(@mutable inputs[..], 2u64, @repls[..]);
+    assert_true(count == 3u64);
     assert_true(!inputs[0u64].has_observed && inputs[0u64].has_access && inputs[0u64].access_op == 77u64);
     assert_true(inputs[1u64].has_observed && inputs[1u64].observed_loc == 30u64);
     assert_true(inputs[2u64].has_observed && inputs[2u64].observed_loc == 40u64);
@@ -90,7 +90,7 @@ public machine test_step_replace_inputs_and_transport_plan()
 public machine test_borrowed_authority_and_edge_forwarding()
     satisfies DescriptorFlowEdgeTests::run
     crashes? Trap {
-    let src: |dfe|::LocKey = |dfe|::LocKey { root: 10u64, path_len: 0u64, prefix_hash: 0u64 };
+    let source: |dfe|::LocKey = |dfe|::LocKey { root: 10u64, path_len: 0u64, prefix_hash: 0u64 };
     let param_loc: |dfe|::LocKey = |dfe|::LocKey { root: 99u64, path_len: 0u64, prefix_hash: 0u64 };
     let ref_child: |dfe|::LocKey = |dfe|::LocKey { root: 10u64, path_len: 1u64, prefix_hash: 5u64 };
 
@@ -105,10 +105,10 @@ public machine test_borrowed_authority_and_edge_forwarding()
         exact_source_loc: ref_child
     };
     assert_true(|dfe|::binding_is_authority_derivation(b_shared));
-    assert_true(|dfe|::binding_confers_borrowed_authority(b_shared, src));
+    assert_true(|dfe|::binding_confers_borrowed_authority(b_shared, source));
 
     let ended: [u64; 1] = [10u64];
-    assert_true(|dfe|::ends_address(src, @ended[..]));
+    assert_true(|dfe|::ends_address(source, @ended[..]));
     assert_true(!|dfe|::ends_address(ref_child, @ended[..]));
 
     // Forwarding with ended header drops `src` itself but still forwards borrowed authority to `param_loc`.
@@ -121,12 +121,12 @@ public machine test_borrowed_authority_and_edge_forwarding()
     };
     let empty_killed: [|dfe|::LocKey; 0] = [];
     let bindings: [|dfe|::FlowBindingSpec; 1] = [b_shared];
-    mutable out: [|dfe|::LocKey; 4] = [src, src, src, src];
-    let count_auth: u64 = |dfe|::collect_edge_forward(src, edge, @ended[..], @empty_killed[..], @bindings[..], true, @mutable out[..]);
+    mutable out: [|dfe|::LocKey; 4] = [source, source, source, source];
+    let count_auth: u64 = |dfe|::collect_edge_forward(source, edge, @ended[..], @empty_killed[..], @bindings[..], true, @mutable out[..]);
     assert_true(count_auth == 1u64 && |dfe|::loc_eq(out[0u64], param_loc));
 
     // Non-authority forward does not add borrowed_authority.
-    let count_val: u64 = |dfe|::collect_edge_forward(src, edge, @ended[..], @empty_killed[..], @bindings[..], false, @mutable out[..]);
+    let count_val: u64 = |dfe|::collect_edge_forward(source, edge, @ended[..], @empty_killed[..], @bindings[..], false, @mutable out[..]);
     assert_true(count_val == 0u64);
 
     // Positive/negative twins for write-only vs invalid access tags.
@@ -141,7 +141,7 @@ public machine test_borrowed_authority_and_edge_forwarding()
         exact_source_loc: ref_child
     };
     assert_true(|dfe|::binding_is_authority_derivation(b_write_only));
-    assert_true(|dfe|::binding_confers_borrowed_authority(b_write_only, src));
+    assert_true(|dfe|::binding_confers_borrowed_authority(b_write_only, source));
 
     let b_bad_tag: |dfe|::FlowBindingSpec = |dfe|::FlowBindingSpec {
         access: 99u8,
@@ -154,5 +154,5 @@ public machine test_borrowed_authority_and_edge_forwarding()
         exact_source_loc: ref_child
     };
     assert_true(!|dfe|::binding_is_authority_derivation(b_bad_tag));
-    assert_true(!|dfe|::binding_confers_borrowed_authority(b_bad_tag, src));
+    assert_true(!|dfe|::binding_confers_borrowed_authority(b_bad_tag, source));
 }

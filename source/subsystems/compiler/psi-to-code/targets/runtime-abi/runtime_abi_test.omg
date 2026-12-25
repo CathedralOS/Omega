@@ -66,22 +66,22 @@ machine require_true(
 }
 
 machine digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    step(a, b, 0u64)
+    step(left_slice, bytes, 0u64)
 
     machine step(
-        a: [u8; 32],
-        b: [u8; 32],
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
-                transition a[byte_index] == b[byte_index] {
-                    true -> step(a, b, byte_index + 1u64),
+                transition left_slice[byte_index] == bytes[byte_index] {
+                    true -> step(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -91,26 +91,26 @@ machine digest32_eq(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length != b.length {
+    match left_slice.length != bytes.length {
         true -> false,
-        _ -> step(a, b, 0u64)
+        _ -> step(left_slice, bytes, 0u64)
     }
 
     machine step(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires a.length == b.length
-        requires byte_index <= a.length
-        terminates by a.length - byte_index {
-        transition byte_index < a.length {
+        requires left_slice.length == bytes.length
+        requires byte_index <= left_slice.length
+        terminates by left_slice.length - byte_index {
+        transition byte_index < left_slice.length {
             true -> {
-                transition a[byte_index] == b[byte_index] {
-                    true -> step(a, b, byte_index + 1u64),
+                transition left_slice[byte_index] == bytes[byte_index] {
+                    true -> step(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -250,12 +250,12 @@ public machine test_scalar_storage_codec_exhaustive(
         terminates by 129u16 - bits {
         transition bits <= 128u16 {
             true -> {
-                let res: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(|bs|::scalar_fixed_int(sign, bits));
+                let outcome: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_from_scalar(|bs|::scalar_fixed_int(sign, bits));
                 transition bits <= 64u16 {
                     true -> {
                         let expected_bytes: u8 = ((bits + 7u16) / 8u16) as u8;
                         let expected: |sr|::ScalarStorageCodec = |sr|::codec_integer(expected_bytes, sign);
-                        require_true(res.some && |sr|::scalar_storage_codec_eq(res.value, expected));
+                        require_true(outcome.some && |sr|::scalar_storage_codec_eq(outcome.value, expected));
                         let enc: |sr|::OptU64 = |sr|::scalar_storage_codec_encode(expected);
                         require_true(enc.some);
                         let dec: |sr|::OptScalarStorageCodec = |sr|::scalar_storage_codec_decode(enc.value);
@@ -263,7 +263,7 @@ public machine test_scalar_storage_codec_exhaustive(
                         check_int_widths(sign, bits + 1u16)
                     },
                     _ -> {
-                        require_true(!res.some);
+                        require_true(!outcome.some);
                         check_int_widths(sign, bits + 1u16)
                     }
                 }
@@ -274,11 +274,11 @@ public machine test_scalar_storage_codec_exhaustive(
 
     machine count_admitted(
         word: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         crashes? Trap
         requires word <= 4097u64
-        requires acc <= word
+        requires accumulator <= word
         terminates by 4097u64 - word {
         transition word <= 4096u64 {
             true -> {
@@ -287,14 +287,14 @@ public machine test_scalar_storage_codec_exhaustive(
                     true -> {
                         let enc: |sr|::OptU64 = |sr|::scalar_storage_codec_encode(dec.value);
                         require_true(enc.some && enc.value == word);
-                        let sz: u8 = |sr|::scalar_storage_codec_byte_size(dec.value);
-                        require_true(sz >= 1u8 && sz <= 8u8);
-                        count_admitted(word + 1u64, acc + 1u64)
+                        let size: u8 = |sr|::scalar_storage_codec_byte_size(dec.value);
+                        require_true(size >= 1u8 && size <= 8u8);
+                        count_admitted(word + 1u64, accumulator + 1u64)
                     },
-                    _ -> count_admitted(word + 1u64, acc)
+                    _ -> count_admitted(word + 1u64, accumulator)
                 }
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }
@@ -334,8 +334,8 @@ public machine test_network_address_classful(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap {
-    let a1: |na|::HostInternetAddress = |na|::host_internet_address_make(10u32, 66051u32);
-    require_true(|na|::host_internet_address_host_number(a1) == 66051u32);
+    let second_arg: |na|::HostInternetAddress = |na|::host_internet_address_make(10u32, 66051u32);
+    require_true(|na|::host_internet_address_host_number(second_arg) == 66051u32);
 
     let a2: |na|::HostInternetAddress = |na|::host_internet_address_make(44048u32, 513u32);
     require_true(|na|::host_internet_address_host_number(a2) == 513u32);
@@ -509,78 +509,9 @@ public machine test_borrowed_storage_canonical_bytes_and_roundtrip(
     let w_h: |cb|::WriteResult = |cb|::write_bytes(@mutable bufs.expected[..], 0u64, @hdr[..]);
     require_true(w_h.ok && w_h.next_pos == 33u64);
     let tail: [u8; 72] = [
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        8u8,
-        0u8,
-        0u8,
-        0u8,
-        4u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        4u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        2u8,
-        1u8,
-        2u8,
-        13u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 8u8, 0u8, 0u8, 0u8, 4u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 1u8, 2u8, 1u8, 2u8, 13u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let w_t: |cb|::WriteResult = |cb|::write_bytes(@mutable bufs.expected[..], 33u64, @tail[..]);
     require_true(w_t.ok && w_t.next_pos == 105u64);
@@ -1116,7 +1047,7 @@ public machine test_borrowed_storage_full_truncation_and_v2(
                 crash Trap;
             },
             _ -> {
-                let d: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
+                let depth: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
                     @mutable bufs.hasher,
                     @bufs.wire[0..wlen],
                     @mutable bufs.dec_layouts[..],
@@ -1128,7 +1059,7 @@ public machine test_borrowed_storage_full_truncation_and_v2(
                     @mutable bufs.dec_reps[..],
                     @mutable bufs.reencode[..]
                 );
-                require_true(d.error == |bs|::BS_ERR_OK && digest32_eq(d.identity, expected_id));
+                require_true(depth.error == |bs|::BS_ERR_OK && digest32_eq(depth.identity, expected_id));
             }
         }
     }
@@ -1171,7 +1102,7 @@ public machine test_borrowed_storage_full_truncation_and_v2(
         terminates by wlen - prefix_end {
         transition prefix_end < wlen {
             true -> {
-                let d: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
+                let depth: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
                     @mutable bufs.hasher,
                     @bufs.wire[0..prefix_end],
                     @mutable bufs.dec_layouts[..],
@@ -1183,7 +1114,7 @@ public machine test_borrowed_storage_full_truncation_and_v2(
                     @mutable bufs.dec_reps[..],
                     @mutable bufs.reencode[..]
                 );
-                require_true(d.error != |bs|::BS_ERR_OK);
+                require_true(depth.error != |bs|::BS_ERR_OK);
                 check_all_prefixes(bufs, wlen, prefix_end + 1u64)
             },
             _ -> {}
@@ -1361,18 +1292,7 @@ public machine test_wired_all_runtime_abi_entrypoints(
     let zd: [u8; 32] = |bs|::zero_digest32();
     require_true(zd[0u64] == 0u8 && zd[31u64] == 0u8);
     let lib_name: [u8; 12] = [
-        107u8,
-        101u8,
-        114u8,
-        110u8,
-        101u8,
-        108u8,
-        51u8,
-        50u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        107u8, 101u8, 114u8, 110u8, 101u8, 108u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8
     ];
     let exp_name: [u8; 4] = [69u8, 120u8, 105u8, 116u8];
     let pe_dig: |dio|::ForeignLocatorDigest = |dio|::digest_pe_by_name(@mutable bufs.enc, |ra|::PROFILE_WINDOWS_X64, @lib_name[..], @exp_name[..]);

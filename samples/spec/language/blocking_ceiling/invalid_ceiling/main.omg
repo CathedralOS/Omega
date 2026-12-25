@@ -1,24 +1,24 @@
 machine may_block(
-    x: u32
+    first_value: u32
 ) -> u32
-    requires x < 100
+    requires first_value < 100
     blocks? {
-    x + 1
+    first_value + 1
 }
 
 machine caller(
-    x: u32
+    first_value: u32
 ) -> u32
-    requires x < 100 {
-    let v: u32 = blocks? may_block(x);
-    v
+    requires first_value < 100 {
+    let value: u32 = blocks? may_block(first_value);
+    value
 }
 
 machine main()
     crashes? Trap
     blocks? {
-    let v: u32 = blocks? caller(41);
-    transition v == 42 {
+    let value: u32 = blocks? caller(41);
+    transition value == 42 {
         true -> done(),
         false -> bad()
     }

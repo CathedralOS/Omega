@@ -1170,15 +1170,15 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         image: @[u8],
         text_off: u64,
         text_len: u64,
-        pos: u64,
+        position: u64,
         found: u64
     ) -> u64
-        requires image.length >= 131072u64 && text_off < 120000u64 && text_len <= 4096u64 && pos <= text_len && found <= pos
-        terminates by text_len - pos {
-        transition text_len - pos < 4u64 {
+        requires image.length >= 131072u64 && text_off < 120000u64 && text_len <= 4096u64 && position <= text_len && found <= position
+        terminates by text_len - position {
+        transition text_len - position < 4u64 {
             true -> found,
             false -> {
-                let word: u32 = read_u32_le(image, text_off + pos);
+                let word: u32 = read_u32_le(image, text_off + position);
                 let next_found: u64 = match (word & 4227858432u32) == 2483027968u32 {
                     false -> found,
                     true -> {
@@ -1186,7 +1186,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                         match imm26 > 0u64 && imm26 <= 1024u64 {
                             false -> found,
                             true -> {
-                                let target_off: u64 = pos + (imm26 * 4u64);
+                                let target_off: u64 = position + (imm26 * 4u64);
                                 match target_off < text_len {
                                     true -> found + 1u64,
                                     false -> found
@@ -1195,7 +1195,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                         }
                     }
                 };
-                count_valid_arm64_bl_instructions(image, text_off, text_len, pos + 4u64, next_found)
+                count_valid_arm64_bl_instructions(image, text_off, text_len, position + 4u64, next_found)
             }
         }
     }
@@ -1540,25 +1540,25 @@ public machine test_saved_psi_six_targets_and_register_recycling(
     machine fill_chain_ops(
         ops: @mutable [|scalar_body|::ScalarOperation],
         wtype: |scalar_body|::ScalarType,
-        idx: u64,
+        index: u64,
         total: u64
     )
-        requires total <= ops.length && idx >= 2u64 && idx <= total
-        terminates by total - idx {
-        transition idx >= total {
+        requires total <= ops.length && index >= 2u64 && index <= total
+        terminates by total - index {
+        transition index >= total {
             true -> {},
             false -> {
-                let cur_id: u64 = idx + 1u64;
-                ops[idx] = |scalar_body|::ScalarOperation {
+                let cur_id: u64 = index + 1u64;
+                ops[index] = |scalar_body|::ScalarOperation {
                     id: cur_id,
                     result: |scalar_body|::ScalarValue { id: cur_id, scalar_type: wtype },
                     kind: |scalar_body|::WRAPPING_INTEGER_ADD,
                     constant: 0u64,
-                    left: idx,
+                    left: index,
                     right: 2u64,
                     ..
                 };
-                fill_chain_ops(ops, wtype, idx + 1u64, total)
+                fill_chain_ops(ops, wtype, index + 1u64, total)
             }
         }
     }
@@ -1566,24 +1566,24 @@ public machine test_saved_psi_six_targets_and_register_recycling(
     machine fill_live_constants(
         ops: @mutable [|scalar_body|::ScalarOperation],
         wtype: |scalar_body|::ScalarType,
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires count <= ops.length && idx <= count
-        terminates by count - idx {
-        transition idx >= count {
+        requires count <= ops.length && index <= count
+        terminates by count - index {
+        transition index >= count {
             true -> {},
             false -> {
-                ops[idx] = |scalar_body|::ScalarOperation {
-                    id: idx + 1u64,
-                    result: |scalar_body|::ScalarValue { id: idx + 1u64, scalar_type: wtype },
+                ops[index] = |scalar_body|::ScalarOperation {
+                    id: index + 1u64,
+                    result: |scalar_body|::ScalarValue { id: index + 1u64, scalar_type: wtype },
                     kind: |scalar_body|::INTEGER_CONSTANT,
-                    constant: idx + 1u64,
+                    constant: index + 1u64,
                     left: 0u64,
                     right: 0u64,
                     ..
                 };
-                fill_live_constants(ops, wtype, idx + 1u64, count)
+                fill_live_constants(ops, wtype, index + 1u64, count)
             }
         }
     }
@@ -2017,20 +2017,20 @@ public machine test_saved_psi_saturating_integer_arithmetic(
 
     machine text_contains_arm64_word(
         text: @[u8],
-        len: u64,
+        byte_length: u64,
         mask: u32,
         expected: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires len <= text.length && idx <= len
-        terminates by len - idx {
-        transition len < 4u64 || idx > len - 4u64 {
+        requires byte_length <= text.length && index <= byte_length
+        terminates by byte_length - index {
+        transition byte_length < 4u64 || index > byte_length - 4u64 {
             true -> false,
             false -> {
-                let w: u32 = (text[idx] as u32) | ((text[idx + 1u64] as u32) << 8u32) | ((text[idx + 2u64] as u32) << 16u32) | ((text[idx + 3u64] as u32) << 24u32);
-                match (w & mask) == expected {
+                let width: u32 = (text[index] as u32) | ((text[index + 1u64] as u32) << 8u32) | ((text[index + 2u64] as u32) << 16u32) | ((text[index + 3u64] as u32) << 24u32);
+                match (width & mask) == expected {
                     true -> true,
-                    false -> text_contains_arm64_word(text, len, mask, expected, idx + 4u64)
+                    false -> text_contains_arm64_word(text, byte_length, mask, expected, index + 4u64)
                 }
             }
         }
@@ -2226,17 +2226,17 @@ machine verify_profiles(
     artifact_len: u64,
     limits: |closed_module|::PsiLoadLimits,
     expected_ops: u64,
-    idx: u64
+    index: u64
 )
-    requires artifact_len <= 16384u64 && idx <= targets.length
-    terminates by targets.length - idx
+    requires artifact_len <= 16384u64 && index <= targets.length
+    terminates by targets.length - index
     crashes? Trap {
-    transition idx >= targets.length {
+    transition index >= targets.length {
         true -> {},
         false -> {
-            let res: |pipeline|::CanonicalNativeResult = compile_image(bufs, artifact_len, limits, targets[idx]);
-            require_true(res.admitted && res.abstract_operation_count == expected_ops && res.image_byte_length > 0u64);
-            verify_profiles(bufs, targets, artifact_len, limits, expected_ops, idx + 1u64)
+            let outcome: |pipeline|::CanonicalNativeResult = compile_image(bufs, artifact_len, limits, targets[index]);
+            require_true(outcome.admitted && outcome.abstract_operation_count == expected_ops && outcome.image_byte_length > 0u64);
+            verify_profiles(bufs, targets, artifact_len, limits, expected_ops, index + 1u64)
         }
     }
 }

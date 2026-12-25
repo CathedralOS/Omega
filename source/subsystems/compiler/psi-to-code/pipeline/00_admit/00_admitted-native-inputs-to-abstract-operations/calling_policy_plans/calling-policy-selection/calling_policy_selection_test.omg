@@ -289,7 +289,7 @@ public machine test_sorted_calling_abi_index_dedup_and_lookup()
     let empty_entry: |calling_policy_selection|::SortedAbiIndexEntry = |calling_policy_selection|::SortedAbiIndexEntry { abi_identifier: 0u64, row_index: 0u64 };
     mutable entries: [|calling_policy_selection|::SortedAbiIndexEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
 
-    let r1: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
+    let second_value: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
         @mutable entries[..],
         0u64,
         300u64,
@@ -297,7 +297,7 @@ public machine test_sorted_calling_abi_index_dedup_and_lookup()
     );
     let r2: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
         @mutable entries[..],
-        r1.entry_count,
+        second_value.entry_count,
         100u64,
         1u64
     );
@@ -307,7 +307,7 @@ public machine test_sorted_calling_abi_index_dedup_and_lookup()
         200u64,
         2u64
     );
-    assert_true(r1.ok && r2.ok && r3.ok && !r1.found_existing && !r2.found_existing && !r3.found_existing && r3.entry_count == 3u64);
+    assert_true(second_value.ok && r2.ok && r3.ok && !second_value.found_existing && !r2.found_existing && !r3.found_existing && r3.entry_count == 3u64);
     assert_true(entries[0u64].abi_identifier == 100u64 && entries[0u64].row_index == 1u64);
     assert_true(entries[1u64].abi_identifier == 200u64 && entries[1u64].row_index == 2u64);
     assert_true(entries[2u64].abi_identifier == 300u64 && entries[2u64].row_index == 0u64);

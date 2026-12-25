@@ -112,15 +112,15 @@ public machine test_data_coordinates_and_provider_plan_lookup()
 
 machine fill_u32_ordinals_loop(
     in_buf: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires in_buf.length <= 1024u64 && idx <= in_buf.length
-    terminates by in_buf.length - idx {
-    transition (idx >= in_buf.length) {
+    requires in_buf.length <= 1024u64 && index <= in_buf.length
+    terminates by in_buf.length - index {
+    transition (index >= in_buf.length) {
         true -> {},
         false -> {
-            in_buf[idx] = (idx * 3u64 + 1u64) as u32;
-            fill_u32_ordinals_loop(in_buf, idx + 1u64)
+            in_buf[index] = (index * 3u64 + 1u64) as u32;
+            fill_u32_ordinals_loop(in_buf, index + 1u64)
         }
     }
 }
@@ -128,40 +128,40 @@ machine fill_u32_ordinals_loop(
 machine fill_reverse_names_loop(
     pool: @mutable [u8],
     spans: @mutable [|bidv|::NameSpan],
-    idx: u64
+    index: u64
 )
-    requires idx <= 48u64 && pool.length >= 192u64 && spans.length >= 48u64
-    terminates by 48 - idx {
-    transition (idx >= 48u64) {
+    requires index <= 48u64 && pool.length >= 192u64 && spans.length >= 48u64
+    terminates by 48 - index {
+    transition (index >= 48u64) {
         true -> {},
         false -> {
-            let val: u64 = 47u64 - idx;
-            let off: u64 = idx * 4u64;
-            pool[off] = 84u8; // 'T'
-            pool[off + 1u64] = (48u64 + (val / 10u64)) as u8;
-            pool[off + 2u64] = (48u64 + (val % 10u64)) as u8;
-            pool[off + 3u64] = 95u8;
-            spans[idx] = |bidv|::NameSpan { offset: off, length: 3u64 };
-            fill_reverse_names_loop(pool, spans, idx + 1u64)
+            let value: u64 = 47u64 - index;
+            let byte_offset: u64 = index * 4u64;
+            pool[byte_offset] = 84u8; // 'T'
+            pool[byte_offset + 1u64] = (48u64 + (value / 10u64)) as u8;
+            pool[byte_offset + 2u64] = (48u64 + (value % 10u64)) as u8;
+            pool[byte_offset + 3u64] = 95u8;
+            spans[index] = |bidv|::NameSpan { offset: byte_offset, length: 3u64 };
+            fill_reverse_names_loop(pool, spans, index + 1u64)
         }
     }
 }
 
 machine fill_reverse_coords_loop(
     coords: @mutable [|bidv|::DataCoordinate],
-    idx: u64
+    index: u64
 )
-    requires idx <= 48u64 && coords.length >= 48u64
-    terminates by 48 - idx {
-    transition (idx >= 48u64) {
+    requires index <= 48u64 && coords.length >= 48u64
+    terminates by 48 - index {
+    transition (index >= 48u64) {
         true -> {},
         false -> {
-            coords[idx] = |bidv|::DataCoordinate {
-                name_key: 1000u64 - idx,
-                has_identity: idx % 2u64 == 0u64,
-                identity: 5000u64 - idx
+            coords[index] = |bidv|::DataCoordinate {
+                name_key: 1000u64 - index,
+                has_identity: index % 2u64 == 0u64,
+                identity: 5000u64 - index
             };
-            fill_reverse_coords_loop(coords, idx + 1u64)
+            fill_reverse_coords_loop(coords, index + 1u64)
         }
     }
 }

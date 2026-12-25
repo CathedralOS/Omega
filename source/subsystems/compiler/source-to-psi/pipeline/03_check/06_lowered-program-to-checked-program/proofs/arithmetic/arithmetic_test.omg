@@ -26,12 +26,12 @@ machine assert_true(
 }
 
 machine mk_lit(
-    v: i64
+    value: i64
 ) -> |wd|::WidthTermNode {
     |wd|::WidthTermNode {
         kind: |wd|::WT_LITERAL,
         value_id: 0u64,
-        lit_val: v,
+        lit_val: value,
         carrier_kind: |wd|::CARRIER_MATHEMATICAL,
         is_param_width: false,
         is_width_binder: false,
@@ -61,20 +61,20 @@ machine mk_param_val(
 }
 
 machine mk_bin(
-    k: u8,
-    l: u64,
-    r: u64
+    key: u8,
+    length: u64,
+    range_value: u64
 ) -> |wd|::WidthTermNode {
     |wd|::WidthTermNode {
-        kind: k,
+        kind: key,
         value_id: 0u64,
         lit_val: 0i64,
         carrier_kind: |wd|::CARRIER_MATHEMATICAL,
         is_param_width: false,
         is_width_binder: false,
         bit_width: 0u64,
-        left: l,
-        right: r
+        left: length,
+        right: range_value
     }
 }
 
@@ -295,49 +295,49 @@ public machine test_wired_all_arithmetic_entrypoints()
 }
 
 machine dirty_bool_loop(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = true;
-            dirty_bool_loop(buf, idx + 1u64)
+            buffer[index] = true;
+            dirty_bool_loop(buffer, index + 1u64)
         }
     }
 }
 
 machine fill_add_chain_loop(
     nodes: @mutable [|wd|::WidthTermNode],
-    idx: u64,
+    index: u64,
     end_idx: u64,
     rhs_lit: u64
 )
-    requires end_idx <= nodes.length && idx >= 2u64 && idx <= end_idx
-    terminates by end_idx - idx {
-    transition idx < end_idx {
+    requires end_idx <= nodes.length && index >= 2u64 && index <= end_idx
+    terminates by end_idx - index {
+    transition index < end_idx {
         false -> {},
         true -> {
-            nodes[idx] = mk_bin(|wd|::WT_ADD, idx - 1u64, rhs_lit);
-            fill_add_chain_loop(nodes, idx + 1u64, end_idx, rhs_lit)
+            nodes[index] = mk_bin(|wd|::WT_ADD, index - 1u64, rhs_lit);
+            fill_add_chain_loop(nodes, index + 1u64, end_idx, rhs_lit)
         }
     }
 }
 
 machine fill_diamond_dag_loop(
     nodes: @mutable [|wd|::WidthTermNode],
-    idx: u64,
+    index: u64,
     end_idx: u64
 )
-    requires end_idx <= nodes.length && idx >= 1u64 && idx <= end_idx
-    terminates by end_idx - idx {
-    transition idx < end_idx {
+    requires end_idx <= nodes.length && index >= 1u64 && index <= end_idx
+    terminates by end_idx - index {
+    transition index < end_idx {
         false -> {},
         true -> {
-            nodes[idx] = mk_bin(|wd|::WT_ADD, idx - 1u64, idx - 1u64);
-            fill_diamond_dag_loop(nodes, idx + 1u64, end_idx)
+            nodes[index] = mk_bin(|wd|::WT_ADD, index - 1u64, index - 1u64);
+            fill_diamond_dag_loop(nodes, index + 1u64, end_idx)
         }
     }
 }
@@ -453,17 +453,17 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
 }
 
 machine fill_u8_loop(
-    buf: @mutable [u8],
-    idx: u64,
+    buffer: @mutable [u8],
+    index: u64,
     fill_value: u8
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = fill_value;
-            fill_u8_loop(buf, idx + 1u64, fill_value)
+            buffer[index] = fill_value;
+            fill_u8_loop(buffer, index + 1u64, fill_value)
         }
     }
 }

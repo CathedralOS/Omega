@@ -62,8 +62,8 @@ public machine test_proof_read_deps_body_vs_abi_invalidation_and_refusals()
     require_true(fin.status == |prd|::READ_DEP_OK && fin.rev_csr.row_count == 4u32 && fin.rev_csr.item_count == 2u32);
     let r2: |csr|::CsrRowRange = |csr|::csr_row_range(@fin.rev_csr, @rev_offsets[..], rev_items.length, 2u32);
     require_true(r2.valid && r2.start == 1u64 && r2.end == 2u64 && rev_items[1u64] == 1u32);
-    let r1: |csr|::CsrRowRange = |csr|::csr_row_range(@fin.rev_csr, @rev_offsets[..], rev_items.length, 1u32);
-    require_true(r1.valid && r1.start == 0u64 && r1.end == 1u64 && rev_items[0u64] == 0u32);
+    let second_value: |csr|::CsrRowRange = |csr|::csr_row_range(@fin.rev_csr, @rev_offsets[..], rev_items.length, 1u32);
+    require_true(second_value.valid && second_value.start == 0u64 && second_value.end == 1u64 && rev_items[0u64] == 0u32);
 
     let d_a: |prd|::ProofMachineDigest = |prd|::ProofMachineDigest {
         abi_hash_lo: 10u64,

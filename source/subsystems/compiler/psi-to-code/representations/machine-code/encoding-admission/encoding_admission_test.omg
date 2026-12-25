@@ -783,7 +783,7 @@ public machine test_wired_encoding_admission_entrypoints(
     mutable form_rows: [|lr|::FormRow; 1];
     mutable offsets: [|lr|::BlockOffsetEntry; 1];
     mutable forms: [|lr|::FormAlternative; 1];
-    let res: |ve|::ResolvedLayoutAdmissionResult = |ep|::encoding_admission_admit_resolved_layout_optimization(
+    let outcome: |ve|::ResolvedLayoutAdmissionResult = |ep|::encoding_admission_admit_resolved_layout_optimization(
         @nodes[0u64..0u64],
         1u64,
         |lv|::POLICY_MULTI_BLOCK_V1,
@@ -810,7 +810,7 @@ public machine test_wired_encoding_admission_entrypoints(
         @forms[0u64..0u64],
         false
     );
-    require_ok(res.status != |ve|::ENC_ADMIT_OK);
+    require_ok(outcome.status != |ve|::ENC_ADMIT_OK);
     let _bufs_used: u64 = bufs.tramp_next[0u64];
 }
 

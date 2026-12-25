@@ -221,10 +221,10 @@ public machine test_sequential_fallback_and_walk_refusal()
     mut_edges[0u64] = 400u64;
     mut_edges[1u64] = 500u64;
 
-    let r1: |order|::WalkRefusal = |order|::walk_refusal_new(|order|::affine_err_unavailable(), |order|::site_operation(), 1u64, false);
-    assert_true(r1.reason_kind == |order|::reason_unestablished());
-    assert_true(r1.detail_tag == |order|::detail_unavailable());
-    let o1: |order|::OriginLookup = |order|::walk_refusal_origin(r1, true, @mut_ops[..], 3u64, @mut_edges[..], 2u64);
+    let second_value: |order|::WalkRefusal = |order|::walk_refusal_new(|order|::affine_err_unavailable(), |order|::site_operation(), 1u64, false);
+    assert_true(second_value.reason_kind == |order|::reason_unestablished());
+    assert_true(second_value.detail_tag == |order|::detail_unavailable());
+    let o1: |order|::OriginLookup = |order|::walk_refusal_origin(second_value, true, @mut_ops[..], 3u64, @mut_edges[..], 2u64);
     assert_true(o1.found && (o1.origin_id == 200u64));
 
     let r2: |order|::WalkRefusal = |order|::walk_refusal_new(|order|::affine_err_unconsumed(), |order|::site_edge(), 0u64, true);
@@ -574,8 +574,8 @@ public machine test_sorted_machine_id_insert_and_dep_dedup_fast_paths()
     mutable changed_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable changed: |order|::ChangedMachineSet = |order|::new_changed_machine_set();
     assert_true(!|order|::changed_machine_contains(changed, @changed_words[..], 2u64));
-    let r1: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 2u64);
-    assert_true(r1.inserted && r1.new_count == 1u64);
+    let second_value: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 2u64);
+    assert_true(second_value.inserted && second_value.new_count == 1u64);
     let r2: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 5u64);
     assert_true(r2.inserted && r2.new_count == 2u64);
     // Duplicate mark ignored in O(1).
@@ -651,8 +651,8 @@ public machine test_machine_order_and_ranking_entrypoints_wiring()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
     crashes? Trap {
     mutable deps: [u64; 3] = [2u64, 2u64, 5u64];
-    let n: u64 = |entry|::dedup_sorted_deps(@mutable deps[..], 3u64);
-    assert_true((n == 2u64) && (deps[0u64] == 2u64) && (deps[1u64] == 5u64));
+    let count: u64 = |entry|::dedup_sorted_deps(@mutable deps[..], 3u64);
+    assert_true((count == 2u64) && (deps[0u64] == 2u64) && (deps[1u64] == 5u64));
 
     let rv: |rank|::RankValue = |rank|::RankValue { integer_type: 1u64, value_id: 7u64 };
     assert_true(|entry|::check_fixed_rank_bound(rv, rv) == |rank|::fixed_bound_ok_same_value());
@@ -661,21 +661,21 @@ public machine test_machine_order_and_ranking_entrypoints_wiring()
 machine init_40_wave_specs_loop(
     specs: @mutable [|order|::MachineSpec],
     deps: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires specs.length == 40u64 && deps.length == 20u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition idx < 40u64 {
+    requires specs.length == 40u64 && deps.length == 20u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> {},
         true -> {
-            match idx < 20u64 {
+            match index < 20u64 {
                 true -> {
                     // Wave 0: 20 independent leaf machines; machine 0 mutates caller-visible facts.
-                    let outcome: u64 = match idx == 0u64 {
+                    let outcome: u64 = match index == 0u64 {
                         true -> |order|::outcome_affects_callers(),
                         false -> |order|::outcome_local_only()
                     };
-                    specs[idx] = |order|::MachineSpec {
+                    specs[index] = |order|::MachineSpec {
                         has_advance: true,
                         reads_known: true,
                         read_start: 0u64,
@@ -685,9 +685,9 @@ machine init_40_wave_specs_loop(
                 },
                 false -> {
                     // Wave 1: 20 callers reading leaf `(idx - 20)` so machine 20 reads mutated machine 0 -> 1 replan!
-                    let dep_idx: u64 = idx - 20u64;
+                    let dep_idx: u64 = index - 20u64;
                     deps[dep_idx] = dep_idx;
-                    specs[idx] = |order|::MachineSpec {
+                    specs[index] = |order|::MachineSpec {
                         has_advance: true,
                         reads_known: true,
                         read_start: dep_idx,
@@ -696,7 +696,7 @@ machine init_40_wave_specs_loop(
                     };
                 }
             };
-            init_40_wave_specs_loop(specs, deps, idx + 1u64)
+            init_40_wave_specs_loop(specs, deps, index + 1u64)
         }
     }
 }
@@ -865,16 +865,16 @@ public machine test_same_rank_and_publish_rankings_into_unbounded()
     machine fill_rank_tree_30(
         out: @mutable [|rank|::RankOpNode],
         base: u64,
-        idx: u64,
+        index: u64,
         leaf_slot: u64,
         leaf_val: u64
     )
-        requires out.length == 62u64 && base <= 31u64 && idx <= 31u64 && leaf_slot == base + 30u64
-        terminates by 31u64 - idx {
-        transition idx < 31u64 {
+        requires out.length == 62u64 && base <= 31u64 && index <= 31u64 && leaf_slot == base + 30u64
+        terminates by 31u64 - index {
+        transition index < 31u64 {
             false -> {},
             true -> {
-                out[base + idx] = match idx < 30u64 {
+                out[base + index] = match index < 30u64 {
                     true ->
                         |rank|::RankOpNode {
                             valid: true,
@@ -882,7 +882,7 @@ public machine test_same_rank_and_publish_rankings_into_unbounded()
                             is_op_origin: true,
                             op_kind: |rank|::op_exact_add(),
                             const_val: 0u64,
-                            left_val: base + idx + 1u64,
+                            left_val: base + index + 1u64,
                             right_val: leaf_slot
                         },
                     false ->
@@ -896,7 +896,7 @@ public machine test_same_rank_and_publish_rankings_into_unbounded()
                             right_val: 0u64
                         }
                 };
-                fill_rank_tree_30(out, base, idx + 1u64, leaf_slot, leaf_val)
+                fill_rank_tree_30(out, base, index + 1u64, leaf_slot, leaf_val)
             }
         }
     }

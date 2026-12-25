@@ -335,16 +335,16 @@ public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
 }
 
 machine copy_prefix(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     index: u64
 )
-    requires index <= src.length && src.length <= dst.length
-    terminates by src.length - index {
-    transition index < src.length {
+    requires index <= source.length && source.length <= destination.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            dst[index] = src[index];
-            copy_prefix(src, dst, index + 1u64)
+            destination[index] = source[index];
+            copy_prefix(source, destination, index + 1u64)
         },
         false -> {}
     }

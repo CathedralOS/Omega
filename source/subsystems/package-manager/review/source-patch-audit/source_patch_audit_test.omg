@@ -41,16 +41,16 @@ machine require_true(
 }
 
 machine eq_out_lit_loop(
-    buf: @[u8],
+    buffer: @[u8],
     lit: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires lit.length <= buf.length, idx <= lit.length
-    terminates by lit.length - idx {
-    transition idx < lit.length {
+    requires lit.length <= buffer.length, index <= lit.length
+    terminates by lit.length - index {
+    transition index < lit.length {
         true -> {
-            match buf[idx] == lit[idx] {
-                true -> eq_out_lit_loop(buf, lit, idx + 1u64),
+            match buffer[index] == lit[index] {
+                true -> eq_out_lit_loop(buffer, lit, index + 1u64),
                 false -> false
             }
         },
@@ -170,8 +170,8 @@ public machine test_lines_snapshot_merge_and_hunks(
         requires_standalone_audit: false
     };
 
-    let m: |spa|::MergeDiffSummary = |spa|::merge_changed_entries(@bufs.base_snaps[..], 3u64, @bufs.cand_snaps[..], 3u64);
-    require_true(!m.capacity_exceeded && m.changed_count == 3u64 && m.incomplete_count == 1u64);
+    let mask: |spa|::MergeDiffSummary = |spa|::merge_changed_entries(@bufs.base_snaps[..], 3u64, @bufs.cand_snaps[..], 3u64);
+    require_true(!mask.capacity_exceeded && mask.changed_count == 3u64 && mask.incomplete_count == 1u64);
 
     // Unsorted or duplicate path_id in merge_changed_entries fails closed.
     bufs.base_snaps[1].path_id = 3;
@@ -282,37 +282,37 @@ public machine test_path_depth_scan_and_snapshot_compaction(
 
 machine fill_edits_20_hunks(
     edits: @mutable [|spa|::EditStep],
-    idx: u64
+    index: u64
 )
-    requires edits.length == 200u64 && idx <= 200u64
-    terminates by 200u64 - idx {
-    transition idx < 200u64 {
+    requires edits.length == 200u64 && index <= 200u64
+    terminates by 200u64 - index {
+    transition index < 200u64 {
         true -> {
             // Every 10th edit (0, 10, ..., 190) is EDIT_ADD; gap of 9 > 2 * CONTEXT_LINES (6) => 20 distinct hunks (> 16).
-            let kind: u8 = match idx % 10u64 == 0u64 {
+            let kind: u8 = match index % 10u64 == 0u64 {
                 true -> |spa|::EDIT_ADD,
                 _ -> |spa|::EDIT_EQUAL
             };
-            edits[idx] = |spa|::EditStep { kind: kind, line_idx: idx };
-            fill_edits_20_hunks(edits, idx + 1u64)
+            edits[index] = |spa|::EditStep { kind: kind, line_idx: index };
+            fill_edits_20_hunks(edits, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_raw_bytes600(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length == 600u64 && idx <= 600u64
-    terminates by 600u64 - idx {
-    transition idx < 600u64 {
+    requires buffer.length == 600u64 && index <= 600u64
+    terminates by 600u64 - index {
+    transition index < 600u64 {
         true -> {
-            buf[idx] = match idx == 599u64 {
+            buffer[index] = match index == 599u64 {
                 true -> 92u8, // '\\' expands to "\\\\" (2 bytes) => 601 bytes total (> MAX_OUT_BUF = 512)
                 _ -> 97u8 // 'a'
             };
-            fill_raw_bytes600(buf, idx + 1u64)
+            fill_raw_bytes600(buffer, index + 1u64)
         },
         _ -> {}
     }

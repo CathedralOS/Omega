@@ -567,38 +567,38 @@ public machine test_unified_facade_entrypoints()
 machine fill_unbounded_executed_requests(
     reqs: @mutable [|pmf|::ExecutedBuildRequestRecord],
     product_names: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires reqs.length == 56u64 && product_names.length == 24u64 && idx <= 56u64
-    terminates by 56u64 - idx {
-    transition idx < 56u64 {
+    requires reqs.length == 56u64 && product_names.length == 24u64 && index <= 56u64
+    terminates by 56u64 - index {
+    transition index < 56u64 {
         true -> {
             // 0..23: 24 Product deps; 24..47: 24 Build deps; 48..55: 8 non-dependency requests.
-            match idx < 24u64 {
+            match index < 24u64 {
                 true -> {
-                    product_names[idx] = 2000u64 + idx;
-                    reqs[idx] = |pmf|::ExecutedBuildRequestRecord {
+                    product_names[index] = 2000u64 + index;
+                    reqs[index] = |pmf|::ExecutedBuildRequestRecord {
                         is_dependency_request: true,
                         purpose: |pmf|::DEPENDENCY_PURPOSE_PRODUCT,
                         alias_is_valid: true,
                         dependency_use: |pmf|::DependencyUseRecord {
                             source_request: |pmf|::DependencySourceRequestRecord {
                                 request_kind: |pmf|::SOURCE_REQUEST_BUNDLED,
-                                has_explicit_alias: idx % 2u64 == 0u64,
-                                explicit_alias_id: 5000u64 + idx,
-                                package_or_location_id: 100u64 + idx,
+                                has_explicit_alias: index % 2u64 == 0u64,
+                                explicit_alias_id: 5000u64 + index,
+                                package_or_location_id: 100u64 + index,
                                 revision_id: 1u64,
                                 selection_kind: |pmf|::PACKAGE_SELECTION_ROOT,
-                                selected_package_id: 100u64 + idx
+                                selected_package_id: 100u64 + index
                             },
                             max_reach_service_count: 2u64
                         }
                     };
                 },
                 false ->
-                    match idx < 48u64 {
+                    match index < 48u64 {
                         true -> {
-                            reqs[idx] = |pmf|::ExecutedBuildRequestRecord {
+                            reqs[index] = |pmf|::ExecutedBuildRequestRecord {
                                 is_dependency_request: true,
                                 purpose: |pmf|::DEPENDENCY_PURPOSE_BUILD,
                                 alias_is_valid: true,
@@ -607,17 +607,17 @@ machine fill_unbounded_executed_requests(
                                         request_kind: |pmf|::SOURCE_REQUEST_PATH,
                                         has_explicit_alias: false,
                                         explicit_alias_id: 0u64,
-                                        package_or_location_id: 300u64 + idx,
+                                        package_or_location_id: 300u64 + index,
                                         revision_id: 2u64,
                                         selection_kind: |pmf|::PACKAGE_SELECTION_NAMED,
-                                        selected_package_id: 300u64 + idx
+                                        selected_package_id: 300u64 + index
                                     },
                                     max_reach_service_count: 1u64
                                 }
                             };
                         },
                         false -> {
-                            reqs[idx] = |pmf|::ExecutedBuildRequestRecord {
+                            reqs[index] = |pmf|::ExecutedBuildRequestRecord {
                                 is_dependency_request: false,
                                 purpose: 0u8,
                                 alias_is_valid: false,
@@ -637,7 +637,7 @@ machine fill_unbounded_executed_requests(
                         }
                     }
             };
-            fill_unbounded_executed_requests(reqs, product_names, idx + 1u64)
+            fill_unbounded_executed_requests(reqs, product_names, index + 1u64)
         },
         _ -> {}
     }

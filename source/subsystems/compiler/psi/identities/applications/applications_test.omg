@@ -142,9 +142,9 @@ public machine test_requirement_application_commitments(
         |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_CONST, start: 0u64, len: 2u64 },
         |ci|::MachineOperandArgView { kind: |ci|::MACHINE_OP_SEL_MACHINE, start: 2u64, len: 8u64 }
     ];
-    let r1: |ci|::OptCommitment = |ci|::requirement_application_commitment(@mutable bufs.dde, @callable[..], @args_type[..], @pool[..]);
+    let second_value: |ci|::OptCommitment = |ci|::requirement_application_commitment(@mutable bufs.dde, @callable[..], @args_type[..], @pool[..]);
     let r2: |ci|::OptCommitment = |ci|::requirement_application_commitment(@mutable bufs.dde, @callable[..], @args_val[..], @pool[..]);
-    require_true(r1.ok && r2.ok && !digest_eq(r1.commitment, r2.commitment));
+    require_true(second_value.ok && r2.ok && !digest_eq(second_value.commitment, r2.commitment));
 
     // Rejects empty callable.
     let empty: [u8; 0] = [];
@@ -218,22 +218,22 @@ machine check_coordinates(
     mutable value: [u8; 2048];
     mutable sha: |sha256|::Sha256;
     require_true(package_key.length == 32 && |bytes|::write_bytes(@mutable owner[..], 0, package_key).ok);
-    mutable a: |encoding|::Writer = |encoding|::start();
-    mutable b: |encoding|::Writer = |encoding|::start();
-    mutable c: |encoding|::Writer = |encoding|::start();
-    mutable d: |encoding|::Writer = |encoding|::start();
-    mutable e: |encoding|::Writer = |encoding|::start();
-    |encoding|::nominal(@mutable name[..], @mutable a, @owner, path);
-    |encoding|::nominal(@mutable entry[..], @mutable b, @owner, entry_path);
-    let machine_name: @[u8] = prefix(@name[..], a);
-    let entry_name: @[u8] = prefix(@entry[..], b);
-    |encoding|::named_callable(@mutable declaration[..], @mutable c, machine_name, formals, "");
-    |closed|::contract(@mutable callable[..], @mutable d, parameters, result);
-    let encoded: @[u8] = prefix(@callable[..], d);
+    mutable left: |encoding|::Writer = |encoding|::start();
+    mutable right: |encoding|::Writer = |encoding|::start();
+    mutable count: |encoding|::Writer = |encoding|::start();
+    mutable depth: |encoding|::Writer = |encoding|::start();
+    mutable element: |encoding|::Writer = |encoding|::start();
+    |encoding|::nominal(@mutable name[..], @mutable left, @owner, path);
+    |encoding|::nominal(@mutable entry[..], @mutable right, @owner, entry_path);
+    let machine_name: @[u8] = prefix(@name[..], left);
+    let entry_name: @[u8] = prefix(@entry[..], right);
+    |encoding|::named_callable(@mutable declaration[..], @mutable count, machine_name, formals, "");
+    |closed|::contract(@mutable callable[..], @mutable depth, parameters, result);
+    let encoded: @[u8] = prefix(@callable[..], depth);
     require_true(encoded.length == contract_size);
     check_digest(|sha256|::sha256_digest(@mutable sha, encoded), contract_hash);
-    |closed|::selection(@mutable value[..], @mutable e, machine_name, entry_name, prefix(@declaration[..], c), encoded);
-    let selected: @[u8] = prefix(@value[..], e);
+    |closed|::selection(@mutable value[..], @mutable element, machine_name, entry_name, prefix(@declaration[..], count), encoded);
+    let selected: @[u8] = prefix(@value[..], element);
     require_true(selected.length == selection_size);
     check_digest(|sha256|::sha256_digest(@mutable sha, selected), selection_hash);
 
@@ -393,8 +393,8 @@ public machine test_callable_display_unwraps_side_table_nominal_owners(
     mutable output: [u8; 256];
     let expected: @[u8] = "main.omg::release::entry";
     let unescaped: @[u8] = "side_table::nominal(package-owner(32:0123456789abcdef),path(main.omg::release::entry))#1501";
-    let r1: |cdisp|::DisplayResult = |cdisp|::callable_display_path(unescaped, @mutable output[..]);
-    require_true(r1.ok && r1.length <= output.length && bytes_equal(@output[0..r1.length], expected));
+    let second_value: |cdisp|::DisplayResult = |cdisp|::callable_display_path(unescaped, @mutable output[..]);
+    require_true(second_value.ok && second_value.length <= output.length && bytes_equal(@output[0..second_value.length], expected));
 
     let prefixed: @[u8] = "machine side_table::nominal(package-owner(32:0123456789abcdef),path(main.omg::release::entry))#1501";
     let r2: |cdisp|::DisplayResult = |cdisp|::callable_display_path(prefixed, @mutable output[..]);

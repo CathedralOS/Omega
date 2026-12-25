@@ -820,28 +820,28 @@ public machine test_sparse_step_graph_reuses_vertex_storage()
         machines: @mutable [|ap|::MachineRow],
         blocks: @mutable [|ap|::BlockRow],
         ops: @mutable [|ap|::OpRow],
-        i: u64
+        index: u64
     )
-        requires i <= 80u64
-        terminates by 80u64 - i {
-        transition i < 80u64 && i < machines.length && i < blocks.length && i < ops.length {
+        requires index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 && index < machines.length && index < blocks.length && index < ops.length {
             false -> {},
             true -> {
-                machines[i] = |ap|::MachineRow {
-                    terminates: i < 79u64,
+                machines[index] = |ap|::MachineRow {
+                    terminates: index < 79u64,
                     entry_block: 0u64,
-                    block_start: i,
+                    block_start: index,
                     block_len: 1u64
                 };
-                blocks[i] = |ap|::BlockRow {
-                    op_start: i,
+                blocks[index] = |ap|::BlockRow {
+                    op_start: index,
                     op_len: 1u64,
                     term_kind: |ap|::TERM_INVOKE_NO_NORMAL,
                     invoke_callee: 0u64,
                     succ_start: 0u64,
                     succ_len: 0u64
                 };
-                ops[i] = match i == 79u64 {
+                ops[index] = match index == 79u64 {
                     true -> |ap|::OpRow {
                             kind: |ap|::OP_CALL_DYNAMIC,
                             target_or_start: 0u64,
@@ -849,11 +849,11 @@ public machine test_sparse_step_graph_reuses_vertex_storage()
                         },
                     false -> |ap|::OpRow {
                             kind: |ap|::OP_CALL_MACHINE,
-                            target_or_start: i + 1u64,
+                            target_or_start: index + 1u64,
                             target_len: 0u64
                         }
                 };
-                seed(machines, blocks, ops, i + 1u64)
+                seed(machines, blocks, ops, index + 1u64)
             }
         }
     }

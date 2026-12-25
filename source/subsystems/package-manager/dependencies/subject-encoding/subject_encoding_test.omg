@@ -87,16 +87,16 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
         seg2_fill: 114u8
     };
     let key: |fs|::EncPackageKey = |fs|::EncPackageKey { name_len: 4u64, name_fill: 112u8, lineage: git_lin };
-    let res: |fs|::EncResolution = |fs|::EncResolution {
+    let outcome: |fs|::EncResolution = |fs|::EncResolution {
         tag: |fs|::TAG_RES_GIT,
         git_hex_len: 40u64,
         commit_fill: 97u8,
         tree_fill: 98u8,
         content: fill_digest(0xCCu8)
     };
-    let src: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity { key: key, resolution: res };
+    let source: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity { key: key, resolution: outcome };
 
-    assert_true(|fs|::encode_source_identity(@mutable enc, src, 64u64) == |fs|::ENC_OK);
+    assert_true(|fs|::encode_source_identity(@mutable enc, source, 64u64) == |fs|::ENC_OK);
     assert_true(|fs|::encoder_check(@mutable enc) == |fs|::ENC_OK);
     // Single-pass validation: encode_package_key validated lineage ONCE, not twice!
     assert_true(enc.lineage_validations == 1u64);
@@ -327,15 +327,15 @@ public machine test_wired_subject_encoding_entrypoints()
 
 machine fill_service_lens_loop(
     lens: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= lens.length
-    terminates by lens.length - idx {
-    transition (idx >= lens.length) {
+    requires index <= lens.length
+    terminates by lens.length - index {
+    transition (index >= lens.length) {
         true -> {},
         false -> {
-            lens[idx] = 3u64;
-            fill_service_lens_loop(lens, idx + 1u64)
+            lens[index] = 3u64;
+            fill_service_lens_loop(lens, index + 1u64)
         }
     }
 }
@@ -360,32 +360,32 @@ public machine test_unbounded_slice_encode_reach_32()
 
 machine fill_enc_buf_sentinel(
     enc: @mutable |fs|::BoundedEncoder,
-    idx: u64,
+    index: u64,
     sentinel: u8
 )
-    requires idx <= 256u64
-    terminates by 256u64 - idx {
-    transition (idx < 256u64) {
+    requires index <= 256u64
+    terminates by 256u64 - index {
+    transition (index < 256u64) {
         false -> {},
         true -> {
-            enc.buf[idx] = sentinel;
-            fill_enc_buf_sentinel(enc, idx + 1u64, sentinel)
+            enc.buf[index] = sentinel;
+            fill_enc_buf_sentinel(enc, index + 1u64, sentinel)
         }
     }
 }
 
 machine enc_buf_is_sentinel(
     enc: @|fs|::BoundedEncoder,
-    idx: u64,
+    index: u64,
     sentinel: u8
 ) -> bool8
-    requires idx <= 256u64
-    terminates by 256u64 - idx {
-    transition (idx < 256u64) {
+    requires index <= 256u64
+    terminates by 256u64 - index {
+    transition (index < 256u64) {
         false -> true,
         true ->
-            match enc.buf[idx] == sentinel {
-                true -> enc_buf_is_sentinel(enc, idx + 1u64, sentinel),
+            match enc.buf[index] == sentinel {
+                true -> enc_buf_is_sentinel(enc, index + 1u64, sentinel),
                 false -> false
             }
     }

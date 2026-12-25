@@ -30,16 +30,16 @@ public machine test_scope_keys_follow_the_whole_binder_prefix()
     crashes? Trap {
     mutable slots: [|types|::Slot; 3];
     mutable state: |types|::State;
-    let a: [u32; 2] = [4, 7];
-    let b: [u32; 2] = [4, 9];
-    let c: [u32; 2] = [5, 7];
-    let first: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @a[..], 6);
-    let second: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @b[..], 6);
+    let left_slice: [u32; 2] = [4, 7];
+    let bytes: [u32; 2] = [4, 9];
+    let count: [u32; 2] = [5, 7];
+    let first: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @left_slice[..], 6);
+    let second: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @bytes[..], 6);
     assert_check(first.scope != 0 && second.scope != 0 && first.scope != second.scope && state.scopes == 3);
     |types|::complete(@mutable slots[..], @mutable state, first, 19);
     assert_check(!|types|::lookup_type(@slots[..], state.results, second).found);
-    assert_check(|types|::request(@mutable slots[..], @mutable state, @c[..], 6).scope == 0);
-    let again: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @a[..], 6);
+    assert_check(|types|::request(@mutable slots[..], @mutable state, @count[..], 6).scope == 0);
+    let again: |types|::Key = |types|::request(@mutable slots[..], @mutable state, @left_slice[..], 6);
     let hit: |types|::Answer = |types|::lookup_type(@slots[..], state.results, again);
     assert_check(hit.found && hit.ty == 19);
 }
@@ -101,7 +101,7 @@ machine infer(
     mutable levels: [|lv|::LevelNode; 8];
     let decls: [|tw|::SignatureEntry; 0] = [];
     let empty: [u32; 0] = [];
-    mutable ctx: [u32; 8];
+    mutable context: [u32; 8];
     mutable frames: [|tc|::JudgmentFrame; 16];
     mutable applications: [|delta|::Application; 8];
     mutable visits: [|seq_eq|::PairVisit; 8];
@@ -122,7 +122,7 @@ machine infer(
         0,
         |tc|::Judgment::Infer { term: 5 },
         |tw|::budget_default(),
-        @mutable ctx[..],
+        @mutable context[..],
         slots,
         @mutable frames[..],
         @mutable applications[..],

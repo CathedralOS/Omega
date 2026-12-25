@@ -436,15 +436,15 @@ public machine test_signatures_order_and_carrier_reach()
     require_true(|avp|::contains_access_carrier(@wide_types[..], @wide_children[..], @carriers[..], 2u64, @mutable stack[..1], @mutable visited[..]));
 
     machine fill_wide_children(
-        arr: @mutable [u64],
-        i: u64
+        array: @mutable [u64],
+        index: u64
     )
-        requires i <= arr.length
-        terminates by arr.length - i {
-        transition i < arr.length {
+        requires index <= array.length
+        terminates by array.length - index {
+        transition index < array.length {
             true -> {
-                arr[i] = 1u64;
-                fill_wide_children(arr, i + 1u64)
+                array[index] = 1u64;
+                fill_wide_children(array, index + 1u64)
             },
             _ -> {}
         }
@@ -454,14 +454,14 @@ public machine test_signatures_order_and_carrier_reach()
 machine fill_unbounded_type_catalog80(
     types: @mutable [|avp|::TypeDecl],
     plan_carriers: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires types.length == 80u64 && plan_carriers.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires types.length == 80u64 && plan_carriers.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         true -> {
-            plan_carriers[idx] = false;
-            types[idx] = |avp|::TypeDecl {
+            plan_carriers[index] = false;
+            types[index] = |avp|::TypeDecl {
                 shape: |avp|::SHAPE_PRIMITIVE_SCALAR,
                 storage: |avp|::STORAGE_PLAIN,
                 is_copyable: true,
@@ -474,7 +474,7 @@ machine fill_unbounded_type_catalog80(
                 child_start: 0u64,
                 child_len: 0u64
             };
-            fill_unbounded_type_catalog80(types, plan_carriers, idx + 1u64)
+            fill_unbounded_type_catalog80(types, plan_carriers, index + 1u64)
         },
         _ -> {}
     }
@@ -482,14 +482,14 @@ machine fill_unbounded_type_catalog80(
 
 machine fill_sequential_children70(
     children: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires children.length == 70u64 && idx <= 70u64
-    terminates by 70u64 - idx {
-    transition idx < 70u64 {
+    requires children.length == 70u64 && index <= 70u64
+    terminates by 70u64 - index {
+    transition index < 70u64 {
         true -> {
-            children[idx] = idx + 1u64;
-            fill_sequential_children70(children, idx + 1u64)
+            children[index] = index + 1u64;
+            fill_sequential_children70(children, index + 1u64)
         },
         _ -> {}
     }

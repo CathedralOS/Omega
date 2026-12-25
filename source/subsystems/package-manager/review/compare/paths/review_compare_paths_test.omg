@@ -440,16 +440,16 @@ public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
 machine fill_large_keys(
     keys: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= keys.length
     requires count <= 1000u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            keys[idx] = (idx + 1u64) * 10u64;
-            fill_large_keys(keys, count, idx + 1u64)
+            keys[index] = (index + 1u64) * 10u64;
+            fill_large_keys(keys, count, index + 1u64)
         },
         false -> {}
     }
@@ -460,24 +460,24 @@ machine fill_large_keys(
 machine fill_large_chain_edges(
     edges: @mutable [|bpr|::EdgeRow],
     chain_len: u64,
-    idx: u64
+    index: u64
 )
     requires chain_len <= edges.length
     requires chain_len <= 1000u64
-    requires idx <= chain_len
-    terminates by chain_len - idx {
-    transition idx < chain_len {
+    requires index <= chain_len
+    terminates by chain_len - index {
+    transition index < chain_len {
         true -> {
-            let req_k: u64 = (idx + 1u64) * 10u64;
-            let sel_k: u64 = (idx + 2u64) * 10u64;
-            edges[idx] = |bpr|::EdgeRow {
+            let req_k: u64 = (index + 1u64) * 10u64;
+            let sel_k: u64 = (index + 2u64) * 10u64;
+            edges[index] = |bpr|::EdgeRow {
                 requester_key: req_k,
-                purpose: idx % 2u64,
+                purpose: index % 2u64,
                 dep_index: 0u64,
-                alias_id: 1000u64 + idx,
+                alias_id: 1000u64 + index,
                 selected_key: sel_k
             };
-            fill_large_chain_edges(edges, chain_len, idx + 1u64)
+            fill_large_chain_edges(edges, chain_len, index + 1u64)
         },
         false -> {}
     }
@@ -487,26 +487,26 @@ machine verify_chain_steps(
     steps: @[|bpr|::PathStep],
     pre_steps: @[|bpr|::PathStep],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= steps.length
     requires count <= pre_steps.length
     requires count <= 1000u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let a: |bpr|::PathStep = steps[idx];
-            let b: |bpr|::PathStep = pre_steps[idx];
-            let expected_alias: u64 = 1000u64 + idx;
-            let ok_cur: bool8 = a.alias_id == expected_alias && b.alias_id == expected_alias && a.requester_identity == b.requester_identity && a.target_identity == b.target_identity
-                && a.purpose == b.purpose && a.dep_index == b.dep_index;
-            let ok_chain: bool8 = match idx > 0u64 {
-                true -> steps[idx - 1u64].target_identity == a.requester_identity,
+            let left: |bpr|::PathStep = steps[index];
+            let right: |bpr|::PathStep = pre_steps[index];
+            let expected_alias: u64 = 1000u64 + index;
+            let ok_cur: bool8 = left.alias_id == expected_alias && right.alias_id == expected_alias && left.requester_identity == right.requester_identity
+                && left.target_identity == right.target_identity && left.purpose == right.purpose && left.dep_index == right.dep_index;
+            let ok_chain: bool8 = match index > 0u64 {
+                true -> steps[index - 1u64].target_identity == left.requester_identity,
                 false -> true
             };
             transition ok_cur && ok_chain {
-                true -> verify_chain_steps(steps, pre_steps, count, idx + 1u64),
+                true -> verify_chain_steps(steps, pre_steps, count, index + 1u64),
                 false -> false
             }
         },
@@ -517,23 +517,23 @@ machine verify_chain_steps(
 machine fill_cycle_parents(
     parents: @mutable [|bpr|::ParentLink],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= parents.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let next_req: u64 = match idx <= 1u64 {
+            let next_req: u64 = match index <= 1u64 {
                 true ->
                     match count > 1u64 {
                         true -> count - 1u64,
                         false -> 0u64
                     },
-                false -> idx - 1u64
+                false -> index - 1u64
             };
-            parents[idx] = |bpr|::ParentLink { requester_idx: next_req, edge_idx: 0u64 };
-            fill_cycle_parents(parents, count, idx + 1u64)
+            parents[index] = |bpr|::ParentLink { requester_idx: next_req, edge_idx: 0u64 };
+            fill_cycle_parents(parents, count, index + 1u64)
         },
         false -> {}
     }

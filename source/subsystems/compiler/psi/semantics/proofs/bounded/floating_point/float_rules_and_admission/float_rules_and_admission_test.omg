@@ -202,25 +202,25 @@ machine intern_filler_leaves(
     active_keys: @mutable [|egh|::EGraphKey],
     key_buckets: @mutable [u32],
     hdr: @mutable |egh|::EGraphSliceHeader,
-    idx: u64,
+    index: u64,
     limit: u64
 )
     crashes? Trap
-    requires idx <= limit && limit <= 1000u64
-    terminates by limit - idx {
-    match idx == limit {
+    requires index <= limit && limit <= 1000u64
+    terminates by limit - index {
+    match index == limit {
         true -> {},
         false -> {
             let leaf: |egh|::EGraphKey = |egh|::EGraphKey {
                 kind: |egh|::KEY_KIND_LEAF,
                 contract: 0u32,
                 format: 64u8,
-                arg0: 1000u64 + idx,
+                arg0: 1000u64 + index,
                 arg1: 0u64
             };
-            let res: |egh|::InternResult = |egh|::egraph_intern_slices(parents, active_keys, key_buckets, hdr, leaf);
-            require_true(res.ok && !res.was_existing);
-            intern_filler_leaves(parents, active_keys, key_buckets, hdr, idx + 1u64, limit)
+            let outcome: |egh|::InternResult = |egh|::egraph_intern_slices(parents, active_keys, key_buckets, hdr, leaf);
+            require_true(outcome.ok && !outcome.was_existing);
+            intern_filler_leaves(parents, active_keys, key_buckets, hdr, index + 1u64, limit)
         }
     }
 }
@@ -229,24 +229,24 @@ machine verify_filler_leaves(
     active_keys: @[|egh|::EGraphKey],
     key_buckets: @[u32],
     node_count: u64,
-    idx: u64,
+    index: u64,
     limit: u64
 )
     crashes? Trap
-    requires idx <= limit && limit <= 1000u64
-    terminates by limit - idx {
-    match idx == limit {
+    requires index <= limit && limit <= 1000u64
+    terminates by limit - index {
+    match index == limit {
         true -> {},
         false -> {
             let leaf: |egh|::EGraphKey = |egh|::EGraphKey {
                 kind: |egh|::KEY_KIND_LEAF,
                 contract: 0u32,
                 format: 64u8,
-                arg0: 1000u64 + idx,
+                arg0: 1000u64 + index,
                 arg1: 0u64
             };
             require_true(|egh|::egraph_find_key_slices(active_keys, key_buckets, node_count, leaf) != |egh|::EGRAPH_NOT_FOUND);
-            verify_filler_leaves(active_keys, key_buckets, node_count, idx + 1u64, limit)
+            verify_filler_leaves(active_keys, key_buckets, node_count, index + 1u64, limit)
         }
     }
 }
@@ -260,7 +260,7 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
     mutable hdr: |egh|::EGraphSliceHeader = |egh|::egraph_slice_header_empty();
 
     // Intern leaves a, b, c, d.
-    let a: |egh|::InternResult = |egh|::egraph_intern_slices(
+    let left: |egh|::InternResult = |egh|::egraph_intern_slices(
         @mutable parents[..],
         @mutable active_keys[..],
         @mutable key_buckets[..],
@@ -273,7 +273,7 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
             arg1: 0u64
         }
     );
-    let b: |egh|::InternResult = |egh|::egraph_intern_slices(
+    let right: |egh|::InternResult = |egh|::egraph_intern_slices(
         @mutable parents[..],
         @mutable active_keys[..],
         @mutable key_buckets[..],
@@ -286,7 +286,7 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
             arg1: 0u64
         }
     );
-    let c: |egh|::InternResult = |egh|::egraph_intern_slices(
+    let count: |egh|::InternResult = |egh|::egraph_intern_slices(
         @mutable parents[..],
         @mutable active_keys[..],
         @mutable key_buckets[..],
@@ -299,7 +299,7 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
             arg1: 0u64
         }
     );
-    let d: |egh|::InternResult = |egh|::egraph_intern_slices(
+    let depth: |egh|::InternResult = |egh|::egraph_intern_slices(
         @mutable parents[..],
         @mutable active_keys[..],
         @mutable key_buckets[..],
@@ -312,7 +312,7 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
             arg1: 0u64
         }
     );
-    require_true(a.ok && b.ok && c.ok && d.ok && !a.was_existing);
+    require_true(left.ok && right.ok && count.ok && depth.ok && !left.was_existing);
 
     // Re-interning leaf a returns the exact existing ID without allocating a new node.
     let a_dup: |egh|::InternResult = |egh|::egraph_intern_slices(
@@ -328,29 +328,29 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
             arg1: 0u64
         }
     );
-    require_true(a_dup.ok && a_dup.was_existing && a_dup.id == a.id);
+    require_true(a_dup.ok && a_dup.was_existing && a_dup.id == left.id);
 
     // Intern add(a, c), add(b, c), add(a, d).
     let raw_ac: |egh|::EGraphKey = |egh|::EGraphKey {
         kind: |egh|::KEY_KIND_BINARY,
         contract: 7u32,
         format: 64u8,
-        arg0: a.id,
-        arg1: c.id
+        arg0: left.id,
+        arg1: count.id
     };
     let raw_bc: |egh|::EGraphKey = |egh|::EGraphKey {
         kind: |egh|::KEY_KIND_BINARY,
         contract: 7u32,
         format: 64u8,
-        arg0: b.id,
-        arg1: c.id
+        arg0: right.id,
+        arg1: count.id
     };
     let raw_ad: |egh|::EGraphKey = |egh|::EGraphKey {
         kind: |egh|::KEY_KIND_BINARY,
         contract: 7u32,
         format: 64u8,
-        arg0: a.id,
-        arg1: d.id
+        arg0: left.id,
+        arg1: depth.id
     };
     let n_ac: |egh|::InternResult = |egh|::egraph_intern_slices(@mutable parents[..], @mutable active_keys[..], @mutable key_buckets[..], @mutable hdr, raw_ac);
     let n_bc: |egh|::InternResult = |egh|::egraph_intern_slices(@mutable parents[..], @mutable active_keys[..], @mutable key_buckets[..], @mutable hdr, raw_bc);
@@ -361,7 +361,7 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
     intern_filler_leaves(@mutable parents[..], @mutable active_keys[..], @mutable key_buckets[..], @mutable hdr, 0u64, 32u64);
 
     // Before union(a, b), repairing add(b, c) does NOT merge with add(a, c).
-    match n_bc.id < 64u64 && n_ac.id < 64u64 && n_ad.id < 64u64 && a.id < 64u64 && b.id < 64u64 {
+    match n_bc.id < 64u64 && n_ac.id < 64u64 && n_ad.id < 64u64 && left.id < 64u64 && right.id < 64u64 {
         true -> {
             let r_before: |egh|::RepairSliceResult = |egh|::egraph_repair_node_slices(
                 @mutable parents[..],
@@ -375,7 +375,7 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
 
             // Union a == b, then repair add(b, c): removes old key via backward-shift deletion
             // and discovers congruence with add(a, c)!
-            require_true(|egh|::egraph_union_slices(@mutable parents[..], hdr.node_count, a.id, b.id));
+            require_true(|egh|::egraph_union_slices(@mutable parents[..], hdr.node_count, left.id, right.id));
             let r_after: |egh|::RepairSliceResult = |egh|::egraph_repair_node_slices(
                 @mutable parents[..],
                 @mutable active_keys[..],
@@ -404,8 +404,8 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
 public machine test_wired_all_float_rules_and_admission_entrypoints()
     satisfies FloatRulesAndAdmissionTests::run
     crashes? Trap {
-    mutable k: |egh|::EGraphKey;
-    require_true(|entry|::float_rules_egraph_key_eq(k, k));
+    mutable key: |egh|::EGraphKey;
+    require_true(|entry|::float_rules_egraph_key_eq(key, key));
 
     mutable goal: |ioc|::IeeeOrderEdge;
     let no_prems: [|ioc|::IeeeOrderEdge; 0] = [];
@@ -444,7 +444,7 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
     intern_leaves_slices(@mutable parents[..], @mutable active_keys[..], @mutable key_buckets[..], @mutable hdr, 0u64, 80u64);
     require_true(hdr.node_count == 80u64 && hdr.key_count == 80u64);
 
-    let a: |egh|::InternResult = |entry|::float_rules_egraph_intern_slices(
+    let left: |egh|::InternResult = |entry|::float_rules_egraph_intern_slices(
         @mutable parents[..],
         @mutable active_keys[..],
         @mutable key_buckets[..],
@@ -457,7 +457,7 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
             arg1: 0u64
         }
     );
-    let b: |egh|::InternResult = |entry|::float_rules_egraph_intern_slices(
+    let right: |egh|::InternResult = |entry|::float_rules_egraph_intern_slices(
         @mutable parents[..],
         @mutable active_keys[..],
         @mutable key_buckets[..],
@@ -470,7 +470,7 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
             arg1: 0u64
         }
     );
-    let c: |egh|::InternResult = |entry|::float_rules_egraph_intern_slices(
+    let count: |egh|::InternResult = |entry|::float_rules_egraph_intern_slices(
         @mutable parents[..],
         @mutable active_keys[..],
         @mutable key_buckets[..],
@@ -483,21 +483,21 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
             arg1: 0u64
         }
     );
-    require_true(a.ok && b.ok && c.ok && a.id == 80u64 && b.id == 81u64 && c.id == 82u64);
+    require_true(left.ok && right.ok && count.ok && left.id == 80u64 && right.id == 81u64 && count.id == 82u64);
 
     let raw_ac: |egh|::EGraphKey = |egh|::EGraphKey {
         kind: |egh|::KEY_KIND_BINARY,
         contract: 7u32,
         format: 64u8,
-        arg0: a.id,
-        arg1: c.id
+        arg0: left.id,
+        arg1: count.id
     };
     let raw_bc: |egh|::EGraphKey = |egh|::EGraphKey {
         kind: |egh|::KEY_KIND_BINARY,
         contract: 7u32,
         format: 64u8,
-        arg0: b.id,
-        arg1: c.id
+        arg0: right.id,
+        arg1: count.id
     };
     let n_ac: |egh|::InternResult = |entry|::float_rules_egraph_intern_slices(
         @mutable parents[..],
@@ -517,7 +517,7 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
 
     // Union a (80) == b (81) and repair n_bc (84): backward-shift deletion on 191-bucket prime table
     // removes raw_bc and discovers congruence with n_ac (83)!
-    require_true(|entry|::float_rules_egraph_union_slices(@mutable parents[..], hdr.node_count, a.id, b.id));
+    require_true(|entry|::float_rules_egraph_union_slices(@mutable parents[..], hdr.node_count, left.id, right.id));
     let canon_bc: |egh|::EGraphKey = |entry|::float_rules_egraph_canonical_key_slices(@parents[..], raw_bc);
     require_true(|entry|::float_rules_egraph_key_eq(canon_bc, raw_ac));
     let rep: |egh|::RepairSliceResult = |entry|::float_rules_egraph_repair_node_slices(
@@ -577,25 +577,25 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
         active_keys: @mutable [|egh|::EGraphKey],
         key_buckets: @mutable [u32],
         hdr: @mutable |egh|::EGraphSliceHeader,
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= 200u64
-        terminates by limit - idx
+        requires index <= limit && limit <= 200u64
+        terminates by limit - index
         crashes? Trap {
-        match idx == limit {
+        match index == limit {
             true -> {},
             false -> {
-                let k: |egh|::EGraphKey = |egh|::EGraphKey {
+                let key: |egh|::EGraphKey = |egh|::EGraphKey {
                     kind: |egh|::KEY_KIND_LEAF,
                     contract: 0u32,
                     format: 64u8,
-                    arg0: 1000u64 + idx,
+                    arg0: 1000u64 + index,
                     arg1: 0u64
                 };
-                let r: |egh|::InternResult = |entry|::float_rules_egraph_intern_slices(parents, active_keys, key_buckets, hdr, k);
-                require_true(r.ok && !r.was_existing);
-                intern_leaves_slices(parents, active_keys, key_buckets, hdr, idx + 1u64, limit)
+                let range_value: |egh|::InternResult = |entry|::float_rules_egraph_intern_slices(parents, active_keys, key_buckets, hdr, key);
+                require_true(range_value.ok && !range_value.was_existing);
+                intern_leaves_slices(parents, active_keys, key_buckets, hdr, index + 1u64, limit)
             }
         }
     }
@@ -604,25 +604,25 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
         active_keys: @[|egh|::EGraphKey],
         key_buckets: @[u32],
         node_count: u64,
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= 200u64
-        terminates by limit - idx
+        requires index <= limit && limit <= 200u64
+        terminates by limit - index
         crashes? Trap {
-        match idx == limit {
+        match index == limit {
             true -> {},
             false -> {
-                let k: |egh|::EGraphKey = |egh|::EGraphKey {
+                let key: |egh|::EGraphKey = |egh|::EGraphKey {
                     kind: |egh|::KEY_KIND_LEAF,
                     contract: 0u32,
                     format: 64u8,
-                    arg0: 1000u64 + idx,
+                    arg0: 1000u64 + index,
                     arg1: 0u64
                 };
-                let hit: u64 = |entry|::float_rules_egraph_find_key_slices(active_keys, key_buckets, node_count, k);
-                require_true(hit == idx);
-                verify_leaves_slices(active_keys, key_buckets, node_count, idx + 1u64, limit)
+                let hit: u64 = |entry|::float_rules_egraph_find_key_slices(active_keys, key_buckets, node_count, key);
+                require_true(hit == index);
+                verify_leaves_slices(active_keys, key_buckets, node_count, index + 1u64, limit)
             }
         }
     }

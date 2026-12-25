@@ -1,11 +1,11 @@
 // Expected exit: 0
 // Fact: A shared borrow of caller storage remains valid across a suspends? call.
 machine park_read(
-    v: @u32
+    value: @u32
 ) -> u32
-    requires $v < 100
+    requires $value < 100
     suspends? {
-    $v + 1
+    $value + 1
 }
 
 machine main()

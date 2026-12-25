@@ -977,23 +977,23 @@ machine insert_int_consts_loop(
     integers: @mutable [|fsi|::ScalarDefEntry],
     scalar_homes: @mutable [|fsi|::ScalarDefEntry],
     counts: @mutable |fsi|::ScalarHomeCounts,
-    idx: u64,
+    index: u64,
     count: u64
 )
     requires counts.int_count <= integers.length
     requires counts.home_count <= scalar_homes.length
-    requires idx <= count
+    requires index <= count
     requires count <= 128u64
     ensures counts.int_count <= integers.length
     ensures counts.home_count <= scalar_homes.length
-    terminates by count - idx
+    terminates by count - index
     crashes? Trap {
-    transition idx < count {
+    transition index < count {
         false -> {},
         true -> {
-            let status: u8 = |fsi|::lower_integer_constant_u64_into(integers, scalar_homes, counts, false, 1000u64 + idx, 100u64 + idx, false, 16u16, true);
+            let status: u8 = |fsi|::lower_integer_constant_u64_into(integers, scalar_homes, counts, false, 1000u64 + index, 100u64 + index, false, 16u16, true);
             require_true(status == |fsi|::ERR_OK);
-            insert_int_consts_loop(integers, scalar_homes, counts, idx + 1u64, count)
+            insert_int_consts_loop(integers, scalar_homes, counts, index + 1u64, count)
         }
     }
 }

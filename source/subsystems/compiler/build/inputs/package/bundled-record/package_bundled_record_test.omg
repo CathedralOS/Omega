@@ -69,14 +69,14 @@ public machine test_bundled_record_codec_and_sorted_map_restoration()
     intent_in.locator_digest[0u64] = 171u8;
     intent_in.locator_digest[31u64] = 205u8;
 
-    mutable buf: [u8; 64];
-    let w1: |br|::CodecWriteOutcome = |br|::encode_captured_native_intent(@mutable buf[..], 0u64, intent_in);
+    mutable buffer: [u8; 64];
+    let w1: |br|::CodecWriteOutcome = |br|::encode_captured_native_intent(@mutable buffer[..], 0u64, intent_in);
     require_true(w1.status == |br|::CODEC_OK && w1.next_pos == 38u64);
-    let d1: |br|::IntentDecodeOutcome = |br|::decode_captured_native_intent(@buf[..], 0u64);
+    let d1: |br|::IntentDecodeOutcome = |br|::decode_captured_native_intent(@buffer[..], 0u64);
     require_true(d1.status == |br|::CODEC_OK && d1.next_pos == 38u64);
     require_true(d1.record.declaration == 305419896u32 && d1.record.target == 7u8 && d1.record.locator_kind == 2u8);
     require_true(d1.record.locator_digest[0u64] == 171u8 && d1.record.locator_digest[31u64] == 205u8);
-    let d1_short: |br|::IntentDecodeOutcome = |br|::decode_captured_native_intent(@buf[0..10], 0u64);
+    let d1_short: |br|::IntentDecodeOutcome = |br|::decode_captured_native_intent(@buffer[0..10], 0u64);
     require_true(d1_short.status == |br|::CODEC_ERR_BUFFER_TOO_SMALL);
 
     // EvaluatedBuildSettings header round-trip + invalid intent/bool rejection.
@@ -91,9 +91,9 @@ public machine test_bundled_record_codec_and_sorted_map_restoration()
         tests_disabled: true,
         proof_index_expansion_terms: 1048576u64
     };
-    let w2: |br|::CodecWriteOutcome = |br|::encode_evaluated_settings_header(@mutable buf[..], 38u64, hdr);
+    let w2: |br|::CodecWriteOutcome = |br|::encode_evaluated_settings_header(@mutable buffer[..], 38u64, hdr);
     require_true(w2.status == |br|::CODEC_OK && w2.next_pos == 64u64);
-    let d2: |br|::SettingsDecodeOutcome = |br|::decode_evaluated_settings_header(@buf[..], 38u64);
+    let d2: |br|::SettingsDecodeOutcome = |br|::decode_evaluated_settings_header(@buffer[..], 38u64);
     require_true(d2.status == |br|::CODEC_OK && d2.next_pos == 64u64);
     require_true(d2.header.application_intent == |br|::INTENT_GUI && d2.header.has_application_identifier);
     require_true(d2.header.subsystem == 513u16 && d2.header.optimization_count == 12u32 && d2.header.x86_deployment_claim == 4u8);
@@ -101,8 +101,8 @@ public machine test_bundled_record_codec_and_sorted_map_restoration()
     require_true(d2.header.proof_index_expansion_terms == 1048576u64);
 
     // Corrupt intent tag -> CODEC_ERR_UNKNOWN_INTENT_VARIANT.
-    buf[38u64] = 9u8;
-    let d2_bad: |br|::SettingsDecodeOutcome = |br|::decode_evaluated_settings_header(@buf[..], 38u64);
+    buffer[38u64] = 9u8;
+    let d2_bad: |br|::SettingsDecodeOutcome = |br|::decode_evaluated_settings_header(@buffer[..], 38u64);
     require_true(d2_bad.status == |br|::CODEC_ERR_UNKNOWN_INTENT_VARIANT);
 
     // Sorted handoff map restoration: out-of-order insertion + duplicate key overwrites value.

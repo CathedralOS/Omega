@@ -540,16 +540,16 @@ machine heapify_sort_indices(
     source: @|page_arena|::TextList,
     order_arena: @mutable |page_arena|::PageArena,
     heap_len: u64,
-    rem: u64
+    remaining: u64
 )
-    terminates by rem
+    terminates by remaining
     reaches none {
-    match rem == 0u64 {
+    match remaining == 0u64 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1u64;
-            sift_down_heap_indices(source, order_arena, heap_len, idx, heap_len);
-            heapify_sort_indices(source, order_arena, heap_len, idx)
+            let index: u64 = remaining - 1u64;
+            sift_down_heap_indices(source, order_arena, heap_len, index, heap_len);
+            heapify_sort_indices(source, order_arena, heap_len, index)
         }
     }
 }

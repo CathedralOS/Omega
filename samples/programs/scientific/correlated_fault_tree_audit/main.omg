@@ -404,35 +404,35 @@ machine main(
     )
         requires main.index >= 0 && main.index < 8
         terminates? {
-        let off: i32 = |logic|::force_event(main.index, main.event, false);
+        let offset: i32 = |logic|::force_event(main.index, main.event, false);
         let on: i32 = |logic|::force_event(main.index, main.event, true);
-        transition off != main.index {
-            true -> marginal(main, off, on),
-            _ -> repair(main, off, on)
+        transition offset != main.index {
+            true -> marginal(main, offset, on),
+            _ -> repair(main, offset, on)
         }
     }
 
     machine marginal(
         main: @mutable Main,
-        off: i32,
+        offset: i32,
         on: i32
     )
         requires main.index >= 0 && main.index < 8
         terminates? {
         main.marginal = main.marginal + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition {
-            _ -> repair(main, off, on)
+            _ -> repair(main, offset, on)
         }
     }
 
     machine repair(
         main: @mutable Main,
-        off: i32,
+        offset: i32,
         on: i32
     )
         requires main.index >= 0 && main.index < 8
         terminates? {
-        transition |logic|::fails(@main.terms, main.input[0], off) {
+        transition |logic|::fails(@main.terms, main.input[0], offset) {
             true -> add_repair(main, on),
             _ -> force(main, on)
         }

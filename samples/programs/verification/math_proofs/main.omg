@@ -24,22 +24,22 @@ machine pythagorean_three_four_five()
 // Lean analog: `Nat.lt_trans : a < b -> b < c -> a < c`
 // Engine increment: stored-fact matching + transitive chaining.
 machine less_than_transitive(
-    a: u64,
-    b: u64,
-    c: u64
+    left: u64,
+    right: u64,
+    count: u64
 )
-    requires a < b, b < c
-    ensures a < c {
+    requires left < right, right < count
+    ensures left < count {
 }
 
 // Order asymmetry's positive face: strict order implies distinctness.
 // Lean analog: `Nat.ne_of_lt : a < b -> a != b`
 machine distinct_when_ordered(
-    i: u64,
-    j: u64
+    index: u64,
+    inner_index: u64
 )
-    requires i < j
-    ensures i != j {
+    requires index < inner_index
+    ensures index != inner_index {
 }
 
 // ---------------------------------------------------------------------------
@@ -47,11 +47,11 @@ machine distinct_when_ordered(
 // Lean analog: `add_le_add : a <= b -> c <= d -> a + c <= b + d` (both bounds)
 // Engine increment: interval propagation through `+`.
 machine sum_of_bounded(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 )
-    requires a in 1..=10, b in 1..=10
-    ensures a + b in 2..=20 {
+    requires left in 1..=10, right in 1..=10
+    ensures left + right in 2..=20 {
 }
 
 // ---------------------------------------------------------------------------
@@ -59,11 +59,11 @@ machine sum_of_bounded(
 // Lean analog: `congrArg (fun n => n + 1) : a = b -> a + 1 = b + 1`
 // Engine increment: rewriting under stored equations.
 machine add_one_congruence(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 )
-    requires a == b
-    ensures embed(a) + 1 == embed(b) + 1 {
+    requires left == right
+    ensures embed(left) + 1 == embed(right) + 1 {
 }
 
 // ---------------------------------------------------------------------------
@@ -71,10 +71,10 @@ machine add_one_congruence(
 // Lean analog: `Nat.add_comm : a + b = b + a`
 // Engine increment: term normalization (canonical operand order).
 machine add_commutative(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 )
-    ensures embed(a) + embed(b) == embed(b) + embed(a) {
+    ensures embed(left) + embed(right) == embed(right) + embed(left) {
 }
 
 // ---------------------------------------------------------------------------
@@ -82,10 +82,10 @@ machine add_commutative(
 // Lean analog: `Nat.mul_le_mul : a <= b -> c <= d -> a * c <= b * d`
 // Engine increment: interval products.
 machine square_bounded(
-    a: u64
+    left: u64
 )
-    requires a in 0..=10
-    ensures a * a in 0..=100 {
+    requires left in 0..=10
+    ensures left * left in 0..=100 {
 }
 
 // ---------------------------------------------------------------------------
@@ -94,11 +94,11 @@ machine square_bounded(
 // Antisymmetry of <=.
 // Lean analog: `Nat.le_antisymm : a <= b -> b <= a -> a = b`
 machine less_equal_antisymmetric(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 )
-    requires a <= b, b <= a
-    ensures a == b {
+    requires left <= right, right <= left
+    ensures left == right {
 }
 
 // Distributivity, a ring normalization fact.
@@ -106,19 +106,19 @@ machine less_equal_antisymmetric(
 // The fixed-width inputs embed into proof `Int`, so normalization is over
 // unbounded mathematics rather than unproved Exact `u64` arithmetic.
 machine multiply_distributes(
-    a: u64,
-    b: u64,
-    c: u64
+    left: u64,
+    right: u64,
+    count: u64
 )
-    ensures (embed(a) + embed(b)) * embed(c) == embed(a) * embed(c) + embed(b) * embed(c) {
+    ensures (embed(left) + embed(right)) * embed(count) == embed(left) * embed(count) + embed(right) * embed(count) {
 }
 
 // Euclidean remainder bound.
 // Lean analog: `Nat.mod_lt : 0 < n -> a % n < n`
 machine remainder_bounded(
-    a: u64
+    left: u64
 )
-    ensures a % 2 in 0..=1 {
+    ensures left % 2 in 0..=1 {
 }
 
 // Proof views: Bag (multiset) equality carried from requires to ensures.

@@ -44,23 +44,23 @@ machine require_true(
 }
 
 machine fill32(
-    v: u8
+    value: u8
 ) -> [u8; 32] {
-    mutable d: [u8; 32];
-    go(@mutable d, v, 0u64);
-    d
+    mutable depth: [u8; 32];
+    go(@mutable depth, value, 0u64);
+    depth
 
     machine go(
-        d: @mutable [u8; 32],
-        v: u8,
-        i: u64
+        depth: @mutable [u8; 32],
+        value: u8,
+        index: u64
     )
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                d[i] = v;
-                go(d, v, i + 1u64)
+                depth[index] = value;
+                go(depth, value, index + 1u64)
             },
             _ -> {}
         }
@@ -279,53 +279,56 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
     require_true(!|stc|::access_parameter_demand_slices(@decls[..], @views[..], @inputs[..], 1045u64, 2u32, param).found);
 
     machine fill_witnesses(
-        arr: @mutable [u64],
-        i: u64
+        array: @mutable [u64],
+        index: u64
     )
-        requires i <= 100u64 && arr.length == 100u64
-        terminates by 100u64 - i {
-        transition i < 100u64 {
+        requires index <= 100u64 && array.length == 100u64
+        terminates by 100u64 - index {
+        transition index < 100u64 {
             true -> {
                 // Reverse 80..1 (x10), then 20 duplicates of 1..20 (x10).
-                let v: u64 = match i < 80u64 {
-                    true -> (80u64 - i) * 10u64,
-                    _ -> (i - 79u64) * 10u64
+                let value: u64 = match index < 80u64 {
+                    true -> (80u64 - index) * 10u64,
+                    _ -> (index - 79u64) * 10u64
                 };
-                arr[i] = v;
-                fill_witnesses(arr, i + 1u64)
+                array[index] = value;
+                fill_witnesses(array, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_seqs(
-        arr: @mutable [|stc|::OwnedSequenceBound],
-        i: u64
+        array: @mutable [|stc|::OwnedSequenceBound],
+        index: u64
     )
-        requires i <= 80u64 && arr.length == 80u64
-        terminates by 80u64 - i {
-        transition i < 80u64 {
+        requires index <= 80u64 && array.length == 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             true -> {
-                arr[i] = |stc|::OwnedSequenceBound { structural_type: i + 1u64, bound: (i + 1u64) * 100u64 };
-                fill_seqs(arr, i + 1u64)
+                array[index] = |stc|::OwnedSequenceBound {
+                    structural_type: index + 1u64,
+                    bound: (index + 1u64) * 100u64
+                };
+                fill_seqs(array, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_decls(
-        a: @mutable [|stc|::StructuralTypeDeclaration],
-        b: @mutable [|stc|::StructuralTypeDeclaration],
-        i: u64
+        left_slice: @mutable [|stc|::StructuralTypeDeclaration],
+        bytes: @mutable [|stc|::StructuralTypeDeclaration],
+        index: u64
     )
-        requires i <= 80u64 && a.length == 80u64 && b.length == 80u64
-        terminates by 80u64 - i {
-        transition i < 80u64 {
+        requires index <= 80u64 && left_slice.length == 80u64 && bytes.length == 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             true -> {
-                let d: |stc|::StructuralTypeDeclaration = |stc|::StructuralTypeDeclaration { id: i + 1u64, identity: (100u64 + i) as u32 };
-                a[i] = d;
-                b[i] = d;
-                fill_decls(a, b, i + 1u64)
+                let declaration: |stc|::StructuralTypeDeclaration = |stc|::StructuralTypeDeclaration { id: index + 1u64, identity: (100u64 + index) as u32 };
+                left_slice[index] = declaration;
+                bytes[index] = declaration;
+                fill_decls(left_slice, bytes, index + 1u64)
             },
             _ -> {}
         }
@@ -334,34 +337,34 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
     machine fill_views_and_inputs(
         vs: @mutable [|stc|::TerminalAccessViewPlan],
         ins: @mutable [|stc|::TerminalAccessViewInput],
-        i: u64
+        index: u64
     )
-        requires i <= 48u64 && vs.length == 48u64 && ins.length == 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires index <= 48u64 && vs.length == 48u64 && ins.length == 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                let c_id: u64 = i + 1u64;
-                let commit: [u8; 32] = fill32((i + 1u64) as u8);
-                vs[i] = |stc|::TerminalAccessViewPlan {
+                let c_id: u64 = index + 1u64;
+                let commit: [u8; 32] = fill32((index + 1u64) as u8);
+                vs[index] = |stc|::TerminalAccessViewPlan {
                     carrier: c_id,
-                    view_identity: (200u64 + i) as u32,
-                    policy_identity: (300u64 + i) as u32,
-                    policy_plan_machine_identity: (400u64 + i) as u32,
-                    schema_identity: (500u64 + i) as u32,
+                    view_identity: (200u64 + index) as u32,
+                    policy_identity: (300u64 + index) as u32,
+                    policy_plan_machine_identity: (400u64 + index) as u32,
+                    schema_identity: (500u64 + index) as u32,
                     placement_commitment: commit
                 };
-                ins[i] = |stc|::TerminalAccessViewInput {
+                ins[index] = |stc|::TerminalAccessViewInput {
                     machine_id: 1000u64 + c_id,
                     runtime_position: 2u32,
-                    carrier_identity: (100u64 + i) as u32,
+                    carrier_identity: (100u64 + index) as u32,
                     access: |stc|::ACCESS_SHARED_BORROW,
-                    view_identity: (200u64 + i) as u32,
-                    policy_identity: (300u64 + i) as u32,
-                    policy_plan_machine_identity: (400u64 + i) as u32,
-                    schema_identity: (500u64 + i) as u32,
+                    view_identity: (200u64 + index) as u32,
+                    policy_identity: (300u64 + index) as u32,
+                    policy_plan_machine_identity: (400u64 + index) as u32,
+                    schema_identity: (500u64 + index) as u32,
                     placement_commitment: commit
                 };
-                fill_views_and_inputs(vs, ins, i + 1u64)
+                fill_views_and_inputs(vs, ins, index + 1u64)
             },
             _ -> {}
         }

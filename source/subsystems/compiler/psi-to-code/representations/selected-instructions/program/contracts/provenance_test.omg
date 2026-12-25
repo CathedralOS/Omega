@@ -47,20 +47,20 @@ machine require_true(
 machine fill_many_ops_and_work(
     ops: @mutable [u32],
     work: @mutable [|prov|::WorkSettlement],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= 32u64 && n <= ops.length && n <= work.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= 32u64 && count <= ops.length && count <= work.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let id: u32 = (i + 1u64) as u32;
-            ops[i] = id;
-            work[i] = |prov|::WorkSettlement {
+            let id: u32 = (index + 1u64) as u32;
+            ops[index] = id;
+            work[index] = |prov|::WorkSettlement {
                 site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: id },
-                units: i + 1u64
+                units: index + 1u64
             };
-            fill_many_ops_and_work(ops, work, i + 1u64, n)
+            fill_many_ops_and_work(ops, work, index + 1u64, count)
         },
         _ -> {}
     }
@@ -260,29 +260,29 @@ public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
         ops: @mutable [u32],
         edges: @mutable [u32],
         work: @mutable [|prov|::WorkSettlement],
-        i: u64
+        index: u64
     )
-        requires ops.length == 72u64 && edges.length == 72u64 && work.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires ops.length == 72u64 && edges.length == 72u64 && work.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let op_id: u32 = (100u64 + i) as u32;
-                let edge_id: u32 = (200u64 + i) as u32;
-                ops[i] = op_id;
-                edges[i] = edge_id;
+                let op_id: u32 = (100u64 + index) as u32;
+                let edge_id: u32 = (200u64 + index) as u32;
+                ops[index] = op_id;
+                edges[index] = edge_id;
                 // First 36 settle operations, next 36 settle edges -> strictly ascending `(kind, id)`.
-                work[i] = match i < 36u64 {
+                work[index] = match index < 36u64 {
                     true -> |prov|::WorkSettlement {
                             site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: op_id },
-                            units: i + 1u64
+                            units: index + 1u64
                         },
                     false -> |prov|::WorkSettlement {
                             site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: edge_id },
-                            units: i + 1u64
+                            units: index + 1u64
                         }
                 };
-                init_72_work(ops, edges, work, i + 1u64)
+                init_72_work(ops, edges, work, index + 1u64)
             }
         }
     }
@@ -290,21 +290,21 @@ public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
     machine init_inlined(
         callee_own: @mutable [u32],
         callee_nested: @mutable [|prov|::InlinedObligation],
-        i: u64
+        index: u64
     )
-        requires callee_own.length == 40u64 && callee_nested.length == 33u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires callee_own.length == 40u64 && callee_nested.length == 33u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             false -> {},
             true -> {
-                callee_own[i] = i as u32;
-                match i < 32u64 {
+                callee_own[index] = index as u32;
+                match index < 32u64 {
                     true -> {
-                        callee_nested[i] = |prov|::InlinedObligation { machine_id: 11u64, obligation_id: i as u32 };
+                        callee_nested[index] = |prov|::InlinedObligation { machine_id: 11u64, obligation_id: index as u32 };
                     },
                     false -> {}
                 };
-                init_inlined(callee_own, callee_nested, i + 1u64)
+                init_inlined(callee_own, callee_nested, index + 1u64)
             }
         }
     }

@@ -84,10 +84,10 @@ public machine test_bitset_builder_sparse_lookup_rank_and_spans(
     require_true(!|sb|::sparse_bitset_test_slice(@bufs.words[..], bufs.shdr.len, 4294967294u32));
 
     // Rank checks: word 0 has bits 0 and 63 -> bit 0 has rank 0, bit 63 has rank 1
-    let r0: |sb|::WordAndRank = |sb|::sparse_bitset_word_and_rank_slice(@bufs.words[..], bufs.shdr.len, 0u32);
+    let first_value: |sb|::WordAndRank = |sb|::sparse_bitset_word_and_rank_slice(@bufs.words[..], bufs.shdr.len, 0u32);
     let r63: |sb|::WordAndRank = |sb|::sparse_bitset_word_and_rank_slice(@bufs.words[..], bufs.shdr.len, 63u32);
     let r64: |sb|::WordAndRank = |sb|::sparse_bitset_word_and_rank_slice(@bufs.words[..], bufs.shdr.len, 64u32);
-    require_true(r0.present && r0.word_index == 0u64 && r0.rank == 0u64);
+    require_true(first_value.present && first_value.word_index == 0u64 && first_value.rank == 0u64);
     require_true(r63.present && r63.word_index == 0u64 && r63.rank == 1u64);
     require_true(r64.present && r64.word_index == 1u64 && r64.rank == 0u64);
     require_true(!|sb|::sparse_bitset_word_and_rank_slice(@bufs.words[..], bufs.shdr.len, 2u32).present);
@@ -122,18 +122,18 @@ machine set_builder_dense_range(
     dense: @mutable [u64],
     overflow: @mutable [|sb|::SparseWord],
     count: u32,
-    idx: u32
+    index: u32
 )
-    requires idx <= count && count <= 100000u32
-    terminates by count - idx
+    requires index <= count && count <= 100000u32
+    terminates by count - index
     crashes? Trap {
-    transition idx < count {
+    transition index < count {
         true -> {
             // Set bit 0 and bit 7 in each word `idx` (word = id >> 6).
-            let base_id: u32 = idx * 64u32;
+            let base_id: u32 = index * 64u32;
             require_true(|sb|::bitset_builder_set_slice(header, dense, overflow, base_id));
             require_true(|sb|::bitset_builder_set_slice(header, dense, overflow, base_id + 7u32));
-            set_builder_dense_range(header, dense, overflow, count, idx + 1u32)
+            set_builder_dense_range(header, dense, overflow, count, index + 1u32)
         },
         _ -> {}
     }
@@ -144,18 +144,18 @@ machine set_builder_overflow_reverse(
     dense: @mutable [u64],
     overflow: @mutable [|sb|::SparseWord],
     base_word: u32,
-    rem: u32
+    remaining: u32
 )
-    requires base_word <= 100000u32 && rem <= 100000u32
-    terminates by rem
+    requires base_word <= 100000u32 && remaining <= 100000u32
+    terminates by remaining
     crashes? Trap {
-    transition rem > 0u32 {
+    transition remaining > 0u32 {
         true -> {
             // Insert in reverse order to exercise binary search + shift-right past 128 words.
-            let word: u32 = base_word + (rem - 1u32) * 2u32;
+            let word: u32 = base_word + (remaining - 1u32) * 2u32;
             let id: u32 = word * 64u32 + 3u32;
             require_true(|sb|::bitset_builder_set_slice(header, dense, overflow, id));
-            set_builder_overflow_reverse(header, dense, overflow, base_word, rem - 1u32)
+            set_builder_overflow_reverse(header, dense, overflow, base_word, remaining - 1u32)
         },
         _ -> {}
     }

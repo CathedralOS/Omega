@@ -6,6 +6,6 @@ machine leak<'name>(
 }
 
 machine main() {
-    let s: @[u8] = "hi";
-    _ = leak(s);
+    let slice: @[u8] = "hi";
+    _ = leak(slice);
 }

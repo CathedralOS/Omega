@@ -199,7 +199,7 @@ public machine test_apply_rewrites_shifts_settlements_and_inserts()
         |ap|::BoundarySettlementRow { block_id: 5u64, instruction_index: 1u64 }
     ];
 
-    let res: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
+    let computed: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
         action,
         @future_uses[..],
         @mutable body[..],
@@ -207,7 +207,7 @@ public machine test_apply_rewrites_shifts_settlements_and_inserts()
         @mutable term[..],
         @mutable settlements[..]
     );
-    assert_true(res.status == |ap|::APPLY_OK && res.new_body_len == 4u64 && res.inserted_at == 1u64 && !res.rewritten_terminator);
+    assert_true(computed.status == |ap|::APPLY_OK && computed.new_body_len == 4u64 && computed.inserted_at == 1u64 && !computed.rewritten_terminator);
     // Inserted MaterializeI64 sits at index 1; rewritten uses sit at indices 2 and 3 with vreg 10!
     assert_true(body[1u64].instruction_id == 8u64 && body[1u64].is_materialize_i64 && body[1u64].operand_vreg == 10u64);
     assert_true(body[2u64].instruction_id == 4u64 && body[2u64].operand_vreg == 10u64);
@@ -256,7 +256,7 @@ public machine test_terminator_apply_and_work_budget()
     ];
     mutable term: [|ap|::BlockInstructionRow; 1] = [|ap|::BlockInstructionRow { instruction_id: 9u64, is_materialize_i64: false, imm_value: 0u64, operand_slot: 0u64, operand_vreg: 3u64, is_use: true, has_fixed_view: false }];
     mutable settlements: [|ap|::BoundarySettlementRow; 1] = [|ap|::BoundarySettlementRow { block_id: 1u64, instruction_index: 1u64 }];
-    let res: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
+    let computed: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
         action,
         @future_uses[..],
         @mutable body[..],
@@ -264,7 +264,7 @@ public machine test_terminator_apply_and_work_budget()
         @mutable term[..],
         @mutable settlements[..]
     );
-    assert_true(res.status == |ap|::APPLY_OK && res.new_body_len == 2u64 && res.inserted_at == 1u64 && res.rewritten_terminator);
+    assert_true(computed.status == |ap|::APPLY_OK && computed.new_body_len == 2u64 && computed.inserted_at == 1u64 && computed.rewritten_terminator);
     assert_true(term[0u64].operand_vreg == 5u64 && body[1u64].instruction_id == 10u64 && settlements[0u64].instruction_index == 2u64);
 
     // Work accounting & budget check.

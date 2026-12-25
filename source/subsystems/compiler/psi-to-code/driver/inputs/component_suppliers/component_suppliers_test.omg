@@ -41,7 +41,7 @@ public machine test_diamond_closure_and_sorted_lookup()
     mutable verified_keys: [u64; 8];
     mutable verified_entries: [|cs|::SupplierEntry; 8];
 
-    let res: |cs|::VerifySuppliersResult = |cs|::verify_suppliers(
+    let outcome: |cs|::VerifySuppliersResult = |cs|::verify_suppliers(
         @roots[..],
         @pub_req[..],
         @pub_own[..],
@@ -54,8 +54,8 @@ public machine test_diamond_closure_and_sorted_lookup()
         @mutable verified_keys[..],
         @mutable verified_entries[..]
     );
-    assert_true(res.code == |cs|::OK);
-    assert_true(res.verified_len == 4u64);
+    assert_true(outcome.code == |cs|::OK);
+    assert_true(outcome.verified_len == 4u64);
     // Keys must be stored in sorted order for binary_search lookup: 10, 20, 30, 100.
     assert_true(verified_keys[0] == 10u64);
     assert_true(verified_keys[1] == 20u64);
@@ -167,16 +167,16 @@ machine init_sorted_dag(
     dep_off: @mutable [u64],
     dep_tgt: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= pub_req.length
     requires count <= pub_own.length
     requires count < dep_off.length
     requires count <= dep_tgt.length
     requires count <= 1000000u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> {
             dep_off[count] = count;
             count
@@ -184,19 +184,19 @@ machine init_sorted_dag(
         true -> {
             // Strictly ascending keys: 100, 200, ..., count * 100.
             // Node i > 0 depends on node i - 1 (leaf 0 has no deps; its dep slot is empty).
-            let key: u64 = (idx + 1u64) * 100u64;
-            pub_req[idx] = key;
-            pub_own[idx] = key;
-            match idx == 0u64 {
+            let key: u64 = (index + 1u64) * 100u64;
+            pub_req[index] = key;
+            pub_own[index] = key;
+            match index == 0u64 {
                 true -> {
                     dep_off[0u64] = 0u64;
                     dep_tgt[0u64] = 0u64;
                     init_sorted_dag(pub_req, pub_own, dep_off, dep_tgt, count, 1u64)
                 },
                 false -> {
-                    dep_off[idx] = idx - 1u64;
-                    dep_tgt[idx - 1u64] = idx * 100u64;
-                    init_sorted_dag(pub_req, pub_own, dep_off, dep_tgt, count, idx + 1u64)
+                    dep_off[index] = index - 1u64;
+                    dep_tgt[index - 1u64] = index * 100u64;
+                    init_sorted_dag(pub_req, pub_own, dep_off, dep_tgt, count, index + 1u64)
                 }
             }
         }
@@ -204,17 +204,17 @@ machine init_sorted_dag(
 }
 
 machine fill_u8_slice(
-    buf: @mutable [u8],
-    val: u8,
-    idx: u64
+    buffer: @mutable [u8],
+    value: u8,
+    index: u64
 ) -> u64
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
-        false -> buf.length,
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
+        false -> buffer.length,
         true -> {
-            buf[idx] = val;
-            fill_u8_slice(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u8_slice(buffer, value, index + 1u64)
         }
     }
 }
@@ -222,20 +222,20 @@ machine fill_u8_slice(
 machine verify_sorted_keys_ascending(
     keys: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= keys.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let ok: bool8 = match idx > 0u64 {
-                true -> keys[idx - 1u64] < keys[idx],
+            let ok: bool8 = match index > 0u64 {
+                true -> keys[index - 1u64] < keys[index],
                 false -> true
             };
             match ok {
-                true -> verify_sorted_keys_ascending(keys, count, idx + 1u64),
+                true -> verify_sorted_keys_ascending(keys, count, index + 1u64),
                 false -> false
             }
         }
@@ -265,7 +265,7 @@ public machine test_verify_suppliers_sorted_and_heapsort()
     mutable verified_keys: [u64; 32];
     mutable verified_entries: [|cs|::SupplierEntry; 32];
 
-    let res: |cs|::VerifySuppliersResult = |cs|::verify_suppliers_sorted(
+    let outcome: |cs|::VerifySuppliersResult = |cs|::verify_suppliers_sorted(
         @roots[..],
         @pub_req[..],
         @pub_own[..],
@@ -278,8 +278,8 @@ public machine test_verify_suppliers_sorted_and_heapsort()
         @mutable verified_keys[..],
         @mutable verified_entries[..]
     );
-    assert_true(res.code == |cs|::OK);
-    assert_true(res.verified_len == 32u64);
+    assert_true(outcome.code == |cs|::OK);
+    assert_true(outcome.verified_len == 32u64);
     assert_true(verify_sorted_keys_ascending(@verified_keys[..], 32u64, 0u64));
     assert_true(verified_keys[0u64] == 100u64);
     assert_true(verified_keys[31u64] == 3200u64);

@@ -27,17 +27,17 @@ machine field(
 
 machine path(
     start: u64,
-    len: u64
+    length: u64
 ) -> |partial_core|::PathSlice {
-    |partial_core|::PathSlice { start: start, len: len }
+    |partial_core|::PathSlice { start: start, len: length }
 }
 
 machine binding(
     id: u64,
     start: u64,
-    len: u64
+    length: u64
 ) -> |ctc|::ReturnBinding {
-    |ctc|::ReturnBinding { claim_id: id, path: path(start, len) }
+    |ctc|::ReturnBinding { claim_id: id, path: path(start, length) }
 }
 
 public machine test_ordered_and_reordered_return_claims()

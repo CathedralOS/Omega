@@ -1,15 +1,15 @@
 // A local integer type must have a positive width.
 machine keep<const N: u64>(
-    x: u < N >
+    first_value: u < N >
 ) -> u < N >
     requires N > 0 {
-    x
+    first_value
 }
 
 machine main()
     crashes? Trap {
-    let v: u < 0 > = keep::<13>(17u13);
-    transition v == 17u13 {
+    let value: u < 0 > = keep::<13>(17u13);
+    transition value == 17u13 {
         true -> done(),
         false -> bad()
     }

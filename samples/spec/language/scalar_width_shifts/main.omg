@@ -4,11 +4,11 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine shift_round_trip(
-    val: u32 in |numeric_policy|::Wrapping,
+    value: u32 in |numeric_policy|::Wrapping,
     shift: u32
 ) -> u32 in |numeric_policy|::Wrapping
     requires shift < 4 {
-    let shifted: u32 in |numeric_policy|::Wrapping = val << shift;
+    let shifted: u32 in |numeric_policy|::Wrapping = value << shift;
     shifted >> shift
 }
 
@@ -19,11 +19,11 @@ data ShiftState
 }
 
 machine compute(
-    val: u32 in |numeric_policy|::Wrapping,
+    value: u32 in |numeric_policy|::Wrapping,
     shift: u32
 ) -> u32 in |numeric_policy|::Wrapping
     requires shift < 4 {
-    let payload: ShiftState = ShiftState { val: val, shift: shift };
+    let payload: ShiftState = ShiftState { val: value, shift: shift };
     let shifted: u32 in |numeric_policy|::Wrapping = payload.val << payload.shift;
     let recovered: u32 in |numeric_policy|::Wrapping = shift_round_trip(payload.val, payload.shift);
     transition (shifted as - |numeric_policy|::Wrapping) == 42 && (recovered as - |numeric_policy|::Wrapping) == 21 {
@@ -34,9 +34,9 @@ machine compute(
 
 machine main()
     crashes? Trap {
-    let val: u32 in |numeric_policy|::Wrapping = 21 as u32 + |numeric_policy|::Wrapping;
+    let value: u32 in |numeric_policy|::Wrapping = 21 as u32 + |numeric_policy|::Wrapping;
     let shift: u32 = 1;
-    let result: u32 in |numeric_policy|::Wrapping = compute(val, shift);
+    let result: u32 in |numeric_policy|::Wrapping = compute(value, shift);
     transition (result as - |numeric_policy|::Wrapping) == 21 {
         true -> done(),
         _ -> bad()

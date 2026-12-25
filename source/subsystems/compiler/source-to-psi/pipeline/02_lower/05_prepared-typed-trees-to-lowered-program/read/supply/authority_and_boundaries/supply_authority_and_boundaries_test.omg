@@ -22,9 +22,9 @@ machine assert_true(
 
 machine base_domains(
 ) -> [|auth|::DomainInfo; 8] {
-    mutable d: [|auth|::DomainInfo; 8];
+    mutable depth: [|auth|::DomainInfo; 8];
     // 0: Open unrestricted, empty bytes ok
-    d[0u64] = |auth|::DomainInfo {
+    depth[0u64] = |auth|::DomainInfo {
         issuance: |auth|::issuance_unrestricted(),
         route_allowed: true,
         has_predicates: false,
@@ -32,7 +32,7 @@ machine base_domains(
         byte_pred_holds_empty: true
     };
     // 1: Planned access policy
-    d[1u64] = |auth|::DomainInfo {
+    depth[1u64] = |auth|::DomainInfo {
         issuance: |auth|::issuance_planned(),
         route_allowed: false,
         has_predicates: false,
@@ -40,7 +40,7 @@ machine base_domains(
         byte_pred_holds_empty: true
     };
     // 2: Unrestricted with predicates and non-empty byte predicate
-    d[2u64] = |auth|::DomainInfo {
+    depth[2u64] = |auth|::DomainInfo {
         issuance: |auth|::issuance_unrestricted(),
         route_allowed: true,
         has_predicates: true,
@@ -48,14 +48,14 @@ machine base_domains(
         byte_pred_holds_empty: false
     };
     // 3: Only issuance route (disallowed)
-    d[3u64] = |auth|::DomainInfo {
+    depth[3u64] = |auth|::DomainInfo {
         issuance: |auth|::issuance_only(),
         route_allowed: false,
         has_predicates: false,
         has_prerequisites: false,
         byte_pred_holds_empty: true
     };
-    d
+    depth
 }
 
 machine plain_scalar(
@@ -331,8 +331,8 @@ public machine test_wired_all_authority_and_boundaries_entrypoints()
         has_registration_op: false,
         registration_op_id: 0u64
     };
-    let res: |bnd|::BoundaryAppResult = |ep|::boundary_application_is_empty(@empty_app);
-    assert_true(res.status == |bnd|::bnd_ok() && res.is_empty);
+    let outcome: |bnd|::BoundaryAppResult = |ep|::boundary_application_is_empty(@empty_app);
+    assert_true(outcome.status == |bnd|::bnd_ok() && outcome.is_empty);
 }
 
 public machine test_sealed_boundary_primitives_and_disposal_twins()
@@ -432,15 +432,15 @@ public machine test_authority_unbounded_rep_read_and_zero_established_into()
 
     machine fill_record_chain_40(
         out: @mutable [|auth|::RecordShapeDesc],
-        idx: u64
+        index: u64
     )
-        requires out.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+        requires out.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             false -> {},
             true -> {
-                let next_rec: u64 = match idx < 39u64 {
-                    true -> idx + 1u64,
+                let next_rec: u64 = match index < 39u64 {
+                    true -> index + 1u64,
                     false -> 0u64
                 };
                 let plain_leaf: |auth|::ValueDesc = |auth|::ValueDesc {
@@ -457,7 +457,7 @@ public machine test_authority_unbounded_rep_read_and_zero_established_into()
                     domain_count: 0u64,
                     domains: [0u64, 0u64, 0u64, 0u64]
                 };
-                out[idx] = |auth|::RecordShapeDesc {
+                out[index] = |auth|::RecordShapeDesc {
                     shape_kind: |auth|::shape_record(),
                     has_erased_zero_case: false,
                     field_count: 2u64,
@@ -471,7 +471,7 @@ public machine test_authority_unbounded_rep_read_and_zero_established_into()
                     atomic_domain_count: 0u64,
                     atomic_domains: [0u64, 0u64, 0u64, 0u64]
                 };
-                fill_record_chain_40(out, idx + 1u64)
+                fill_record_chain_40(out, index + 1u64)
             }
         }
     }

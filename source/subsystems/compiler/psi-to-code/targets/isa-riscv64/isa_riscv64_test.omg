@@ -101,62 +101,62 @@ machine sext32(
 }
 
 machine wrap_add_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    let au: u64 = |enc|::rv_i64_to_bits(a);
-    let bu: u64 = |enc|::rv_i64_to_bits(b);
-    let rem: u64 = 18446744073709551615u64 - au;
-    transition bu > rem {
-        true -> |enc|::rv_bits_to_i64(bu - rem - 1u64),
+    let au: u64 = |enc|::rv_i64_to_bits(left);
+    let bu: u64 = |enc|::rv_i64_to_bits(right);
+    let remaining: u64 = 18446744073709551615u64 - au;
+    transition bu > remaining {
+        true -> |enc|::rv_bits_to_i64(bu - remaining - 1u64),
         _ -> |enc|::rv_bits_to_i64(au + bu)
     }
 }
 
 machine wrap_shl_i64(
-    a: i64,
+    left: i64,
     shift_raw: i64
 ) -> i64 {
     let shift: u64 = |enc|::rv_i64_to_bits(shift_raw) & 63u64;
-    let bits: u64 = |enc|::rv_i64_to_bits(a);
+    let bits: u64 = |enc|::rv_i64_to_bits(left);
     transition shift == 12u64 {
         true -> {
             let low52: u64 = bits & 4503599627370495u64;
             |enc|::rv_bits_to_i64(low52 * 4096u64)
         },
-        _ -> a
+        _ -> left
     }
 }
 
 machine step_constant_word(
     word: u32,
-    acc: i64
+    accumulator: i64
 ) -> i64 {
-    let op: u32 = word & 127u32;
+    let operation: u32 = word & 127u32;
     let imm: i64 = decode_imm12_sext(word);
-    match op {
+    match operation {
         55u32 -> sext32((word & 4294963200u32) as u64),
-        27u32 -> sext32(|enc|::rv_i64_to_bits(wrap_add_i64(acc, imm))),
+        27u32 -> sext32(|enc|::rv_i64_to_bits(wrap_add_i64(accumulator, imm))),
         19u32 ->
             match (word & 28672u32) == 4096u32 {
-                true -> wrap_shl_i64(acc, imm),
-                false -> wrap_add_i64(acc, imm)
+                true -> wrap_shl_i64(accumulator, imm),
+                false -> wrap_add_i64(accumulator, imm)
             },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
 machine sim_constant_words_loop(
     words: @[u32],
     count: u64,
-    idx: u64,
-    acc: i64
+    index: u64,
+    accumulator: i64
 ) -> i64
-    requires count <= words.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
-        true -> acc,
-        _ -> sim_constant_words_loop(words, count, idx + 1u64, step_constant_word(words[idx], acc))
+    requires count <= words.length && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> accumulator,
+        _ -> sim_constant_words_loop(words, count, index + 1u64, step_constant_word(words[index], accumulator))
     }
 }
 
@@ -165,9 +165,9 @@ machine check_constant_value(
 )
     crashes? Trap {
     mutable words: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let n: u64 = |entry|::riscv64_constant_into(@mutable words[..], 0u64, |enc|::RV_A0, expected);
-    require_true(n >= 1u64 && n <= 8u64);
-    let actual: i64 = sim_constant_words_loop(@words[..], n, 0u64, 0i64);
+    let count: u64 = |entry|::riscv64_constant_into(@mutable words[..], 0u64, |enc|::RV_A0, expected);
+    require_true(count >= 1u64 && count <= 8u64);
+    let actual: i64 = sim_constant_words_loop(@words[..], count, 0u64, 0i64);
     require_true(actual == expected);
 }
 
@@ -223,10 +223,10 @@ public machine test_rv64_binding_mask_noops_offsets_and_frame()
     satisfies IsaRiscv64Tests::run
     crashes? Trap {
     // 1. 32-bit saved-register mask drains in ascending order without duplicates.
-    mutable regs: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable registers: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let mask: u32 = (1u32 << 27u32) | (1u32 << 9u32) | (1u32 << 18u32) | (1u32 << 9u32);
-    let rcount: u64 = |entry|::riscv64_collect_reg_mask_into(mask, @mutable regs[..]);
-    require_true(rcount == 3u64 && regs[0u64] == 9u8 && regs[1u64] == 18u8 && regs[2u64] == 27u8);
+    let rcount: u64 = |entry|::riscv64_collect_reg_mask_into(mask, @mutable registers[..]);
+    require_true(rcount == 3u64 && registers[0u64] == 9u8 && registers[1u64] == 18u8 && registers[2u64] == 27u8);
 
     // 2. No-op elision and large-offset expansion into x31 (t6).
     let blank: |bnd|::RvBoundInst = |bnd|::RvBoundInst {
@@ -322,8 +322,8 @@ public machine test_rv64_program_optimize_and_selection_helpers()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_ZERO
     };
-    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
         imm: 0i64,
@@ -433,27 +433,27 @@ public machine test_rv64_program_optimize_and_selection_helpers()
 
     // 3. Sub-64-bit integer normalization vs 64-bit copy.
     mutable sel: [|bnd|::RvSelectedInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
-    let n1: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, v2, v1, 16u8, true);
+    let n1: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, third_value, second_value, 16u8, true);
     require_true(n1 == 2u64);
     require_true(sel[0u64].op == |prog|::OP_SHIFT_LEFT && sel[0u64].aux0 == 48u8 && sel[0u64].dest.reg_num == |prog|::RV_SELECT_TEMP);
     require_true(sel[1u64].op == |prog|::OP_SHIFT_RIGHT && sel[1u64].aux0 == 48u8 && sel[1u64].aux1 == 1u8 && sel[1u64].dest.value_id == 2u64);
 
-    let n2: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, v2, v1, 64u8, false);
+    let n2: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, third_value, second_value, 64u8, false);
     require_true(n2 == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[0u64].imm == 0i64);
 
     // 4. Float copy, constant, and comparisons (Ne -> feq + xori 1; Gt -> flt with swapped operands).
-    let fc: u64 = |entry|::riscv64_select_float_copy_into(@mutable sel[..], 0u64, v2, v1);
+    let fc: u64 = |entry|::riscv64_select_float_copy_into(@mutable sel[..], 0u64, third_value, second_value);
     require_true(fc == 1u64 && sel[0u64].op == |bnd|::OP_FLOAT_BINARY && sel[0u64].aux0 == |enc|::FP_DOUBLE && sel[0u64].aux1 == |enc|::FP_BIN_SGNJ);
 
-    let fconst: u64 = |entry|::riscv64_select_float_constant_into(@mutable sel[..], 0u64, v2, |enc|::FP_SINGLE, 1065353216i64);
+    let fconst: u64 = |entry|::riscv64_select_float_constant_into(@mutable sel[..], 0u64, third_value, |enc|::FP_SINGLE, 1065353216i64);
     require_true(fconst == 2u64 && sel[0u64].op == |bnd|::OP_CONSTANT && sel[0u64].imm == 1065353216i64 && sel[1u64].op == |prog|::OP_FLOAT_MOVE
         && sel[1u64].aux0 == |enc|::FP_MV_W_X);
 
-    let fne: u64 = |entry|::riscv64_select_float_compare_into(@mutable sel[..], 0u64, v3, |enc|::FP_DOUBLE, |prog|::FCMP_NE, v1, v2);
+    let fne: u64 = |entry|::riscv64_select_float_compare_into(@mutable sel[..], 0u64, v3, |enc|::FP_DOUBLE, |prog|::FCMP_NE, second_value, third_value);
     require_true(fne == 2u64 && sel[0u64].op == |prog|::OP_FLOAT_COMPARE && sel[0u64].aux1 == |enc|::FP_CMP_EQ && sel[1u64].op == |prog|::OP_XOR_IMM
         && sel[1u64].imm == 1i64);
 
-    let fgt: u64 = |entry|::riscv64_select_float_compare_into(@mutable sel[..], 0u64, v3, |enc|::FP_DOUBLE, |prog|::FCMP_GT, v1, v2);
+    let fgt: u64 = |entry|::riscv64_select_float_compare_into(@mutable sel[..], 0u64, v3, |enc|::FP_DOUBLE, |prog|::FCMP_GT, second_value, third_value);
     require_true(fgt == 1u64 && sel[0u64].op == |prog|::OP_FLOAT_COMPARE && sel[0u64].aux1 == |enc|::FP_CMP_LT && sel[0u64].left.value_id == 2u64
         && sel[0u64].right.value_id == 1u64);
 }
@@ -489,8 +489,8 @@ public machine test_rv64_float_selection_tables_and_emitters()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_ZERO
     };
-    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let v4: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 4u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
@@ -506,7 +506,7 @@ public machine test_rv64_float_selection_tables_and_emitters()
         aux2: 0u8
     };
     mutable sel: [|bnd|::RvSelectedInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
-    let p_len: u64 = |entry|::riscv64_select_float_predicate_into(@mutable sel[..], 0u64, v2, v1, |enc|::FP_DOUBLE, |fsel|::FPRED_IS_NAN);
+    let p_len: u64 = |entry|::riscv64_select_float_predicate_into(@mutable sel[..], 0u64, third_value, second_value, |enc|::FP_DOUBLE, |fsel|::FPRED_IS_NAN);
     require_true(p_len == 4u64);
     require_true(sel[0u64].op == |fsel|::OP_FLOAT_CLASSIFY && sel[0u64].aux0 == |enc|::FP_DOUBLE);
     require_true(sel[1u64].op == |fsel|::OP_AND_IMM && sel[1u64].imm == 768i64);
@@ -521,8 +521,8 @@ public machine test_rv64_float_selection_tables_and_emitters()
         |enc|::FP_DOUBLE,
         |enc|::RM_TOWARD_ZERO,
         v4,
-        v1,
-        v2,
+        second_value,
+        third_value,
         v3
     );
     require_true(fma_len == 1u64 && sel[0u64].op == |fsel|::OP_FLOAT_FMA && sel[0u64].aux1 == |enc|::RM_TOWARD_ZERO && sel[0u64].third.value_id == 3u64);
@@ -534,8 +534,8 @@ public machine test_rv64_float_selection_tables_and_emitters()
         |enc|::FP_SINGLE,
         |enc|::RM_NEAREST_EVEN,
         v4,
-        v1,
-        v2,
+        second_value,
+        third_value,
         v3
     );
     require_true(mta_len == 2u64 && sel[0u64].aux1 == |enc|::FP_BIN_MUL && sel[1u64].aux1 == |enc|::FP_BIN_ADD);
@@ -546,8 +546,8 @@ public machine test_rv64_float_selection_tables_and_emitters()
         |fsel|::FARITH_CONVERT_FORMAT,
         |enc|::FP_DOUBLE,
         |enc|::RM_NEAREST_EVEN,
-        v2,
-        v1,
+        third_value,
+        second_value,
         zero,
         zero
     );
@@ -613,7 +613,7 @@ public machine test_rv64_call_selection_abi_and_chunks()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_ZERO
     };
-    let a0: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let first_arg: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
         value_id: 0u64,
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_A0
@@ -623,7 +623,7 @@ public machine test_rv64_call_selection_abi_and_chunks()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |csel|::RV_SELECT_SECOND
     };
-    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
@@ -655,17 +655,17 @@ public machine test_rv64_call_selection_abi_and_chunks()
         blank
     ];
 
-    let out_u32: u64 = |entry|::riscv64_select_outgoing_scalar_into(@mutable sel[..], 0u64, a0, v1, 32u8, false);
+    let out_u32: u64 = |entry|::riscv64_select_outgoing_scalar_into(@mutable sel[..], 0u64, first_arg, second_value, 32u8, false);
     require_true(out_u32 == 2u64 && sel[0u64].op == |prog|::OP_SHIFT_LEFT && sel[0u64].aux0 == 32u8);
     require_true(sel[1u64].op == |prog|::OP_SHIFT_RIGHT && sel[1u64].aux0 == 32u8 && sel[1u64].aux1 == 1u8);
 
     // 4. Chunk store & load (power-of-two direct + 3-byte fragment lowering).
-    let st3: u64 = |entry|::riscv64_select_store_chunk_from_int_into(@mutable sel[..], 0u64, second, 8i64, a0, 3u32);
+    let st3: u64 = |entry|::riscv64_select_store_chunk_from_int_into(@mutable sel[..], 0u64, second, 8i64, first_arg, 3u32);
     // copy + 3 byte stores + 2 right shifts = 6 instructions.
     require_true(st3 == 6u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[1u64].op == |bnd|::OP_STORE && sel[1u64].imm == 8i64);
     require_true(sel[2u64].op == |prog|::OP_SHIFT_RIGHT && sel[2u64].aux0 == 8u8 && sel[5u64].imm == 10i64);
 
-    let ld3: u64 = |entry|::riscv64_select_load_chunk_to_int_into(@mutable sel[..], 0u64, a0, second, 8i64, 3u32);
+    let ld3: u64 = |entry|::riscv64_select_load_chunk_to_int_into(@mutable sel[..], 0u64, first_arg, second, 8i64, 3u32);
     // Direct high-byte load into a0 + 2*(slli+load+or) = 7 instructions (no `li 0` or first `or`).
     require_true(ld3 == 7u64 && sel[0u64].op == |bnd|::OP_LOAD && sel[0u64].imm == 10i64 && sel[0u64].dest.reg_num == |enc|::RV_A0);
     require_true(sel[1u64].op == |prog|::OP_SHIFT_LEFT && sel[2u64].imm == 9i64 && sel[3u64].op == |csel|::OP_BINARY_OR && sel[5u64].imm == 8i64);
@@ -711,8 +711,8 @@ public machine test_rv64_integer_selection_and_trapping_convert()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_ZERO
     };
-    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
         imm: 0i64,
@@ -746,31 +746,63 @@ public machine test_rv64_integer_selection_and_trapping_convert()
     ];
 
     // 3. Direct-destination 64-bit ALU (1 inst) vs narrow 16-bit ALU + normalize (3 insts).
-    let bin64: u64 = |entry|::riscv64_select_binary_integer_into(@mutable sel[..], 0u64, |enc|::ALU_ADD, v3, v1, v2, 64u8, true);
+    let bin64: u64 = |entry|::riscv64_select_binary_integer_into(@mutable sel[..], 0u64, |enc|::ALU_ADD, v3, second_value, third_value, 64u8, true);
     require_true(bin64 == 1u64 && sel[0u64].op == |isel|::OP_BINARY && sel[0u64].dest.value_id == 3u64);
-    let bin16: u64 = |entry|::riscv64_select_binary_integer_into(@mutable sel[..], 0u64, |enc|::ALU_ADD, v3, v1, v2, 16u8, true);
+    let bin16: u64 = |entry|::riscv64_select_binary_integer_into(@mutable sel[..], 0u64, |enc|::ALU_ADD, v3, second_value, third_value, 16u8, true);
     require_true(bin16 == 3u64 && sel[0u64].dest.reg_num == |prog|::RV_SELECT_TEMP && sel[2u64].dest.value_id == 3u64);
 
     // 4. Mixed-sign integer comparison (7 insts: neg const + blt + const 0 + reject branch + const 1 + label + copy).
-    let cmp_len: u64 = |entry|::riscv64_select_integer_compare_into(@mutable sel[..], 0u64, v3, |isel|::ICMP_LT, true, false, v1, v2, 77u64);
+    let cmp_len: u64 = |entry|::riscv64_select_integer_compare_into(@mutable sel[..], 0u64, v3, |isel|::ICMP_LT, true, false, second_value, third_value, 77u64);
     require_true(cmp_len == 7u64 && sel[0u64].imm == 1i64 && sel[1u64].op == |fsel|::OP_BRANCH && sel[1u64].aux0 == |enc|::COND_LT);
     require_true(sel[3u64].aux0 == |enc|::COND_GEU && sel[5u64].op == |fsel|::OP_LABEL && sel[5u64].slot_index == 77u64);
 
     // 5. Optimized SwapBytes (8-bit = 1 copy; 16-bit = 8 insts with direct byte-0 mask).
-    let sw8: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, v2, v1, 8u8, false);
+    let sw8: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, third_value, second_value, 8u8, false);
     require_true(sw8 == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[0u64].dest.value_id == 2u64);
-    let sw16: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, v2, v1, 16u8, false);
+    let sw16: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, third_value, second_value, 16u8, false);
     // copy temp + andi 0xff + srli 8 + slli 8 + andi 0xff + or + 2-inst normalize = 8 insts.
     require_true(sw16 == 8u64 && sel[1u64].op == |fsel|::OP_AND_IMM && sel[1u64].dest.reg_num == |csel|::RV_SELECT_SECOND);
 
     // 6. Trapping convert emission: i8->i16 emits 1 copy (0 traps), i32->u8 emits single srli+beq+trap+label+copy (5 insts, 1 trap).
-    let tc_widen: u64 = |entry|::riscv64_select_trapping_convert_into(@mutable sel[..], 0u64, v2, v1, |prog|::CARRIER_I8, |prog|::CARRIER_I16, 100u64);
+    let tc_widen: u64 = |entry|::riscv64_select_trapping_convert_into(
+        @mutable sel[..],
+        0u64,
+        third_value,
+        second_value,
+        |prog|::CARRIER_I8,
+        |prog|::CARRIER_I16,
+        100u64
+    );
     require_true(tc_widen == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM);
-    let tc_narrow: u64 = |entry|::riscv64_select_trapping_convert_into(@mutable sel[..], 0u64, v2, v1, |prog|::CARRIER_I32, |prog|::CARRIER_U8, 100u64);
+    let tc_narrow: u64 = |entry|::riscv64_select_trapping_convert_into(
+        @mutable sel[..],
+        0u64,
+        third_value,
+        second_value,
+        |prog|::CARRIER_I32,
+        |prog|::CARRIER_U8,
+        100u64
+    );
     require_true(tc_narrow == 5u64 && sel[0u64].op == |prog|::OP_SHIFT_RIGHT && sel[0u64].aux0 == 8u8 && sel[2u64].op == |csel|::OP_TRAP);
-    let tc_u64_i64: u64 = |entry|::riscv64_select_trapping_convert_into(@mutable sel[..], 0u64, v2, v1, |prog|::CARRIER_U64, |prog|::CARRIER_I64, 110u64);
+    let tc_u64_i64: u64 = |entry|::riscv64_select_trapping_convert_into(
+        @mutable sel[..],
+        0u64,
+        third_value,
+        second_value,
+        |prog|::CARRIER_U64,
+        |prog|::CARRIER_I64,
+        110u64
+    );
     require_true(tc_u64_i64 == 4u64 && sel[0u64].op == |fsel|::OP_BRANCH && sel[0u64].aux0 == |enc|::COND_GE && sel[1u64].op == |csel|::OP_TRAP);
-    let tc_i32_i16: u64 = |entry|::riscv64_select_trapping_convert_into(@mutable sel[..], 0u64, v2, v1, |prog|::CARRIER_I32, |prog|::CARRIER_I16, 120u64);
+    let tc_i32_i16: u64 = |entry|::riscv64_select_trapping_convert_into(
+        @mutable sel[..],
+        0u64,
+        third_value,
+        second_value,
+        |prog|::CARRIER_I32,
+        |prog|::CARRIER_I16,
+        120u64
+    );
     require_true(tc_i32_i16 == 6u64 && sel[0u64].op == |prog|::OP_SHIFT_LEFT && sel[0u64].aux0 == 48u8 && sel[1u64].op == |prog|::OP_SHIFT_RIGHT
         && sel[1u64].aux1 == 1u8);
 }
@@ -792,7 +824,7 @@ public machine test_rv64_structural_selection_copy_zero_and_predicates()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_ZERO
     };
-    let a0: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let first_arg: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
         value_id: 0u64,
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_A0
@@ -807,8 +839,8 @@ public machine test_rv64_structural_selection_copy_zero_and_predicates()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |ssel|::RV_SELECT_AUX
     };
-    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
@@ -849,25 +881,41 @@ public machine test_rv64_structural_selection_copy_zero_and_predicates()
     ];
 
     // 2. Inline copy_bytes for 15 bytes: 8 + 4 + 2 + 1 = 4 pairs = 8 instructions (vs 16 byte-by-byte).
-    let cp15: u64 = |entry|::riscv64_select_copy_bytes_into(@mutable sel[..], 0u64, a0, second, 15u32, 10u64);
+    let cp15: u64 = |entry|::riscv64_select_copy_bytes_into(@mutable sel[..], 0u64, first_arg, second, 15u32, 10u64);
     require_true(cp15 == 8u64 && sel[0u64].aux0 == |enc|::ACCESS_DOUBLE && sel[2u64].aux0 == |enc|::ACCESS_WORD);
     require_true(sel[4u64].aux0 == |enc|::ACCESS_HALF && sel[6u64].aux0 == |enc|::ACCESS_BYTE && sel[6u64].imm == 14i64);
 
     // 3. Large zero_bytes for 75 bytes: 7-inst bottom-tested word loop (72 bytes) + 2-byte + 1-byte inline tail = 9 insts.
-    let zr75: u64 = |entry|::riscv64_select_zero_bytes_into(@mutable sel[..], 0u64, a0, 75u32, 20u64);
+    let zr75: u64 = |entry|::riscv64_select_zero_bytes_into(@mutable sel[..], 0u64, first_arg, 75u32, 20u64);
     require_true(zr75 == 9u64 && sel[1u64].imm == 72i64 && sel[3u64].aux0 == |enc|::ACCESS_DOUBLE);
     require_true(sel[6u64].op == |fsel|::OP_BRANCH && sel[6u64].aux0 == |enc|::COND_NE && sel[6u64].slot_index == 20u64);
     require_true(sel[7u64].aux0 == |enc|::ACCESS_HALF && sel[8u64].aux0 == |enc|::ACCESS_BYTE && sel[8u64].imm == 2i64);
 
     // 4. Single-branch case membership: tag 0 compares directly against ZERO (6 insts, 0 jumps).
-    let cm0: u64 = |entry|::riscv64_select_case_membership_into(@mutable sel[..], 0u64, v2, second, 0i64, 1u32, false, 0i64, 55u64);
+    let cm0: u64 = |entry|::riscv64_select_case_membership_into(@mutable sel[..], 0u64, third_value, second, 0i64, 1u32, false, 0i64, 55u64);
     require_true(cm0 == 6u64 && sel[0u64].op == |bnd|::OP_LOAD && sel[2u64].op == |fsel|::OP_BRANCH && sel[2u64].right.reg_num == |enc|::RV_ZERO);
 
     // 5. Byte-sequence predicates: NonEmpty (5 insts, 1 label) and AsciiOnly (hoisted 128 before loop_head).
-    let ne_len: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(@mutable sel[..], 0u64, v2, aux, v1, |ssel|::BSPRED_NON_EMPTY, 60u64);
+    let ne_len: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(
+        @mutable sel[..],
+        0u64,
+        third_value,
+        aux,
+        second_value,
+        |ssel|::BSPRED_NON_EMPTY,
+        60u64
+    );
     require_true(ne_len == 5u64 && sel[1u64].op == |fsel|::OP_BRANCH && sel[1u64].aux0 == |enc|::COND_EQ);
 
-    let asc_len: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(@mutable sel[..], 0u64, v2, aux, v1, |ssel|::BSPRED_ASCII_ONLY, 70u64);
+    let asc_len: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(
+        @mutable sel[..],
+        0u64,
+        third_value,
+        aux,
+        second_value,
+        |ssel|::BSPRED_ASCII_ONLY,
+        70u64
+    );
     require_true(asc_len == 16u64 && sel[1u64].op == |bnd|::OP_CONSTANT && sel[1u64].imm == 128i64 && sel[2u64].op == |fsel|::OP_LABEL);
 }
 
@@ -887,7 +935,7 @@ public machine test_rv64_block_edge_and_conditional_selection()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_ZERO
     };
-    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
@@ -945,7 +993,7 @@ public machine test_rv64_block_edge_and_conditional_selection()
         @mutable sel[..],
         0u64,
         3i64,
-        v1,
+        second_value,
         8u64,
         @single_bindings[..],
         2u64,
@@ -959,9 +1007,9 @@ public machine test_rv64_block_edge_and_conditional_selection()
     require_true(sel[0u64].op == |fsel|::OP_BRANCH && sel[0u64].aux0 == |enc|::COND_EQ && sel[0u64].aux1 == |prog|::LABEL_BLOCK && sel[0u64].slot_index == 9u64);
 
     // 5. Hosted write byte (8 insts, syscall 64) & hosted exit (4 insts, syscall 94).
-    let wr_len: u64 = |entry|::riscv64_select_hosted_write_byte_into(@mutable sel[..], 0u64, v1);
+    let wr_len: u64 = |entry|::riscv64_select_hosted_write_byte_into(@mutable sel[..], 0u64, second_value);
     require_true(wr_len == 8u64 && sel[5u64].imm == 64i64 && sel[6u64].op == |csel|::OP_ECALL);
-    let ex_len: u64 = |entry|::riscv64_select_hosted_exit_into(@mutable sel[..], 0u64, v1);
+    let ex_len: u64 = |entry|::riscv64_select_hosted_exit_into(@mutable sel[..], 0u64, second_value);
     require_true(ex_len == 4u64 && sel[1u64].imm == 94i64 && sel[2u64].op == |csel|::OP_ECALL && sel[3u64].op == |csel|::OP_TRAP);
 }
 
@@ -1241,8 +1289,8 @@ public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |csel|::RV_SELECT_SECOND
     };
-    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
         imm: 0i64,
@@ -1284,12 +1332,12 @@ public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
     ];
 
     // 1. Strength-reduced stride scaling: 0 -> 0 ops, 1 -> 1 add, 8 -> slli 3 + add, 12 -> const+mul+add.
-    require_true(|entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, v1, 0u32) == 0u64);
-    let s1: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, v1, 1u32);
+    require_true(|entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, second_value, 0u32) == 0u64);
+    let s1: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, second_value, 1u32);
     require_true(s1 == 1u64 && out[0u64].op == |isel|::OP_BINARY && out[0u64].aux0 == |enc|::ALU_ADD);
-    let s8: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, v1, 8u32);
+    let s8: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, second_value, 8u32);
     require_true(s8 == 2u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 3u8 && out[1u64].aux0 == |enc|::ALU_ADD);
-    let s12: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, v1, 12u32);
+    let s12: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, second_value, 12u32);
     require_true(s12 == 3u64 && out[0u64].op == |bnd|::OP_CONSTANT && out[0u64].imm == 12i64 && out[1u64].aux0 == |enc|::ALU_MUL);
 
     // 2. Strength-reduced unsigned stride division: 1 -> 0 ops, 8 -> srli 3, 12 -> const+divu.
@@ -1324,7 +1372,7 @@ public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
         },
         |ssel|::RvPathStep {
             offset: 0i64,
-            index_reg: v1,
+            index_reg: second_value,
             stride: 4u32,
             kind: |ssel|::PATH_RUNTIME_INDEX,
             deref_before: false
@@ -1335,15 +1383,15 @@ public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
     require_true(out[1u64].op == |bnd|::OP_LOAD && out[2u64].op == |prog|::OP_SHIFT_LEFT && out[2u64].aux0 == 2u8 && out[3u64].aux0 == |enc|::ALU_ADD);
 
     // 4. Scalar load/store (sub-word 12-bit signed normalize = 3 insts; f64 store = 1 inst).
-    let l12: u64 = |entry|::riscv64_select_load_scalar_from_addr_into(@mutable out[..], 0u64, v1, second, 4i64, |ssel|::SCALAR_INT, 12u16, true);
+    let l12: u64 = |entry|::riscv64_select_load_scalar_from_addr_into(@mutable out[..], 0u64, second_value, second, 4i64, |ssel|::SCALAR_INT, 12u16, true);
     require_true(l12 == 3u64 && out[0u64].op == |bnd|::OP_LOAD && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].aux0 == 52u8 && out[2u64].aux1 == 1u8);
-    let sf64: u64 = |entry|::riscv64_select_store_scalar_to_addr_into(@mutable out[..], 0u64, second, 8i64, v2, |ssel|::SCALAR_FLOAT64, 64u16);
+    let sf64: u64 = |entry|::riscv64_select_store_scalar_to_addr_into(@mutable out[..], 0u64, second, 8i64, third_value, |ssel|::SCALAR_FLOAT64, 64u16);
     require_true(sf64 == 1u64 && out[0u64].op == |bnd|::OP_FLOAT_STORE && out[0u64].aux0 == |enc|::FP_DOUBLE);
 
     // 5. ElementViewSubslice (stride=4 -> 7 insts with shift) and ByteSequenceEqual (18 insts).
-    let sub4: u64 = |entry|::riscv64_select_element_view_subslice_into(@mutable out[..], 0u64, 3u64, v1, v2, 4u32);
+    let sub4: u64 = |entry|::riscv64_select_element_view_subslice_into(@mutable out[..], 0u64, 3u64, second_value, third_value, 4u32);
     require_true(sub4 == 7u64 && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].aux0 == 2u8 && out[6u64].imm == 8i64);
-    let eq_len: u64 = |entry|::riscv64_select_byte_sequence_equal_into(@mutable out[..], 0u64, v3, v1, v2, 90u64);
+    let eq_len: u64 = |entry|::riscv64_select_byte_sequence_equal_into(@mutable out[..], 0u64, v3, second_value, third_value, 90u64);
     require_true(eq_len == 18u64 && out[0u64].op == |fsel|::OP_BRANCH && out[0u64].aux0 == |enc|::COND_NE && out[17u64].op == |bnd|::OP_ADD_IMM);
 }
 
@@ -1355,8 +1403,8 @@ public machine test_rv64_saturating_trapping_and_log_bit_ops()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_ZERO
     };
-    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
         imm: 0i64,
@@ -1422,38 +1470,83 @@ public machine test_rv64_saturating_trapping_and_log_bit_ops()
     ];
 
     // 1. Saturating binary: u64 add (5 insts), i8 add with narrow clamp (11 insts), u64 div (1 inst).
-    let sat_u64_add: u64 = |entry|::riscv64_select_saturating_binary_into(@mutable out[..], 0u64, v3, |prog|::CARRIER_U64, |isel|::SAT_ADD, v1, v2, 10u64);
+    let sat_u64_add: u64 = |entry|::riscv64_select_saturating_binary_into(
+        @mutable out[..],
+        0u64,
+        v3,
+        |prog|::CARRIER_U64,
+        |isel|::SAT_ADD,
+        second_value,
+        third_value,
+        10u64
+    );
     require_true(sat_u64_add == 5u64 && out[1u64].aux0 == |enc|::COND_GEU && out[2u64].imm == -1i64);
-    let sat_i8_add: u64 = |entry|::riscv64_select_saturating_binary_into(@mutable out[..], 0u64, v3, |prog|::CARRIER_I8, |isel|::SAT_ADD, v1, v2, 20u64);
+    let sat_i8_add: u64 = |entry|::riscv64_select_saturating_binary_into(
+        @mutable out[..],
+        0u64,
+        v3,
+        |prog|::CARRIER_I8,
+        |isel|::SAT_ADD,
+        second_value,
+        third_value,
+        20u64
+    );
     require_true(sat_i8_add == 11u64 && out[1u64].imm == -128i64 && out[6u64].imm == 127i64);
-    let sat_u64_div: u64 = |entry|::riscv64_select_saturating_binary_into(@mutable out[..], 0u64, v3, |prog|::CARRIER_U64, |isel|::SAT_DIV, v1, v2, 30u64);
+    let sat_u64_div: u64 = |entry|::riscv64_select_saturating_binary_into(
+        @mutable out[..],
+        0u64,
+        v3,
+        |prog|::CARRIER_U64,
+        |isel|::SAT_DIV,
+        second_value,
+        third_value,
+        30u64
+    );
     require_true(sat_u64_div == 1u64 && out[0u64].aux0 == |enc|::ALU_DIVU);
 
     // 2. Trapping binary: i16 add uses 5-inst shift-based signed narrow trap (total 7 insts); u32 add uses 4-inst srli trap (total 6 insts).
-    let trap_i16_add: u64 = |entry|::riscv64_select_trapping_binary_into(@mutable out[..], 0u64, v3, |prog|::CARRIER_I16, |isel|::TRAP_ADD, v1, v2, 40u64);
+    let trap_i16_add: u64 = |entry|::riscv64_select_trapping_binary_into(
+        @mutable out[..],
+        0u64,
+        v3,
+        |prog|::CARRIER_I16,
+        |isel|::TRAP_ADD,
+        second_value,
+        third_value,
+        40u64
+    );
     require_true(trap_i16_add == 7u64 && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].aux0 == 48u8 && out[4u64].op == |csel|::OP_TRAP);
-    let trap_u32_add: u64 = |entry|::riscv64_select_trapping_binary_into(@mutable out[..], 0u64, v3, |prog|::CARRIER_U32, |isel|::TRAP_ADD, v1, v2, 50u64);
+    let trap_u32_add: u64 = |entry|::riscv64_select_trapping_binary_into(
+        @mutable out[..],
+        0u64,
+        v3,
+        |prog|::CARRIER_U32,
+        |isel|::TRAP_ADD,
+        second_value,
+        third_value,
+        50u64
+    );
     require_true(trap_u32_add == 6u64 && out[1u64].op == |prog|::OP_SHIFT_RIGHT && out[1u64].aux0 == 32u8 && out[3u64].op == |csel|::OP_TRAP);
 
     // 3. O(log W) LeadingZeros & TrailingZeros: u8 skips 32/16/8 steps; u64 uses all 5 steps + final bit.
-    let clz8: u64 = |entry|::riscv64_select_leading_zeros_into(@mutable out[..], 0u64, v2, v1, 8u8, 60u64);
+    let clz8: u64 = |entry|::riscv64_select_leading_zeros_into(@mutable out[..], 0u64, third_value, second_value, 8u8, 60u64);
     require_true(clz8 == 18u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 56u8 && out[1u64].imm == 8i64);
-    let clz64: u64 = |entry|::riscv64_select_leading_zeros_into(@mutable out[..], 0u64, v2, v1, 64u8, 70u64);
+    let clz64: u64 = |entry|::riscv64_select_leading_zeros_into(@mutable out[..], 0u64, third_value, second_value, 64u8, 70u64);
     require_true(clz64 == 33u64 && out[4u64].op == |prog|::OP_SHIFT_RIGHT && out[4u64].aux0 == 32u8);
-    let ctz8: u64 = |entry|::riscv64_select_trailing_zeros_into(@mutable out[..], 0u64, v2, v1, 8u8, 80u64);
+    let ctz8: u64 = |entry|::riscv64_select_trailing_zeros_into(@mutable out[..], 0u64, third_value, second_value, 8u8, 80u64);
     require_true(ctz8 == 20u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].op == |prog|::OP_SHIFT_RIGHT && out[1u64].aux0 == 56u8);
 
     // 4. CountOnes (popcnt): u8 masks via slli+srli by 56 (11 insts); u32 masks by 32 (11 insts); u64 copies directly (10 insts).
-    let pop8: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, v2, v1, 8u8, 90u64);
+    let pop8: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, third_value, second_value, 8u8, 90u64);
     require_true(pop8 == 11u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 56u8 && out[1u64].op == |prog|::OP_SHIFT_RIGHT && out[1u64].aux0 == 56u8);
     require_true(out[2u64].op == |bnd|::OP_CONSTANT && out[2u64].imm == 0i64 && out[3u64].op == |fsel|::OP_LABEL && out[3u64].slot_index == 90u64);
     require_true(out[4u64].op == |fsel|::OP_BRANCH && out[4u64].slot_index == 91u64 && out[4u64].aux0 == |enc|::COND_EQ);
     require_true(out[5u64].op == |bnd|::OP_ADD_IMM && out[5u64].imm == -1i64 && out[6u64].op == |isel|::OP_BINARY && out[6u64].aux0 == |enc|::ALU_AND);
     require_true(out[7u64].op == |bnd|::OP_ADD_IMM && out[7u64].imm == 1i64 && out[8u64].op == |prog|::OP_JUMP && out[8u64].slot_index == 90u64);
     require_true(out[9u64].op == |fsel|::OP_LABEL && out[9u64].slot_index == 91u64 && out[10u64].op == |bnd|::OP_ADD_IMM && out[10u64].dest.value_id == 2u64);
-    let pop32: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, v2, v1, 32u8, 100u64);
+    let pop32: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, third_value, second_value, 32u8, 100u64);
     require_true(pop32 == 11u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 32u8 && out[1u64].aux0 == 32u8);
-    let pop64: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, v2, v1, 64u8, 110u64);
+    let pop64: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, third_value, second_value, 64u8, 110u64);
     require_true(pop64 == 10u64 && out[0u64].op == |bnd|::OP_ADD_IMM && out[0u64].imm == 0i64 && out[5u64].op == |isel|::OP_BINARY && out[5u64].aux0 == |enc|::ALU_AND);
 }
 
@@ -1465,8 +1558,8 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
         kind: |bnd|::REG_FIXED_INT,
         reg_num: |enc|::RV_ZERO
     };
-    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
     let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
         imm: 0i64,
@@ -1508,7 +1601,7 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
     ];
 
     // 1. Branchless 19-instruction float classify word (0 branches, 0 jumps, 0 labels).
-    let cls_len: u64 = |entry|::riscv64_select_float_classify_word_into(@mutable out[..], 0u64, |enc|::FP_DOUBLE, v1, v2);
+    let cls_len: u64 = |entry|::riscv64_select_float_classify_word_into(@mutable out[..], 0u64, |enc|::FP_DOUBLE, second_value, third_value);
     require_true(cls_len == 19u64);
     require_true(out[0u64].op == |fsel|::OP_FLOAT_CLASSIFY && out[0u64].aux0 == |enc|::FP_DOUBLE);
     require_true(out[1u64].op == |fsel|::OP_AND_IMM && out[1u64].imm == 24i64);
@@ -1519,28 +1612,46 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
     require_true(out[18u64].op == |isel|::OP_BINARY && out[18u64].aux0 == |enc|::ALU_OR && out[18u64].dest.value_id == 2u64);
 
     // 2. FloatResultPolicy: Trapping (6 insts, 0x07e = 126) and Saturating (10 insts, 0x081 = 129, -1 ulp).
-    let trap_pol: u64 = |entry|::riscv64_select_float_result_policy_into(@mutable out[..], 0u64, |enc|::FP_DOUBLE, |fsel|::FPOLICY_TRAPPING, v1, v2, v3, 10u64);
+    let trap_pol: u64 = |entry|::riscv64_select_float_result_policy_into(
+        @mutable out[..],
+        0u64,
+        |enc|::FP_DOUBLE,
+        |fsel|::FPOLICY_TRAPPING,
+        second_value,
+        third_value,
+        v3,
+        10u64
+    );
     require_true(trap_pol == 6u64 && out[1u64].imm == 126i64 && out[3u64].op == |csel|::OP_TRAP && out[5u64].dest.value_id == 3u64);
 
-    let sat_pol: u64 = |entry|::riscv64_select_float_result_policy_into(@mutable out[..], 0u64, |enc|::FP_SINGLE, |fsel|::FPOLICY_SATURATING, v1, v2, v3, 11u64);
+    let sat_pol: u64 = |entry|::riscv64_select_float_result_policy_into(
+        @mutable out[..],
+        0u64,
+        |enc|::FP_SINGLE,
+        |fsel|::FPOLICY_SATURATING,
+        second_value,
+        third_value,
+        v3,
+        11u64
+    );
     require_true(sat_pol == 10u64 && out[3u64].imm == 129i64 && out[5u64].aux0 == |enc|::FP_MV_X_W && out[6u64].imm == -1i64 && out[7u64].aux0 == |enc|::FP_MV_W_X);
 
     // 3. Jump-free Minimum/Maximum (6 insts, 1 branch, 0 jumps).
-    let min_len: u64 = |entry|::riscv64_select_float_minmax_into(@mutable out[..], 0u64, true, |enc|::FP_DOUBLE, v3, v1, v2, 20u64);
+    let min_len: u64 = |entry|::riscv64_select_float_minmax_into(@mutable out[..], 0u64, true, |enc|::FP_DOUBLE, v3, second_value, third_value, 20u64);
     require_true(min_len == 6u64 && out[0u64].op == |prog|::OP_FLOAT_COMPARE && out[0u64].left.value_id == 1u64 && out[0u64].right.value_id == 2u64);
     require_true(out[2u64].op == |fsel|::OP_BRANCH && out[2u64].aux0 == |enc|::COND_EQ && out[5u64].dest.value_id == 3u64);
-    let max_len: u64 = |entry|::riscv64_select_float_minmax_into(@mutable out[..], 0u64, false, |enc|::FP_DOUBLE, v3, v1, v2, 21u64);
+    let max_len: u64 = |entry|::riscv64_select_float_minmax_into(@mutable out[..], 0u64, false, |enc|::FP_DOUBLE, v3, second_value, third_value, 21u64);
     require_true(max_len == 6u64 && out[0u64].left.value_id == 2u64 && out[0u64].right.value_id == 1u64);
 
     // 4. Truncate float-to-integer: Exact (f64->i16: 3 insts), Saturating (f64->u64: 5 insts jump-free; f64->i8: 14 insts), Trapping (f64->i8: 11 insts, 1 trap, 0 fclass).
     let exact_i16: u64 = |entry|::riscv64_select_truncate_float_to_integer_into(
         @mutable out[..],
         0u64,
-        v2,
+        third_value,
         |enc|::FP_DOUBLE,
         |prog|::CARRIER_I16,
         |fsel|::FTRUNC_EXACT,
-        v1,
+        second_value,
         30u64
     );
     require_true(exact_i16 == 3u64 && out[0u64].op == |fsel|::OP_FLOAT_CONVERT && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[2u64].op == |prog|::OP_SHIFT_RIGHT);
@@ -1548,11 +1659,11 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
     let sat_u64: u64 = |entry|::riscv64_select_truncate_float_to_integer_into(
         @mutable out[..],
         0u64,
-        v2,
+        third_value,
         |enc|::FP_DOUBLE,
         |prog|::CARRIER_U64,
         |fsel|::FTRUNC_SATURATING,
-        v1,
+        second_value,
         40u64
     );
     require_true(sat_u64 == 5u64 && out[0u64].op == |prog|::OP_FLOAT_COMPARE && out[1u64].aux0 == |enc|::COND_EQ && out[2u64].op == |fsel|::OP_FLOAT_CONVERT);
@@ -1560,11 +1671,11 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
     let sat_i8: u64 = |entry|::riscv64_select_truncate_float_to_integer_into(
         @mutable out[..],
         0u64,
-        v2,
+        third_value,
         |enc|::FP_DOUBLE,
         |prog|::CARRIER_I8,
         |fsel|::FTRUNC_SATURATING,
-        v1,
+        second_value,
         50u64
     );
     require_true(sat_i8 == 14u64 && out[3u64].imm == -128i64 && out[8u64].imm == 127i64);
@@ -1572,11 +1683,11 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
     let trap_i8: u64 = |entry|::riscv64_select_truncate_float_to_integer_into(
         @mutable out[..],
         0u64,
-        v2,
+        third_value,
         |enc|::FP_DOUBLE,
         |prog|::CARRIER_I8,
         |fsel|::FTRUNC_TRAPPING,
-        v1,
+        second_value,
         60u64
     );
     require_true(trap_i8 == 11u64 && out[2u64].op == |prog|::OP_FLOAT_COMPARE && out[2u64].aux1 == |enc|::FP_CMP_LT);

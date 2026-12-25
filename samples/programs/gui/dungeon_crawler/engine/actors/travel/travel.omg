@@ -22,9 +22,9 @@ public machine move_actor<const Rooms: u64>(
         key: bool8
     ) -> |actor_state|::Actor<Rooms>
         requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4 {
-        let x: i32 = |coordinates|::step_x(actor.position, direction, actor.speed);
-        let y: i32 = |coordinates|::step_y(actor.position, direction, actor.speed);
-        resolve_step::<Rooms>(actor, dungeon, direction, key, x, y)
+        let first_value: i32 = |coordinates|::step_x(actor.position, direction, actor.speed);
+        let second_value: i32 = |coordinates|::step_y(actor.position, direction, actor.speed);
+        resolve_step::<Rooms>(actor, dungeon, direction, key, first_value, second_value)
     }
 }
 
@@ -33,22 +33,22 @@ machine resolve_step<const Rooms: u64>(
     dungeon: @|rooms|::Dungeon<Rooms>,
     direction: i32,
     key: bool8,
-    x: i32,
-    y: i32
+    first_value: i32,
+    second_value: i32
 ) -> |actor_state|::Actor<Rooms>
     requires Rooms >= 1
         && actor.room < Rooms
         && direction >= 0
         && direction < 4
-        && x >= |coordinates|::STEP_MIN
-        && x < |coordinates|::STEP_X_LIMIT
-        && y >= |coordinates|::STEP_MIN
-        && y < |coordinates|::STEP_Y_LIMIT {
-    let crossing: bool8 = (direction == 0 && y <= |configuration|::COLLIDER_RADIUS) || (direction == 1 && x >= |configuration|::ROOM_WIDTH - |configuration|::COLLIDER_RADIUS - 1)
-        || (direction == 2 && y >= |configuration|::ROOM_HEIGHT - |configuration|::COLLIDER_RADIUS - 1) || (direction == 3 && x <= |configuration|::COLLIDER_RADIUS);
+        && first_value >= |coordinates|::STEP_MIN
+        && first_value < |coordinates|::STEP_X_LIMIT
+        && second_value >= |coordinates|::STEP_MIN
+        && second_value < |coordinates|::STEP_Y_LIMIT {
+    let crossing: bool8 = (direction == 0 && second_value <= |configuration|::COLLIDER_RADIUS) || (direction == 1 && first_value >= |configuration|::ROOM_WIDTH - |configuration|::COLLIDER_RADIUS - 1)
+        || (direction == 2 && second_value >= |configuration|::ROOM_HEIGHT - |configuration|::COLLIDER_RADIUS - 1) || (direction == 3 && first_value <= |configuration|::COLLIDER_RADIUS);
     transition crossing {
         true -> door(actor, dungeon, direction, key),
-        _ -> inside(actor, dungeon, direction, key, x, y)
+        _ -> inside(actor, dungeon, direction, key, first_value, second_value)
     }
 
     machine door(
@@ -77,12 +77,12 @@ machine resolve_step<const Rooms: u64>(
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
         key: bool8,
-        x: i32,
-        y: i32
+        first_value: i32,
+        second_value: i32
     ) -> |actor_state|::Actor<Rooms>
         requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4 {
-        transition x >= 0 && x < |configuration|::ROOM_WIDTH && y >= 0 && y < |configuration|::ROOM_HEIGHT {
-            true -> terrain(actor, dungeon, direction, key, x, y),
+        transition first_value >= 0 && first_value < |configuration|::ROOM_WIDTH && second_value >= 0 && second_value < |configuration|::ROOM_HEIGHT {
+            true -> terrain(actor, dungeon, direction, key, first_value, second_value),
             _ -> (face::<Rooms>(actor, direction))
         }
     }
@@ -92,20 +92,20 @@ machine resolve_step<const Rooms: u64>(
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
         key: bool8,
-        x: i32,
-        y: i32
+        first_value: i32,
+        second_value: i32
     ) -> |actor_state|::Actor<Rooms>
         requires Rooms >= 1
             && actor.room < Rooms
             && direction >= 0
             && direction < 4
-            && x >= 0
-            && x < |configuration|::ROOM_WIDTH
-            && y >= 0
-            && y < |configuration|::ROOM_HEIGHT {
+            && first_value >= 0
+            && first_value < |configuration|::ROOM_WIDTH
+            && second_value >= 0
+            && second_value < |configuration|::ROOM_HEIGHT {
         transition actor.traversal {
-            |actor_state|::Traversal::Ground -> collision(actor, dungeon, direction, key, x, y),
-            |actor_state|::Traversal::Air -> (locate::<Rooms>(actor, direction, |actor_state|::Position { x: x, y: y }))
+            |actor_state|::Traversal::Ground -> collision(actor, dungeon, direction, key, first_value, second_value),
+            |actor_state|::Traversal::Air -> (locate::<Rooms>(actor, direction, |actor_state|::Position { x: first_value, y: second_value }))
         }
     }
 
@@ -114,44 +114,44 @@ machine resolve_step<const Rooms: u64>(
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
         key: bool8,
-        x: i32,
-        y: i32
+        first_value: i32,
+        second_value: i32
     ) -> |actor_state|::Actor<Rooms>
         requires Rooms >= 1
             && actor.room < Rooms
             && direction >= 0
             && direction < 4
-            && x >= 0
-            && x < |configuration|::ROOM_WIDTH
-            && y >= 0
-            && y < |configuration|::ROOM_HEIGHT {
+            && first_value >= 0
+            && first_value < |configuration|::ROOM_WIDTH
+            && second_value >= 0
+            && second_value < |configuration|::ROOM_HEIGHT {
         let room: u64 = actor.room;
         let left: i32 = |rooms|::tile_at::<Rooms>(
             @dungeon.rooms[room],
-            (x - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
-            (y - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (first_value - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (second_value - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
             key
         );
         let right: i32 = |rooms|::tile_at::<Rooms>(
             @dungeon.rooms[room],
-            (x + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
-            (y - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (first_value + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (second_value - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
             key
         );
         let lower_left: i32 = |rooms|::tile_at::<Rooms>(
             @dungeon.rooms[room],
-            (x - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
-            (y + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (first_value - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (second_value + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
             key
         );
         let lower_right: i32 = |rooms|::tile_at::<Rooms>(
             @dungeon.rooms[room],
-            (x + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
-            (y + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (first_value + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (second_value + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
             key
         );
         transition (left == 0 || left == 3) && (right == 0 || right == 3) && (lower_left == 0 || lower_left == 3) && (lower_right == 0 || lower_right == 3) {
-            true -> (locate::<Rooms>(actor, direction, |actor_state|::Position { x: x, y: y })),
+            true -> (locate::<Rooms>(actor, direction, |actor_state|::Position { x: first_value, y: second_value })),
             _ -> (face::<Rooms>(actor, direction))
         }
     }

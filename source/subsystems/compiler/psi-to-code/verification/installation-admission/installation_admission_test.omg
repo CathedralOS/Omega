@@ -175,15 +175,15 @@ public machine test_guards_and_authority_verify(
 machine fill_32_vectors_iter(
     arr_entries: @mutable [|arr|::ArrivalEntryInput],
     reqs: @mutable [|grd|::InstalledStackRequirement],
-    idx: u64
+    index: u64
 )
-    requires 32u64 <= arr_entries.length && 32u64 <= reqs.length && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition (idx >= 32u64) {
+    requires 32u64 <= arr_entries.length && 32u64 <= reqs.length && index <= 32u64
+    terminates by 32u64 - index {
+    transition (index >= 32u64) {
         true -> {},
         false -> {
-            let is_nmi: bool8 = idx == 2u64;
-            let is_mc: bool8 = idx == 18u64;
+            let is_nmi: bool8 = index == 2u64;
+            let is_mc: bool8 = index == 18u64;
             let has_dom: bool8 = is_nmi || is_mc;
             let dom_cls: u16 = match is_nmi {
                 true -> 1u16,
@@ -194,18 +194,18 @@ machine fill_32_vectors_iter(
                     }
                 }
             };
-            arr_entries[idx] = |arr|::ArrivalEntryInput {
-                placement_index: idx,
-                vector: idx as u16,
+            arr_entries[index] = |arr|::ArrivalEntryInput {
+                placement_index: index,
+                vector: index as u16,
                 has_dedicated_domain: has_dom,
                 domain_class: dom_cls,
                 bytes: 64u64,
                 alignment: 16u32
             };
-            reqs[idx] = |grd|::InstalledStackRequirement {
+            reqs[index] = |grd|::InstalledStackRequirement {
                 installation_machine: 1u32,
                 operation_id: 2u32,
-                placement_index: idx,
+                placement_index: index,
                 psi: 6666u64,
                 target: 1u32,
                 entry_machine: 1u32,
@@ -218,7 +218,7 @@ machine fill_32_vectors_iter(
                 arrival_root_reserve: 0u64,
                 arrival_domain_bytes: 0u64
             };
-            fill_32_vectors_iter(arr_entries, reqs, idx + 1u64)
+            fill_32_vectors_iter(arr_entries, reqs, index + 1u64)
         }
     }
 }
@@ -753,34 +753,34 @@ public machine test_wired_installation_admission_entrypoints(
 machine fill_72_arrival_vectors_iter(
     entries: @mutable [|arr|::ArrivalEntryInput],
     reqs: @mutable [|grd|::InstalledStackRequirement],
-    idx: u64
+    index: u64
 )
-    requires 72u64 <= entries.length && 72u64 <= reqs.length && idx <= 72u64
-    terminates by 72u64 - idx {
-    transition idx >= 72u64 {
+    requires 72u64 <= entries.length && 72u64 <= reqs.length && index <= 72u64
+    terminates by 72u64 - index {
+    transition index >= 72u64 {
         true -> {},
         false -> {
             // Place MC (vector 18) at index 10 and NMI (vector 2) at index 40 so
             // placement_index order has MC < NMI (verifying sorted nested output).
-            let vec_num: u16 = match idx == 10u64 {
+            let vec_num: u16 = match index == 10u64 {
                 true -> 18u16,
                 false ->
-                    match idx == 40u64 {
+                    match index == 40u64 {
                         true -> 2u16,
                         false ->
-                            match idx == 2u64 {
+                            match index == 2u64 {
                                 true -> 10u16,
                                 false ->
-                                    match idx == 18u64 {
+                                    match index == 18u64 {
                                         true -> 40u16,
-                                        false -> idx as u16
+                                        false -> index as u16
                                     }
                             }
                     }
             };
             let is_nmi: bool8 = vec_num == 2u16;
             let is_mc: bool8 = vec_num == 18u16;
-            let is_worker_dom: bool8 = idx == 0u64 || idx == 25u64 || idx == 70u64;
+            let is_worker_dom: bool8 = index == 0u64 || index == 25u64 || index == 70u64;
             let has_dom: bool8 = is_nmi || is_mc || is_worker_dom;
             let dom_cls: u16 = match is_nmi {
                 true -> 1u16,
@@ -794,18 +794,18 @@ machine fill_72_arrival_vectors_iter(
                             }
                     }
             };
-            entries[idx] = |arr|::ArrivalEntryInput {
-                placement_index: idx * 10u64 + 5u64,
+            entries[index] = |arr|::ArrivalEntryInput {
+                placement_index: index * 10u64 + 5u64,
                 vector: vec_num,
                 has_dedicated_domain: has_dom,
                 domain_class: dom_cls,
                 bytes: 64u64,
                 alignment: 16u32
             };
-            reqs[idx] = |grd|::InstalledStackRequirement {
+            reqs[index] = |grd|::InstalledStackRequirement {
                 installation_machine: 1u32,
                 operation_id: 2u32,
-                placement_index: idx * 10u64 + 5u64,
+                placement_index: index * 10u64 + 5u64,
                 psi: 6666u64,
                 target: 1u32,
                 entry_machine: 1u32,
@@ -818,7 +818,7 @@ machine fill_72_arrival_vectors_iter(
                 arrival_root_reserve: 0u64,
                 arrival_domain_bytes: 0u64
             };
-            fill_72_arrival_vectors_iter(entries, reqs, idx + 1u64)
+            fill_72_arrival_vectors_iter(entries, reqs, index + 1u64)
         }
     }
 }
@@ -1008,22 +1008,22 @@ public machine test_admit_planned_guards_heapsort_and_bsearch_80(
 
 machine init_300_arrival_entries_loop(
     entries: @mutable [|arr|::ArrivalEntryInput],
-    idx: u64
+    index: u64
 )
-    requires entries.length == 300u64 && idx <= 300u64
-    terminates by 300u64 - idx {
-    transition idx < 300u64 {
+    requires entries.length == 300u64 && index <= 300u64
+    terminates by 300u64 - index {
+    transition index < 300u64 {
         false -> {},
         true -> {
-            let is_nmi: bool8 = idx == 2u64;
-            let is_mc: bool8 = idx == 18u64;
-            let has_ded: bool8 = is_nmi || is_mc || ((idx % 3u64) == 0u64);
-            let vec: u16 = match is_nmi {
+            let is_nmi: bool8 = index == 2u64;
+            let is_mc: bool8 = index == 18u64;
+            let has_ded: bool8 = is_nmi || is_mc || ((index % 3u64) == 0u64);
+            let vector_value: u16 = match is_nmi {
                 true -> 2u16,
                 false ->
                     match is_mc {
                         true -> 18u16,
-                        false -> (100u64 + idx) as u16
+                        false -> (100u64 + index) as u16
                     }
             };
             let dom: u16 = match is_nmi {
@@ -1034,15 +1034,15 @@ machine init_300_arrival_entries_loop(
                         false -> 3u16
                     }
             };
-            entries[idx] = |arr|::ArrivalEntryInput {
-                placement_index: idx * 10u64 + 5u64,
-                vector: vec,
+            entries[index] = |arr|::ArrivalEntryInput {
+                placement_index: index * 10u64 + 5u64,
+                vector: vector_value,
                 has_dedicated_domain: has_ded,
                 domain_class: dom,
                 bytes: 4096u64,
                 alignment: 16u32
             };
-            init_300_arrival_entries_loop(entries, idx + 1u64)
+            init_300_arrival_entries_loop(entries, index + 1u64)
         }
     }
 }

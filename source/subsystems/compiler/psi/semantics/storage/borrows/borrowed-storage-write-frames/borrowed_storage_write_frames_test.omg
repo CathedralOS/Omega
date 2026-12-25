@@ -872,42 +872,42 @@ public machine test_deep_record_referents_and_scratch_bounds()
     machine init_deep_record_chain(
         decls: @mutable [|slr|::TypeDeclRow],
         fields: @mutable [u64],
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires count <= decls.length && count <= fields.length && idx <= count && count <= 100u64
-        terminates by count - idx {
-        match idx >= count {
+        requires count <= decls.length && count <= fields.length && index <= count && count <= 100u64
+        terminates by count - index {
+        match index >= count {
             true -> {},
             false -> {
-                fields[idx] = idx + 2u64;
-                decls[idx] = |slr|::TypeDeclRow {
-                    type_id: idx + 1u64,
+                fields[index] = index + 2u64;
+                decls[index] = |slr|::TypeDeclRow {
+                    type_id: index + 1u64,
                     shape_kind: 0u64,
                     ref_or_elem_access: 0u64,
                     has_ref_or_elem_access: false,
                     target_type: 0u64,
                     array_has_literal_len: false,
                     array_literal_len: 0u64,
-                    first_field: idx,
-                    field_end: idx + 1u64
+                    first_field: index,
+                    field_end: index + 1u64
                 };
-                init_deep_record_chain(decls, fields, idx + 1u64, count)
+                init_deep_record_chain(decls, fields, index + 1u64, count)
             }
         }
     }
 
     machine fill_bools_true(
-        buf: @mutable [bool8],
-        idx: u64
+        buffer: @mutable [bool8],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        match idx >= buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        match index >= buffer.length {
             true -> {},
             false -> {
-                buf[idx] = true;
-                fill_bools_true(buf, idx + 1u64)
+                buffer[index] = true;
+                fill_bools_true(buffer, index + 1u64)
             }
         }
     }
@@ -975,9 +975,9 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     ) -> |wf|::ForwardedArgTarget
         requires rank < 48u64 {
         let kind_u64: u64 = rank / 16u64;
-        let rem: u64 = rank % 16u64;
-        let formal_u64: u64 = rem / 4u64;
-        let field_id: u64 = (rem % 4u64) * 10u64 + 1u64;
+        let remaining: u64 = rank % 16u64;
+        let formal_u64: u64 = remaining / 4u64;
+        let field_id: u64 = (remaining % 4u64) * 10u64 + 1u64;
         |wf|::ForwardedArgTarget {
             kind: kind_u64 as u8,
             formal: formal_u64 as u32,
@@ -988,20 +988,20 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     machine push_unsorted_72(
         cursor: @mutable |wf|::ForwardedArgTargetsCursor,
         targets: @mutable [|wf|::ForwardedArgTarget],
-        i: u64
+        index: u64
     )
-        requires i <= 72u64
+        requires index <= 72u64
         crashes? Trap
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let rank: u64 = match i < 48u64 {
-                    true -> (i * 29u64 + 7u64) % 48u64,
-                    false -> ((i - 48u64) * 17u64 + 5u64) % 48u64
+                let rank: u64 = match index < 48u64 {
+                    true -> (index * 29u64 + 7u64) % 48u64,
+                    false -> ((index - 48u64) * 17u64 + 5u64) % 48u64
                 };
                 assert_true(|wf|::forwarded_arg_targets_push(cursor, targets, make_target_from_rank(rank)));
-                push_unsorted_72(cursor, targets, i + 1u64)
+                push_unsorted_72(cursor, targets, index + 1u64)
             }
         }
     }
@@ -1009,22 +1009,22 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     machine push_non_decreasing_24(
         cursor: @mutable |wf|::ForwardedArgTargetsCursor,
         targets: @mutable [|wf|::ForwardedArgTarget],
-        i: u64
+        index: u64
     )
-        requires i <= 24u64
+        requires index <= 24u64
         crashes? Trap
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                let k: u64 = i / 2u64;
-                let t: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
+                let key: u64 = index / 2u64;
+                let target: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
                     kind: |wf|::ARG_TARGET_WHOLE,
-                    formal: k as u32,
-                    field_path_id: k * 3u64
+                    formal: key as u32,
+                    field_path_id: key * 3u64
                 };
-                assert_true(|wf|::forwarded_arg_targets_push(cursor, targets, t));
-                push_non_decreasing_24(cursor, targets, i + 1u64)
+                assert_true(|wf|::forwarded_arg_targets_push(cursor, targets, target));
+                push_non_decreasing_24(cursor, targets, index + 1u64)
             }
         }
     }
@@ -1032,37 +1032,37 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     machine push_strict_12(
         cursor: @mutable |wf|::ForwardedArgTargetsCursor,
         targets: @mutable [|wf|::ForwardedArgTarget],
-        i: u64
+        index: u64
     )
-        requires i <= 12u64
+        requires index <= 12u64
         crashes? Trap
-        terminates by 12u64 - i {
-        transition i < 12u64 {
+        terminates by 12u64 - index {
+        transition index < 12u64 {
             false -> {},
             true -> {
-                let t: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
+                let target: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
                     kind: |wf|::ARG_TARGET_WHOLE,
-                    formal: i as u32,
-                    field_path_id: i * 3u64
+                    formal: index as u32,
+                    field_path_id: index * 3u64
                 };
-                assert_true(|wf|::forwarded_arg_targets_push(cursor, targets, t));
-                push_strict_12(cursor, targets, i + 1u64)
+                assert_true(|wf|::forwarded_arg_targets_push(cursor, targets, target));
+                push_strict_12(cursor, targets, index + 1u64)
             }
         }
     }
 
     machine verify_slot1_48(
         targets: @[|wf|::ForwardedArgTarget],
-        i: u64
+        index: u64
     )
-        requires targets.length >= 50u64 && i <= 48u64
+        requires targets.length >= 50u64 && index <= 48u64
         crashes? Trap
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                assert_true(|wf|::arg_target_eq(targets[2u64 + i], make_target_from_rank(i)));
-                verify_slot1_48(targets, i + 1u64)
+                assert_true(|wf|::arg_target_eq(targets[2u64 + index], make_target_from_rank(index)));
+                verify_slot1_48(targets, index + 1u64)
             }
         }
     }
@@ -1070,21 +1070,21 @@ public machine test_forwarded_arg_targets_heapsort_slot_isolation()
     machine verify_linear_12(
         targets: @[|wf|::ForwardedArgTarget],
         base: u64,
-        i: u64
+        index: u64
     )
-        requires base <= 100u64 && base + 12u64 <= targets.length && i <= 12u64
+        requires base <= 100u64 && base + 12u64 <= targets.length && index <= 12u64
         crashes? Trap
-        terminates by 12u64 - i {
-        transition i < 12u64 {
+        terminates by 12u64 - index {
+        transition index < 12u64 {
             false -> {},
             true -> {
                 let expected: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
                     kind: |wf|::ARG_TARGET_WHOLE,
-                    formal: i as u32,
-                    field_path_id: i * 3u64
+                    formal: index as u32,
+                    field_path_id: index * 3u64
                 };
-                assert_true(|wf|::arg_target_eq(targets[base + i], expected));
-                verify_linear_12(targets, base, i + 1u64)
+                assert_true(|wf|::arg_target_eq(targets[base + index], expected));
+                verify_linear_12(targets, base, index + 1u64)
             }
         }
     }

@@ -184,9 +184,9 @@ machine kernel(
     y2: f64,
     range: f64
 ) -> f64 {
-    let x: f64 = x1 - x2;
-    let y: f64 = y1 - y2;
-    decay(|float_operations|::F64::square_root(x * x + y * y) / range)
+    let first_value: f64 = x1 - x2;
+    let second_value: f64 = y1 - y2;
+    decay(|float_operations|::F64::square_root(first_value * first_value + second_value * second_value) / range)
 }
 
 machine diagonal(

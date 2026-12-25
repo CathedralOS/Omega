@@ -326,22 +326,22 @@ public machine test_witness_reachability_opening_and_hidden_ref()
     require_true(!bad_open.ok && bad_open.needs_opening);
 
     machine fill_many_fields(
-        dst: @mutable [|pr|::FieldSpec],
-        i: u64
+        destination: @mutable [|pr|::FieldSpec],
+        index: u64
     )
-        requires i <= dst.length && dst.length <= 1000000u64
-        terminates by dst.length - i {
-        match i < dst.length {
+        requires index <= destination.length && destination.length <= 1000000u64
+        terminates by destination.length - index {
+        match index < destination.length {
             false -> {},
             true -> {
-                dst[i] = |pr|::FieldSpec {
-                    field_id: 100u64 + i,
-                    identity: 1000u64 + i,
+                destination[index] = |pr|::FieldSpec {
+                    field_id: 100u64 + index,
+                    identity: 1000u64 + index,
                     kind: |pr|::FIELD_STRUCTURAL,
                     target_id: 5u64,
                     is_erased: false
                 };
-                fill_many_fields(dst, i + 1u64)
+                fill_many_fields(destination, index + 1u64)
             }
         }
     }
@@ -675,13 +675,13 @@ public machine test_package_returned_unbounded_slices()
     machine init_wide_types(
         types: @mutable [|pr|::TypeSpec],
         fields_pool: @mutable [|pr|::FieldSpec],
-        idx: u64
+        index: u64
     )
-        requires types.length == 41u64 && fields_pool.length == 77u64 && idx <= 41u64
-        terminates by 41u64 - idx {
-        transition idx < 41u64 {
+        requires types.length == 41u64 && fields_pool.length == 77u64 && index <= 41u64
+        terminates by 41u64 - index {
+        transition index < 41u64 {
             true -> {
-                match idx == 0u64 {
+                match index == 0u64 {
                     true -> {
                         types[0u64] = |pr|::TypeSpec {
                             id: 1u64,
@@ -695,7 +695,7 @@ public machine test_package_returned_unbounded_slices()
                         };
                     },
                     false ->
-                        match idx == 1u64 {
+                        match index == 1u64 {
                             true -> {
                                 types[1u64] = |pr|::TypeSpec {
                                     id: 2u64,
@@ -709,18 +709,18 @@ public machine test_package_returned_unbounded_slices()
                                 };
                             },
                             false ->
-                                match idx < 39u64 {
+                                match index < 39u64 {
                                     true -> {
-                                        let fidx: u64 = idx - 2u64;
+                                        let fidx: u64 = index - 2u64;
                                         fields_pool[fidx] = |pr|::FieldSpec {
-                                            field_id: 100u64 + idx,
-                                            identity: 1000u64 + idx,
+                                            field_id: 100u64 + index,
+                                            identity: 1000u64 + index,
                                             kind: |pr|::FIELD_STRUCTURAL,
-                                            target_id: idx,
+                                            target_id: index,
                                             is_erased: false
                                         };
-                                        types[idx] = |pr|::TypeSpec {
-                                            id: idx + 1u64,
+                                        types[index] = |pr|::TypeSpec {
+                                            id: index + 1u64,
                                             shape: |pr|::SHAPE_RECORD,
                                             is_copyable: true,
                                             child_type: 0u64,
@@ -731,7 +731,7 @@ public machine test_package_returned_unbounded_slices()
                                         };
                                     },
                                     false ->
-                                        match idx == 39u64 {
+                                        match index == 39u64 {
                                             true -> {
                                                 types[39u64] = |pr|::TypeSpec {
                                                     id: 40u64,
@@ -761,7 +761,7 @@ public machine test_package_returned_unbounded_slices()
                                 }
                         }
                 };
-                init_wide_types(types, fields_pool, idx + 1u64)
+                init_wide_types(types, fields_pool, index + 1u64)
             },
             _ -> {}
         }
@@ -769,20 +769,20 @@ public machine test_package_returned_unbounded_slices()
 
     machine init_pkg_fields(
         fields_pool: @mutable [|pr|::FieldSpec],
-        i: u64
+        index: u64
     )
-        requires fields_pool.length == 77u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires fields_pool.length == 77u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                fields_pool[37u64 + i] = |pr|::FieldSpec {
-                    field_id: 3000u64 + i,
-                    identity: 2000u64 + i,
+                fields_pool[37u64 + index] = |pr|::FieldSpec {
+                    field_id: 3000u64 + index,
+                    identity: 2000u64 + index,
                     kind: |pr|::FIELD_STRUCTURAL,
                     target_id: 40u64,
                     is_erased: false
                 };
-                init_pkg_fields(fields_pool, i + 1u64)
+                init_pkg_fields(fields_pool, index + 1u64)
             },
             _ -> {}
         }
@@ -790,22 +790,22 @@ public machine test_package_returned_unbounded_slices()
 
     machine init_deep_path(
         path: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires path.length == 38u64 && i <= 38u64
-        terminates by 38u64 - i {
-        transition i < 38u64 {
+        requires path.length == 38u64 && index <= 38u64
+        terminates by 38u64 - index {
+        transition index < 38u64 {
             true -> {
-                match i == 0u64 {
+                match index == 0u64 {
                     true -> {
                         path[0u64] = 2039u64;
                     },
                     false -> {
                         // Type 39 has idx=38 (ident 1038) down to Type 3 with idx=2 (ident 1002)
-                        path[i] = 1039u64 - i;
+                        path[index] = 1039u64 - index;
                     }
                 };
-                init_deep_path(path, i + 1u64)
+                init_deep_path(path, index + 1u64)
             },
             _ -> {}
         }
@@ -814,19 +814,19 @@ public machine test_package_returned_unbounded_slices()
     machine init_40_lenders(
         nodes: @mutable [|pr|::LenderNode],
         deps: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires nodes.length == 40u64 && deps.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires nodes.length == 40u64 && deps.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                match i < 39u64 {
+                match index < 39u64 {
                     true -> {
-                        deps[i] = i + 1u64;
-                        nodes[i] = |pr|::LenderNode {
+                        deps[index] = index + 1u64;
+                        nodes[index] = |pr|::LenderNode {
                             has_fixed_ty: false,
                             fixed_ty: 0u64,
-                            deps_start: i,
+                            deps_start: index,
                             deps_len: 1u64
                         };
                     },
@@ -840,7 +840,7 @@ public machine test_package_returned_unbounded_slices()
                         };
                     }
                 };
-                init_40_lenders(nodes, deps, i + 1u64)
+                init_40_lenders(nodes, deps, index + 1u64)
             },
             _ -> {}
         }

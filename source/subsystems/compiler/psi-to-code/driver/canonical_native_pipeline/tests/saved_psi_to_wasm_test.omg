@@ -790,19 +790,19 @@ machine build_parameterized_entry_psiart_v4(
     machine parameters(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
         ty: |scalar_body|::ScalarType,
-        n: u64,
+        count: u64,
         index: u64
     )
-        requires index <= n && n <= 17
-        terminates by n - index {
-        transition index < n {
+        requires index <= count && count <= 17
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
                 input.params[index] = |canonical_publish|::PublishedParameter {
                     value: |scalar_body|::ScalarValue { id: index + 1, scalar_type: ty },
                     is_mutable: false
                 };
-                parameters(input, ty, n, index + 1)
+                parameters(input, ty, count, index + 1)
             }
         }
     }
@@ -1000,11 +1000,11 @@ public machine test_wrapping_integer_carriers(
         left: u64,
         right_type: |scalar_body|::ScalarType,
         right: u64,
-        op: u8,
+        operation: u8,
         expected: @[u8]
     )
         crashes? Trap {
-        let published: |canonical_publish|::CanonicalPublishResult = build_binary_psiart(buffers, left_type, left, right_type, right, true, op);
+        let published: |canonical_publish|::CanonicalPublishResult = build_binary_psiart(buffers, left_type, left, right_type, right, true, operation);
         require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
         let compiled: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
             @buffers.artifact_bytes[..published.written],
@@ -1073,15 +1073,15 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
 
     machine no_control_transfer(
         ops: @[|atomics|::WasmOp],
-        n: u64,
-        i: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires i <= n
-        terminates by n - i {
+        requires index <= count
+        terminates by count - index {
         transition {
-            i == n -> true,
-            i >= ops.length || ops[i].kind == |atomics|::OP_LOOP || ops[i].kind == |atomics|::OP_BR -> false,
-            _ -> no_control_transfer(ops, n, i + 1)
+            index == count -> true,
+            index >= ops.length || ops[index].kind == |atomics|::OP_LOOP || ops[index].kind == |atomics|::OP_BR -> false,
+            _ -> no_control_transfer(ops, count, index + 1)
         }
     }
 

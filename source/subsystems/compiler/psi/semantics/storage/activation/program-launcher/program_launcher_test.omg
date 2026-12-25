@@ -272,8 +272,8 @@ public machine test_provider_conservation_formal_places()
         |pl|::PositionalMappingRow { boundary_index: 0u64, candidate_index: 0u64 },
         |pl|::PositionalMappingRow { boundary_index: 1u64, candidate_index: 1u64 }
     ];
-    let z: |pl|::PlaceBindingRow = |pl|::PlaceBindingRow { formal_place: 0u64, actual_place: 0u64 };
-    mutable out: [|pl|::PlaceBindingRow; 4] = [z, z, z, z];
+    let third_value: |pl|::PlaceBindingRow = |pl|::PlaceBindingRow { formal_place: 0u64, actual_place: 0u64 };
+    mutable out: [|pl|::PlaceBindingRow; 4] = [third_value, third_value, third_value, third_value];
 
     // Monotonic fast path: places 10, 20, 30.
     let res1: |pl|::FormalPlacesResult = |pl|::build_conservation_formal_places(

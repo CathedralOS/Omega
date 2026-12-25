@@ -92,43 +92,43 @@ machine compute_delta_pct(
 }
 
 machine push_delta_col(
-    buf: @mutable |text|::TextBuf,
-    d: SignedDelta,
+    buffer: @mutable |text|::TextBuf,
+    depth: SignedDelta,
     width: u64
 )
     terminates? {
-    transition d.valid {
+    transition depth.valid {
         true -> {
-            mutable tmp: [u8; 32];
-            let n: u64 = |text|::format_signed_pct_into(d.positive, d.abs_tenths, @mutable tmp);
-            |text|::buf_push_padded_right(buf, @tmp[0..n], width);
+            mutable temporary: [u8; 32];
+            let count: u64 = |text|::format_signed_pct_into(depth.positive, depth.abs_tenths, @mutable temporary);
+            |text|::buf_push_padded_right(buffer, @temporary[0..count], width);
         },
-        false -> |text|::buf_push_padded_right(buf, "-", width)
+        false -> |text|::buf_push_padded_right(buffer, "-", width)
     }
 }
 
 machine strip_line_cr(
-    buf: @[u8],
+    buffer: @[u8],
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end && end <= buf.length
+    requires start <= end && end <= buffer.length
     ensures result >= start && result <= end
     terminates? {
     transition end > start {
-        true -> check_last(buf, start, end),
+        true -> check_last(buffer, start, end),
         false -> end
     }
 
     machine check_last(
-        buf: @[u8],
+        buffer: @[u8],
         start: u64,
         end: u64
     ) -> u64
-        requires start < end && end <= buf.length
+        requires start < end && end <= buffer.length
         ensures result >= start && result <= end
         terminates? {
-        transition buf[end - 1] == 13 {
+        transition buffer[end - 1] == 13 {
             true -> (end - 1),
             false -> end
         }
@@ -620,53 +620,53 @@ machine find_workload_row_from(
     }
 
     machine walk(
-        buf: @[u8],
-        pos: u64,
+        buffer: @[u8],
+        position: u64,
         limit: u64,
         wanted: @[u8],
         out: @mutable WorkloadRow
     ) -> bool8
-        requires pos <= limit && limit <= buf.length
+        requires position <= limit && limit <= buffer.length
         terminates? {
-        transition pos < limit {
-            true -> step(buf, pos, limit, wanted, out),
+        transition position < limit {
+            true -> step(buffer, position, limit, wanted, out),
             false -> false
         }
     }
 
     machine step(
-        buf: @[u8],
-        pos: u64,
+        buffer: @[u8],
+        position: u64,
         limit: u64,
         wanted: @[u8],
         out: @mutable WorkloadRow
     ) -> bool8
-        requires pos < limit && limit <= buf.length
+        requires position < limit && limit <= buffer.length
         terminates? {
-        let nl: u64 = |text|::find_byte(buf, pos, 10);
+        let nl: u64 = |text|::find_byte(buffer, position, 10);
         let next_pos: u64 = match nl < limit {
             true -> nl + 1,
             false -> limit
         };
-        transition buf[pos] == 87 {
-            true -> check_w(buf, pos, nl, next_pos, limit, wanted, out),
-            false -> walk(buf, next_pos, limit, wanted, out)
+        transition buffer[position] == 87 {
+            true -> check_w(buffer, position, nl, next_pos, limit, wanted, out),
+            false -> walk(buffer, next_pos, limit, wanted, out)
         }
     }
 
     machine check_w(
-        buf: @[u8],
-        pos: u64,
+        buffer: @[u8],
+        position: u64,
         nl: u64,
         next_pos: u64,
         limit: u64,
         wanted: @[u8],
         out: @mutable WorkloadRow
     ) -> bool8
-        requires pos <= nl && nl <= buf.length && next_pos <= limit && limit <= buf.length
+        requires position <= nl && nl <= buffer.length && next_pos <= limit && limit <= buffer.length
         terminates? {
-        let end: u64 = strip_line_cr(buf, pos, nl);
-        let ok: bool8 = parse_workload_line(@buf[pos..end], out);
+        let end: u64 = strip_line_cr(buffer, position, nl);
+        let ok: bool8 = parse_workload_line(@buffer[position..end], out);
         let nlen: u64 = out.name_len;
         let matched: bool8 = ok && nlen <= 40 && |text|::bytes_eq(@out.name[0..nlen], wanted);
         transition matched {
@@ -674,7 +674,7 @@ machine find_workload_row_from(
                 out.stages_pos = next_pos;
                 true
             },
-            false -> walk(buf, next_pos, limit, wanted, out)
+            false -> walk(buffer, next_pos, limit, wanted, out)
         }
     }
 }
@@ -702,66 +702,66 @@ machine find_stage_entry(
     }
 
     machine scan_range(
-        buf: @[u8],
-        pos: u64,
+        buffer: @[u8],
+        position: u64,
         limit: u64,
         wanted: @[u8],
         scope: @[u8],
         stage: @[u8],
         out: @mutable StageEntry
     ) -> bool8
-        requires pos <= limit && limit <= buf.length
+        requires position <= limit && limit <= buffer.length
         terminates? {
-        transition pos < limit {
-            true -> step(buf, pos, limit, wanted, scope, stage, out),
+        transition position < limit {
+            true -> step(buffer, position, limit, wanted, scope, stage, out),
             false -> false
         }
     }
 
     machine step(
-        buf: @[u8],
-        pos: u64,
+        buffer: @[u8],
+        position: u64,
         limit: u64,
         wanted: @[u8],
         scope: @[u8],
         stage: @[u8],
         out: @mutable StageEntry
     ) -> bool8
-        requires pos < limit && limit <= buf.length
+        requires position < limit && limit <= buffer.length
         terminates? {
         // Every workload's `S\t` rows end when the next `W\t` row starts.
-        transition buf[pos] == 87 {
+        transition buffer[position] == 87 {
             true -> false,
-            false -> check_line(buf, pos, limit, wanted, scope, stage, out)
+            false -> check_line(buffer, position, limit, wanted, scope, stage, out)
         }
     }
 
     machine check_line(
-        buf: @[u8],
-        pos: u64,
+        buffer: @[u8],
+        position: u64,
         limit: u64,
         wanted: @[u8],
         scope: @[u8],
         stage: @[u8],
         out: @mutable StageEntry
     ) -> bool8
-        requires pos < limit && limit <= buf.length
+        requires position < limit && limit <= buffer.length
         terminates? {
-        let nl: u64 = |text|::find_byte(buf, pos, 10);
-        let end: u64 = strip_line_cr(buf, pos, nl);
+        let nl: u64 = |text|::find_byte(buffer, position, 10);
+        let end: u64 = strip_line_cr(buffer, position, nl);
         let next_pos: u64 = match nl < limit {
             true -> nl + 1,
             false -> limit
         };
-        let matched: bool8 = parse_stage_line_matching(@buf[pos..end], wanted, scope, stage, out);
+        let matched: bool8 = parse_stage_line_matching(@buffer[position..end], wanted, scope, stage, out);
         transition matched {
             true -> {
-                out.line_start = pos;
+                out.line_start = position;
                 out.line_end = end;
                 out.next_pos = next_pos;
                 true
             },
-            false -> scan_range(buf, next_pos, limit, wanted, scope, stage, out)
+            false -> scan_range(buffer, next_pos, limit, wanted, scope, stage, out)
         }
     }
 }
@@ -772,14 +772,14 @@ machine find_stage_entry(
 public machine run_diff(
     base_bytes: @[u8],
     cand_bytes: @[u8],
-    buf: @mutable |text|::TextBuf
+    buffer: @mutable |text|::TextBuf
 ) -> bool8
     reaches |proc_auth|::StandardOutput
     terminates? {
     let valid_base: bool8 = |text|::bytes_starts_with(base_bytes, "# omega-bench-results/1");
     let valid_cand: bool8 = |text|::bytes_starts_with(cand_bytes, "# omega-bench-results/1");
     transition valid_base && valid_cand {
-        true -> compare_all(base_bytes, cand_bytes, buf),
+        true -> compare_all(base_bytes, cand_bytes, buffer),
         false -> bad_header()
     }
 
@@ -794,18 +794,18 @@ public machine run_diff(
     machine compare_all(
         base_bytes: @[u8],
         cand_bytes: @[u8],
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> bool8
         reaches |proc_auth|::StandardOutput
         terminates? {
         mutable sw: ScalingWalls;
-        let compared: u64 = walk_workloads(base_bytes, cand_bytes, 0, 0, 0, @mutable sw, buf);
+        let compared: u64 = walk_workloads(base_bytes, cand_bytes, 0, 0, 0, @mutable sw, buffer);
         match sw.f_has1 && sw.f_has4 && sw.f_has16 {
-            true -> emit_family_diff("scale_files", sw.f_b1, sw.f_b4, sw.f_b16, sw.f_c1, sw.f_c4, sw.f_c16, buf),
+            true -> emit_family_diff("scale_files", sw.f_b1, sw.f_b4, sw.f_b16, sw.f_c1, sw.f_c4, sw.f_c16, buffer),
             false -> {}
         };
         match sw.j_has1 && sw.j_has4 && sw.j_has16 {
-            true -> emit_family_diff("scale_joins", sw.j_b1, sw.j_b4, sw.j_b16, sw.j_c1, sw.j_c4, sw.j_c16, buf),
+            true -> emit_family_diff("scale_joins", sw.j_b1, sw.j_b4, sw.j_b16, sw.j_c1, sw.j_c4, sw.j_c16, buffer),
             false -> {}
         };
         compared > 0
@@ -815,16 +815,16 @@ public machine run_diff(
         base_bytes: @[u8],
         cand_bytes: @[u8],
         base_pos: u64,
-        pos: u64,
+        position: u64,
         count: u64,
         sw: @mutable ScalingWalls,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> u64
-        requires base_pos <= base_bytes.length && pos <= cand_bytes.length
+        requires base_pos <= base_bytes.length && position <= cand_bytes.length
         reaches |proc_auth|::StandardOutput
         terminates? {
-        transition pos < cand_bytes.length {
-            true -> step_workload(base_bytes, cand_bytes, base_pos, pos, count, sw, buf),
+        transition position < cand_bytes.length {
+            true -> step_workload(base_bytes, cand_bytes, base_pos, position, count, sw, buffer),
             false -> count
         }
     }
@@ -833,22 +833,22 @@ public machine run_diff(
         base_bytes: @[u8],
         cand_bytes: @[u8],
         base_pos: u64,
-        pos: u64,
+        position: u64,
         count: u64,
         sw: @mutable ScalingWalls,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> u64
-        requires base_pos <= base_bytes.length && pos < cand_bytes.length
+        requires base_pos <= base_bytes.length && position < cand_bytes.length
         reaches |proc_auth|::StandardOutput
         terminates? {
-        let nl: u64 = |text|::find_byte(cand_bytes, pos, 10);
+        let nl: u64 = |text|::find_byte(cand_bytes, position, 10);
         let next_pos: u64 = match nl < cand_bytes.length {
             true -> nl + 1,
             false -> cand_bytes.length
         };
-        transition cand_bytes[pos] == 87 {
-            true -> parse_w(base_bytes, cand_bytes, base_pos, pos, nl, next_pos, count, sw, buf),
-            false -> walk_workloads(base_bytes, cand_bytes, base_pos, next_pos, count, sw, buf)
+        transition cand_bytes[position] == 87 {
+            true -> parse_w(base_bytes, cand_bytes, base_pos, position, nl, next_pos, count, sw, buffer),
+            false -> walk_workloads(base_bytes, cand_bytes, base_pos, next_pos, count, sw, buffer)
         }
     }
 
@@ -856,22 +856,22 @@ public machine run_diff(
         base_bytes: @[u8],
         cand_bytes: @[u8],
         base_pos: u64,
-        pos: u64,
+        position: u64,
         nl: u64,
         next_pos: u64,
         count: u64,
         sw: @mutable ScalingWalls,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> u64
-        requires base_pos <= base_bytes.length && pos <= nl && nl <= cand_bytes.length && next_pos <= cand_bytes.length
+        requires base_pos <= base_bytes.length && position <= nl && nl <= cand_bytes.length && next_pos <= cand_bytes.length
         reaches |proc_auth|::StandardOutput
         terminates? {
-        let end: u64 = strip_line_cr(cand_bytes, pos, nl);
+        let end: u64 = strip_line_cr(cand_bytes, position, nl);
         mutable cw: WorkloadRow;
-        let is_w: bool8 = parse_workload_line(@cand_bytes[pos..end], @mutable cw);
+        let is_w: bool8 = parse_workload_line(@cand_bytes[position..end], @mutable cw);
         transition is_w && cw.name_len <= 40 {
-            true -> diff_one_workload(base_bytes, cand_bytes, base_pos, @cw, next_pos, count, sw, buf),
-            false -> walk_workloads(base_bytes, cand_bytes, base_pos, next_pos, count, sw, buf)
+            true -> diff_one_workload(base_bytes, cand_bytes, base_pos, @cw, next_pos, count, sw, buffer),
+            false -> walk_workloads(base_bytes, cand_bytes, base_pos, next_pos, count, sw, buffer)
         }
     }
 
@@ -940,16 +940,16 @@ public machine run_diff(
         next_pos: u64,
         count: u64,
         sw: @mutable ScalingWalls,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> u64
         requires base_pos <= base_bytes.length && cw.name_len <= 40 && next_pos <= cand_bytes.length
         reaches |proc_auth|::StandardOutput
         terminates? {
         mutable bw: WorkloadRow;
         let has_base: bool8 = find_workload_row_from(base_bytes, base_pos, @cw.name[0..cw.name_len], @mutable bw);
-        |text|::buf_clear(buf);
-        |text|::buf_push_bytes(buf, "[diff] ");
-        |text|::buf_push_bytes(buf, @cw.name[0..cw.name_len]);
+        |text|::buf_clear(buffer);
+        |text|::buf_push_bytes(buffer, "[diff] ");
+        |text|::buf_push_bytes(buffer, @cw.name[0..cw.name_len]);
         mutable cs: StageEntry;
         mutable bs: StageEntry;
         bs.next_pos = base_pos;
@@ -959,36 +959,36 @@ public machine run_diff(
                 let d_wall: SignedDelta = compute_delta_pct(bw.wall_ns, cw.wall_ns);
                 let d_cpu: SignedDelta = compute_delta_pct(bw.cpu_ns, cw.cpu_ns);
                 let d_rss: SignedDelta = compute_delta_pct(bw.rss_bytes, cw.rss_bytes);
-                |text|::buf_push_bytes(buf, " | wall: ");
-                |text|::buf_push_tenths(buf, bw.wall_ns / 100000);
-                |text|::buf_push_bytes(buf, " -> ");
-                |text|::buf_push_tenths(buf, cw.wall_ns / 100000);
-                |text|::buf_push_bytes(buf, " ms (");
-                push_delta_col(buf, d_wall, 1);
-                |text|::buf_push_bytes(buf, ") | cpu: ");
-                push_delta_col(buf, d_cpu, 1);
-                |text|::buf_push_bytes(buf, " | rss: ");
-                |text|::buf_push_tenths(buf, |text|::scaled_tenths(bw.rss_bytes, 1048576));
-                |text|::buf_push_bytes(buf, " -> ");
-                |text|::buf_push_tenths(buf, |text|::scaled_tenths(cw.rss_bytes, 1048576));
-                |text|::buf_push_bytes(buf, " MiB (");
-                push_delta_col(buf, d_rss, 1);
-                |text|::buf_push_bytes(buf, ")\n");
+                |text|::buf_push_bytes(buffer, " | wall: ");
+                |text|::buf_push_tenths(buffer, bw.wall_ns / 100000);
+                |text|::buf_push_bytes(buffer, " -> ");
+                |text|::buf_push_tenths(buffer, cw.wall_ns / 100000);
+                |text|::buf_push_bytes(buffer, " ms (");
+                push_delta_col(buffer, d_wall, 1);
+                |text|::buf_push_bytes(buffer, ") | cpu: ");
+                push_delta_col(buffer, d_cpu, 1);
+                |text|::buf_push_bytes(buffer, " | rss: ");
+                |text|::buf_push_tenths(buffer, |text|::scaled_tenths(bw.rss_bytes, 1048576));
+                |text|::buf_push_bytes(buffer, " -> ");
+                |text|::buf_push_tenths(buffer, |text|::scaled_tenths(cw.rss_bytes, 1048576));
+                |text|::buf_push_bytes(buffer, " MiB (");
+                push_delta_col(buffer, d_rss, 1);
+                |text|::buf_push_bytes(buffer, ")\n");
                 |text|::buf_push_bytes(
-                    buf,
+                    buffer,
                     "  Scope                 | Stage                                  |  Base ms |  Cand ms |  dWall% |   dIn%  |  dRate% | Cause\n"
                 );
                 |text|::buf_push_bytes(
-                    buf,
+                    buffer,
                     "  ----------------------+----------------------------------------+----------+----------+---------+---------+---------+---------------------\n"
                 );
-                |console|::Console::write(@buf.bytes[0..buf.len]);
+                |console|::Console::write(@buffer.bytes[0..buffer.len]);
                 bs.next_pos = bw.stages_pos;
-                walk_stages(base_bytes, cand_bytes, @cw.name[0..cw.name_len], bw.stages_pos, bw.stages_pos, next_pos, @mutable cs, @mutable bs, buf)
+                walk_stages(base_bytes, cand_bytes, @cw.name[0..cw.name_len], bw.stages_pos, bw.stages_pos, next_pos, @mutable cs, @mutable bs, buffer)
             },
             false -> {
-                |text|::buf_push_bytes(buf, " | NEW (not in baseline)\n");
-                |console|::Console::write(@buf.bytes[0..buf.len]);
+                |text|::buf_push_bytes(buffer, " | NEW (not in baseline)\n");
+                |console|::Console::write(@buffer.bytes[0..buffer.len]);
                 next_pos
             }
         };
@@ -1006,7 +1006,7 @@ public machine run_diff(
             false -> count
         };
         transition {
-            _ -> walk_workloads(base_bytes, cand_bytes, next_base_pos, safe_after, next_count, sw, buf)
+            _ -> walk_workloads(base_bytes, cand_bytes, next_base_pos, safe_after, next_count, sw, buffer)
         }
     }
 
@@ -1016,17 +1016,17 @@ public machine run_diff(
         wname: @[u8],
         base_block: u64,
         base_hint: u64,
-        pos: u64,
+        position: u64,
         cs: @mutable StageEntry,
         bs: @mutable StageEntry,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> u64
-        requires base_block <= base_hint && base_hint <= base_bytes.length && pos <= cand_bytes.length
+        requires base_block <= base_hint && base_hint <= base_bytes.length && position <= cand_bytes.length
         reaches |proc_auth|::StandardOutput
         terminates? {
-        transition pos < cand_bytes.length {
-            true -> step_stage(base_bytes, cand_bytes, wname, base_block, base_hint, pos, cs, bs, buf),
-            false -> pos
+        transition position < cand_bytes.length {
+            true -> step_stage(base_bytes, cand_bytes, wname, base_block, base_hint, position, cs, bs, buffer),
+            false -> position
         }
     }
 
@@ -1036,18 +1036,18 @@ public machine run_diff(
         wname: @[u8],
         base_block: u64,
         base_hint: u64,
-        pos: u64,
+        position: u64,
         cs: @mutable StageEntry,
         bs: @mutable StageEntry,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> u64
-        requires base_block <= base_hint && base_hint <= base_bytes.length && pos < cand_bytes.length
+        requires base_block <= base_hint && base_hint <= base_bytes.length && position < cand_bytes.length
         reaches |proc_auth|::StandardOutput
         terminates? {
         // Stop as soon as the next workload's `W\t` row starts.
-        transition cand_bytes[pos] == 87 {
-            true -> pos,
-            false -> process_stage_line(base_bytes, cand_bytes, wname, base_block, base_hint, pos, cs, bs, buf)
+        transition cand_bytes[position] == 87 {
+            true -> position,
+            false -> process_stage_line(base_bytes, cand_bytes, wname, base_block, base_hint, position, cs, bs, buffer)
         }
     }
 
@@ -1057,28 +1057,28 @@ public machine run_diff(
         wname: @[u8],
         base_block: u64,
         base_hint: u64,
-        pos: u64,
+        position: u64,
         cs: @mutable StageEntry,
         bs: @mutable StageEntry,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> u64
-        requires base_block <= base_hint && base_hint <= base_bytes.length && pos < cand_bytes.length
+        requires base_block <= base_hint && base_hint <= base_bytes.length && position < cand_bytes.length
         reaches |proc_auth|::StandardOutput
         terminates? {
-        let nl: u64 = |text|::find_byte(cand_bytes, pos, 10);
-        let end: u64 = strip_line_cr(cand_bytes, pos, nl);
-        let line: @[u8] = @cand_bytes[pos..end];
+        let nl: u64 = |text|::find_byte(cand_bytes, position, 10);
+        let end: u64 = strip_line_cr(cand_bytes, position, nl);
+        let line: @[u8] = @cand_bytes[position..end];
         let ok: bool8 = parse_stage_line_for(line, wname, cs);
         let next_pos: u64 = match nl < cand_bytes.length {
             true -> nl + 1,
             false -> cand_bytes.length
         };
         let next_hint: u64 = match ok && cs.scope_len <= 40 && cs.stage_len <= 84 {
-            true -> emit_stage_diff(base_bytes, wname, base_block, base_hint, line, cs, bs, buf),
+            true -> emit_stage_diff(base_bytes, wname, base_block, base_hint, line, cs, bs, buffer),
             false -> base_hint
         };
         transition {
-            _ -> walk_stages(base_bytes, cand_bytes, wname, base_block, next_hint, next_pos, cs, bs, buf)
+            _ -> walk_stages(base_bytes, cand_bytes, wname, base_block, next_hint, next_pos, cs, bs, buffer)
         }
     }
 
@@ -1090,7 +1090,7 @@ public machine run_diff(
         candidate_line: @[u8],
         cs: @StageEntry,
         bs: @mutable StageEntry,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> u64
         requires base_block <= base_hint && base_hint <= base_bytes.length && cs.scope_len <= 40 && cs.stage_len <= 84
         ensures result >= base_block && result <= base_bytes.length
@@ -1098,21 +1098,21 @@ public machine run_diff(
         terminates? {
         let has_base: bool8 = find_stage_entry(base_bytes, base_block, base_hint, wname, @cs.scope[0..cs.scope_len], @cs.stage[0..cs.stage_len], bs);
 
-        |text|::buf_clear(buf);
-        |text|::buf_push_bytes(buf, "  ");
-        |report|::push_truncated_left(buf, @cs.scope[0..cs.scope_len], 21);
-        |text|::buf_push_bytes(buf, " | ");
-        |report|::push_stage_label(buf, @cs.stage[0..cs.stage_len], 38);
-        |text|::buf_push_bytes(buf, " | ");
+        |text|::buf_clear(buffer);
+        |text|::buf_push_bytes(buffer, "  ");
+        |report|::push_truncated_left(buffer, @cs.scope[0..cs.scope_len], 21);
+        |text|::buf_push_bytes(buffer, " | ");
+        |report|::push_stage_label(buffer, @cs.stage[0..cs.stage_len], 38);
+        |text|::buf_push_bytes(buffer, " | ");
         match has_base {
             true -> {
-                |report|::push_ms_col(buf, bs.elapsed_us, 8);
-                |text|::buf_push_bytes(buf, " | ");
-                |report|::push_ms_col(buf, cs.elapsed_us, 8);
-                |text|::buf_push_bytes(buf, " | ");
+                |report|::push_ms_col(buffer, bs.elapsed_us, 8);
+                |text|::buf_push_bytes(buffer, " | ");
+                |report|::push_ms_col(buffer, cs.elapsed_us, 8);
+                |text|::buf_push_bytes(buffer, " | ");
                 let d_wall: SignedDelta = compute_delta_pct(bs.elapsed_us, cs.elapsed_us);
-                push_delta_col(buf, d_wall, 7);
-                |text|::buf_push_bytes(buf, " | ");
+                push_delta_col(buffer, d_wall, 7);
+                |text|::buf_push_bytes(buffer, " | ");
                 let has_both_in: bool8 = match bs.has_input && cs.has_input && bs.line_start <= bs.line_end && bs.line_end <= base_bytes.length {
                     true -> same_input_kind(@base_bytes[bs.line_start..bs.line_end], bs, candidate_line, cs),
                     false -> false
@@ -1121,8 +1121,8 @@ public machine run_diff(
                     true -> compute_delta_pct(bs.input_units, cs.input_units),
                     false -> SignedDelta { valid: false, positive: true, abs_tenths: 0 }
                 };
-                push_delta_col(buf, d_in, 7);
-                |text|::buf_push_bytes(buf, " | ");
+                push_delta_col(buffer, d_in, 7);
+                |text|::buf_push_bytes(buffer, " | ");
                 let base_rate: u64 = match has_both_in {
                     true -> |text|::units_per_second(bs.input_units, bs.elapsed_us),
                     false -> 0
@@ -1135,18 +1135,18 @@ public machine run_diff(
                     true -> compute_delta_pct(base_rate, cand_rate),
                     false -> SignedDelta { valid: false, positive: true, abs_tenths: 0 }
                 };
-                push_delta_col(buf, d_rate, 7);
-                |text|::buf_push_bytes(buf, " | ");
-                emit_cause(buf, bs.elapsed_us, cs.elapsed_us, d_wall, d_in, d_rate);
+                push_delta_col(buffer, d_rate, 7);
+                |text|::buf_push_bytes(buffer, " | ");
+                emit_cause(buffer, bs.elapsed_us, cs.elapsed_us, d_wall, d_in, d_rate);
             },
             false -> {
-                |text|::buf_push_bytes(buf, "       - | ");
-                |report|::push_ms_col(buf, cs.elapsed_us, 8);
-                |text|::buf_push_bytes(buf, " |       - |       - |       - | new stage");
+                |text|::buf_push_bytes(buffer, "       - | ");
+                |report|::push_ms_col(buffer, cs.elapsed_us, 8);
+                |text|::buf_push_bytes(buffer, " |       - |       - |       - | new stage");
             }
         };
-        |text|::buf_push(buf, 10);
-        |console|::Console::write(@buf.bytes[0..buf.len]);
+        |text|::buf_push(buffer, 10);
+        |console|::Console::write(@buffer.bytes[0..buffer.len]);
         match has_base && bs.next_pos >= base_block && bs.next_pos <= base_bytes.length {
             true -> bs.next_pos,
             false -> base_hint
@@ -1160,18 +1160,18 @@ public machine run_diff(
         cs: @StageEntry
     ) -> bool8
         terminates? {
-        let b: u64 = bs.kind_start;
+        let right: u64 = bs.kind_start;
         let be: u64 = bs.kind_end;
-        let c: u64 = cs.kind_start;
+        let count: u64 = cs.kind_start;
         let ce: u64 = cs.kind_end;
-        transition b < be && be <= base.length && c < ce && ce <= candidate.length {
-            true -> |text|::bytes_eq(@base[b..be], @candidate[c..ce]),
+        transition right < be && be <= base.length && count < ce && ce <= candidate.length {
+            true -> |text|::bytes_eq(@base[right..be], @candidate[count..ce]),
             false -> false
         }
     }
 
     machine emit_cause(
-        buf: @mutable |text|::TextBuf,
+        buffer: @mutable |text|::TextBuf,
         base_us: u64,
         cand_us: u64,
         d_wall: SignedDelta,
@@ -1214,9 +1214,9 @@ public machine run_diff(
                                 }
                         }
                 };
-                |text|::buf_push_bytes(buf, label)
+                |text|::buf_push_bytes(buffer, label)
             },
-            false -> |text|::buf_push_bytes(buf, "ok")
+            false -> |text|::buf_push_bytes(buffer, "ok")
         }
     }
 
@@ -1228,7 +1228,7 @@ public machine run_diff(
         c1: u64,
         c4: u64,
         c16: u64,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     )
         reaches |proc_auth|::StandardOutput
         terminates? {
@@ -1240,26 +1240,26 @@ public machine run_diff(
         let reg1: bool8 = |report|::exceeds_fivefold(c4, c1) || (br1 > 0 && br1 <= 1000000 && cr1 <= 1000000 && (cr1 * 4) >(br1 * 5));
         let reg2: bool8 = |report|::exceeds_fivefold(c16, c4) || (br2 > 0 && br2 <= 1000000 && cr2 <= 1000000 && (cr2 * 4) >(br2 * 5));
 
-        |text|::buf_clear(buf);
-        |text|::buf_push_bytes(buf, "[diff-scaling] ");
-        |text|::buf_push_bytes(buf, family);
-        |text|::buf_push_bytes(buf, " | 4x/1x: ");
-        |text|::buf_push_tenths(buf, br1);
-        |text|::buf_push_bytes(buf, "x -> ");
-        |text|::buf_push_tenths(buf, cr1);
-        |text|::buf_push_bytes(buf, "x | 16x/4x: ");
-        |text|::buf_push_tenths(buf, br2);
-        |text|::buf_push_bytes(buf, "x -> ");
-        |text|::buf_push_tenths(buf, cr2);
-        |text|::buf_push_bytes(buf, "x | ");
+        |text|::buf_clear(buffer);
+        |text|::buf_push_bytes(buffer, "[diff-scaling] ");
+        |text|::buf_push_bytes(buffer, family);
+        |text|::buf_push_bytes(buffer, " | 4x/1x: ");
+        |text|::buf_push_tenths(buffer, br1);
+        |text|::buf_push_bytes(buffer, "x -> ");
+        |text|::buf_push_tenths(buffer, cr1);
+        |text|::buf_push_bytes(buffer, "x | 16x/4x: ");
+        |text|::buf_push_tenths(buffer, br2);
+        |text|::buf_push_bytes(buffer, "x -> ");
+        |text|::buf_push_tenths(buffer, cr2);
+        |text|::buf_push_bytes(buffer, "x | ");
         match reg1 || reg2 {
-            true -> |text|::buf_push_bytes(buf, "SCALING REGRESSION\n"),
-            false -> |text|::buf_push_bytes(buf, "ok\n")
+            true -> |text|::buf_push_bytes(buffer, "SCALING REGRESSION\n"),
+            false -> |text|::buf_push_bytes(buffer, "ok\n")
         };
-        let n: u64 = buf.len;
-        transition n <= |text|::TEXT_BUF_CAP {
+        let count: u64 = buffer.len;
+        transition count <= |text|::TEXT_BUF_CAP {
             true -> {
-                |console|::Console::write(@buf.bytes[0..n]);
+                |console|::Console::write(@buffer.bytes[0..count]);
             },
             false -> {}
         }

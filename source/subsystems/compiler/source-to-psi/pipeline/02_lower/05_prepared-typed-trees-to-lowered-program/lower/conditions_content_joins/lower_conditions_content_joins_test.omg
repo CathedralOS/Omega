@@ -198,7 +198,7 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
     };
 
     // Reading Place 2 (child of Place 1, which was written in branch writes[1..3]) succeeds and splits both arrivals!
-    let r1: |jr|::IncomingReadResult = |jr|::incoming_read(
+    let second_value: |jr|::IncomingReadResult = |jr|::incoming_read(
         @mutable join,
         5u64,
         true,
@@ -212,7 +212,7 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
         @writes[..],
         3u64
     );
-    assert_true(r1.emitted && (r1.value_id == 50u64) && (r1.splits_performed == 2u64) && join.split);
+    assert_true(second_value.emitted && (second_value.value_id == 50u64) && (second_value.splits_performed == 2u64) && join.split);
     assert_true((join.arrival_blocks[0u64] == 20u64) && (join.arrival_blocks[1u64] == 21u64));
 
     // Second read at same join reuses already-split arrival blocks (0 new splits, 2 jump args per arrival).

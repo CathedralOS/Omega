@@ -106,19 +106,19 @@ public machine test_deferred_imports_with_wide_and_short_output_slices()
     machine fill_links_and_decls(
         links: @mutable [|imports|::DeclarationImportLink],
         req_decls: @mutable [|imports|::DeclarationSpanKey],
-        idx: u64
+        index: u64
     )
         reaches none
         requires links.length == 24u64 && req_decls.length == 26u64
-        requires idx <= 24u64
-        terminates by 24u64 - idx {
-        match idx == 24u64 {
+        requires index <= 24u64
+        terminates by 24u64 - index {
+        match index == 24u64 {
             true -> {},
             false -> {
-                let span_key: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 1u64, span_start: idx, span_end: idx + 1u64 };
-                links[idx] = |imports|::DeclarationImportLink { span_key: span_key, import_index: 23u64 - idx };
-                req_decls[idx] = span_key;
-                fill_links_and_decls(links, req_decls, idx + 1u64)
+                let span_key: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 1u64, span_start: index, span_end: index + 1u64 };
+                links[index] = |imports|::DeclarationImportLink { span_key: span_key, import_index: 23u64 - index };
+                req_decls[index] = span_key;
+                fill_links_and_decls(links, req_decls, index + 1u64)
             }
         }
     }
@@ -162,22 +162,22 @@ public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_com
     machine fill_reverse_inputs(
         links: @mutable [|imports|::DeclarationImportLink],
         decls: @mutable [|imports|::DeclarationSpanKey],
-        idx: u64
+        index: u64
     )
         reaches none
-        requires links.length == 128u64 && decls.length == 128u64 && idx <= 64u64
-        terminates by 64u64 - idx {
-        match idx == 64u64 {
+        requires links.length == 128u64 && decls.length == 128u64 && index <= 64u64
+        terminates by 64u64 - index {
+        match index == 64u64 {
             true -> {},
             false -> {
-                let k1: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 2u64, span_start: idx, span_end: idx + 1u64 };
-                let k2: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 3u64, span_start: idx, span_end: idx + 1u64 };
-                let imp: u64 = 63u64 - idx;
-                links[idx] = |imports|::DeclarationImportLink { span_key: k1, import_index: imp };
-                links[idx + 64u64] = |imports|::DeclarationImportLink { span_key: k2, import_index: imp };
-                decls[idx] = k1;
-                decls[idx + 64u64] = k2;
-                fill_reverse_inputs(links, decls, idx + 1u64)
+                let k1: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 2u64, span_start: index, span_end: index + 1u64 };
+                let k2: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 3u64, span_start: index, span_end: index + 1u64 };
+                let imp: u64 = 63u64 - index;
+                links[index] = |imports|::DeclarationImportLink { span_key: k1, import_index: imp };
+                links[index + 64u64] = |imports|::DeclarationImportLink { span_key: k2, import_index: imp };
+                decls[index] = k1;
+                decls[index + 64u64] = k2;
+                fill_reverse_inputs(links, decls, index + 1u64)
             }
         }
     }
@@ -185,18 +185,18 @@ public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_com
     machine fill_ascending_inputs(
         links: @mutable [|imports|::DeclarationImportLink],
         decls: @mutable [|imports|::DeclarationSpanKey],
-        idx: u64
+        index: u64
     )
         reaches none
-        requires links.length == 64u64 && decls.length == 64u64 && idx <= 64u64
-        terminates by 64u64 - idx {
-        match idx == 64u64 {
+        requires links.length == 64u64 && decls.length == 64u64 && index <= 64u64
+        terminates by 64u64 - index {
+        match index == 64u64 {
             true -> {},
             false -> {
-                let k: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 4u64, span_start: idx, span_end: idx + 1u64 };
-                links[idx] = |imports|::DeclarationImportLink { span_key: k, import_index: idx };
-                decls[idx] = k;
-                fill_ascending_inputs(links, decls, idx + 1u64)
+                let key: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 4u64, span_start: index, span_end: index + 1u64 };
+                links[index] = |imports|::DeclarationImportLink { span_key: key, import_index: index };
+                decls[index] = key;
+                fill_ascending_inputs(links, decls, index + 1u64)
             }
         }
     }
@@ -204,16 +204,16 @@ public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_com
     machine verify_range_u64(
         values: @[u64],
         count: u64,
-        idx: u64
+        index: u64
     )
         crashes? Trap
-        requires count <= values.length && idx <= count
-        terminates by count - idx {
-        match idx == count {
+        requires count <= values.length && index <= count
+        terminates by count - index {
+        match index == count {
             true -> {},
             false -> {
-                require_true(values[idx] == idx);
-                verify_range_u64(values, count, idx + 1u64)
+                require_true(values[index] == index);
+                verify_range_u64(values, count, index + 1u64)
             }
         }
     }

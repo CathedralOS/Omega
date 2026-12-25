@@ -94,7 +94,7 @@ public machine test_zero_alloc_footprint_intern_and_contract_validation()
     let st0: |be|::InternStoreState = |be|::InternStoreState { byte_len: 0u64, footprint_count: 0u64 };
 
     // First row interns footprint handle 1 and appends 4 bytes at offset 0.
-    let r1: |be|::InternRowResult = |be|::intern_validated_row_parts(
+    let second_value: |be|::InternRowResult = |be|::intern_validated_row_parts(
         @views[..],
         @ext_reads[..],
         @ext_writes[..],
@@ -110,9 +110,9 @@ public machine test_zero_alloc_footprint_intern_and_contract_validation()
         @mutable arena[..],
         @mutable fp_table[..]
     );
-    assert_true(r1.error == |be|::BE_OK && r1.footprint_handle == 1u32);
-    assert_true(r1.code_span.offset == 0u32 && r1.code_span.length == 4u32);
-    assert_true(r1.next_state.byte_len == 4u64 && r1.next_state.footprint_count == 1u64);
+    assert_true(second_value.error == |be|::BE_OK && second_value.footprint_handle == 1u32);
+    assert_true(second_value.code_span.offset == 0u32 && second_value.code_span.length == 4u32);
+    assert_true(second_value.next_state.byte_len == 4u64 && second_value.next_state.footprint_count == 1u64);
 
     // Second row with identical footprint hits handle 1 without adding a second footprint entry.
     let r2: |be|::InternRowResult = |be|::intern_validated_row_parts(
@@ -127,7 +127,7 @@ public machine test_zero_alloc_footprint_intern_and_contract_validation()
         |be|::BE_ERR_IMPLICIT_FOOTPRINT,
         @insn_b[..],
         key1,
-        r1.next_state,
+        second_value.next_state,
         @mutable arena[..],
         @mutable fp_table[..]
     );

@@ -178,8 +178,8 @@ public machine test_transition_condition_plan_and_case_arm_dispatch()
     let mixed: [bool8; 3] = [true, false, true];
 
     // Unguarded product binding with no field tests yields COND_NONE.
-    let p0: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, false, false, true, true, @all_none[..]);
-    assert_true(p0.status == |trans|::TRANS_OK && p0.kind == |trans|::COND_NONE);
+    let first_param: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, false, false, true, true, @all_none[..]);
+    assert_true(first_param.status == |trans|::TRANS_OK && first_param.kind == |trans|::COND_NONE);
 
     // Missing conjunction when has_row_guard is true -> TRANS_FOREIGN.
     let p_bad: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, true, false, true, true, @mixed[..]);
@@ -276,43 +276,43 @@ machine init_wide_generic_const_nodes_step(
     nodes: @mutable [|stmts|::TypeRefNode],
     args: @mutable [u64],
     arg_count: u64,
-    idx: u64
+    index: u64
 )
     requires arg_count <= 200u64
     requires arg_count + 2u64 <= nodes.length
     requires arg_count <= args.length
-    requires idx <= arg_count
-    terminates by arg_count - idx {
-    match idx == arg_count {
+    requires index <= arg_count
+    terminates by arg_count - index {
+    match index == arg_count {
         true -> {},
         false -> {
-            let node_idx: u64 = idx + 2u64;
+            let node_idx: u64 = index + 2u64;
             nodes[node_idx] = |stmts|::TypeRefNode {
                 kind: |stmts|::TREF_CONST_EXPR,
                 child: 0u64,
                 args_start: 0u64,
                 args_len: 0u64,
                 is_closed_or_trivial: false,
-                expr_id: 1000u64 + idx
+                expr_id: 1000u64 + index
             };
-            args[idx] = node_idx;
-            init_wide_generic_const_nodes_step(nodes, args, arg_count, idx + 1u64)
+            args[index] = node_idx;
+            init_wide_generic_const_nodes_step(nodes, args, arg_count, index + 1u64)
         }
     }
 }
 
 machine fill_bools_step(
-    dst: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    destination: @mutable [bool8],
+    value: bool8,
+    index: u64
 )
-    requires idx <= dst.length
-    terminates by dst.length - idx {
-    match idx == dst.length {
+    requires index <= destination.length
+    terminates by destination.length - index {
+    match index == destination.length {
         true -> {},
         false -> {
-            dst[idx] = val;
-            fill_bools_step(dst, val, idx + 1u64)
+            destination[index] = value;
+            fill_bools_step(destination, value, index + 1u64)
         }
     }
 }
@@ -413,15 +413,15 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
 
 machine init_200_test_present(
     flags: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires flags.length == 200u64 && idx <= 200u64
-    terminates by 200u64 - idx {
-    transition idx < 200u64 {
+    requires flags.length == 200u64 && index <= 200u64
+    terminates by 200u64 - index {
+    transition index < 200u64 {
         false -> {},
         true -> {
-            flags[idx] = (idx % 4u64) == 0u64;
-            init_200_test_present(flags, idx + 1u64)
+            flags[index] = (index % 4u64) == 0u64;
+            init_200_test_present(flags, index + 1u64)
         }
     }
 }

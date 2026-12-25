@@ -159,7 +159,7 @@ public machine test_frame_layout_widening_and_fixup_shift()
             byte_count: 0u64
         }
     ];
-    let res: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
+    let outcome: |fa|::FrameLayoutSummary = |fa|::apply_frame_layout(
         @blocks[..],
         3u64,
         @rows[..],
@@ -171,11 +171,11 @@ public machine test_frame_layout_widening_and_fixup_shift()
         @mutable row_offsets[..],
         @mutable epilogues[..]
     );
-    assert_eq_u8(res.status, |fa|::FRAME_OK);
-    assert_eq_u64(res.total_bytes, 173u64);
-    assert_eq_u64(res.epilogue_count, 2u64);
-    assert_eq_u64(res.widened_count, 1u64);
-    assert_eq_u64(res.last_shifted_fixup, 152u64);
+    assert_eq_u8(outcome.status, |fa|::FRAME_OK);
+    assert_eq_u64(outcome.total_bytes, 173u64);
+    assert_eq_u64(outcome.epilogue_count, 2u64);
+    assert_eq_u64(outcome.widened_count, 1u64);
+    assert_eq_u64(outcome.last_shifted_fixup, 152u64);
     assert_eq_u64(epilogues[0].function_offset, 134u64);
     assert_eq_u64(epilogues[1].function_offset, 156u64);
 
@@ -288,7 +288,7 @@ public machine test_byte_literal_pool_alignment_and_dedup()
     satisfies FrameApplicationTests::run
     crashes? Trap {
     // source bytes: "ab" (0..2), "cd" (2..4), "cd" (4..6)
-    let src: [u8; 6] = [97u8, 98u8, 99u8, 100u8, 99u8, 100u8];
+    let source: [u8; 6] = [97u8, 98u8, 99u8, 100u8, 99u8, 100u8];
     // text_offset = 1:
     //   lit 0: "ab" align 1 -> pool_offset = 0 (abs 1), pool_len = 2
     //   lit 1: "cd" align 2 -> abs 3 -> align to 4 -> pool_offset = 3 (abs 4), pool_len = 5
@@ -302,38 +302,8 @@ public machine test_byte_literal_pool_alignment_and_dedup()
         |fa|::LiteralSlice { data_start: 4u64, data_len: 2u64, alignment: 8u64 }
     ];
     mutable pool: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable dedup: [|fa|::LiteralDedupEntry; 4] = [
@@ -342,8 +312,8 @@ public machine test_byte_literal_pool_alignment_and_dedup()
         |fa|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 },
         |fa|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 }
     ];
-    let res: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
-        @src[..],
+    let outcome: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
+        @source[..],
         @slices[..],
         4u64,
         1u64,
@@ -351,9 +321,9 @@ public machine test_byte_literal_pool_alignment_and_dedup()
         @mutable offsets[..],
         @mutable dedup[..]
     );
-    assert_eq_u8(res.status, |fa|::POOL_OK);
-    assert_eq_u64(res.pool_len, 15u64);
-    assert_eq_u64(res.unique_entries, 2u64);
+    assert_eq_u8(outcome.status, |fa|::POOL_OK);
+    assert_eq_u64(outcome.pool_len, 15u64);
+    assert_eq_u64(outcome.unique_entries, 2u64);
     assert_eq_u64(offsets[0], 0u64);
     assert_eq_u64(offsets[1], 3u64);
     assert_eq_u64(offsets[2], 3u64);
@@ -366,7 +336,7 @@ public machine test_byte_literal_pool_alignment_and_dedup()
     // Alignment > 16 must fail closed.
     let bad_slices: [|fa|::LiteralSlice; 1] = [|fa|::LiteralSlice { data_start: 0u64, data_len: 2u64, alignment: 32u64 }];
     let bad: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
-        @src[..],
+        @source[..],
         @bad_slices[..],
         1u64,
         0u64,
@@ -379,7 +349,7 @@ public machine test_byte_literal_pool_alignment_and_dedup()
     // Out-of-bounds literal slice, oversized slice_count, short offsets_out, and short dedup_scratch must fail closed.
     let oob_slices: [|fa|::LiteralSlice; 1] = [|fa|::LiteralSlice { data_start: 5u64, data_len: 4u64, alignment: 1u64 }];
     let bad_oob: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
-        @src[..],
+        @source[..],
         @oob_slices[..],
         1u64,
         0u64,
@@ -390,7 +360,7 @@ public machine test_byte_literal_pool_alignment_and_dedup()
     assert_eq_u8(bad_oob.status, |fa|::POOL_ERR_BAD_SLICE);
 
     let bad_cnt: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
-        @src[..],
+        @source[..],
         @slices[..],
         5u64,
         0u64,
@@ -401,7 +371,7 @@ public machine test_byte_literal_pool_alignment_and_dedup()
     assert_eq_u8(bad_cnt.status, |fa|::POOL_ERR_CAPACITY);
 
     let bad_offs: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
-        @src[..],
+        @source[..],
         @slices[..],
         4u64,
         0u64,
@@ -412,7 +382,7 @@ public machine test_byte_literal_pool_alignment_and_dedup()
     assert_eq_u8(bad_offs.status, |fa|::POOL_ERR_CAPACITY);
 
     let bad_dedup: |fa|::PoolPackSummary = |fa|::pack_byte_literal_pool(
-        @src[..],
+        @source[..],
         @slices[..],
         4u64,
         0u64,

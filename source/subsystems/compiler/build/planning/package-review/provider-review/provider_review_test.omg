@@ -1504,36 +1504,36 @@ machine init_domain_chain_defs(
     defs: @mutable [|preparation_and_structural|::DomainDefinitionEntry],
     edges: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= defs.length
     requires count <= edges.length
     requires count <= 1000000u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         true -> {
             // Coordinates 10, 20, ..., 10*count; each node i > 0 points to node i - 1
             // so DFS pops coordinates in reverse order, exercising heapsort.
             // Every 4th node is a transparent alias to verify alias filtering.
-            let is_alias: bool8 = idx > 0u64 && (idx % 4u64 == 0u64);
-            let child_count: u64 = match idx > 0u64 {
+            let is_alias: bool8 = index > 0u64 && (index % 4u64 == 0u64);
+            let child_count: u64 = match index > 0u64 {
                 true -> 1u64,
                 false -> 0u64
             };
-            edges[idx] = match idx > 0u64 {
-                true -> idx * 10u64,
+            edges[index] = match index > 0u64 {
+                true -> index * 10u64,
                 false -> 0u64
             };
-            defs[idx] = |preparation_and_structural|::DomainDefinitionEntry {
-                coordinate: (idx + 1u64) * 10u64,
+            defs[index] = |preparation_and_structural|::DomainDefinitionEntry {
+                coordinate: (index + 1u64) * 10u64,
                 is_public: true,
                 package_id: 1u64,
                 is_alias: is_alias,
-                child_start: idx,
+                child_start: index,
                 child_count: child_count
             };
-            init_domain_chain_defs(defs, edges, count, idx + 1u64)
+            init_domain_chain_defs(defs, edges, count, index + 1u64)
         },
         false -> count
     }
@@ -1542,19 +1542,19 @@ machine init_domain_chain_defs(
 machine verify_chain_declared_sorted(
     declared: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= declared.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         true -> {
-            let prev_ok: bool8 = match idx > 0u64 {
-                true -> declared[idx - 1u64] < declared[idx],
+            let prev_ok: bool8 = match index > 0u64 {
+                true -> declared[index - 1u64] < declared[index],
                 false -> true
             };
             match prev_ok {
-                true -> verify_chain_declared_sorted(declared, count, idx + 1u64),
+                true -> verify_chain_declared_sorted(declared, count, index + 1u64),
                 false -> false
             }
         },
@@ -1564,15 +1564,15 @@ machine verify_chain_declared_sorted(
 
 machine fill_bool_flags(
     flags: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    value: bool8,
+    index: u64
 ) -> u64
-    requires idx <= flags.length
-    terminates by flags.length - idx {
-    match idx < flags.length {
+    requires index <= flags.length
+    terminates by flags.length - index {
+    match index < flags.length {
         true -> {
-            flags[idx] = val;
-            fill_bool_flags(flags, val, idx + 1u64)
+            flags[index] = value;
+            fill_bool_flags(flags, value, index + 1u64)
         },
         false -> flags.length
     }
@@ -1701,7 +1701,7 @@ public machine test_unused_generic_import_needs_one_exact_service_method()
     let hit: |unused|::Lookup = |unused|::lookup_method(@binding, identity, 7, @schemas[..], @surfaces[..], @methods[..], names);
     require_true(
         match hit {
-            |unused|::Lookup::Found { schema as s, method as m } -> s == 1 && m == 1,
+            |unused|::Lookup::Found { schema as slice, method as mask } -> slice == 1 && mask == 1,
             _ -> false
         }
     );

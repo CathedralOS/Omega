@@ -147,15 +147,15 @@ public machine test_fail_closed_counts_algorithms_and_file_depth()
 
 machine fill_sha256_rows_48_loop(
     rows: @mutable [|gclc|::LsRemoteRow],
-    idx: u64
+    index: u64
 )
-    requires rows.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition (idx >= 48u64) {
+    requires rows.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition (index >= 48u64) {
         true -> {},
         false -> {
-            let rem: u64 = idx % 4u64;
-            rows[idx] = match rem {
+            let remaining: u64 = index % 4u64;
+            rows[index] = match remaining {
                 0u64 -> |gclc|::LsRemoteRow {
                         is_empty: true,
                         is_symref: false,
@@ -178,33 +178,33 @@ machine fill_sha256_rows_48_loop(
                         all_hex: true
                     }
             };
-            fill_sha256_rows_48_loop(rows, idx + 1u64)
+            fill_sha256_rows_48_loop(rows, index + 1u64)
         }
     }
 }
 
 machine fill_repo_tree_64_loop(
     entries: @mutable [|gclc|::RepoTreeEntry],
-    idx: u64
+    index: u64
 )
-    requires entries.length == 64u64 && idx <= 64u64
-    terminates by 64u64 - idx {
-    transition (idx >= 64u64) {
+    requires entries.length == 64u64 && index <= 64u64
+    terminates by 64u64 - index {
+    transition (index >= 64u64) {
         true -> {},
         false -> {
-            entries[idx] = match idx % 4u64 == 0u64 {
+            entries[index] = match index % 4u64 == 0u64 {
                 true -> |gclc|::RepoTreeEntry {
                         kind: |gclc|::NODE_DIR,
                         nlink: 2u64,
-                        depth: (idx % 5u64) + 1u64
+                        depth: (index % 5u64) + 1u64
                     },
                 false -> |gclc|::RepoTreeEntry {
                         kind: |gclc|::NODE_FILE,
                         nlink: 1u64,
-                        depth: (idx % 5u64) + 1u64
+                        depth: (index % 5u64) + 1u64
                     }
             };
-            fill_repo_tree_64_loop(entries, idx + 1u64)
+            fill_repo_tree_64_loop(entries, index + 1u64)
         }
     }
 }

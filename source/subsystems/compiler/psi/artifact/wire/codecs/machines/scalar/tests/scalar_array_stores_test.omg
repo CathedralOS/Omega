@@ -38,41 +38,95 @@ public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
     locals.slots[0].live = true;
     locals.slots[0].extent = 4;
     locals.slots[0].element = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
-    mutable pos: |cursor|::Cursor;
+    mutable cursor_position: |cursor|::Cursor;
     mutable layout: |body|::FieldLayout;
-    mutable op: |body|::ScalarOperation;
-    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-    op.result.scalar_type = |body|::unit_result_type();
+    mutable operation: |body|::ScalarOperation;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    operation.result.scalar_type = |body|::unit_result_type();
 
     // Shared array parameter must be rejected.
     locals.readable_parameters = |sets|::single(1);
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @fixed_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool
+    ));
     locals.readable_parameters = |sets|::PlaceSet { .. };
 
     // Open reference must reject unrelated array writes.
     locals.open_reference = 2;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @fixed_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool
+    ));
     locals.open_reference = 0;
 
     // Out-of-bounds fixed index, zero stored value, non-unit result, and truncated wire fail closed.
     fixed_wire[13] = 4;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @fixed_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool
+    ));
     fixed_wire[13] = 2;
     fixed_wire[21] = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @fixed_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool
+    ));
     fixed_wire[21] = 11;
-    op.result.id = 5;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
-    op.result.id = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..28], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
+    operation.result.id = 5;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @fixed_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool
+    ));
+    operation.result.id = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @fixed_wire[..28],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool
+    ));
 
     // Valid fixed-index store succeeds in non-entry blocks as well.
-    pos.offset = 0;
-    |fixtures|::require_true(|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == fixed_wire.length && op.left == 1 && op.right == 11 && op.constant == 2 && |body|::get_runtime_index(
-        @rt_pool,
-        op.runtime_index_slot
-    ).value == 0);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @fixed_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
+    |fixtures|::require_true(cursor_position.offset == fixed_wire.length && operation.left == 1 && operation.right == 11 && operation.constant == 2
+        && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 0);
 
     // Runtime index store: place=1, path_len=1, SEG_RUNTIME_INDEX(6), value=7, obligation=9, stored_value=13.
     mutable runtime_wire: [u8; 37];
@@ -82,7 +136,7 @@ public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
     runtime_wire[13] = 7;
     runtime_wire[21] = 9;
     runtime_wire[29] = 13;
-    op = |body|::ScalarOperation {
+    operation = |body|::ScalarOperation {
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
         ..
@@ -90,28 +144,73 @@ public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
 
     // Missing obligation, missing index, zero stored value, and shared array fail closed.
     runtime_wire[21] = 0;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @runtime_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
     runtime_wire[21] = 9;
     runtime_wire[13] = 0;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @runtime_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
     runtime_wire[13] = 7;
     runtime_wire[29] = 0;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @runtime_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
     runtime_wire[29] = 13;
     locals.readable_parameters = |sets|::single(1);
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @runtime_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
     locals.readable_parameters = |sets|::PlaceSet { .. };
 
     // Valid runtime-index store preserves place, stored value, index value, obligation, and extent.
-    pos.offset = 0;
-    |fixtures|::require_true(|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == runtime_wire.length && op.left == 1 && op.right == 13);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 7 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).obligation == 9
-        && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).extent == 4 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).field == 0);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @runtime_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
+    |fixtures|::require_true(cursor_position.offset == runtime_wire.length && operation.left == 1 && operation.right == 13);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 7 && |body|::get_runtime_index(
+        @rt_pool,
+        operation.runtime_index_slot
+    ).obligation == 9 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).extent == 4 && |body|::get_runtime_index(
+        @rt_pool,
+        operation.runtime_index_slot
+    ).field == 0);
 }
 
 public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_sources()
@@ -218,9 +317,9 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
         access: |tags|::ACCESS_MUTABLE_BORROW,
         ..
     };
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 21u64 };
-    |fixtures|::require_true(|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable params[..]));
-    |fixtures|::require_true(pos.offset == wire.length && params[0].array_extent == 3u64 && !|homes|::is_shared(@locals, 1u64));
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 21u64 };
+    |fixtures|::require_true(|homes|::declarations(@wire[..], @mutable cursor_position, @records[..], @mutable locals, @mutable params[..]));
+    |fixtures|::require_true(cursor_position.offset == wire.length && params[0].array_extent == 3u64 && !|homes|::is_shared(@locals, 1u64));
     |fixtures|::require_true(|homes|::live_array(@locals, 1u64) && |homes|::array_index(@locals, 1u64, 2u64) && !|homes|::array_index(@locals, 1u64, 3u64));
     // Reborrowing a mutable fixed-array parameter permits mutable and shared loans, not write-only.
     |fixtures|::require_true(|homes|::pass_array(@locals, 1u64, |tags|::ACCESS_MUTABLE_BORROW));
@@ -235,8 +334,8 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
         access: |tags|::ACCESS_SHARED_BORROW,
         ..
     };
-    pos.offset = 21u64;
-    |fixtures|::require_true(|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable params[..]));
+    cursor_position.offset = 21u64;
+    |fixtures|::require_true(|homes|::declarations(@wire[..], @mutable cursor_position, @records[..], @mutable locals, @mutable params[..]));
     |fixtures|::require_true(|homes|::is_shared(@locals, 1u64));
     |fixtures|::require_true(|homes|::pass_array(@locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
     |fixtures|::require_true(!|homes|::pass_array(@locals, 1u64, |tags|::ACCESS_MUTABLE_BORROW));
@@ -249,8 +348,8 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
         access: |tags|::ACCESS_WRITE_ONLY_BORROW,
         ..
     };
-    pos.offset = 21u64;
-    |fixtures|::require_true(!|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable params[..]));
+    cursor_position.offset = 21u64;
+    |fixtures|::require_true(!|homes|::declarations(@wire[..], @mutable cursor_position, @records[..], @mutable locals, @mutable params[..]));
 
     // Positive 3 + Negative twin: owned [u8; 3] local passes as mutable or shared borrow, not write-only.
     mutable owned_locals: |homes|::Locals;
@@ -333,8 +432,8 @@ public machine test_projected_record_array_and_record_array_element_stores()
     fixed_rec_wire[18] = 2;
     fixed_rec_wire[26] = 19;
 
-    mutable pos: |cursor|::Cursor;
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable cursor_position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
         ..
@@ -342,24 +441,48 @@ public machine test_projected_record_array_and_record_array_element_stores()
 
     // Negative twin: shared record parameter must reject fixed-index embedded array store.
     locals.readable_parameters = |sets|::single(1);
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @fixed_rec_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
 
     // Positive: mutable record parameter admits fixed-index embedded array store, lowering to OP_STRUCTURAL_SCALAR_FIELD_STORE at flat slot 3.
     locals.writable_parameters = |sets|::single(1);
-    pos.offset = 0;
-    |fixtures|::require_true(|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == fixed_rec_wire.length && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.left == 1
-        && op.right == 19 && op.constant == 3);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @fixed_rec_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
+    |fixtures|::require_true(cursor_position.offset == fixed_rec_wire.length && operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
+        && operation.left == 1 && operation.right == 19 && operation.constant == 3);
 
     // Negative twin: domain-constrained record must reject projected store without restoration proof.
     locals.slots[0].requirements = |inputs|::RequirementSpan { start: 1, end: 5 };
-    op = |body|::ScalarOperation {
+    operation = |body|::ScalarOperation {
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
         ..
     };
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @fixed_rec_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
     locals.slots[0].requirements = |inputs|::RequirementSpan { .. };
 
     // Runtime-index store to embedded record array: place=1, path_len=2, SEG_FIELD(1, id=20), SEG_RUNTIME_INDEX(6, val=11, ob=13), stored=23.
@@ -376,19 +499,38 @@ public machine test_projected_record_array_and_record_array_element_stores()
 
     // Negative twin: shared record parameter must reject runtime-index embedded array store.
     locals.writable_parameters = |sets|::PlaceSet { .. };
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@dyn_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @dyn_rec_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
 
     // Positive: mutable record parameter admits runtime-index embedded array store with member extent=4 and field=2 (slot 1 + 1).
     locals.writable_parameters = |sets|::single(1);
-    pos.offset = 0;
-    |fixtures|::require_true(|body|::read_scalar_projection(@dyn_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == dyn_rec_wire.length && op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.left == 1
-        && op.right == 23);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 11 && |body|::get_runtime_index(
+    cursor_position.offset = 0;
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @dyn_rec_wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool
+    ));
+    |fixtures|::require_true(cursor_position.offset == dyn_rec_wire.length && operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+        && operation.left == 1 && operation.right == 23);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 11 && |body|::get_runtime_index(
         @rt_pool,
-        op.runtime_index_slot
-    ).obligation == 13 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).extent == 4 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).field == 2);
+        operation.runtime_index_slot
+    ).obligation == 13 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).extent == 4 && |body|::get_runtime_index(
+        @rt_pool,
+        operation.runtime_index_slot
+    ).field == 2);
 }
 
 public machine test_zeroed_scalar_array_record_field_initializer()
@@ -434,21 +576,39 @@ public machine test_zeroed_scalar_array_record_field_initializer()
 
     mutable records: |inputs|::Table;
     mutable values: [u64; 5];
-    mutable pos: |cursor|::Cursor;
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation { id: 20, kind: |structural|::OP_ESTABLISH_RECORD, left: 2, .. };
+    mutable cursor_position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation { id: 20, kind: |structural|::OP_ESTABLISH_RECORD, left: 2, .. };
 
     // Negative twin: mismatched array extent (3 != 4) must fail closed.
     locals.slots[0].extent = 3;
-    |fixtures|::require_true(!|body|::read_initializers(@wire[..], @mutable pos, @mutable locals, @mutable records, @mutable op, 0, @mutable values[..], 2));
+    |fixtures|::require_true(!|body|::read_initializers(
+        @wire[..],
+        @mutable cursor_position,
+        @mutable locals,
+        @mutable records,
+        @mutable operation,
+        0,
+        @mutable values[..],
+        2
+    ));
 
     // Positive: zeroed scalar array (explicit_elements == false, extent == 4) appends a record_arguments Input row.
     locals.slots[0].extent = 4;
-    pos.offset = 0;
+    cursor_position.offset = 0;
     records.count = 0;
-    op = |body|::ScalarOperation { id: 20, kind: |structural|::OP_ESTABLISH_RECORD, left: 2, .. };
-    |fixtures|::require_true(|body|::read_initializers(@wire[..], @mutable pos, @mutable locals, @mutable records, @mutable op, 0, @mutable values[..], 2));
-    |fixtures|::require_true(pos.offset == wire.length && op.argument_count == 1 && values[0] == 5);
-    |fixtures|::require_true(op.record_arguments.count == 1 && op.record_arguments.fields == 4 && records.count == 1);
+    operation = |body|::ScalarOperation { id: 20, kind: |structural|::OP_ESTABLISH_RECORD, left: 2, .. };
+    |fixtures|::require_true(|body|::read_initializers(
+        @wire[..],
+        @mutable cursor_position,
+        @mutable locals,
+        @mutable records,
+        @mutable operation,
+        0,
+        @mutable values[..],
+        2
+    ));
+    |fixtures|::require_true(cursor_position.offset == wire.length && operation.argument_count == 1 && values[0] == 5);
+    |fixtures|::require_true(operation.record_arguments.count == 1 && operation.record_arguments.fields == 4 && records.count == 1);
     |fixtures|::require_true(records.rows[0].place == 1 && records.rows[0].destination_field == 1 && records.rows[0].count == 4);
 }
 
@@ -633,19 +793,19 @@ public machine test_runtime_indexed_record_element_replace()
 
     // Negative twin 1: shared (non-mutable) record view fails closed.
     locals.slots[0].view_mutable = false;
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 1u64 };
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 1u64 };
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 20u64,
         kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
         ..
     };
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -658,19 +818,19 @@ public machine test_runtime_indexed_record_element_replace()
 
     // Negative twin 2: zero obligation ID fails closed.
     wire[22] = 0u8;
-    pos.offset = 1u64;
-    op = |body|::ScalarOperation {
+    cursor_position.offset = 1u64;
+    operation = |body|::ScalarOperation {
         id: 20u64,
         kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
         ..
     };
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -683,19 +843,19 @@ public machine test_runtime_indexed_record_element_replace()
 
     // Negative twin 3: mismatched source field type (u16 vs u32) fails closed.
     layout.fields[1] = |body|::unsigned_type(16);
-    pos.offset = 1u64;
-    op = |body|::ScalarOperation {
+    cursor_position.offset = 1u64;
+    operation = |body|::ScalarOperation {
         id: 20u64,
         kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
         ..
     };
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -707,19 +867,19 @@ public machine test_runtime_indexed_record_element_replace()
     layout.fields[1] = |body|::unsigned_type(32);
 
     // Positive 1: mutable record view runtime-indexed replace succeeds (extent stays 0, constant=stride, constant_high=field_count).
-    pos.offset = 1u64;
-    op = |body|::ScalarOperation {
+    cursor_position.offset = 1u64;
+    operation = |body|::ScalarOperation {
         id: 20u64,
         kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
         ..
     };
     |fixtures|::require_true(|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -728,28 +888,28 @@ public machine test_runtime_indexed_record_element_replace()
         @mutable layout,
         false
     ));
-    |fixtures|::require_true(pos.offset == wire.length && op.left == 1u64 && op.right == 2u64);
-    |fixtures|::require_true(op.constant == 12u64 && op.constant_high == 3u64);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 5u64 && |body|::get_runtime_index(
+    |fixtures|::require_true(cursor_position.offset == wire.length && operation.left == 1u64 && operation.right == 2u64);
+    |fixtures|::require_true(operation.constant == 12u64 && operation.constant_high == 3u64);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 5u64 && |body|::get_runtime_index(
         @rt_pool,
-        op.runtime_index_slot
-    ).obligation == 9u64 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).extent == 0u64);
+        operation.runtime_index_slot
+    ).obligation == 9u64 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).extent == 0u64);
 
     // Positive 2: fixed [Mix; 2] record array runtime-indexed replace succeeds (extent=2, constant=fields_per_element=3, constant_high=0).
     wire[1] = 3u8;
-    pos.offset = 1u64;
-    op = |body|::ScalarOperation {
+    cursor_position.offset = 1u64;
+    operation = |body|::ScalarOperation {
         id: 21u64,
         kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
         ..
     };
     |fixtures|::require_true(|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],
@@ -758,28 +918,28 @@ public machine test_runtime_indexed_record_element_replace()
         @mutable layout,
         false
     ));
-    |fixtures|::require_true(pos.offset == wire.length && op.left == 3u64 && op.right == 2u64);
-    |fixtures|::require_true(op.constant == 3u64 && op.constant_high == 0u64);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 5u64 && |body|::get_runtime_index(
+    |fixtures|::require_true(cursor_position.offset == wire.length && operation.left == 3u64 && operation.right == 2u64);
+    |fixtures|::require_true(operation.constant == 3u64 && operation.constant_high == 0u64);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 5u64 && |body|::get_runtime_index(
         @rt_pool,
-        op.runtime_index_slot
-    ).obligation == 9u64 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).extent == 2u64);
+        operation.runtime_index_slot
+    ).obligation == 9u64 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).extent == 2u64);
 
     // Negative twin 4: element storage mismatch on fixed record array fails closed.
     locals.slots[2].record_element = 99u64;
-    pos.offset = 1u64;
-    op = |body|::ScalarOperation {
+    cursor_position.offset = 1u64;
+    operation = |body|::ScalarOperation {
         id: 22u64,
         kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
         ..
     };
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
-        @mutable pos,
+        @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
         @mutable rr_pool,
-        @mutable op,
+        @mutable operation,
         site,
         @mutable records,
         @mutable scalar_args[..],

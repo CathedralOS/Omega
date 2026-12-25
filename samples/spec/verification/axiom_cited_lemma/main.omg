@@ -12,19 +12,19 @@ boundary machine mul_comm_axiom(
     ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(a, b), |nat|::mul(b, a));
 
 machine uses_axiom(
-    a: |nat|::Nat,
-    b: |nat|::Nat
+    left: |nat|::Nat,
+    right: |nat|::Nat
 ) -> |nat|::Nat
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(a, b), |nat|::mul(b, a)) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(left, right), |nat|::mul(right, left)) {
     transition {
-        _ -> body(a, b)
+        _ -> body(left, right)
     }
 
     machine body(
-        a: |nat|::Nat,
-        b: |nat|::Nat
+        left: |nat|::Nat,
+        right: |nat|::Nat
     ) -> |nat|::Nat {
-        mul_comm_axiom(a, b);
+        mul_comm_axiom(left, right);
         transition {
             _ -> |nat|::Nat::Zero
         }

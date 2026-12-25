@@ -224,13 +224,13 @@ public machine test_rust_machine_selection_and_runtime_calls()
     }
 
     machine expect(
-        op: |body|::ScalarOperation,
+        operation: |body|::ScalarOperation,
         actuals: @[u64],
         expected: @[u8],
         output: @mutable [u8]
     )
         crashes? Trap {
-        let written: |bytes|::WriteResult = |body|::write_operation(actuals, output, 0, op);
+        let written: |bytes|::WriteResult = |body|::write_operation(actuals, output, 0, operation);
         require_true(written.ok && written.next_pos == expected.length);
         compare(output, expected, 0)
     }
@@ -461,14 +461,15 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     mutable mixed: |body|::ScalarBodyResult = row;
     mixed.has_safety_obligations = true;
     require_true(!|body|::supports_native_output(@mixed, false));
-    let op: |body|::ScalarOperation = operations[2];
-    require_true(|body|::is_trapping_shift(@op) && op.id == 3 && op.kind == 91 && op.constant == 7 && op.left == 1 && op.right == 2);
-    require_true(|body|::normal_return_kind(@op) == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT);
-    mutable invalid: |body|::ScalarOperation = op;
+    let operation: |body|::ScalarOperation = operations[2];
+    require_true(|body|::is_trapping_shift(@operation) && operation.id == 3 && operation.kind == 91 && operation.constant == 7 && operation.left == 1
+        && operation.right == 2);
+    require_true(|body|::normal_return_kind(@operation) == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT);
+    mutable invalid: |body|::ScalarOperation = operation;
     invalid.constant = 263;
     require_true(!|body|::is_trapping_integer(@invalid) && !|body|::is_trapping_shift(@invalid));
     let word: |body|::ScalarType = |body|::unsigned_type(64);
-    require_true(!|body|::valid_leaf(@op, word, word) && |body|::leaf_arity(op.kind) == 0);
+    require_true(!|body|::valid_leaf(@operation, word, word) && |body|::leaf_arity(operation.kind) == 0);
     mutable output: [u8; 512];
     mutable args: [u64; 0];
     mutable params: [|body|::ScalarValue; 0];
@@ -551,25 +552,25 @@ public machine test_integer_constant_wire_bounds()
     crashes? Trap {
     mutable row: [u8; 18];
     let first: |body|::ScalarValue = |body|::ScalarValue { id: 1, scalar_type: |body|::unsigned_type(128) };
-    mutable op: |body|::ScalarOperation = |body|::integer_constant(1, first, 0, 2);
-    require_true(op.constant_high == 2 && op.callee == 0 && op.obligation == 0);
-    op.callee = 2;
-    require_true(!|body|::write_integer_constant(@mutable row[..], 1, op).ok);
-    op.callee = 0;
-    op.obligation = 1;
-    require_true(!|body|::write_integer_constant(@mutable row[..], 1, op).ok);
-    op.obligation = 0;
-    let encoded: |bytes|::WriteResult = |body|::write_integer_constant(@mutable row[..], 1, op);
+    mutable operation: |body|::ScalarOperation = |body|::integer_constant(1, first, 0, 2);
+    require_true(operation.constant_high == 2 && operation.callee == 0 && operation.obligation == 0);
+    operation.callee = 2;
+    require_true(!|body|::write_integer_constant(@mutable row[..], 1, operation).ok);
+    operation.callee = 0;
+    operation.obligation = 1;
+    require_true(!|body|::write_integer_constant(@mutable row[..], 1, operation).ok);
+    operation.obligation = 0;
+    let encoded: |bytes|::WriteResult = |body|::write_integer_constant(@mutable row[..], 1, operation);
     require_true(encoded.ok && encoded.next_pos == 18 && row[1] == 2 && row[10] == 2);
-    require_true(!|body|::write_integer_constant(@mutable row[..17], 1, op).ok);
-    op.result.scalar_type = |body|::unsigned_type(65);
-    require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
-    op.result.scalar_type = |body|::unsigned_type(64);
-    require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
-    op.result.scalar_type = |body|::unsigned_type(129);
-    require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
-    op.result.scalar_type = |body|::boolean_type();
-    require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
+    require_true(!|body|::write_integer_constant(@mutable row[..17], 1, operation).ok);
+    operation.result.scalar_type = |body|::unsigned_type(65);
+    require_true(!|body|::write_integer_constant(@mutable row[..], 0, operation).ok);
+    operation.result.scalar_type = |body|::unsigned_type(64);
+    require_true(!|body|::write_integer_constant(@mutable row[..], 0, operation).ok);
+    operation.result.scalar_type = |body|::unsigned_type(129);
+    require_true(!|body|::write_integer_constant(@mutable row[..], 0, operation).ok);
+    operation.result.scalar_type = |body|::boolean_type();
+    require_true(!|body|::write_integer_constant(@mutable row[..], 0, operation).ok);
 }
 
 public machine test_operation_preserves_each_proof_bundle_byte()
@@ -763,7 +764,7 @@ public machine test_scalar_operand_types()
     let word: |body|::ScalarType = |body|::unsigned_type(13);
     let signed: |body|::ScalarType = |body|::signed_type(64);
     let flag: |body|::ScalarType = |body|::boolean_type();
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 1,
         kind: |body|::WRAPPING_INTEGER_SHIFT_RIGHT,
         result: |body|::ScalarValue { id: 3, scalar_type: word },
@@ -775,23 +776,23 @@ public machine test_scalar_operand_types()
         argument_count: 0,
         ..
     };
-    require_true(|body|::valid_leaf(@op, word, signed));
-    require_true(!|body|::valid_leaf(@op, word, flag));
-    op.kind = |body|::SATURATING_INTEGER_SUBTRACT;
-    require_true(!|body|::valid_leaf(@op, word, signed));
-    require_true(|body|::valid_leaf(@op, word, word));
-    op.kind = |body|::INTEGER_WIDEN;
-    op.right = 0;
-    require_true(!|body|::valid_leaf(@op, signed, |body|::unknown_type()));
-    require_true(!|body|::valid_leaf(@op, |body|::signed_type(8), |body|::unknown_type()));
-    require_true(|body|::valid_leaf(@op, |body|::unsigned_type(8), |body|::unknown_type()));
-    op.kind = |body|::BOOLEAN_NOT;
-    require_true(!|body|::valid_leaf(@op, flag, |body|::unknown_type()));
-    op.result.scalar_type = flag;
-    require_true(|body|::valid_leaf(@op, flag, |body|::unknown_type()));
+    require_true(|body|::valid_leaf(@operation, word, signed));
+    require_true(!|body|::valid_leaf(@operation, word, flag));
+    operation.kind = |body|::SATURATING_INTEGER_SUBTRACT;
+    require_true(!|body|::valid_leaf(@operation, word, signed));
+    require_true(|body|::valid_leaf(@operation, word, word));
+    operation.kind = |body|::INTEGER_WIDEN;
+    operation.right = 0;
+    require_true(!|body|::valid_leaf(@operation, signed, |body|::unknown_type()));
+    require_true(!|body|::valid_leaf(@operation, |body|::signed_type(8), |body|::unknown_type()));
+    require_true(|body|::valid_leaf(@operation, |body|::unsigned_type(8), |body|::unknown_type()));
+    operation.kind = |body|::BOOLEAN_NOT;
+    require_true(!|body|::valid_leaf(@operation, flag, |body|::unknown_type()));
+    operation.result.scalar_type = flag;
+    require_true(|body|::valid_leaf(@operation, flag, |body|::unknown_type()));
     // The next operation tag requires proof data.
-    op.kind = 21;
-    require_true(!|body|::valid_leaf(@op, word, word));
+    operation.kind = 21;
+    require_true(!|body|::valid_leaf(@operation, word, word));
 }
 
 public machine test_checked_rust_machine()

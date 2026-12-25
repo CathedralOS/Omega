@@ -685,18 +685,18 @@ machine fill_unbounded_plan_machines(
     symbols: @mutable [u32],
     symbol_count: @mutable u64,
     total_machines: u64,
-    idx: u64
+    index: u64
 )
-    requires total_machines <= machines.length && total_machines <= 1000u64 && idx <= total_machines
-    terminates by total_machines - idx {
-    transition idx < total_machines {
+    requires total_machines <= machines.length && total_machines <= 1000u64 && index <= total_machines
+    terminates by total_machines - index {
+    transition index < total_machines {
         true -> {
-            let machine_id: u32 = (100u64 + idx) as u32;
+            let machine_id: u32 = (100u64 + index) as u32;
             let state_arr: [u32; 4] = [
-                (1000u64 + idx * 4u64) as u32,
-                (1001u64 + idx * 4u64) as u32,
-                (1002u64 + idx * 4u64) as u32,
-                (1003u64 + idx * 4u64) as u32
+                (1000u64 + index * 4u64) as u32,
+                (1001u64 + index * 4u64) as u32,
+                (1002u64 + index * 4u64) as u32,
+                (1003u64 + index * 4u64) as u32
             ];
             let state_span: |pa|::SymSpan = |pa|::plan_push_symbols_slice(symbols, symbol_count, @state_arr[..]);
             _ = |pa|::plan_add_machine_slice(
@@ -710,7 +710,7 @@ machine fill_unbounded_plan_machines(
                     product_selected: true
                 }
             );
-            fill_unbounded_plan_machines(machines, machine_count, symbols, symbol_count, total_machines, idx + 1u64)
+            fill_unbounded_plan_machines(machines, machine_count, symbols, symbol_count, total_machines, index + 1u64)
         },
         _ -> {}
     }
@@ -722,14 +722,14 @@ machine fill_unbounded_decl_deps(
     symbols: @mutable [u32],
     symbol_count: @mutable u64,
     total_rows: u64,
-    idx: u64
+    index: u64
 )
-    requires total_rows <= decl_deps.length && total_rows <= 1000u64 && idx <= total_rows
-    terminates by total_rows - idx {
-    transition idx < total_rows {
+    requires total_rows <= decl_deps.length && total_rows <= 1000u64 && index <= total_rows
+    terminates by total_rows - index {
+    transition index < total_rows {
         true -> {
-            let decl_id: u32 = (2000u64 + idx) as u32;
-            let dep_arr: [u32; 1] = [(2001u64 + idx) as u32];
+            let decl_id: u32 = (2000u64 + index) as u32;
+            let dep_arr: [u32; 1] = [(2001u64 + index) as u32];
             let dep_span: |pa|::SymSpan = |pa|::plan_push_symbols_slice(symbols, symbol_count, @dep_arr[..]);
             _ = |pa|::plan_add_decl_deps_slice(
                 decl_deps,
@@ -740,7 +740,7 @@ machine fill_unbounded_decl_deps(
                     signatures: |pa|::span_empty()
                 }
             );
-            fill_unbounded_decl_deps(decl_deps, decl_dep_count, symbols, symbol_count, total_rows, idx + 1u64)
+            fill_unbounded_decl_deps(decl_deps, decl_dep_count, symbols, symbol_count, total_rows, index + 1u64)
         },
         _ -> {}
     }
@@ -756,14 +756,14 @@ machine fill_unbounded_graph_chain(
     cleanup: @mutable [u32],
     cleanup_count: @mutable u64,
     chain_len: u64,
-    idx: u64
+    index: u64
 )
-    requires chain_len <= graph_machines.length && chain_len <= 1000u64 && idx <= chain_len
-    terminates by chain_len - idx {
-    transition idx < chain_len {
+    requires chain_len <= graph_machines.length && chain_len <= 1000u64 && index <= chain_len
+    terminates by chain_len - index {
+    transition index < chain_len {
         true -> {
-            let machine_id: u32 = (100u64 + idx) as u32;
-            let next_id: u32 = (101u64 + idx) as u32;
+            let machine_id: u32 = (100u64 + index) as u32;
+            let next_id: u32 = (101u64 + index) as u32;
             // Two calls per node: 70 * 2 = 140 calls (> MAX_CALLS 128), plus 135+ bindings/cleanup across the chain.
             let b_arr: [|pa|::ProofStaticBinding; 2] = [
                 |pa|::ProofStaticBinding {
@@ -812,7 +812,7 @@ machine fill_unbounded_graph_chain(
                 cleanup,
                 cleanup_count,
                 chain_len,
-                idx + 1u64
+                index + 1u64
             )
         },
         _ -> {}

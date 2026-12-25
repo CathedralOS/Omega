@@ -2,12 +2,12 @@ use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 
 machine four_term_expansion(
-    a: |nat|::Nat,
-    b: |nat|::Nat,
-    c: |nat|::Nat,
-    d: |nat|::Nat
+    left: |nat|::Nat,
+    right: |nat|::Nat,
+    count: |nat|::Nat,
+    depth: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(a, b), |nat|::add(c, d)), |nat|::add(|nat|::add(|nat|::mul(a, c), |nat|::mul(a, d)), |nat|::add(|nat|::mul(b, c), |nat|::mul(b, d)))) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(left, right), |nat|::add(count, depth)), |nat|::add(|nat|::add(|nat|::mul(left, count), |nat|::mul(left, depth)), |nat|::add(|nat|::mul(right, count), |nat|::mul(right, depth)))) {
 }
 
 public machine main() {

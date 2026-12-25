@@ -567,11 +567,11 @@ machine default_int_state(
 }
 
 machine default_int_req(
-    op: |ial|::IntOpKind,
+    operation: |ial|::IntOpKind,
     ty: |aps|::ScalarTypeDesc
 ) -> |ial|::IntArithRequest {
     |ial|::IntArithRequest {
-        op: op,
+        op: operation,
         result_value_id: 100u64,
         result_type: ty,
         left_vreg: 0u64,
@@ -605,9 +605,9 @@ machine default_int_req(
 }
 
 machine int_kind_tag(
-    k: |ial|::IntInstKind
+    key: |ial|::IntInstKind
 ) -> u64 {
-    match k {
+    match key {
         |ial|::IntInstKind::MaterializeI64 -> 1u64,
         |ial|::IntInstKind::CopyI64 -> 2u64,
         |ial|::IntInstKind::ZextU8 -> 3u64,
@@ -671,17 +671,17 @@ public machine test_value_slots_saturation_and_shift_count_lowering()
     // 1. Exact Rust `value_slots::tests::sparse_values_do_not_expand_the_dense_prefix`.
     mutable vals: [u64; 6] = [1u64, 3u64, 65535u64, 65536u64, 4294967297u64, |imf|::U64_MAX];
     mutable handles: [u16; 16];
-    let idx: |ial|::ValueSlotIndex = |ial|::build_value_slots(@mutable vals[..], 6u64, @mutable handles[..]);
-    assert_true(idx.handle_len == 3u64 && idx.dense_count == 2u64);
+    let index: |ial|::ValueSlotIndex = |ial|::build_value_slots(@mutable vals[..], 6u64, @mutable handles[..]);
+    assert_true(index.handle_len == 3u64 && index.dense_count == 2u64);
     assert_true(handles[0u64] == 1u16 && handles[1u64] == 0u16 && handles[2u64] == 2u16);
-    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 1u64).slot == 0u64);
-    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 3u64).slot == 1u64);
-    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 65535u64).slot == 2u64);
-    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 65536u64).slot == 3u64);
-    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 4294967297u64).slot == 4u64);
-    assert_true(|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, |imf|::U64_MAX).slot == 5u64);
-    assert_true(!|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 2u64).found);
-    assert_true(!|ial|::lookup_value_slot(idx, @mutable handles[..], @mutable vals[..], 6u64, 65534u64).found);
+    assert_true(|ial|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 1u64).slot == 0u64);
+    assert_true(|ial|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 3u64).slot == 1u64);
+    assert_true(|ial|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 65535u64).slot == 2u64);
+    assert_true(|ial|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 65536u64).slot == 3u64);
+    assert_true(|ial|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 4294967297u64).slot == 4u64);
+    assert_true(|ial|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, |imf|::U64_MAX).slot == 5u64);
+    assert_true(!|ial|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 2u64).found);
+    assert_true(!|ial|::lookup_value_slot(index, @mutable handles[..], @mutable vals[..], 6u64, 65534u64).found);
 
     // Sparse-only input produces empty dense prefix and still finds via binary search.
     mutable sparse_vals: [u64; 4] = [65535u64, 65536u64, 4294967297u64, |imf|::U64_MAX];

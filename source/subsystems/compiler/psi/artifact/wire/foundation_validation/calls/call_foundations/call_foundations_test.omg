@@ -198,7 +198,7 @@ public machine test_boundary_external_register_and_outcomes()
     );
 
     // BoundaryCall zero-clone comparison + lazy provider check.
-    let res: |cf|::StructuralResultSpec = |cf|::StructuralResultSpec {
+    let outcome: |cf|::StructuralResultSpec = |cf|::StructuralResultSpec {
         kind: |cf|::RESULT_STRUCTURAL,
         scalar_type: 0u64,
         structural_type: 40u64,
@@ -215,8 +215,8 @@ public machine test_boundary_external_register_and_outcomes()
         boundary_found: true,
         completion: |cf|::COMPLETION_NORMAL,
         role: |cf|::ROLE_CALLABLE,
-        expected_result: res,
-        actual_result: res,
+        expected_result: outcome,
+        actual_result: outcome,
         actual_scalar_args: 1u64,
         formal_scalar_args: 1u64,
         actual_struct_args: 1u64,
@@ -232,8 +232,8 @@ public machine test_boundary_external_register_and_outcomes()
         boundary_found: true,
         completion: |cf|::COMPLETION_NORMAL,
         role: |cf|::ROLE_CALLABLE,
-        expected_result: res,
-        actual_result: res,
+        expected_result: outcome,
+        actual_result: outcome,
         actual_scalar_args: 1u64,
         formal_scalar_args: 1u64,
         actual_struct_args: 1u64,

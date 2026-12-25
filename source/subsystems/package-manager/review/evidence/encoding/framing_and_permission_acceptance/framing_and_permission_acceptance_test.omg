@@ -26,34 +26,7 @@ public machine test_bounded_reader_accounting_and_escaped_atoms()
     // 1. Bounded reader: empty field fast-path, non-empty field, bool, zero-count sequence fast-path, nesting limits
     // Buffer: [len=0 (8 bytes), len=3 (8 bytes), 'a', 'b', 'c', bool=1, seq_count=0 (8 bytes)]
     let stream: [u8; 28] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        3u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        97u8,
-        98u8,
-        99u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 97u8, 98u8, 99u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let st0: |bre|::BoundedReaderState = |bre|::reader_new(28u64, 64u64, 16u64, 10u64, 32u64, 2u64);
     require_true(st0.status == 0u8);
@@ -93,22 +66,7 @@ public machine test_bounded_reader_accounting_and_escaped_atoms()
     // 2. Escaped atom body decoding: `a\,b\(1\))` -> `a,b(1)` with rest_offset == 10
     let escaped_in: [u8; 10] = [97u8, 92u8, 44u8, 98u8, 92u8, 40u8, 49u8, 92u8, 41u8, 41u8];
     mutable decoded_buf: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let dec: |bre|::DecodedAtomResult = |bre|::decode_escaped_atom_body(@escaped_in[..], @mutable decoded_buf[..]);
     require_true(dec.ok);
@@ -129,22 +87,7 @@ public machine test_bounded_reader_accounting_and_escaped_atoms()
 
     // Large (> u32::MAX) element owned-byte charge must deduct exact bytes, not zero.
     let seq_two_buf: [u8; 16] = [
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let st_big: |bre|::BoundedReaderState = |bre|::reader_new(16u64, 64u64, 16u64, 10u64, 10000000000u64, 2u64);
     let seq_big_ok: |bre|::ReadU64Result = |bre|::reader_charge_sequence(@seq_two_buf[..], st_big, 4u64, 5000000000u64);
@@ -189,9 +132,9 @@ public machine test_foreign_locators_and_permission_acceptance()
     require_true(|pal|::validate_foreign_locator(6u8, 4u8, @lib[..], @sym[..], @empty_b[..], 0u16));
 
     // 2. Permission acceptance comparison: ordered fast-path, sorted-accepted fast-path, unsorted fallback, missing component
-    let z: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 0u64, meaning_id: 0u64, is_component: false };
-    mutable s1: [|pal|::PermissionRowKey; 4] = [z, z, z, z];
-    mutable s2: [|pal|::PermissionRowKey; 4] = [z, z, z, z];
+    let third_value: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 0u64, meaning_id: 0u64, is_component: false };
+    mutable s1: [|pal|::PermissionRowKey; 4] = [third_value, third_value, third_value, third_value];
+    mutable s2: [|pal|::PermissionRowKey; 4] = [third_value, third_value, third_value, third_value];
 
     let r_a: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 10u64, meaning_id: 1u64, is_component: false };
     let r_b: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 20u64, meaning_id: 2u64, is_component: true };

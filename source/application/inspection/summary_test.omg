@@ -19,19 +19,19 @@ machine assert_true(
 }
 
 machine bytes_equal_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
-    match idx < a.length {
+    requires left_slice.length == bytes.length
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    match index < left_slice.length {
         false -> true,
         true ->
-            match a[idx] == b[idx] {
+            match left_slice[index] == bytes[index] {
                 false -> false,
-                true -> bytes_equal_loop(a, b, idx + 1u64)
+                true -> bytes_equal_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
@@ -56,10 +56,10 @@ machine assert_shape_eq(
     expected: @[u8]
 )
     crashes? Trap {
-    mutable buf: [u8; 96];
-    let res: |sum|::SummaryWriteResult = |sum|::format_type_shape(@mutable buf[..], 0u64, text_pool, shape);
-    assert_true(res.ok);
-    assert_bytes_eq(@buf[0u64..res.written], expected);
+    mutable buffer: [u8; 96];
+    let outcome: |sum|::SummaryWriteResult = |sum|::format_type_shape(@mutable buffer[..], 0u64, text_pool, shape);
+    assert_true(outcome.ok);
+    assert_bytes_eq(@buffer[0u64..outcome.written], expected);
 }
 
 public machine test_format_type_shape_all_variants_and_overflow()
@@ -468,7 +468,7 @@ public machine test_format_terminal_summary_full_module_and_fail_closed()
     let machines: [|sum|::MachineRow; 1] = [|sum|::MachineRow { id: 1u64, has_attachment: true, attachment_type_id: 10u64, result_kind: |diag|::TerminalResultKind::Unit, services_start: 0u64, services_len: 1u64, cycles_start: 0u64, cycles_len: 1u64, runtime_scalars_span: sp_empty_vec, erased_scalars_span: sp_empty_vec, erased_proofs_start: 0u64, erased_proofs_len: 2u64, struct_params_start: 0u64, struct_params_len: 1u64, claims_start: 0u64, claims_len: 1u64, blocks_start: 0u64, blocks_len: 2u64 }];
 
     mutable out: [u8; 4096];
-    let res: |sum|::SummaryWriteResult = |sum|::format_terminal_summary(
+    let outcome: |sum|::SummaryWriteResult = |sum|::format_terminal_summary(
         @mutable out[..],
         "app::main",
         "MachineId(1)",
@@ -496,10 +496,10 @@ public machine test_format_terminal_summary_full_module_and_fail_closed()
         @arg_places_pool[..],
         @transfers_pool[..]
     );
-    assert_true(res.ok);
+    assert_true(outcome.ok);
 
     assert_bytes_eq(
-        @out[0u64..res.written],
+        @out[0u64..outcome.written],
         "psi selected_machine=app::main entry=MachineId(1)\nprovider_candidate boundary=boundary:3 requirement=app::Req provider=app::Prov candidate=app::Cand callable=machine:1\naccess_input AccessIn\ntype id=type:10 identity=app::State shape=record(fields=2) copyable=true\ndomain id=domain:20 identity=app::Valid carrier=type:10 content_projection=None\nservice id=service:5 identity=sys::Io parents=[service:1]\nboundary id=boundary:3 identity=app::Bnd attachment=app::State services=[service:5:sys::Io] requirements=[argument:0:domain:20:path:[]]\nmachine id=machine:1 attachment=app::State result=unit services=[service:5:sys::Io]\ncontrol_cycle machine=machine:1 component=9 ranking=natural\nsignature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[source:parameter:0:ProofA,source:generic:1:unknown]\nparameter machine=machine:1 index=0 place=place:0 type=app::State multiplicity=One qualifications=[domain:20] projected_qualifications=[]\nclaim machine=machine:1 id=claim:4 input=place:0\nblock_signature machine=machine:1 block=block:0 runtime_scalars=[] erased_scalars=[] erased_proofs=[source:parameter:0:ProofA]\nblock_parameter machine=machine:1 block=block:0 index=0 declaration=BParam0\nstructural_result machine=machine:1 operation=operation:100 result=Res0\ncall_lanes machine=machine:1 block=block:0 operation=operation:100 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\noperation machine=machine:1 block=block:0 id=operation:100 kind=CallUnit callee=machine:1 callee_attachment=app::State arguments=[place:0] transfers=[claim:4->argument:0]\noperation machine=machine:1 block=block:0 id=operation:101 kind=BoundaryCall boundary=boundary:3 boundary_identity=app::Bnd arguments=[place:0] completion_receipts=[claim:4->argument:0]\noperation machine=machine:1 block=block:0 id=operation:102 kind=PortWrite service=service:5 service_identity=sys::Io port=0x03f8 value=0x41\noperation machine=machine:1 block=block:0 id=operation:103 kind=Nop\nterminator machine=machine:1 block=block:0 kind=ReturnUnit edge=edge:7 cleanup_actions=[]\nblock_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\nterminator machine=machine:1 block=block:1 kind=Halt\n"
     );
 
@@ -551,34 +551,34 @@ public machine test_format_terminal_summary_full_module_and_fail_closed()
 }
 
 machine fill_byte_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8,
-    idx: u64
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = value;
-            fill_byte_loop(buf, value, idx + 1u64)
+            buffer[index] = value;
+            fill_byte_loop(buffer, value, index + 1u64)
         }
     }
 }
 
 machine all_byte_loop(
-    buf: @[u8],
+    buffer: @[u8],
     expected: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> true,
         true ->
-            match buf[idx] == expected {
+            match buffer[index] == expected {
                 false -> false,
-                true -> all_byte_loop(buf, expected, idx + 1u64)
+                true -> all_byte_loop(buffer, expected, index + 1u64)
             }
     }
 }

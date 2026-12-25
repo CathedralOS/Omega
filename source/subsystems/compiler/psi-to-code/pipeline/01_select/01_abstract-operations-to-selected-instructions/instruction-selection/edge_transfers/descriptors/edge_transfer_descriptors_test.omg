@@ -290,36 +290,36 @@ public machine test_copy_strategy_chunks_and_address_policies()
 machine init_unbounded_descriptor_case(
     bindings: @mutable [|core|::DescriptorBindingInput],
     memory: @mutable [|core|::MemoryAccessRecord],
-    idx: u64
+    index: u64
 )
     requires bindings.length <= 512u64
     requires memory.length >= bindings.length
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    transition idx == bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    transition index == bindings.length {
         true -> {},
         false -> {
-            let rev: u64 = (bindings.length - 1u64) - idx;
+            let rev: u64 = (bindings.length - 1u64) - index;
             let inst_id: u32 = (1000u64 + rev) as u32;
             let src_slot: u32 = (10u64 + rev) as u32;
-            let is_even: bool8 = (idx & 1u64) == 0u64;
+            let is_even: bool8 = (index & 1u64) == 0u64;
             let dst_slot: u32 = match is_even {
                 true -> src_slot,
                 false -> (2000u64 + rev) as u32
             };
-            bindings[idx] = |core|::DescriptorBindingInput {
+            bindings[index] = |core|::DescriptorBindingInput {
                 is_whole_value: true,
                 source_origin_kind: |core|::SourceRegisterOriginKind::InstructionOrAbiTransport,
                 source_instruction_id: inst_id,
                 source_byte_offset: 0u32,
                 destination_slot_id: dst_slot
             };
-            memory[idx] = |core|::MemoryAccessRecord {
+            memory[index] = |core|::MemoryAccessRecord {
                 instruction_id: inst_id,
                 is_address_local: true,
                 local_slot_id: src_slot
             };
-            init_unbounded_descriptor_case(bindings, memory, idx + 1u64)
+            init_unbounded_descriptor_case(bindings, memory, index + 1u64)
         }
     }
 }

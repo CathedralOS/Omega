@@ -425,14 +425,14 @@ public machine test_machine_inputs_linear_association()
     let reqs: [u32; 2] = [2u32, 99u32];
     // Carried offers: [3, 99, 1, 3] -> machine 1 gets offer 2, machine 2 gets none, machine 3 keeps FIRST offer 0.
     let carried: [u32; 4] = [3u32, 99u32, 1u32, 3u32];
-    let z: |mi|::MachineInputRow = |mi|::MachineInputRow {
+    let third_value: |mi|::MachineInputRow = |mi|::MachineInputRow {
         branches_start: 0u64,
         branches_count: 0u64,
         has_carried: false,
         carried_index: 0u64,
         is_requirement: false
     };
-    mutable out_inputs: [|mi|::MachineInputRow; 3] = [z, z, z];
+    mutable out_inputs: [|mi|::MachineInputRow; 3] = [third_value, third_value, third_value];
 
     let visits: u64 = |mi|::prepare_machine_inputs(3u64, 3u64, 2u64, 4u64, @sources[..], @reqs[..], @carried[..], @mutable out_inputs[..]);
     expect(visits == 12u64);

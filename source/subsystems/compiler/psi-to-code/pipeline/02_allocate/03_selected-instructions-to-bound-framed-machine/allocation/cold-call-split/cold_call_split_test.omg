@@ -82,10 +82,10 @@ public machine test_build_block_call_intervals_merges_adjacent_and_rejects_def_p
     let zero_iv: |ccs|::CallInterval = |ccs|::CallInterval { start_inst: 0u64, end_inst: 0u64 };
     mutable out_ok: [|ccs|::CallInterval; 3] = [zero_iv, zero_iv, zero_iv];
     mutable out_bad: [|ccs|::CallInterval; 3] = [zero_iv, zero_iv, zero_iv];
-    let r1: |ccs|::IntervalResult = |ccs|::build_block_call_intervals(@touches[..], @defs_ok[..], @calls[..], @mutable out_ok[..]);
+    let second_value: |ccs|::IntervalResult = |ccs|::build_block_call_intervals(@touches[..], @defs_ok[..], @calls[..], @mutable out_ok[..]);
     let r2: |ccs|::IntervalResult = |ccs|::build_block_call_intervals(@touches[..], @defs_bad[..], @calls[..], @mutable out_bad[..]);
-    require_ok(r1.status == |ccs|::INTERVAL_OK && r1.count == 2u64 && out_ok[0u64].start_inst == 1u64 && out_ok[0u64].end_inst == 3u64 && out_ok[1u64].start_inst == 5u64
-        && out_ok[1u64].end_inst == 5u64 && r2.status == |ccs|::INTERVAL_REJECTED);
+    require_ok(second_value.status == |ccs|::INTERVAL_OK && second_value.count == 2u64 && out_ok[0u64].start_inst == 1u64 && out_ok[0u64].end_inst == 3u64
+        && out_ok[1u64].start_inst == 5u64 && out_ok[1u64].end_inst == 5u64 && r2.status == |ccs|::INTERVAL_REJECTED);
 }
 
 public machine test_candidate_eligibility_rejects_hot_call_and_accepts_cold_only()

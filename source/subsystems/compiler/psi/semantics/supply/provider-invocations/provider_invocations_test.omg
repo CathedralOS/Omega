@@ -137,7 +137,7 @@ public machine provider_invocation_plan_test()
     ];
 
     // WRITE_EFFECT_OPAQUE propagates invalidates_contents; only owned slot emits an effect.
-    let p1: |prov|::ProviderInvocationPlan = |prov|::plan_provider_invocation(
+    let second_param: |prov|::ProviderInvocationPlan = |prov|::plan_provider_invocation(
         |prov|::SLOT_REFERENCES,
         2u64,
         @args_ok[..],
@@ -146,7 +146,7 @@ public machine provider_invocation_plan_test()
         false,
         true
     );
-    assert_true(p1.ok && p1.invalidates_contents && p1.effect_count == 1u64 && p1.result_source == |prov|::RESULT_SOURCE_BOUNDARY_SLOTS);
+    assert_true(second_param.ok && second_param.invalidates_contents && second_param.effect_count == 1u64 && second_param.result_source == |prov|::RESULT_SOURCE_BOUNDARY_SLOTS);
 
     // WRITE_EFFECT_NONE suppresses invalidates_contents even when argument may write indirectly.
     let p2: |prov|::ProviderInvocationPlan = |prov|::plan_provider_invocation(

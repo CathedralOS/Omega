@@ -85,35 +85,41 @@ machine main(
         main.orbit.vy = main.protocol.fields[4];
         main.orbit.timestep = main.protocol.fields[5];
         main.orbit.collision = false;
-        let x: f64 = main.orbit.x;
-        let y: f64 = main.orbit.y;
-        transition x * x + y * y > 0.0 {
-            true -> coordinates(main, x, y),
+        let first_value: f64 = main.orbit.x;
+        let second_value: f64 = main.orbit.y;
+        transition first_value * first_value + second_value * second_value > 0.0 {
+            true -> coordinates(main, first_value, second_value),
             false -> range(main)
         }
     }
 
     machine coordinates(
         main: @mutable Main,
-        x: f64,
-        y: f64
+        first_value: f64,
+        second_value: f64
     )
         terminates? {
-        transition x == x && x >= -1000000.0 && x <= 1000000.0 && y == y && y >= -1000000.0 && y <= 1000000.0 {
-            true -> bounded(main, x, y),
+        transition first_value == first_value && first_value >= -1000000.0 && first_value <= 1000000.0 && second_value == second_value && second_value >= -1000000.0
+                && second_value <= 1000000.0 {
+            true -> bounded(main, first_value, second_value),
             false -> range(main)
         }
     }
 
     machine bounded(
         main: @mutable Main,
-        x: f64,
-        y: f64
+        first_value: f64,
+        second_value: f64
     )
-        requires x == x && x >= -1000000.0 && x <= 1000000.0 && y == y && y >= -1000000.0 && y <= 1000000.0
+        requires first_value == first_value
+            && first_value >= -1000000.0
+            && first_value <= 1000000.0
+            && second_value == second_value
+            && second_value >= -1000000.0
+            && second_value <= 1000000.0
         terminates? {
-        main.orbit.x = |orbit|::coordinate(x);
-        main.orbit.y = |orbit|::coordinate(y);
+        main.orbit.x = |orbit|::coordinate(first_value);
+        main.orbit.y = |orbit|::coordinate(second_value);
         transition {
             _ -> radius(main)
         }

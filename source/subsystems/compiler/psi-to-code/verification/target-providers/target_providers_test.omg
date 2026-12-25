@@ -2802,16 +2802,16 @@ public machine test_target_providers_fail_closed_guards(
 }
 
 machine fill_u64_val(
-    arr: @mutable [u64],
-    idx: u64,
-    val: u64
+    array: @mutable [u64],
+    index: u64,
+    value: u64
 )
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    transition idx < arr.length {
+    requires index <= array.length
+    terminates by array.length - index {
+    transition index < array.length {
         true -> {
-            arr[idx] = val;
-            fill_u64_val(arr, idx + 1u64, val)
+            array[index] = value;
+            fill_u64_val(array, index + 1u64, value)
         },
         _ -> {}
     }
@@ -2842,38 +2842,38 @@ public machine test_wired_target_providers_entrypoints(
 }
 
 machine fill_rev_dup_installations(
-    arr: @mutable [|sel|::ProviderInstallationSelection],
-    idx: u64
+    array: @mutable [|sel|::ProviderInstallationSelection],
+    index: u64
 )
-    requires arr.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    requires array.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let key: u64 = 24u64 - (idx % 24u64);
-            arr[idx] = |sel|::ProviderInstallationSelection {
+            let key: u64 = 24u64 - (index % 24u64);
+            array[index] = |sel|::ProviderInstallationSelection {
                 boundary_id: key,
                 candidate_machine_id: key + 100u64,
                 provider_identity: ID_FIRST,
                 provider_declaration_id: ID_FIRST_MAP
             };
-            fill_rev_dup_installations(arr, idx + 1u64)
+            fill_rev_dup_installations(array, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine verify_sorted_installations_24(
-    arr: @[|sel|::ProviderInstallationSelection],
-    idx: u64
+    array: @[|sel|::ProviderInstallationSelection],
+    index: u64
 )
-    requires arr.length >= 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
+    requires array.length >= 24u64 && index <= 24u64
+    terminates by 24u64 - index
     crashes? Trap {
-    transition idx < 24u64 {
+    transition index < 24u64 {
         true -> {
-            let expected_key: u64 = idx + 1u64;
-            require_true(arr[idx].boundary_id == expected_key && arr[idx].candidate_machine_id == expected_key + 100u64);
-            verify_sorted_installations_24(arr, idx + 1u64)
+            let expected_key: u64 = index + 1u64;
+            require_true(array[index].boundary_id == expected_key && array[index].candidate_machine_id == expected_key + 100u64);
+            verify_sorted_installations_24(array, index + 1u64)
         },
         _ -> {}
     }
@@ -2884,27 +2884,27 @@ machine fill_rev_dup_boundaries(
     calls: @mutable [u64],
     services: @mutable [|comp|::ServiceDeclSpec],
     svc_calls: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires decls.length == 48u64 && calls.length == 96u64 && services.length == 48u64 && svc_calls.length == 96u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    requires decls.length == 48u64 && calls.length == 96u64 && services.length == 48u64 && svc_calls.length == 96u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let bid: u64 = idx + 1u64;
-            let rev_ident: u64 = 48u64 - idx;
-            decls[idx] = |comp|::BoundaryDeclSpec {
+            let bid: u64 = index + 1u64;
+            let rev_ident: u64 = 48u64 - index;
+            decls[index] = |comp|::BoundaryDeclSpec {
                 boundary_id: bid,
                 identity_id: 500u64 + rev_ident,
                 sync_entries_start: 0u64,
                 sync_entries_len: 0u64
             };
-            services[idx] = |comp|::ServiceDeclSpec { service_id: bid, identity_id: 800u64 + rev_ident };
+            services[index] = |comp|::ServiceDeclSpec { service_id: bid, identity_id: 800u64 + rev_ident };
             // Push every id twice (96 raw entries > 64 scratch cap) to exercise full-buffer compaction.
-            calls[idx] = bid;
-            calls[idx + 48u64] = bid;
-            svc_calls[idx] = bid;
-            svc_calls[idx + 48u64] = bid;
-            fill_rev_dup_boundaries(decls, calls, services, svc_calls, idx + 1u64)
+            calls[index] = bid;
+            calls[index + 48u64] = bid;
+            svc_calls[index] = bid;
+            svc_calls[index + 48u64] = bid;
+            fill_rev_dup_boundaries(decls, calls, services, svc_calls, index + 1u64)
         },
         _ -> {}
     }
@@ -2913,16 +2913,16 @@ machine fill_rev_dup_boundaries(
 machine verify_sorted_inv_48(
     slots: @[u64],
     entries: @[|si|::SynchronousEntryIdentity],
-    idx: u64
+    index: u64
 )
-    requires slots.length >= 48u64 && entries.length >= 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
+    requires slots.length >= 48u64 && entries.length >= 48u64 && index <= 48u64
+    terminates by 48u64 - index
     crashes? Trap {
-    transition idx < 48u64 {
+    transition index < 48u64 {
         true -> {
-            require_true(slots[idx] == 501u64 + idx);
-            require_true(entries[idx].application_id == 801u64 + idx);
-            verify_sorted_inv_48(slots, entries, idx + 1u64)
+            require_true(slots[index] == 501u64 + index);
+            require_true(entries[index].application_id == 801u64 + index);
+            verify_sorted_inv_48(slots, entries, index + 1u64)
         },
         _ -> {}
     }
@@ -2932,18 +2932,18 @@ machine fill_folded_16_plans_and_32_deps(
     plans: @mutable [|si|::ProviderPlanSpec],
     rows: @mutable [|si|::PlanRowSpec],
     deps: @mutable [|comp|::FoldedConstantDependencySpec],
-    idx: u64
+    index: u64
 )
-    requires plans.length == 16u64 && rows.length == 16u64 && deps.length == 32u64 && idx <= 16u64
-    terminates by 16u64 - idx {
-    transition idx < 16u64 {
+    requires plans.length == 16u64 && rows.length == 16u64 && deps.length == 32u64 && index <= 16u64
+    terminates by 16u64 - index {
+    transition index < 16u64 {
         true -> {
-            let rev: u64 = 16u64 - idx;
+            let rev: u64 = 16u64 - index;
             let pd: |si|::Digest32 = |si|::digest_from_u64(900u64 + rev);
             let pre: |si|::Digest32 = |si|::digest_from_u64(1000u64 + rev);
             let req: u64 = 2000u64 + rev;
-            plans[idx] = |si|::ProviderPlanSpec {
-                name_id: 3000u64 + idx,
+            plans[index] = |si|::ProviderPlanSpec {
+                name_id: 3000u64 + index,
                 target_id: TGT_LINUX_X86_64,
                 provider_type_id: ID_FIRST,
                 has_provider_declaration: true,
@@ -2966,10 +2966,10 @@ machine fill_folded_16_plans_and_32_deps(
                 receivers_len: 0u64,
                 methods_start: 0u64,
                 methods_len: 0u64,
-                rows_start: idx,
+                rows_start: index,
                 rows_len: 1u64
             };
-            rows[idx] = |si|::PlanRowSpec {
+            rows[index] = |si|::PlanRowSpec {
                 method_name_id: ID_READ,
                 requirement_identity: req,
                 declared_requirement_identity: req,
@@ -2988,25 +2988,25 @@ machine fill_folded_16_plans_and_32_deps(
                 provider_declaration_id: 0u64
             };
             // Push each dep twice (32 raw > 16 preimage cap) to exercise full-buffer digest compaction.
-            deps[idx] = dep;
-            deps[idx + 16u64] = dep;
-            fill_folded_16_plans_and_32_deps(plans, rows, deps, idx + 1u64)
+            deps[index] = dep;
+            deps[index + 16u64] = dep;
+            fill_folded_16_plans_and_32_deps(plans, rows, deps, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine verify_sorted_preimages_16(
-    arr: @[|si|::Digest32],
-    idx: u64
+    array: @[|si|::Digest32],
+    index: u64
 )
-    requires arr.length >= 16u64 && idx <= 16u64
-    terminates by 16u64 - idx
+    requires array.length >= 16u64 && index <= 16u64
+    terminates by 16u64 - index
     crashes? Trap {
-    transition idx < 16u64 {
+    transition index < 16u64 {
         true -> {
-            require_true(arr[idx].w0 == 1001u64 + idx);
-            verify_sorted_preimages_16(arr, idx + 1u64)
+            require_true(array[index].w0 == 1001u64 + index);
+            verify_sorted_preimages_16(array, index + 1u64)
         },
         _ -> {}
     }

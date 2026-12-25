@@ -149,7 +149,7 @@ public machine test_transport_bitset_dfs_and_split_atom()
     require_true(hit.steps_used == 4u64);
 
     // Split atom: ctx has (a == true), (a == b), (c == d) -> first unfixed atom is b!
-    let ctx: [|tr|::CtxBoolEq; 3] = [
+    let context: [|tr|::CtxBoolEq; 3] = [
         |tr|::CtxBoolEq {
             is_two_carrier: true,
             lhs_is_lit: false,
@@ -172,7 +172,7 @@ public machine test_transport_bitset_dfs_and_split_atom()
             rhs_atom: 40u64
         }
     ];
-    let sp: |tr|::SplitAtomResult = |tr|::pick_two_split_atom(@ctx[..], 99u64, true);
+    let sp: |tr|::SplitAtomResult = |tr|::pick_two_split_atom(@context[..], 99u64, true);
     require_true(sp.found && sp.atom == 20u64);
 }
 
@@ -180,27 +180,27 @@ machine insert_packed_range(
     keys: @mutable [u64],
     buckets: @mutable [u64],
     hdr: @mutable |fsts|::FlatU64SetHeader,
-    idx: u32,
+    index: u32,
     limit: u32
 )
     crashes? Trap
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx == limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index == limit {
         true -> {},
         false -> {
-            let k: u64 = |fsts|::flat_u64_pack_pair(idx, idx *% 7u32);
+            let key: u64 = |fsts|::flat_u64_pack_pair(index, index *% 7u32);
             let snap: |fsts|::FlatU64SetHeader = |fsts|::FlatU64SetHeader { len: hdr.len, spilled: hdr.spilled };
-            require_true(!|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap, k));
-            let r1: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(keys, buckets, snap, k);
-            require_true(r1.ok && r1.inserted);
-            hdr.len = r1.len;
-            hdr.spilled = r1.spilled;
+            require_true(!|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap, key));
+            let second_value: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(keys, buckets, snap, key);
+            require_true(second_value.ok && second_value.inserted);
+            hdr.len = second_value.len;
+            hdr.spilled = second_value.spilled;
             let snap2: |fsts|::FlatU64SetHeader = |fsts|::FlatU64SetHeader { len: hdr.len, spilled: hdr.spilled };
-            let r2: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(keys, buckets, snap2, k);
+            let r2: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(keys, buckets, snap2, key);
             require_true(r2.ok && !r2.inserted);
-            require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap2, k));
-            insert_packed_range(keys, buckets, hdr, idx + 1u32, limit)
+            require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap2, key));
+            insert_packed_range(keys, buckets, hdr, index + 1u32, limit)
         }
     }
 }
@@ -285,7 +285,7 @@ public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
     mutable vis_buckets: [u64; 32] = zero_value::<[u64; 32]>();
     mutable vis_hdr: |fsts|::FlatU64SetHeader = |fsts|::flat_u64_set_header_empty();
     mutable dag_stack: [u64; 16] = zero_value::<[u64; 16]>();
-    let res: |fsts|::DagScanSliceResult = |fsts|::scan_proof_dag_tier_with_scratch(
+    let outcome: |fsts|::DagScanSliceResult = |fsts|::scan_proof_dag_tier_with_scratch(
         @dag[..],
         3u64,
         @mutable vis_keys[..],
@@ -293,8 +293,8 @@ public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
         @mutable vis_hdr,
         @mutable dag_stack[..]
     );
-    require_true(res.ok && |fsts|::tier_eq(res.tier, |fsts|::IntegerTheoryTier::DivBitwise));
-    require_true(res.visited_count == 4u64);
+    require_true(outcome.ok && |fsts|::tier_eq(outcome.tier, |fsts|::IntegerTheoryTier::DivBitwise));
+    require_true(outcome.visited_count == 4u64);
 
     // Lattice upgrade check: IeeeArith + Div -> IeeeDivSqrt; Order + Standard -> Standard.
     let n1: |fsts|::TierNeeds = |fsts|::tier_needs_need(
@@ -441,9 +441,17 @@ public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
     // DataSubjectTables: declare sum (3 cases -> width 5: decl 10..14, input=15), reuse for second place (input=16),
     // reject duplicate place & mismatched shape hash!
     mutable tables: |vds|::DataSubjectTables = |vds|::data_subject_tables_new();
-    let r1: |vds|::RegisterDataSubjectResult = |vds|::data_tables_register_subject(@mutable tables, 1u32, 500u32, 12345u64, 3u32, 10u32);
-    require_true(r1.status == |vds|::DATA_SUBJECT_OK && !r1.reused_declaration && r1.sum_entry == 10u32 && r1.input_entry == 15u32 && r1.next_decl_entry == 16u32);
-    let r2: |vds|::RegisterDataSubjectResult = |vds|::data_tables_register_subject(@mutable tables, 2u32, 500u32, 12345u64, 3u32, r1.next_decl_entry);
+    let second_register: |vds|::RegisterDataSubjectResult = |vds|::data_tables_register_subject(@mutable tables, 1u32, 500u32, 12345u64, 3u32, 10u32);
+    require_true(second_register.status == |vds|::DATA_SUBJECT_OK && !second_register.reused_declaration && second_register.sum_entry == 10u32
+        && second_register.input_entry == 15u32 && second_register.next_decl_entry == 16u32);
+    let r2: |vds|::RegisterDataSubjectResult = |vds|::data_tables_register_subject(
+        @mutable tables,
+        2u32,
+        500u32,
+        12345u64,
+        3u32,
+        second_register.next_decl_entry
+    );
     require_true(r2.status == |vds|::DATA_SUBJECT_OK && r2.reused_declaration && r2.sum_entry == 10u32 && r2.input_entry == 16u32 && r2.next_decl_entry == 17u32);
     require_true(|vds|::data_tables_register_subject(@mutable tables, 1u32, 500u32, 12345u64, 3u32, r2.next_decl_entry).status == |vds|::DATA_SUBJECT_ERR_DUPLICATE_PLACE);
     require_true(|vds|::data_tables_register_subject(@mutable tables, 3u32, 500u32, 99999u64, 3u32, r2.next_decl_entry).status == |vds|::DATA_SUBJECT_ERR_SHAPE_MISMATCH);
@@ -570,7 +578,7 @@ public machine test_logical_table_hashcons_and_dag_denote()
     ];
     let edges: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
 
-    let res: |lbd|::LogicalDenoteResult = |lbd|::denote_logical_dag_into(
+    let outcome: |lbd|::LogicalDenoteResult = |lbd|::denote_logical_dag_into(
         @mutable atom_ids[..],
         @mutable atom_keys[..],
         @mutable key_pool[..],
@@ -590,13 +598,13 @@ public machine test_logical_table_hashcons_and_dag_denote()
         @mutable val_keys[..],
         @mutable val_terms[..]
     );
-    require_true(res.status == |lbd|::LOGICAL_OK);
+    require_true(outcome.status == |lbd|::LOGICAL_OK);
     // Synthesized: Atom(10)=100, Atom(20)=101, Conj(0,1)=102, Impl(2,2)=103 -> 4 synthesized, 3 cache hits (Atom10, Atom20, Conj)!
-    require_true(res.synthesized_count == 4u64 && res.cache_hits == 3u64 && res.root_term == 103u32);
+    require_true(outcome.synthesized_count == 4u64 && outcome.cache_hits == 3u64 && outcome.root_term == 103u32);
 
     // Publish idempotence: re-publishing same term succeeds, conflicting term fails.
-    require_true(|lbd|::logical_table_publish_term_into(@mutable term_present[..], @mutable term_handles[..], res.root_key, 103u32));
-    require_true(!|lbd|::logical_table_publish_term_into(@mutable term_present[..], @mutable term_handles[..], res.root_key, 999u32));
+    require_true(|lbd|::logical_table_publish_term_into(@mutable term_present[..], @mutable term_handles[..], outcome.root_key, 103u32));
+    require_true(!|lbd|::logical_table_publish_term_into(@mutable term_present[..], @mutable term_handles[..], outcome.root_key, 999u32));
 }
 
 public machine test_boolean_eval_first_atom_and_complement_match()
@@ -893,8 +901,9 @@ public machine test_cross_signed_naf_and_quot_bound_routes()
     require_true(|bmr|::u128_naf_weight(18446744073709551615u64, 18446744073709551615u64) == 2u64);
 
     // All 8 quotient-constant bound routes + divisor=0 & MIN/-1 fail-closed:
-    let r1: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(-7i64, false, 3i64);
-    require_true(r1.ok && r1.route == |bmr|::QUOT_ROUTE_POS_UPPER_NEG_Q && r1.quotient == -2i64 && r1.witness_multiplier == -2i64 && !r1.next_lower);
+    let second_value: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(-7i64, false, 3i64);
+    require_true(second_value.ok && second_value.route == |bmr|::QUOT_ROUTE_POS_UPPER_NEG_Q && second_value.quotient == -2i64 && second_value.witness_multiplier == -2i64
+        && !second_value.next_lower);
     let r2: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(7i64, false, 3i64);
     require_true(r2.ok && r2.route == |bmr|::QUOT_ROUTE_POS_UPPER_STRICT && r2.quotient == 2i64 && r2.witness_multiplier == 3i64 && !r2.next_lower);
     let r3: |bmr|::QuotConstBoundPlan = |bmr|::quot_const_bound_route(7i64, true, 3i64);
@@ -1400,20 +1409,20 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
     machine init_wide_prop_dag(
         nodes: @mutable [|lbd|::LogicalPropNode],
         edges: @mutable [u32],
-        i: u64
+        index: u64
     )
-        requires nodes.length >= 70u64 && edges.length >= 70u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
+        requires nodes.length >= 70u64 && edges.length >= 70u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             true -> {
-                nodes[i] = |lbd|::LogicalPropNode {
+                nodes[index] = |lbd|::LogicalPropNode {
                     node_kind: 0u8,
-                    atom_id: (100u64 + i) as u32,
+                    atom_id: (100u64 + index) as u32,
                     child_start: 0u32,
                     child_count: 0u32
                 };
-                edges[i] = i as u32;
-                init_wide_prop_dag(nodes, edges, i + 1u64)
+                edges[index] = index as u32;
+                init_wide_prop_dag(nodes, edges, index + 1u64)
             },
             _ -> {}
         }
@@ -1421,17 +1430,17 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
 
     machine init_not_chain(
         bnodes: @mutable [|lbd|::BoolTermNode],
-        i: u64
+        index: u64
     )
-        requires bnodes.length >= 44u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires bnodes.length >= 44u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                let prev: u32 = match i == 0u64 {
+                let prev: u32 = match index == 0u64 {
                     true -> 1u32,
-                    false -> (3u64 + i) as u32
+                    false -> (3u64 + index) as u32
                 };
-                bnodes[4u64 + i] = |lbd|::BoolTermNode {
+                bnodes[4u64 + index] = |lbd|::BoolTermNode {
                     tag: |lbd|::BTERM_CASE_TWO,
                     payload: 0u32,
                     c0: 0u32,
@@ -1439,7 +1448,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
                     c2: 1u32,
                     c3: prev
                 };
-                init_not_chain(bnodes, i + 1u64)
+                init_not_chain(bnodes, index + 1u64)
             },
             _ -> {}
         }
@@ -1447,17 +1456,17 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
 
     machine init_pi_wrap_atom(
         bnodes: @mutable [|lbd|::BoolTermNode],
-        i: u64
+        index: u64
     )
-        requires bnodes.length >= 114u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
+        requires bnodes.length >= 114u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             true -> {
-                let prev: u32 = match i == 0u64 {
+                let prev: u32 = match index == 0u64 {
                     true -> 3u32,
-                    false -> (43u64 + i) as u32
+                    false -> (43u64 + index) as u32
                 };
-                bnodes[44u64 + i] = |lbd|::BoolTermNode {
+                bnodes[44u64 + index] = |lbd|::BoolTermNode {
                     tag: |lbd|::BTERM_PI,
                     payload: 0u32,
                     c0: 1u32,
@@ -1465,7 +1474,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
                     c2: 0u32,
                     c3: 0u32
                 };
-                init_pi_wrap_atom(bnodes, i + 1u64)
+                init_pi_wrap_atom(bnodes, index + 1u64)
             },
             _ -> {}
         }
@@ -1473,17 +1482,17 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
 
     machine init_pi_type_70(
         bnodes: @mutable [|lbd|::BoolTermNode],
-        i: u64
+        index: u64
     )
-        requires bnodes.length >= 185u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
+        requires bnodes.length >= 185u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             true -> {
-                let prev: u32 = match i == 0u64 {
+                let prev: u32 = match index == 0u64 {
                     true -> 0u32,
-                    false -> (114u64 + i) as u32
+                    false -> (114u64 + index) as u32
                 };
-                bnodes[115u64 + i] = |lbd|::BoolTermNode {
+                bnodes[115u64 + index] = |lbd|::BoolTermNode {
                     tag: |lbd|::BTERM_PI,
                     payload: 0u32,
                     c0: 0u32,
@@ -1491,7 +1500,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
                     c2: 0u32,
                     c3: 0u32
                 };
-                init_pi_type_70(bnodes, i + 1u64)
+                init_pi_type_70(bnodes, index + 1u64)
             },
             _ -> {}
         }
@@ -1499,17 +1508,17 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
 
     machine init_apply_spine_70(
         bnodes: @mutable [|lbd|::BoolTermNode],
-        i: u64
+        index: u64
     )
-        requires bnodes.length >= 255u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
+        requires bnodes.length >= 255u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             true -> {
-                let head: u32 = match i == 0u64 {
+                let head: u32 = match index == 0u64 {
                     true -> 114u32,
-                    false -> (184u64 + i) as u32
+                    false -> (184u64 + index) as u32
                 };
-                bnodes[185u64 + i] = |lbd|::BoolTermNode {
+                bnodes[185u64 + index] = |lbd|::BoolTermNode {
                     tag: |lbd|::BTERM_APPLY,
                     payload: 0u32,
                     c0: head,
@@ -1517,7 +1526,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
                     c2: 0u32,
                     c3: 0u32
                 };
-                init_apply_spine_70(bnodes, i + 1u64)
+                init_apply_spine_70(bnodes, index + 1u64)
             },
             _ -> {}
         }
@@ -1678,57 +1687,57 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
         transition step == limit {
             true -> hdr,
             false -> {
-                let res: |fsts|::FlatU64InsertSliceResult = |bdc_ep|::bdc_flat_u64_set_insert_slices(keys, buckets, hdr, step * 100u64);
-                require_true(res.ok && res.inserted && res.len == step + 1u64);
-                fill_set_keys(keys, buckets, |fsts|::FlatU64SetHeader { len: res.len, spilled: res.spilled }, step + 1u64, limit)
+                let outcome: |fsts|::FlatU64InsertSliceResult = |bdc_ep|::bdc_flat_u64_set_insert_slices(keys, buckets, hdr, step * 100u64);
+                require_true(outcome.ok && outcome.inserted && outcome.len == step + 1u64);
+                fill_set_keys(keys, buckets, |fsts|::FlatU64SetHeader { len: outcome.len, spilled: outcome.spilled }, step + 1u64, limit)
             }
         }
     }
 
     machine init_dag_140(
         nodes: @mutable [|fsts|::ProofDagNode],
-        idx: u64
+        index: u64
     )
-        requires nodes.length == 140u64 && idx <= 140u64
-        terminates by 140u64 - idx {
-        transition idx == 140u64 {
+        requires nodes.length == 140u64 && index <= 140u64
+        terminates by 140u64 - index {
+        transition index == 140u64 {
             true -> {},
             false -> {
-                let tier: |fsts|::IntegerTheoryTier = match idx == 139u64 {
+                let tier: |fsts|::IntegerTheoryTier = match index == 139u64 {
                     true -> |fsts|::IntegerTheoryTier::Div,
                     false ->
-                        match idx == 138u64 {
+                        match index == 138u64 {
                             true -> |fsts|::IntegerTheoryTier::Bitwise,
                             false -> |fsts|::IntegerTheoryTier::Core
                         }
                 };
-                nodes[idx] = |fsts|::ProofDagNode {
-                    node_id: 1000u64 + idx,
+                nodes[index] = |fsts|::ProofDagNode {
+                    node_id: 1000u64 + index,
                     tier: tier,
                     child_a: 139u64,
-                    has_child_a: idx < 138u64,
-                    child_b: match idx < 139u64 {
-                        true -> idx + 1u64,
+                    has_child_a: index < 138u64,
+                    child_b: match index < 139u64 {
+                        true -> index + 1u64,
                         false -> 0u64
                     },
-                    has_child_b: idx < 139u64
+                    has_child_b: index < 139u64
                 };
-                init_dag_140(nodes, idx + 1u64)
+                init_dag_140(nodes, index + 1u64)
             }
         }
     }
 
     machine init_edges_70(
         edges: @mutable [|fsts|::IdentityEdge],
-        idx: u64
+        index: u64
     )
-        requires edges.length == 70u64 && idx <= 70u64
-        terminates by 70u64 - idx {
-        transition idx == 70u64 {
+        requires edges.length == 70u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index == 70u64 {
             true -> {},
             false -> {
-                edges[idx] = |fsts|::IdentityEdge { carrier: 1u32, from: idx as u32, to: (idx + 1u64) as u32 };
-                init_edges_70(edges, idx + 1u64)
+                edges[index] = |fsts|::IdentityEdge { carrier: 1u32, from: index as u32, to: (index + 1u64) as u32 };
+                init_edges_70(edges, index + 1u64)
             }
         }
     }

@@ -22,27 +22,31 @@ machine same_label(
 }
 
 machine same_work(
-    a: @|tsv|::StageRow,
-    b: @|tsv|::StageRow
+    left: @|tsv|::StageRow,
+    right: @|tsv|::StageRow
 ) -> bool8
     terminates? {
-    a.measurements == b.measurements && a.has_input == b.has_input && a.input_units == b.input_units && a.has_output == b.has_output && a.output_units == b.output_units
-        && same_label(@a.scope[..], a.scope_len, @b.scope[..], b.scope_len) && same_label(@a.stage[..], a.stage_len, @b.stage[..], b.stage_len)
-        && same_label(@a.input_kind[..], a.input_kind_len, @b.input_kind[..], b.input_kind_len) && same_label(
-        @a.output_kind[..],
-        a.output_kind_len,
-        @b.output_kind[..],
-        b.output_kind_len
+    left.measurements == right.measurements && left.has_input == right.has_input && left.input_units == right.input_units && left.has_output == right.has_output
+        && left.output_units == right.output_units && same_label(@left.scope[..], left.scope_len, @right.scope[..], right.scope_len) && same_label(
+        @left.stage[..],
+        left.stage_len,
+        @right.stage[..],
+        right.stage_len
+    ) && same_label(@left.input_kind[..], left.input_kind_len, @right.input_kind[..], right.input_kind_len) && same_label(
+        @left.output_kind[..],
+        left.output_kind_len,
+        @right.output_kind[..],
+        right.output_kind_len
     )
 }
 
 machine same_counters(
-    a: @|tsv|::WorkCounters,
-    b: @|tsv|::WorkCounters
+    left: @|tsv|::WorkCounters,
+    right: @|tsv|::WorkCounters
 ) -> bool8
     terminates? {
-    a.present == b.present && a.kernel_verifications == b.kernel_verifications && a.join_prepares == b.join_prepares && a.join_plan_discards == b.join_plan_discards
-        && a.result_summary_evals == b.result_summary_evals && a.compile_time_judgments == b.compile_time_judgments && a.lowered_machines == b.lowered_machines
+    left.present == right.present && left.kernel_verifications == right.kernel_verifications && left.join_prepares == right.join_prepares && left.join_plan_discards == right.join_plan_discards
+        && left.result_summary_evals == right.result_summary_evals && left.compile_time_judgments == right.compile_time_judgments && left.lowered_machines == right.lowered_machines
 }
 
 // Record sample `k` into `times`, rejecting it if stage count, labels,
@@ -51,16 +55,16 @@ machine same_counters(
 public machine record(
     reference: @|tsv|::TimingsProfile,
     sample: @|tsv|::TimingsProfile,
-    k: u64,
+    key: u64,
     times: @mutable StageSamples
 ) -> bool8
-    requires k < 16
+    requires key < 16
     terminates? {
     transition reference.row_count == sample.row_count && sample.row_count <= |tsv|::MAX_STAGE_ROWS && same_counters(@reference.counters, @sample.counters) {
         true -> {
-            times.stage_totals[k] = sample.total_stage_us;
-            times.compiler_totals[k] = sample.counters.total_elapsed_us;
-            rows(reference, sample, k, times, 0)
+            times.stage_totals[key] = sample.total_stage_us;
+            times.compiler_totals[key] = sample.counters.total_elapsed_us;
+            rows(reference, sample, key, times, 0)
         },
         false -> false
     }
@@ -68,18 +72,18 @@ public machine record(
     machine rows(
         reference: @|tsv|::TimingsProfile,
         sample: @|tsv|::TimingsProfile,
-        k: u64,
+        key: u64,
         times: @mutable StageSamples,
-        i: u64
+        index: u64
     ) -> bool8
-        requires k < 16 && i <= |tsv|::MAX_STAGE_ROWS
+        requires key < 16 && index <= |tsv|::MAX_STAGE_ROWS
         terminates? {
-        transition i < sample.row_count && i < |tsv|::MAX_STAGE_ROWS {
+        transition index < sample.row_count && index < |tsv|::MAX_STAGE_ROWS {
             true -> {
-                transition k == 0 || same_work(@reference.rows[i], @sample.rows[i]) {
+                transition key == 0 || same_work(@reference.rows[index], @sample.rows[index]) {
                     true -> {
-                        times.elapsed[i][k] = sample.rows[i].elapsed_us;
-                        rows(reference, sample, k, times, i + 1)
+                        times.elapsed[index][key] = sample.rows[index].elapsed_us;
+                        rows(reference, sample, key, times, index + 1)
                     },
                     false -> false
                 }
@@ -104,14 +108,14 @@ public machine finish(
         profile: @mutable |tsv|::TimingsProfile,
         times: @mutable StageSamples,
         count: u64,
-        i: u64
+        index: u64
     )
-        requires count >= 1 && count <= 15 && i <= |tsv|::MAX_STAGE_ROWS
+        requires count >= 1 && count <= 15 && index <= |tsv|::MAX_STAGE_ROWS
         terminates? {
-        transition i < profile.row_count && i < |tsv|::MAX_STAGE_ROWS {
+        transition index < profile.row_count && index < |tsv|::MAX_STAGE_ROWS {
             true -> {
-                profile.rows[i].elapsed_us = median(@mutable times.elapsed[i], count);
-                rows(profile, times, count, i + 1)
+                profile.rows[index].elapsed_us = median(@mutable times.elapsed[index], count);
+                rows(profile, times, count, index + 1)
             },
             false -> {}
         }

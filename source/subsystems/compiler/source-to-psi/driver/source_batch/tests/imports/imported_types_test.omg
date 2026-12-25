@@ -44,11 +44,11 @@ machine check(
 machine file(
     id: u64,
     start: u64,
-    len: u64
+    length: u64
 ) -> |custody|::SourceFile {
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: len },
+        source: |custody|::TextSpan { start: start, len: length },
         ..
     }
 }
@@ -1163,13 +1163,13 @@ public machine test_const_callback_uses_the_selected_requirement()
         crashes? Trap {
         let entry: @[u8] = "machine entry() {}";
         let caller: @[u8] = "use a.omg as api; machine start<const Local: Spawner::spawn, const Remote: |api|::Spawner::spawn>() {} trait Spawner { machine spawn(); }";
-        mutable buf: [u8; 384];
-        let start: u64 = |src|::append_bytes(@mutable buf[..], 0, entry);
-        let split: u64 = |src|::append_bytes(@mutable buf[..], start, caller);
-        let end: u64 = |src|::append_bytes(@mutable buf[..], split, declaration);
-        check(start == entry.length && start < split && split < end && end <= buf.length);
+        mutable buffer: [u8; 384];
+        let start: u64 = |src|::append_bytes(@mutable buffer[..], 0, entry);
+        let split: u64 = |src|::append_bytes(@mutable buffer[..], start, caller);
+        let end: u64 = |src|::append_bytes(@mutable buffer[..], split, declaration);
+        check(start == entry.length && start < split && split < end && end <= buffer.length);
         check(split - start == caller.length && end - split == declaration.length);
-        let bytes: @[u8] = @buf[..end];
+        let bytes: @[u8] = @buffer[..end];
         mutable files: [|custody|::SourceFile; 3] = [
             file(0, 0, entry.length),
             file(1, start, caller.length),

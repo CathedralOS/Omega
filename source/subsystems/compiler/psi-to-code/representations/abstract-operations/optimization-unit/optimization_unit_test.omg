@@ -58,21 +58,21 @@ machine fill_chain65(
     chain_blocks: @mutable [u64],
     chain_offsets: @mutable [u32],
     chain_sources: @mutable [u32],
-    i: u64
+    index: u64
 )
-    requires i <= 65u64 && 65u64 <= chain_blocks.length && 66u64 <= chain_offsets.length && 64u64 <= chain_sources.length
-    terminates by 65u64 - i {
-    transition i < 65u64 {
+    requires index <= 65u64 && 65u64 <= chain_blocks.length && 66u64 <= chain_offsets.length && 64u64 <= chain_sources.length
+    terminates by 65u64 - index {
+    transition index < 65u64 {
         true -> {
-            chain_blocks[i] = 101u64 + i * 3u64;
-            chain_offsets[i] = i as u32;
-            match i < 64u64 {
+            chain_blocks[index] = 101u64 + index * 3u64;
+            chain_offsets[index] = index as u32;
+            match index < 64u64 {
                 true -> {
-                    chain_sources[i] = (i + 1u64) as u32;
+                    chain_sources[index] = (index + 1u64) as u32;
                 },
                 _ -> {}
             };
-            fill_chain65(chain_blocks, chain_offsets, chain_sources, i + 1u64)
+            fill_chain65(chain_blocks, chain_offsets, chain_sources, index + 1u64)
         },
         _ -> {
             chain_offsets[65u64] = 64u32;
@@ -83,23 +83,23 @@ machine fill_chain65(
 machine check_chain65(
     rows: @[u64],
     chain_blocks: @[u64],
-    b: u64
+    right: u64
 )
-    requires b <= 65u64 && 65u64 <= chain_blocks.length && 130u64 <= rows.length
+    requires right <= 65u64 && 65u64 <= chain_blocks.length && 130u64 <= rows.length
     crashes? Trap
-    terminates by 65u64 - b {
-    transition b < 65u64 {
+    terminates by 65u64 - right {
+    transition right < 65u64 {
         true -> {
-            require_ok((rows[b * 2u64 + 1u64] >> 1u64) == 0u64);
-            require_ok(|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[b], chain_blocks[b]));
-            require_ok(|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[b], chain_blocks[64u64]));
-            match b > 0u64 {
+            require_ok((rows[right * 2u64 + 1u64] >> 1u64) == 0u64);
+            require_ok(|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[right]));
+            require_ok(|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[64u64]));
+            match right > 0u64 {
                 true -> {
-                    require_ok(!|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[b], chain_blocks[b - 1u64]));
+                    require_ok(!|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[right - 1u64]));
                 },
                 _ -> {}
             };
-            check_chain65(rows, chain_blocks, b + 1u64)
+            check_chain65(rows, chain_blocks, right + 1u64)
         },
         _ -> {}
     }
@@ -903,41 +903,41 @@ public machine test_identity_encoding_and_unoptimized_guards(
     require_ok(unit_digest_a[0u64] != unit_digest_b[0u64] || unit_digest_a[1u64] != unit_digest_b[1u64]);
 
     machine fill_byte(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         value: u8,
         byte_index: u64
     )
-        requires byte_index <= buf.length
-        terminates by buf.length - byte_index {
-        transition byte_index < buf.length {
+        requires byte_index <= buffer.length
+        terminates by buffer.length - byte_index {
+        transition byte_index < buffer.length {
             false -> {},
             true -> {
-                buf[byte_index] = value;
-                fill_byte(buf, value, byte_index + 1u64)
+                buffer[byte_index] = value;
+                fill_byte(buffer, value, byte_index + 1u64)
             }
         }
     }
 }
 
 machine ou_digests_equal(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    loop (a, b, 0u64)
+    loop (left_slice, bytes, 0u64)
 
     machine loop(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i >= 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index >= 32u64 {
             true -> true,
             _ -> {
-                transition a[i] != b[i] {
+                transition left_slice[index] != bytes[index] {
                     true -> false,
-                    _ -> loop (a, b, i + 1u64)
+                    _ -> loop (left_slice, bytes, index + 1u64)
                 }
             }
         }
@@ -1689,32 +1689,32 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
         blocks: @mutable [u64],
         inc_off: @mutable [u32],
         inc_src: @mutable [u32],
-        i: u64
+        index: u64
     )
         requires
-        blocks.length == 192u64 && inc_off.length == 193u64 && inc_src.length == 193u64 && i <= 192u64
-        terminates by 192u64 - i {
-        transition i < 192u64 {
+        blocks.length == 192u64 && inc_off.length == 193u64 && inc_src.length == 193u64 && index <= 192u64
+        terminates by 192u64 - index {
+        transition index < 192u64 {
             true -> {
-                blocks[i] = 101u64 + i * 3u64;
-                match i == 0u64 {
+                blocks[index] = 101u64 + index * 3u64;
+                match index == 0u64 {
                     true -> {
                         inc_off[0u64] = 0u32;
                     },
                     _ ->
-                        match i == 1u64 {
+                        match index == 1u64 {
                             true -> {
                                 inc_off[1u64] = 0u32;
                                 inc_src[0u64] = 0u32;
                             },
                             _ ->
-                                match i == 2u64 {
+                                match index == 2u64 {
                                     true -> {
                                         inc_off[2u64] = 1u32;
                                         inc_src[1u64] = 0u32;
                                     },
                                     _ ->
-                                        match i == 3u64 {
+                                        match index == 3u64 {
                                             true -> {
                                                 inc_off[3u64] = 2u32;
                                                 inc_src[2u64] = 1u32;
@@ -1722,15 +1722,15 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
                                                 inc_src[4u64] = 191u32;
                                             },
                                             _ -> {
-                                                let edge_pos: u64 = i + 1u64;
-                                                inc_off[i] = edge_pos as u32;
-                                                inc_src[edge_pos] = (i - 1u64) as u32;
+                                                let edge_pos: u64 = index + 1u64;
+                                                inc_off[index] = edge_pos as u32;
+                                                inc_src[edge_pos] = (index - 1u64) as u32;
                                             }
                                         }
                                 }
                         }
                 };
-                init_192_diamond_loop(blocks, inc_off, inc_src, i + 1u64)
+                init_192_diamond_loop(blocks, inc_off, inc_src, index + 1u64)
             },
             _ -> {}
         }
@@ -1810,23 +1810,23 @@ public machine test_seed_reconstruction_unbounded_over_64(
         blocks: @mutable [|sc|::SeedBlockInput],
         claims: @mutable [|sc|::SeedEntryClaim],
         ops: @mutable [|sc|::SeedOperationPlace],
-        i: u64
+        index: u64
     )
         requires
-        blocks.length == 80u64 && claims.length == 80u64 && ops.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i {
-        match i < 80u64 {
+        blocks.length == 80u64 && claims.length == 80u64 && ops.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        match index < 80u64 {
             false -> {},
             true -> {
-                let rev: u64 = 79u64 - i;
-                blocks[i] = |sc|::SeedBlockInput {
-                    block_id: 10u64 + i,
+                let rev: u64 = 79u64 - index;
+                blocks[index] = |sc|::SeedBlockInput {
+                    block_id: 10u64 + index,
                     parameter_count: 1u64,
                     operation_count: 1u64
                 };
-                claims[i] = |sc|::SeedEntryClaim { input_place: 1000u64 + rev, claim_id: 5000u64 + rev };
-                ops[i] = |sc|::SeedOperationPlace { place_id: 1000u64 + i, has_obligation: true };
-                init_80(blocks, claims, ops, i + 1u64)
+                claims[index] = |sc|::SeedEntryClaim { input_place: 1000u64 + rev, claim_id: 5000u64 + rev };
+                ops[index] = |sc|::SeedOperationPlace { place_id: 1000u64 + index, has_obligation: true };
+                init_80(blocks, claims, ops, index + 1u64)
             }
         }
     }

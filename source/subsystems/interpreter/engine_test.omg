@@ -1053,23 +1053,23 @@ public machine test_launch_indexes_every_published_structural_type(
     machine records(
         input: @mutable |publish|::CanonicalPublishInput,
         field: u64,
-        i: u64
+        index: u64
     )
-        requires i <= |catalog|::MAX_STRUCTURAL_TYPES
-        terminates by |catalog|::MAX_STRUCTURAL_TYPES - i
+        requires index <= |catalog|::MAX_STRUCTURAL_TYPES
+        terminates by |catalog|::MAX_STRUCTURAL_TYPES - index
         crashes? Trap {
-        transition i < |catalog|::MAX_STRUCTURAL_TYPES {
+        transition index < |catalog|::MAX_STRUCTURAL_TYPES {
             false -> {},
             true -> {
                 let name: [u8; 4] = [
                     84,
-                    (48 + i / 100) as u8,
-                    (48 + (i / 10) % 10) as u8,
-                    (48 + i % 10) as u8
+                    (48 + index / 100) as u8,
+                    (48 + (index / 10) % 10) as u8,
+                    (48 + index % 10) as u8
                 ];
                 let start: u64 = |publish|::push_name_bytes(input, @name[..]);
                 require_ok(start < input.name_pool.length);
-                input.structural_fields[i] = |publish|::PublishedStructuralField {
+                input.structural_fields[index] = |publish|::PublishedStructuralField {
                     id: 1,
                     name_start: field,
                     name_len: 1,
@@ -1077,17 +1077,17 @@ public machine test_launch_indexes_every_published_structural_type(
                     field_type: |sfield|::FieldType::Scalar { value: scalar_u8_type() },
                     ..
                 };
-                input.structural_types[i] = |publish|::PublishedStructuralTypeSpec {
-                    id: i + 1,
+                input.structural_types[index] = |publish|::PublishedStructuralTypeSpec {
+                    id: index + 1,
                     name_start: start,
                     name_len: name.length,
                     multiplicity: 1,
                     shape_tag: |stype|::TAG_RECORD_PACKED,
-                    first_field: i,
+                    first_field: index,
                     field_count: 1,
                     ..
                 };
-                records(input, field, i + 1)
+                records(input, field, index + 1)
             }
         }
     }
@@ -1234,9 +1234,9 @@ public machine test_work_exhaustion_preserves_instruction(
             require_ok(|eng|::init(semantic, @summary, @bufs.tables, 1u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let first: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
             require_ok(first.kind == 0u8);
-            let op: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
-            require_ok(op.kind == 2u8);
-            check_exhaustion(op.event, |schedule|::site_operation(303u64), 1u64);
+            let operation: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(operation.kind == 2u8);
+            check_exhaustion(operation.event, |schedule|::site_operation(303u64), 1u64);
             require_ok(bufs.vm.scalar_top == 1u64);
             require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1u64) == |meter|::WORK_OK);
             let second: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
@@ -5771,7 +5771,7 @@ public machine test_literal_call_uses_the_current_machine_declaration(
     exercise(bufs, 1, 20, 20, true, false);
 
     machine exercise(
-        b: @mutable EngineTestBufs,
+        right: @mutable EngineTestBufs,
         destination: u64,
         declared: u64,
         parameter: u64,
@@ -5781,11 +5781,11 @@ public machine test_literal_call_uses_the_current_machine_declaration(
         terminates?
         crashes? Trap {
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
-        _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
-        write_byte_view_type(@mutable writer, b, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+        _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
+        write_byte_view_type(@mutable writer, right, |tags|::ACCESS_SHARED_BORROW, 0, 20);
         write_literal_places(
             @mutable writer,
-            b,
+            right,
             declared,
             1,
             match duplicate {
@@ -5795,56 +5795,56 @@ public machine test_literal_call_uses_the_current_machine_declaration(
             0
         );
         let blocks: u64 = writer.offset;
-        write_block_prefix(@mutable writer, @mutable b.semantic[..], 10, 2);
-        write_byte_literal_op(@mutable writer, @mutable b.semantic[..], 101, destination, "hello");
-        write_record_call(@mutable writer, @mutable b.semantic[..], 102, 2, 1, |tags|::ACCESS_SHARED_BORROW);
-        write_return_unit_terminator(@mutable writer, @mutable b.semantic[..], 901);
-        register_entry_machine(b, 0, blocks, writer.offset);
+        write_block_prefix(@mutable writer, @mutable right.semantic[..], 10, 2);
+        write_byte_literal_op(@mutable writer, @mutable right.semantic[..], 101, destination, "hello");
+        write_record_call(@mutable writer, @mutable right.semantic[..], 102, 2, 1, |tags|::ACCESS_SHARED_BORROW);
+        write_return_unit_terminator(@mutable writer, @mutable right.semantic[..], 901);
+        register_entry_machine(right, 0, blocks, writer.offset);
         let params: u64 = writer.offset;
-        write_record_parameter(@mutable writer, @mutable b.semantic[..], parameter, 0, |tags|::ACCESS_SHARED_BORROW);
+        write_record_parameter(@mutable writer, @mutable right.semantic[..], parameter, 0, |tags|::ACCESS_SHARED_BORROW);
         let helper: u64 = writer.offset;
-        write_block_prefix(@mutable writer, @mutable b.semantic[..], 10, 0);
-        write_return_unit_terminator(@mutable writer, @mutable b.semantic[..], 902);
-        b.tables.machines[1] = b.tables.machines[0];
-        b.tables.machines[1].body.machine_id = 2;
-        b.tables.machines[1].body.blocks_start = helper;
-        b.tables.machines[1].body.blocks_end = writer.offset;
-        b.tables.machines[1].contract.structural_parameters_start = params;
-        b.tables.machines[1].contract.structural_parameter_count = 1;
+        write_block_prefix(@mutable writer, @mutable right.semantic[..], 10, 0);
+        write_return_unit_terminator(@mutable writer, @mutable right.semantic[..], 902);
+        right.tables.machines[1] = right.tables.machines[0];
+        right.tables.machines[1].body.machine_id = 2;
+        right.tables.machines[1].body.blocks_start = helper;
+        right.tables.machines[1].body.blocks_end = writer.offset;
+        right.tables.machines[1].contract.structural_parameters_start = params;
+        right.tables.machines[1].contract.structural_parameter_count = 1;
         let length: u64 = writer.offset;
         transition length <= 4096u64 {
             false -> {
                 crash Trap;
             },
             true -> {
-                let semantic: @[u8] = @b.semantic[..length];
+                let semantic: @[u8] = @right.semantic[..length];
                 mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
                 summary.counts.machine_count = 2;
                 summary.counts.structural_type_count = 1;
-                require_ok(|eng|::init(semantic, @summary, @b.tables, 100, @mutable b.vm) == |eng|::INIT_OK);
-                let literal: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @b.tables, @mutable b.vm);
+                require_ok(|eng|::init(semantic, @summary, @right.tables, 100, @mutable right.vm) == |eng|::INIT_OK);
+                let literal: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @right.tables, @mutable right.vm);
                 transition destination == 1 && declared == 20 && !duplicate {
                     false -> {
                         require_ok(!accepted && literal.kind == 2 && is_malformed(literal.event));
-                        require_ok(!|st|::frame_get_place(@b.vm, destination).found);
+                        require_ok(!|st|::frame_get_place(@right.vm, destination).found);
                     },
                     true -> {
                         require_ok(literal.kind == 0);
-                        let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @b.tables, @mutable b.vm);
+                        let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @right.tables, @mutable right.vm);
                         transition accepted {
                             false -> require_ok(call.kind == 2 && is_malformed(call.event)),
                             true -> {
                                 require_ok(call.kind == 1);
-                                let arg: |st|::PlaceLookupResult = |st|::frame_get_place(@b.vm, 8);
+                                let arg: |st|::PlaceLookupResult = |st|::frame_get_place(@right.vm, 8);
                                 require_ok(arg.found && arg.binding.type_id == 20 && arg.binding.access == |tags|::ACCESS_SHARED_BORROW);
                                 require_ok(arg.binding.len == 5);
-                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 0).val.lo == 104);
-                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 1).val.lo == 101);
-                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 2).val.lo == 108);
-                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 3).val.lo == 108);
-                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 4).val.lo == 111);
-                                require_ok(|eng|::exec_terminator(semantic, @summary, @b.tables, @mutable b.vm).kind == 0);
-                                let exit: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @b.tables, @mutable b.vm);
+                                require_ok(|st|::read_place_byte_at(semantic, @right.vm, arg.binding, 0).val.lo == 104);
+                                require_ok(|st|::read_place_byte_at(semantic, @right.vm, arg.binding, 1).val.lo == 101);
+                                require_ok(|st|::read_place_byte_at(semantic, @right.vm, arg.binding, 2).val.lo == 108);
+                                require_ok(|st|::read_place_byte_at(semantic, @right.vm, arg.binding, 3).val.lo == 108);
+                                require_ok(|st|::read_place_byte_at(semantic, @right.vm, arg.binding, 4).val.lo == 111);
+                                require_ok(|eng|::exec_terminator(semantic, @summary, @right.tables, @mutable right.vm).kind == 0);
+                                let exit: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @right.tables, @mutable right.vm);
                                 require_ok(exit.kind == 2 && is_complete_unit(exit.event));
                             }
                         }

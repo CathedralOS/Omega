@@ -277,20 +277,20 @@ public machine test_rollback_and_sticky_overflow_status()
 
 machine fill_grants_12(
     grants: @mutable [|enc|::RestrictedBuildGrant],
-    idx: u64
+    index: u64
 )
-    requires grants.length == 12u64 && idx <= 12u64
-    terminates by 12u64 - idx {
-    transition idx < 12u64 {
+    requires grants.length == 12u64 && index <= 12u64
+    terminates by 12u64 - index {
+    transition index < 12u64 {
         false -> {},
         true -> {
-            grants[idx] = |enc|::RestrictedBuildGrant {
+            grants[index] = |enc|::RestrictedBuildGrant {
                 root_kind: |enc|::GRANT_ROOT_OTHER,
-                other_identity: (100u64 + idx) as u32,
-                narrowed: (idx % 2u64) == 0u64,
-                captured: (idx % 3u64) == 0u64
+                other_identity: (100u64 + index) as u32,
+                narrowed: (index % 2u64) == 0u64,
+                captured: (index % 3u64) == 0u64
             };
-            fill_grants_12(grants, idx + 1u64)
+            fill_grants_12(grants, index + 1u64)
         }
     }
 }
@@ -298,47 +298,47 @@ machine fill_grants_12(
 machine fill_domain_atoms_20_csr(
     atoms: @mutable [|enc|::DomainRequirementAtomSlice],
     routes: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires atoms.length == 20u64 && routes.length == 120u64 && idx <= 20u64
-    terminates by 20u64 - idx {
-    transition idx < 20u64 {
+    requires atoms.length == 20u64 && routes.length == 120u64 && index <= 20u64
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         false -> {},
         true -> {
             // 20 atoms (> fixed 8), 6 routes per atom (> fixed 4), flat CSR of 120 u64 routes.
-            let rbase: u64 = idx * 6u64;
+            let rbase: u64 = index * 6u64;
             routes[rbase + 0u64] = 1000u64 + rbase + 0u64;
             routes[rbase + 1u64] = 1000u64 + rbase + 1u64;
             routes[rbase + 2u64] = 1000u64 + rbase + 2u64;
             routes[rbase + 3u64] = 1000u64 + rbase + 3u64;
             routes[rbase + 4u64] = 1000u64 + rbase + 4u64;
             routes[rbase + 5u64] = 1000u64 + rbase + 5u64;
-            atoms[idx] = |enc|::DomainRequirementAtomSlice {
-                declaration_nominal_id: 500u64 + idx,
+            atoms[index] = |enc|::DomainRequirementAtomSlice {
+                declaration_nominal_id: 500u64 + index,
                 has_issuance: true,
                 route_start: rbase,
                 route_count: 6u64
             };
-            fill_domain_atoms_20_csr(atoms, routes, idx + 1u64)
+            fill_domain_atoms_20_csr(atoms, routes, index + 1u64)
         }
     }
 }
 
 machine fill_domain_uses_120(
     uses: @mutable [|enc|::DomainUse],
-    idx: u64
+    index: u64
 )
-    requires uses.length == 120u64 && idx <= 120u64
-    terminates by 120u64 - idx {
-    transition idx < 120u64 {
+    requires uses.length == 120u64 && index <= 120u64
+    terminates by 120u64 - index {
+    transition index < 120u64 {
         false -> {},
         true -> {
-            uses[idx] = |enc|::DomainUse {
-                owner_nominal_id: 2000u64 + idx,
-                position_tag: (idx % 4u64) as u8,
-                at_boundary_or_service: (idx % 2u64) == 0u64
+            uses[index] = |enc|::DomainUse {
+                owner_nominal_id: 2000u64 + index,
+                position_tag: (index % 4u64) as u8,
+                at_boundary_or_service: (index % 2u64) == 0u64
             };
-            fill_domain_uses_120(uses, idx + 1u64)
+            fill_domain_uses_120(uses, index + 1u64)
         }
     }
 }
@@ -466,10 +466,10 @@ public machine test_required_outputs_csr_encode_and_direct_flat_decode()
     assert_true(pool_state.status == |enc|::ENC_OK && pool_state.count == 5u64 && pool_state.byte_len == 62u64);
     assert_true(|enc|::required_outputs_validate(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64));
 
-    let r0: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 0u64);
-    assert_true(r0.valid && r0.start == 0u64 && r0.end == 25u64);
-    let r1: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 1u64);
-    assert_true(r1.valid && r1.start == 25u64 && r1.end == 25u64);
+    let first_value: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 0u64);
+    assert_true(first_value.valid && first_value.start == 0u64 && first_value.end == 25u64);
+    let second_value: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 1u64);
+    assert_true(second_value.valid && second_value.start == 25u64 && second_value.end == 25u64);
     let r4: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 4u64);
     assert_true(r4.valid && r4.start == 57u64 && r4.end == 62u64);
     assert_true(!|enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 5u64).valid);

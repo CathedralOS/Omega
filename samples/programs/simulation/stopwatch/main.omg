@@ -168,10 +168,10 @@ machine send(
 
     machine do_tick(
         main: @mutable Main,
-        n: i32 in |numeric_policy|::Saturating
+        count: i32 in |numeric_policy|::Saturating
     ) {
-        main.watch.elapsed = main.watch.elapsed + n;
-        main.watch.total = main.watch.total + n;
+        main.watch.elapsed = main.watch.elapsed + count;
+        main.watch.total = main.watch.total + count;
     }
 
     machine do_lap(

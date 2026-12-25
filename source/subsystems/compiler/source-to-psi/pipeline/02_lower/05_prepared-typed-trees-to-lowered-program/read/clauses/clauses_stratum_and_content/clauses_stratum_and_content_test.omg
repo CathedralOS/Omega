@@ -255,8 +255,8 @@ public machine test_content_equation_residuals_and_terms()
     ];
     mutable parts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     // 0 = residual(3, 1) -> whole = 3, parts = [0, 1].
-    let u: |cc|::ResidualUnwrapResult = |cc|::normalize_content_equation(@nodes[..], 0u64, 2u64, @mutable parts[..]);
-    assert_true(u.status == |cc|::CC_OK && u.whole_expr == 3u64 && u.part_count == 2u64 && parts[0u64] == 0u64 && parts[1u64] == 1u64);
+    let unit_value: |cc|::ResidualUnwrapResult = |cc|::normalize_content_equation(@nodes[..], 0u64, 2u64, @mutable parts[..]);
+    assert_true(unit_value.status == |cc|::CC_OK && unit_value.whole_expr == 3u64 && unit_value.part_count == 2u64 && parts[0u64] == 0u64 && parts[1u64] == 1u64);
     // Positive twin: chained residual(residual(3, 1), 0) = 1 -> whole = 3, parts = [1, 0, 1].
     let chained: |cc|::ResidualUnwrapResult = |cc|::normalize_content_equation(@nodes[..], 4u64, 1u64, @mutable parts[..]);
     assert_true(chained.status == |cc|::CC_OK && chained.whole_expr == 3u64 && chained.part_count == 3u64 && parts[0u64] == 1u64 && parts[1u64] == 0u64
@@ -393,52 +393,52 @@ public machine test_clauses_stratum_and_content_entrypoints_wiring()
 machine fill_chain_decls_and_edges(
     decls: @mutable [|ps|::DataDeclRow],
     edges: @mutable [|ps|::FieldEdgeRow],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= decls.length && count <= edges.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= decls.length && count <= edges.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            decls[idx] = |ps|::DataDeclRow {
-                edge_start: idx,
+            decls[index] = |ps|::DataDeclRow {
+                edge_start: index,
                 edge_len: 1u64,
                 is_checked_shape: true,
                 has_machine_binder: false,
                 quotient_carrier_decl: |ps|::NO_DECL
             };
-            let next_target: u64 = match idx + 1u64 < count {
-                true -> idx + 1u64,
+            let next_target: u64 = match index + 1u64 < count {
+                true -> index + 1u64,
                 false -> 0u64
             };
-            edges[idx] = |ps|::FieldEdgeRow {
+            edges[index] = |ps|::FieldEdgeRow {
                 is_erased: false,
                 is_universe: false,
                 target_decl: next_target
             };
-            fill_chain_decls_and_edges(decls, edges, idx + 1u64, count)
+            fill_chain_decls_and_edges(decls, edges, index + 1u64, count)
         }
     }
 }
 
 machine fill_proof_machine_chain(
     machines: @mutable [|ps|::MachineStratumSpec],
-    idx: u64,
+    index: u64,
     count: u64,
     root_is_proof: bool8
 )
-    requires count <= machines.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= machines.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let is_root: bool8 = idx == 0u64;
+            let is_root: bool8 = index == 0u64;
             let parent: u64 = match is_root {
                 true -> |ps|::NO_DECL,
-                false -> idx - 1u64
+                false -> index - 1u64
             };
-            machines[idx] = |ps|::MachineStratumSpec {
+            machines[index] = |ps|::MachineStratumSpec {
                 has_entry: true,
                 return_valid: true,
                 return_is_proof: is_root && root_is_proof,
@@ -450,39 +450,39 @@ machine fill_proof_machine_chain(
                 states_identity_of_proof: false,
                 enclosing_machine_idx: parent
             };
-            fill_proof_machine_chain(machines, idx + 1u64, count, root_is_proof)
+            fill_proof_machine_chain(machines, index + 1u64, count, root_is_proof)
         }
     }
 }
 
 machine fill_bool_slice(
-    buf: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    buffer: @mutable [bool8],
+    value: bool8,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_bool_slice(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_bool_slice(buffer, value, index + 1u64)
         }
     }
 }
 
 machine fill_u64_slice(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_u64_slice(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u64_slice(buffer, value, index + 1u64)
         }
     }
 }

@@ -466,16 +466,16 @@ public machine test_wired_all_selected_program_entrypoints(
 machine init_unbounded_abi_roster(
     abis: @mutable [|pc|::FunctionAbiContractRowCsr],
     pubs: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires abis.length == 24u64 && pubs.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    requires abis.length == 24u64 && pubs.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            let mid: u64 = 100u64 + i * 10u64;
-            abis[i] = make_valid_csr_row(mid, 0u64, 0x1000u64 + i);
-            pubs[i] = mid;
-            init_unbounded_abi_roster(abis, pubs, i + 1u64)
+            let mid: u64 = 100u64 + index * 10u64;
+            abis[index] = make_valid_csr_row(mid, 0u64, 0x1000u64 + index);
+            pubs[index] = mid;
+            init_unbounded_abi_roster(abis, pubs, index + 1u64)
         },
         _ -> {}
     }
@@ -491,12 +491,12 @@ machine insert_reverse_inlined_callees(
     transition remaining == 0u64 {
         true -> true,
         _ -> {
-            let rec: |pc|::InlinedCalleeRecord = |pc|::InlinedCalleeRecord {
+            let record: |pc|::InlinedCalleeRecord = |pc|::InlinedCalleeRecord {
                 callee_machine_id: 200u64 + remaining,
                 caller_machine_id: 100u64,
                 call_operation_id: remaining
             };
-            let ok: bool8 = |prog_ep|::prog_contracts_record_inlined_callee_slice(callees, count, rec);
+            let ok: bool8 = |prog_ep|::prog_contracts_record_inlined_callee_slice(callees, count, record);
             match ok {
                 false -> false,
                 true -> insert_reverse_inlined_callees(callees, count, remaining - 1u64)
@@ -591,32 +591,32 @@ public machine test_contracts_unbounded_slices(
 
 machine init_csr_params_16(
     params: @mutable [|pc|::EntryParamContract],
-    i: u64
+    index: u64
 )
-    requires params.length == 20u64 && i <= 16u64
-    terminates by 16u64 - i {
-    transition i < 16u64 {
+    requires params.length == 20u64 && index <= 16u64
+    terminates by 16u64 - index {
+    transition index < 16u64 {
         false -> {},
         true -> {
-            match i % 3u64 == 0u64 {
+            match index % 3u64 == 0u64 {
                 true -> {
-                    params[i] = |pc|::EntryParamContract {
+                    params[index] = |pc|::EntryParamContract {
                         value_class: |pc|::VALUE_CLASS_ORDINARY,
                         has_codec: true,
                         codec_word: 0u64
                     };
                 },
                 false ->
-                    match i % 3u64 == 1u64 {
+                    match index % 3u64 == 1u64 {
                         true -> {
-                            params[i] = |pc|::EntryParamContract {
+                            params[index] = |pc|::EntryParamContract {
                                 value_class: |pc|::VALUE_CLASS_BORROWED_SCALAR_REF,
                                 has_codec: true,
                                 codec_word: 8u64
                             };
                         },
                         false -> {
-                            params[i] = |pc|::EntryParamContract {
+                            params[index] = |pc|::EntryParamContract {
                                 value_class: |pc|::VALUE_CLASS_BORROWED_SCALAR_REF,
                                 has_codec: false,
                                 codec_word: 0u64
@@ -624,7 +624,7 @@ machine init_csr_params_16(
                         }
                     }
             };
-            init_csr_params_16(params, i + 1u64)
+            init_csr_params_16(params, index + 1u64)
         }
     }
 }
@@ -632,32 +632,32 @@ machine init_csr_params_16(
 machine init_csr_abis_20(
     abis: @mutable [|pc|::FunctionAbiContractRowCsr],
     pubs: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires abis.length == 20u64 && pubs.length == 20u64 && i <= 20u64
-    terminates by 20u64 - i {
-    transition i < 20u64 {
+    requires abis.length == 20u64 && pubs.length == 20u64 && index <= 20u64
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         false -> {},
         true -> {
-            let mid: u64 = 100u64 + i * 10u64;
-            let p_start: u64 = match i == 0u64 {
+            let mid: u64 = 100u64 + index * 10u64;
+            let p_start: u64 = match index == 0u64 {
                 true -> 0u64,
                 false -> 16u64
             };
-            let p_cnt: u64 = match i == 0u64 {
+            let p_cnt: u64 = match index == 0u64 {
                 true -> 16u64,
                 false -> 2u64
             };
-            abis[i] = |pc|::FunctionAbiContractRowCsr {
+            abis[index] = |pc|::FunctionAbiContractRowCsr {
                 machine_id: mid,
                 param_start: p_start,
                 param_count: p_cnt,
                 codec_count: p_cnt,
                 has_unclosed_scalar: false,
-                row_digest: 0x2000u64 + i
+                row_digest: 0x2000u64 + index
             };
-            pubs[i] = mid;
-            init_csr_abis_20(abis, pubs, i + 1u64)
+            pubs[index] = mid;
+            init_csr_abis_20(abis, pubs, index + 1u64)
         }
     }
 }

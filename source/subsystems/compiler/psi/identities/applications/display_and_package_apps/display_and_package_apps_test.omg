@@ -42,13 +42,13 @@ public machine test_callable_display_call_parsing_and_top_level_splitter()
     let list_bytes: [u8; 13] = [
         97u8, 40u8, 49u8, 44u8, 50u8, 41u8, 44u8, 98u8, 92u8, 44u8, 99u8, 44u8, 100u8
     ];
-    let p1: |cdp|::TopLevelPartResult = |cdp|::next_top_level_part(@list_bytes[..], 0u64, false);
-    require_true(p1.has_part);
-    require_true(p1.part_start == 0u64);
-    require_true(p1.part_end == 6u64);
-    require_true(!p1.next_done);
+    let second_param: |cdp|::TopLevelPartResult = |cdp|::next_top_level_part(@list_bytes[..], 0u64, false);
+    require_true(second_param.has_part);
+    require_true(second_param.part_start == 0u64);
+    require_true(second_param.part_end == 6u64);
+    require_true(!second_param.next_done);
 
-    let p2: |cdp|::TopLevelPartResult = |cdp|::next_top_level_part(@list_bytes[..], p1.next_offset, p1.next_done);
+    let p2: |cdp|::TopLevelPartResult = |cdp|::next_top_level_part(@list_bytes[..], second_param.next_offset, second_param.next_done);
     require_true(p2.has_part);
     require_true(p2.part_start == 7u64);
     require_true(p2.part_end == 11u64);

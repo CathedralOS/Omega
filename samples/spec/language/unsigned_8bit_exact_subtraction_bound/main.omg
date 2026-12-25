@@ -15,8 +15,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: u8 = evaluate(140u8, 30u8);
-    transition res == 100 {
+    let outcome: u8 = evaluate(140u8, 30u8);
+    transition outcome == 100 {
         true -> done(),
         _ -> bad()
     }

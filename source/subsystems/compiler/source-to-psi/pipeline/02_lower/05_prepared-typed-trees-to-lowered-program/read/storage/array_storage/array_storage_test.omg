@@ -508,43 +508,43 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
 
     machine init_extent_chain(
         nodes: @mutable [|ex|::ExtentTypeNode],
-        idx: u64
+        index: u64
     )
         requires nodes.length == 400u64
-        requires idx <= 399u64
-        terminates by 399u64 - idx {
-        transition idx < 399u64 {
+        requires index <= 399u64
+        terminates by 399u64 - index {
+        transition index < 399u64 {
             false -> {},
             true -> {
-                nodes[idx] = |ex|::ExtentTypeNode {
+                nodes[index] = |ex|::ExtentTypeNode {
                     kind: |ex|::TNODE_UNARY_WRAP,
                     identity_hash: 0u64,
-                    child: idx + 1u64,
+                    child: index + 1u64,
                     fields_start: 0u64,
                     fields_len: 0u64
                 };
-                init_extent_chain(nodes, idx + 1u64)
+                init_extent_chain(nodes, index + 1u64)
             }
         }
     }
 
     machine init_array_chain(
         records: @mutable [|at|::StorageRecordDesc],
-        idx: u64,
+        index: u64,
         end: u64,
         leaf_id: u64
     )
         requires records.length == 102u64
-        requires idx <= end && end <= 100u64
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= 100u64
+        terminates by end - index {
+        transition index < end {
             false -> {},
             true -> {
-                let next_elem: u64 = match idx + 1u64 == end {
+                let next_elem: u64 = match index + 1u64 == end {
                     true -> leaf_id,
-                    false -> idx + 1u64
+                    false -> index + 1u64
                 };
-                records[idx] = |at|::StorageRecordDesc {
+                records[index] = |at|::StorageRecordDesc {
                     shape: |at|::SHAPE_FIXED_ARRAY,
                     declaration_valid: false,
                     declaration_sym: 0u64,
@@ -559,7 +559,7 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
                     fields_start: 0u64,
                     fields_len: 0u64
                 };
-                init_array_chain(records, idx + 1u64, end, leaf_id)
+                init_array_chain(records, index + 1u64, end, leaf_id)
             }
         }
     }

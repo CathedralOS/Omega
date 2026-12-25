@@ -903,20 +903,20 @@ public machine test_unbounded_loop_defs_and_sorted_access_pruning()
     require_true(res_bad.sorted_ok == 0u64 && res_bad.kept_count == 0u64);
 
     machine fill_accesses(
-        dst: @mutable [|wpa|::MemoryAccessEntry],
-        i: u64
+        destination: @mutable [|wpa|::MemoryAccessEntry],
+        index: u64
     )
-        requires dst.length == 24u64 && i <= dst.length
-        terminates by dst.length - i {
-        transition i < dst.length {
+        requires destination.length == 24u64 && index <= destination.length
+        terminates by destination.length - index {
+        transition index < destination.length {
             true -> {
-                dst[i] = |wpa|::MemoryAccessEntry {
-                    instruction_id: i as u32,
+                destination[index] = |wpa|::MemoryAccessEntry {
+                    instruction_id: index as u32,
                     role: 0u8,
                     slot_id: 0u32,
-                    place_id: i as u32
+                    place_id: index as u32
                 };
-                fill_accesses(dst, i + 1u64)
+                fill_accesses(destination, index + 1u64)
             },
             false -> {}
         }

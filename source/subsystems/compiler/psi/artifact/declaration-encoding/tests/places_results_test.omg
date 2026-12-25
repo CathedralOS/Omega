@@ -87,17 +87,17 @@ public machine test_integer_width_boundaries()
     assert_check(bufs.wire_buf[6] == 0 && bufs.wire_buf[7] == 16);
 
     machine check_width(
-        r: @mutable |w|::WireReader,
+        reader: @mutable |w|::WireReader,
         input: @[u8],
         out: @mutable |w|::WireWriter,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         kind: u8,
         bits: u16
     )
         crashes? Trap {
-        let scalar: |pl|::ReadScalarTypeResult = |pl|::decode_scalar_type_wire(r, input);
+        let scalar: |pl|::ReadScalarTypeResult = |pl|::decode_scalar_type_wire(reader, input);
         assert_check(scalar.status == |err|::CODEC_OK && scalar.value.sub_tag == kind && scalar.value.width_bits == bits);
-        assert_check(|pl|::encode_scalar_type_wire(out, buf, scalar.value) == |err|::CODEC_OK && out.offset == r.offset);
+        assert_check(|pl|::encode_scalar_type_wire(out, buffer, scalar.value) == |err|::CODEC_OK && out.offset == reader.offset);
     }
 }
 

@@ -56,18 +56,18 @@ public machine test_values_calls_and_integer_arithmetic()
     require_true(|val|::func_result_is_structural(|val|::func_result_structural(11u64, 1u8)));
 
     // Call target canonical bytes (Machine = 9B tag 0, Callable = 17B tag 2).
-    mutable buf: [u8; 20];
+    mutable buffer: [u8; 20];
     let tm: |calls|::AbstractCallTarget = |calls|::call_target_machine(258u64);
     require_true(|calls|::call_target_machine_id(tm).some && |calls|::call_target_machine_id(tm).value == 258u64);
     require_true(!|calls|::call_target_operand_type(tm).some);
-    let rm: |calls|::CanonicalBytesResult = |calls|::call_target_canonical_bytes(tm, @mutable buf[..]);
-    require_true(rm.ok && rm.len == 9u64 && buf[0u64] == 0u8 && buf[1u64] == 2u8 && buf[2u64] == 1u8);
+    let rm: |calls|::CanonicalBytesResult = |calls|::call_target_canonical_bytes(tm, @mutable buffer[..]);
+    require_true(rm.ok && rm.len == 9u64 && buffer[0u64] == 0u8 && buffer[1u64] == 2u8 && buffer[2u64] == 1u8);
 
     let tc: |calls|::AbstractCallTarget = |calls|::call_target_callable(5u64, 99u64);
     require_true(|calls|::call_target_selector(tc).some && |calls|::call_target_selector(tc).value == 5u64);
     require_true(|calls|::call_target_operand_type(tc).some && |calls|::call_target_operand_type(tc).value.callable_contract_id == 99u64);
-    let rc: |calls|::CanonicalBytesResult = |calls|::call_target_canonical_bytes(tc, @mutable buf[..]);
-    require_true(rc.ok && rc.len == 17u64 && buf[0u64] == 2u8 && buf[1u64] == 5u8 && buf[9u64] == 99u8);
+    let rc: |calls|::CanonicalBytesResult = |calls|::call_target_canonical_bytes(tc, @mutable buffer[..]);
+    require_true(rc.ok && rc.len == 17u64 && buffer[0u64] == 2u8 && buffer[1u64] == 5u8 && buffer[9u64] == 99u8);
 
     // IntegerArithmetic obligation invariants.
     require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_ADD, 0u64).some);
@@ -154,7 +154,7 @@ public machine test_stores_references_and_lifecycles()
     require_true(!|ss|::store_dest_borrowed_parameter(d_unknown_access));
 
     // AccessLifecycleOperands ownership role checks (mirrors Rust tests).
-    let a1: |al|::StructuralArgRef = |al|::StructuralArgRef {
+    let second_arg: |al|::StructuralArgRef = |al|::StructuralArgRef {
         place: 1u64,
         access: |ss|::STRUCT_ACCESS_OWNED,
         path_start: 0u64,
@@ -185,7 +185,7 @@ public machine test_stores_references_and_lifecycles()
         path_len: 0u64
     };
 
-    let owned_args: [|al|::StructuralArgRef; 2] = [a1, a3];
+    let owned_args: [|al|::StructuralArgRef; 2] = [second_arg, a3];
     let wrong_profile: [|al|::StructuralArgRef; 2] = [a4, a_mut];
     let view_args_mut: [|al|::StructuralArgRef; 2] = [a_mut, a3];
     let view_args_shared: [|al|::StructuralArgRef; 2] = [a4, a3];
@@ -231,6 +231,6 @@ public machine test_reference_call_arithmetic_and_store_operands()
         producer_or_block: 0u64
     };
     require_true(!|ss|::store_dest_borrowed_parameter(dest));
-    let res: |val|::AbstractResult = |val|::abstract_result_empty();
-    require_true(res.value == 0u64);
+    let outcome: |val|::AbstractResult = |val|::abstract_result_empty();
+    require_true(outcome.value == 0u64);
 }

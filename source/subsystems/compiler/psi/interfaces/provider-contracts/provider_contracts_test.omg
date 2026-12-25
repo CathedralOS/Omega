@@ -188,7 +188,7 @@ public machine family_tuple_fingerprint_test()
 public machine external_provider_and_numeric_intrinsic_test()
     satisfies PsiInterfacesProviderContractsTests::run
     crashes? Trap {
-    mutable p: |ext|::ExternalProviderSummary = |ext|::ExternalProviderSummary {
+    mutable position: |ext|::ExternalProviderSummary = |ext|::ExternalProviderSummary {
         has_sealed_intrinsic: false,
         has_numeric_intrinsic: true,
         numeric_signature_valid: true,
@@ -203,16 +203,16 @@ public machine external_provider_and_numeric_intrinsic_test()
         provider_ids_present: true,
         binding_kind: |ext|::BINDING_COMPILER_INTRINSIC
     };
-    let ok_p: bool8 = |ext|::validate_external_provider(p);
+    let ok_p: bool8 = |ext|::validate_external_provider(position);
 
-    p.binding_kind = 99u8;
-    let bad_binding: bool8 = !|ext|::validate_external_provider(p);
-    p.binding_kind = |ext|::BINDING_COMPILER_INTRINSIC;
+    position.binding_kind = 99u8;
+    let bad_binding: bool8 = !|ext|::validate_external_provider(position);
+    position.binding_kind = |ext|::BINDING_COMPILER_INTRINSIC;
 
-    p.has_requirement_schema = false;
-    let bad_no_schema: bool8 = !|ext|::validate_external_provider(p);
+    position.has_requirement_schema = false;
+    let bad_no_schema: bool8 = !|ext|::validate_external_provider(position);
 
-    mutable num: |ext|::NumericBoundaryCheck = |ext|::NumericBoundaryCheck {
+    mutable number: |ext|::NumericBoundaryCheck = |ext|::NumericBoundaryCheck {
         has_numeric_intrinsic: true,
         signature_supported: true,
         is_callable_role: true,
@@ -228,12 +228,12 @@ public machine external_provider_and_numeric_intrinsic_test()
         result_structural_is_float_class: true,
         expected_result_kind: |ext|::NUM_RES_FLOAT_CLASS
     };
-    let ok_num: bool8 = |ext|::validate_numeric_intrinsic(num);
-    num.expected_result_kind = 99u8;
-    let bad_res_kind: bool8 = !|ext|::validate_numeric_intrinsic(num);
-    num.expected_result_kind = |ext|::NUM_RES_FLOAT_CLASS;
-    num.result_structural_is_float_class = false;
-    let bad_num: bool8 = !|ext|::validate_numeric_intrinsic(num);
+    let ok_num: bool8 = |ext|::validate_numeric_intrinsic(number);
+    number.expected_result_kind = 99u8;
+    let bad_res_kind: bool8 = !|ext|::validate_numeric_intrinsic(number);
+    number.expected_result_kind = |ext|::NUM_RES_FLOAT_CLASS;
+    number.result_structural_is_float_class = false;
+    let bad_num: bool8 = !|ext|::validate_numeric_intrinsic(number);
 
     require_true(ok_p && bad_binding && bad_no_schema && ok_num && bad_res_kind && bad_num);
 }
@@ -278,7 +278,7 @@ public machine numeric_intrinsic_signature_validation_test()
         result_kind: |ni|::NumericResultKind::Primitive,
         result_primitive: f64_ty
     };
-    mutable b: |ni|::BoundaryMachineSummary = |ni|::BoundaryMachineSummary {
+    mutable right: |ni|::BoundaryMachineSummary = |ni|::BoundaryMachineSummary {
         has_numeric_intrinsic: true,
         role: |ni|::BoundaryDeclarationRole::Callable,
         completion: |ni|::BoundaryCompletion::NormalReturn,
@@ -288,10 +288,10 @@ public machine numeric_intrinsic_signature_validation_test()
         result_scalar: f64_ty,
         result_structural_type: 0u32
     };
-    let ok_prim: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_two_f64[..], sig_prim, @structs[..]) == |ni|::NUMERIC_SIG_OK;
-    let bad_param_ty: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_mixed[..], sig_prim, @structs[..]) == |ni|::NUMERIC_SIG_ERR_PARAMETER;
-    b.result_scalar = f32_ty;
-    let bad_res_ty: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_two_f64[..], sig_prim, @structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
+    let ok_prim: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_two_f64[..], sig_prim, @structs[..]) == |ni|::NUMERIC_SIG_OK;
+    let bad_param_ty: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_mixed[..], sig_prim, @structs[..]) == |ni|::NUMERIC_SIG_ERR_PARAMETER;
+    right.result_scalar = f32_ty;
+    let bad_res_ty: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_two_f64[..], sig_prim, @structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
 
     // 2. Boolean result positive + non-callable negative twin.
     let sig_bool: |ni|::NumericIntrinsicSignature = |ni|::NumericIntrinsicSignature {
@@ -301,11 +301,11 @@ public machine numeric_intrinsic_signature_validation_test()
         result_kind: |ni|::NumericResultKind::Boolean,
         result_primitive: bool_ty
     };
-    b.result_scalar = bool_ty;
-    let ok_bool: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_bool, @structs[..]) == |ni|::NUMERIC_SIG_OK;
-    b.has_attachment = true;
-    let bad_attach: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_bool, @structs[..]) == |ni|::NUMERIC_SIG_ERR_PARAMETER;
-    b.has_attachment = false;
+    right.result_scalar = bool_ty;
+    let ok_bool: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_one_f64[..], sig_bool, @structs[..]) == |ni|::NUMERIC_SIG_OK;
+    right.has_attachment = true;
+    let bad_attach: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_one_f64[..], sig_bool, @structs[..]) == |ni|::NUMERIC_SIG_ERR_PARAMETER;
+    right.has_attachment = false;
 
     // 3. FloatClass structural result positive + wrong shape / duplicate ID negative twins + unsupported twin.
     let sig_class: |ni|::NumericIntrinsicSignature = |ni|::NumericIntrinsicSignature {
@@ -315,12 +315,12 @@ public machine numeric_intrinsic_signature_validation_test()
         result_kind: |ni|::NumericResultKind::FloatClass,
         result_primitive: f64_ty
     };
-    b.result_kind = |ni|::BoundaryResultKind::Structural;
-    b.result_structural_type = 10u32;
-    let ok_class: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_class, @structs[..]) == |ni|::NUMERIC_SIG_OK;
-    let bad_dup_class: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_class, @dup_structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
-    b.result_structural_type = 11u32;
-    let bad_class: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_class, @structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
+    right.result_kind = |ni|::BoundaryResultKind::Structural;
+    right.result_structural_type = 10u32;
+    let ok_class: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_one_f64[..], sig_class, @structs[..]) == |ni|::NUMERIC_SIG_OK;
+    let bad_dup_class: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_one_f64[..], sig_class, @dup_structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
+    right.result_structural_type = 11u32;
+    let bad_class: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_one_f64[..], sig_class, @structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
 
     let sig_unsup: |ni|::NumericIntrinsicSignature = |ni|::NumericIntrinsicSignature {
         supported: false,
@@ -329,11 +329,11 @@ public machine numeric_intrinsic_signature_validation_test()
         result_kind: |ni|::NumericResultKind::Boolean,
         result_primitive: bool_ty
     };
-    let bad_unsup: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_unsup, @structs[..]) == |ni|::NUMERIC_SIG_ERR_UNSUPPORTED;
+    let bad_unsup: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_one_f64[..], sig_unsup, @structs[..]) == |ni|::NUMERIC_SIG_ERR_UNSUPPORTED;
 
     // 4. Non-intrinsic boundary always succeeds even if signature is unsupported.
-    b.has_numeric_intrinsic = false;
-    let ok_non_intrinsic: bool8 = |ni|::validate_numeric_intrinsic_signature(b, @params_mixed[..], sig_unsup, @structs[..]) == |ni|::NUMERIC_SIG_OK;
+    right.has_numeric_intrinsic = false;
+    let ok_non_intrinsic: bool8 = |ni|::validate_numeric_intrinsic_signature(right, @params_mixed[..], sig_unsup, @structs[..]) == |ni|::NUMERIC_SIG_OK;
 
     require_true(ok_prim && bad_param_ty && bad_res_ty && ok_bool && bad_attach && ok_class && bad_dup_class && bad_class && bad_unsup && ok_non_intrinsic);
 }
@@ -348,7 +348,7 @@ public machine provider_records_and_ordering_test()
     let nonempty_sig: |prov|::ProviderSignature = |prov|::ProviderSignature { params_start: 0u64, params_len: 1u64 };
 
     let pool: [u32; 4] = [3u32, 7u32, 3u32, 9u32];
-    let r0: |prov|::RequiredProviderInstance = |prov|::RequiredProviderInstance {
+    let first_value: |prov|::RequiredProviderInstance = |prov|::RequiredProviderInstance {
         requirement_identity: 1u32,
         candidate_identity: 2u32,
         declaration_application: 3u32,
@@ -356,7 +356,7 @@ public machine provider_records_and_ordering_test()
         receiving_region_args_start: 0u64,
         receiving_region_args_len: 2u64
     };
-    let r1: |prov|::RequiredProviderInstance = |prov|::RequiredProviderInstance {
+    let second_value: |prov|::RequiredProviderInstance = |prov|::RequiredProviderInstance {
         requirement_identity: 1u32,
         candidate_identity: 2u32,
         declaration_application: 3u32,
@@ -373,16 +373,20 @@ public machine provider_records_and_ordering_test()
         receiving_region_args_len: 1u64
     };
 
-    let p0: |prov|::ProviderParameterRefinement = |prov|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 2u32 };
-    let p1: |prov|::ProviderParameterRefinement = |prov|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 5u32 };
+    let first_param: |prov|::ProviderParameterRefinement = |prov|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 2u32 };
+    let second_param: |prov|::ProviderParameterRefinement = |prov|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 5u32 };
 
     require_true(|prov|::provider_signature_is_empty(empty_sig) && !|prov|::provider_signature_is_empty(nonempty_sig) && |prov|::provider_refinement_is_empty(empty_ref)
-        && |prov|::required_provider_instance_cmp(r0, r1, @pool[..]) == -1i8 && |prov|::required_provider_instance_cmp(r1, r0, @pool[..]) == 1i8
-        && |prov|::required_provider_instance_cmp(r0, r0, @pool[..]) == 0i8 && |prov|::required_provider_instance_cmp(r_short, r0, @pool[..]) == -1i8
-        && |prov|::provider_param_refinement_cmp(p0, p1) == -1i8 && |prov|::provider_param_refinement_cmp(p1, p0) == 1i8 && |prov|::provider_param_refinement_cmp(
-        p0,
-        p0
-    ) == 0i8);
+        && |prov|::required_provider_instance_cmp(first_value, second_value, @pool[..]) == -1i8 && |prov|::required_provider_instance_cmp(
+        second_value,
+        first_value,
+        @pool[..]
+    ) == 1i8 && |prov|::required_provider_instance_cmp(first_value, first_value, @pool[..]) == 0i8 && |prov|::required_provider_instance_cmp(
+        r_short,
+        first_value,
+        @pool[..]
+    ) == -1i8 && |prov|::provider_param_refinement_cmp(first_param, second_param) == -1i8 && |prov|::provider_param_refinement_cmp(second_param, first_param) == 1i8
+        && |prov|::provider_param_refinement_cmp(first_param, first_param) == 0i8);
 }
 
 public machine test_wired_all_provider_contracts_entrypoints()
@@ -468,7 +472,7 @@ public machine test_wired_all_provider_contracts_entrypoints()
         result_kind: |ni|::NumericResultKind::Primitive,
         result_primitive: f64_ty
     };
-    let b: |ni|::BoundaryMachineSummary = |ni|::BoundaryMachineSummary {
+    let right: |ni|::BoundaryMachineSummary = |ni|::BoundaryMachineSummary {
         has_numeric_intrinsic: true,
         role: |ni|::BoundaryDeclarationRole::Callable,
         completion: |ni|::BoundaryCompletion::NormalReturn,
@@ -478,7 +482,7 @@ public machine test_wired_all_provider_contracts_entrypoints()
         result_scalar: f64_ty,
         result_structural_type: 0u32
     };
-    require_true(|pc_ep|::provider_contracts_validate_numeric_signature(b, @params[..], sig_ok, @structs[..]) == |ni|::NUMERIC_SIG_OK);
+    require_true(|pc_ep|::provider_contracts_validate_numeric_signature(right, @params[..], sig_ok, @structs[..]) == |ni|::NUMERIC_SIG_OK);
 
     // 5. providers
     require_true(|pc_ep|::provider_contracts_signature_is_empty(|prov|::provider_signature_empty()));
@@ -488,41 +492,41 @@ public machine test_wired_all_provider_contracts_entrypoints()
 machine fill_descending_demands(
     rows: @mutable [|app|::BoundaryApplicationDemand],
     req: |app|::BoundaryOperatorRequirement,
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= rows.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            rows[idx] = |app|::BoundaryApplicationDemand {
-                terminal_operation: count - idx,
+            rows[index] = |app|::BoundaryApplicationDemand {
+                terminal_operation: count - index,
                 requirement: req,
                 is_exact: false,
                 args_start: 0u64,
                 args_len: 0u64
             };
-            fill_descending_demands(rows, req, idx + 1u64, count)
+            fill_descending_demands(rows, req, index + 1u64, count)
         }
     }
 }
 
 machine check_ascending_demands(
     rows: @[|app|::BoundaryApplicationDemand],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= rows.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            transition rows[idx].terminal_operation == idx + 1u64 {
+            transition rows[index].terminal_operation == index + 1u64 {
                 false -> false,
-                true -> check_ascending_demands(rows, idx + 1u64, count)
+                true -> check_ascending_demands(rows, index + 1u64, count)
             }
         }
     }

@@ -547,18 +547,18 @@ public machine test_comparison_facts_and_queries()
 
 machine init_deep_and_guard_tree(
     conditions: @mutable [|core|::ConditionDefinition],
-    idx: u64
+    index: u64
 )
     requires conditions.length >= 2u64
     requires conditions.length <= 256u64
-    requires idx <= conditions.length
-    terminates by conditions.length - idx {
-    transition idx == conditions.length {
+    requires index <= conditions.length
+    terminates by conditions.length - index {
+    transition index == conditions.length {
         true -> {},
         false -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
-                    conditions[idx] = |core|::ConditionDefinition {
+                    conditions[index] = |core|::ConditionDefinition {
                         result_value_id: 10u32,
                         kind: |core|::ConditionDefinitionKind::Compare,
                         predicate: |core|::OrderComparisonPredicate::LessThan,
@@ -567,9 +567,9 @@ machine init_deep_and_guard_tree(
                     };
                 },
                 false -> {
-                    let prev_id: u32 = (10u64 + idx - 1u64) as u32;
-                    let cur_id: u32 = (10u64 + idx) as u32;
-                    conditions[idx] = |core|::ConditionDefinition {
+                    let prev_id: u32 = (10u64 + index - 1u64) as u32;
+                    let cur_id: u32 = (10u64 + index) as u32;
+                    conditions[index] = |core|::ConditionDefinition {
                         result_value_id: cur_id,
                         kind: |core|::ConditionDefinitionKind::BooleanAnd,
                         predicate: |core|::OrderComparisonPredicate::Equal,
@@ -578,7 +578,7 @@ machine init_deep_and_guard_tree(
                     };
                 }
             };
-            init_deep_and_guard_tree(conditions, idx + 1u64)
+            init_deep_and_guard_tree(conditions, index + 1u64)
         }
     }
 }
@@ -660,22 +660,22 @@ public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
 machine init_unsorted_boolean_guard_stream(
     instructions: @mutable [|core|::GuardScanInstruction],
     pair_count: u64,
-    idx: u64
+    index: u64
 )
     requires pair_count <= 200u64
     requires pair_count + pair_count <= instructions.length
-    requires idx <= pair_count
-    terminates by pair_count - idx {
-    transition idx == pair_count {
+    requires index <= pair_count
+    terminates by pair_count - index {
+    transition index == pair_count {
         true -> {},
         false -> {
-            let rev: u64 = (pair_count - 1u64) - idx;
+            let rev: u64 = (pair_count - 1u64) - index;
             let lit_val: u32 = (1000u64 + rev) as u32;
             let lit_op: u32 = (2000u64 + rev) as u32;
             let cmp_op: u32 = (5000u64 + rev) as u32;
             let operand_val: u32 = (8000u64 + rev) as u32;
             let is_false_lit: bool8 = (rev & 1u64) == 0u64;
-            instructions[idx] = |core|::GuardScanInstruction {
+            instructions[index] = |core|::GuardScanInstruction {
                 operation_id: lit_op,
                 kind: match is_false_lit {
                     true -> |core|::GuardScanInstructionKind::BooleanConstantFalse,
@@ -687,7 +687,7 @@ machine init_unsorted_boolean_guard_stream(
                 left_value_id: 0u32,
                 right_value_id: 0u32
             };
-            instructions[pair_count + idx] = |core|::GuardScanInstruction {
+            instructions[pair_count + index] = |core|::GuardScanInstruction {
                 operation_id: cmp_op,
                 kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
                 has_ownership: false,
@@ -702,7 +702,7 @@ machine init_unsorted_boolean_guard_stream(
                     false -> operand_val
                 }
             };
-            init_unsorted_boolean_guard_stream(instructions, pair_count, idx + 1u64)
+            init_unsorted_boolean_guard_stream(instructions, pair_count, index + 1u64)
         }
     }
 }

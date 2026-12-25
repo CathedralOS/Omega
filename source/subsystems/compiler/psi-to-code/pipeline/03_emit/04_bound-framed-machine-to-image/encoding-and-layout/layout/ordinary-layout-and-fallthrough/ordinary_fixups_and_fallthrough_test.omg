@@ -100,18 +100,7 @@ public machine test_ordinary_fixup_and_callback_validation()
 
     // 3. Foreign call with AArch64 callback materialization (adrp x0, #0; add x0, x0, #0; bl #0).
     let arm_for_bytes: [u8; 12] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x90u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x91u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x94u8
+        0x00u8, 0x00u8, 0x00u8, 0x90u8, 0x00u8, 0x00u8, 0x00u8, 0x91u8, 0x00u8, 0x00u8, 0x00u8, 0x94u8
     ];
     let arm_cbs: [|ol|::CallbackMaterializationRow; 1] = [|ol|::CallbackMaterializationRow { destination_kind: |ol|::CB_DEST_REGISTER, code_row_offset: 0u16, code_byte_count: 8u16, encoding_kind: |ol|::CB_ENC_AARCH64_PAGE_ADDR, patch_row_offset: 0u16, page_offset_patch_row_offset: 4u16 }];
     let for_fix: |ol|::ForeignFixupCheck = |ol|::ForeignFixupCheck {
@@ -203,10 +192,10 @@ public machine test_x86_fallthrough_elision_and_budget()
         }
     ];
     let budget: |ol|::WorkBudget = |ol|::WorkBudget { rule_evaluations: 10u64, candidates: 10u64, commits: 10u64 };
-    let res: |ol|::ElideResult = |ol|::elide_fallthrough_jumps(@mutable blocks[..], budget);
-    assert_true(res.error == |ol|::OL_OK && res.needs_reflow);
-    assert_true(res.usage.iterations == 1u64 && res.usage.rule_evaluations == 2u64);
-    assert_true(res.usage.candidates == 1u64 && res.usage.commits == 1u64);
+    let outcome: |ol|::ElideResult = |ol|::elide_fallthrough_jumps(@mutable blocks[..], budget);
+    assert_true(outcome.error == |ol|::OL_OK && outcome.needs_reflow);
+    assert_true(outcome.usage.iterations == 1u64 && outcome.usage.rule_evaluations == 2u64);
+    assert_true(outcome.usage.candidates == 1u64 && outcome.usage.commits == 1u64);
     assert_true(blocks[0u64].jump_bytes_len == 0u64 && blocks[1u64].jump_bytes_len == 5u64);
 
     // Budget exceeded on commits fails cleanly.

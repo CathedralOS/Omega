@@ -52,23 +52,23 @@ machine check(
 // A checked unit entry returns its original record with Unselected active.
 // The two named alternatives reuse field 1 and use different identities.
 machine publish_plan(
-    b: @mutable |fixtures|::Buffers
+    buffer: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    |publish|::reset_publish_input(@mutable b.input);
-    b.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
-    let machine_name: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::build");
-    let bytes: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Bytes");
-    let choice: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Choice");
-    let plan: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Plan");
-    let unselected: u64 = |publish|::push_name_bytes(@mutable b.input, "Unselected");
-    let package: u64 = |publish|::push_name_bytes(@mutable b.input, "Choice::Package");
-    let successor: u64 = |publish|::push_name_bytes(@mutable b.input, "InterpretedBuild");
-    let name: u64 = |publish|::push_name_bytes(@mutable b.input, "name");
-    let entry: u64 = |publish|::push_name_bytes(@mutable b.input, "entry");
-    let field: u64 = |publish|::push_name_bytes(@mutable b.input, "product");
-    b.input.structural_fields[0] = |publish|::PublishedStructuralField {
+    |publish|::reset_publish_input(@mutable buffer.input);
+    buffer.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let machine_name: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::build");
+    let bytes: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::Bytes");
+    let choice: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::Choice");
+    let plan: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::Plan");
+    let unselected: u64 = |publish|::push_name_bytes(@mutable buffer.input, "Unselected");
+    let package: u64 = |publish|::push_name_bytes(@mutable buffer.input, "Choice::Package");
+    let successor: u64 = |publish|::push_name_bytes(@mutable buffer.input, "InterpretedBuild");
+    let name: u64 = |publish|::push_name_bytes(@mutable buffer.input, "name");
+    let entry: u64 = |publish|::push_name_bytes(@mutable buffer.input, "entry");
+    let field: u64 = |publish|::push_name_bytes(@mutable buffer.input, "product");
+    buffer.input.structural_fields[0] = |publish|::PublishedStructuralField {
         id: 1,
         name_start: name,
         name_len: 4,
@@ -82,10 +82,10 @@ machine publish_plan(
             }
         }
     };
-    b.input.structural_fields[1] = b.input.structural_fields[0];
-    b.input.structural_fields[1].name_start = entry;
-    b.input.structural_fields[1].name_len = 5;
-    b.input.structural_fields[2] = |publish|::PublishedStructuralField {
+    buffer.input.structural_fields[1] = buffer.input.structural_fields[0];
+    buffer.input.structural_fields[1].name_start = entry;
+    buffer.input.structural_fields[1].name_len = 5;
+    buffer.input.structural_fields[2] = |publish|::PublishedStructuralField {
         id: 7,
         name_start: field,
         name_len: 7,
@@ -93,46 +93,46 @@ machine publish_plan(
         field_type: |fields|::FieldType::Structural { type_id: 2 },
         ..
     };
-    let package_root: u64 = |publish|::push_name_bytes(@mutable b.input, "package_root");
-    let directories: u64 = |publish|::push_name_bytes(@mutable b.input, "directories");
-    let path: u64 = |publish|::push_name_bytes(@mutable b.input, "path");
-    b.input.structural_fields[3] = b.input.structural_fields[2];
-    b.input.structural_fields[3].id = 11;
-    b.input.structural_fields[3].name_start = package_root;
-    b.input.structural_fields[3].name_len = 12;
-    b.input.structural_fields[3].field_type = |fields|::FieldType::Structural { type_id: 4 };
-    b.input.structural_fields[4] = b.input.structural_fields[2];
-    b.input.structural_fields[4].id = 12;
-    b.input.structural_fields[4].name_start = directories;
-    b.input.structural_fields[4].name_len = 11;
-    b.input.structural_fields[4].field_type = |fields|::FieldType::Structural { type_id: 5 };
-    b.input.structural_fields[5] = b.input.structural_fields[2];
-    b.input.structural_fields[5].id = 1;
-    b.input.structural_fields[5].name_start = path;
-    b.input.structural_fields[5].name_len = 4;
-    b.input.structural_fields[5].field_type = |fields|::FieldType::Structural { type_id: 6 };
-    b.input.structural_field_count = 6;
-    b.input.structural_cases[0] = |publish|::PublishedStructuralCase { id: 2, name_start: unselected, name_len: 10, .. };
-    b.input.structural_cases[1] = |publish|::PublishedStructuralCase { id: 4, name_start: package, name_len: 15, field_count: 1, .. };
-    b.input.structural_cases[2] = |publish|::PublishedStructuralCase {
+    let package_root: u64 = |publish|::push_name_bytes(@mutable buffer.input, "package_root");
+    let directories: u64 = |publish|::push_name_bytes(@mutable buffer.input, "directories");
+    let path: u64 = |publish|::push_name_bytes(@mutable buffer.input, "path");
+    buffer.input.structural_fields[3] = buffer.input.structural_fields[2];
+    buffer.input.structural_fields[3].id = 11;
+    buffer.input.structural_fields[3].name_start = package_root;
+    buffer.input.structural_fields[3].name_len = 12;
+    buffer.input.structural_fields[3].field_type = |fields|::FieldType::Structural { type_id: 4 };
+    buffer.input.structural_fields[4] = buffer.input.structural_fields[2];
+    buffer.input.structural_fields[4].id = 12;
+    buffer.input.structural_fields[4].name_start = directories;
+    buffer.input.structural_fields[4].name_len = 11;
+    buffer.input.structural_fields[4].field_type = |fields|::FieldType::Structural { type_id: 5 };
+    buffer.input.structural_fields[5] = buffer.input.structural_fields[2];
+    buffer.input.structural_fields[5].id = 1;
+    buffer.input.structural_fields[5].name_start = path;
+    buffer.input.structural_fields[5].name_len = 4;
+    buffer.input.structural_fields[5].field_type = |fields|::FieldType::Structural { type_id: 6 };
+    buffer.input.structural_field_count = 6;
+    buffer.input.structural_cases[0] = |publish|::PublishedStructuralCase { id: 2, name_start: unselected, name_len: 10, .. };
+    buffer.input.structural_cases[1] = |publish|::PublishedStructuralCase { id: 4, name_start: package, name_len: 15, field_count: 1, .. };
+    buffer.input.structural_cases[2] = |publish|::PublishedStructuralCase {
         id: 8,
         name_start: successor,
         name_len: 16,
         first_field: 1,
         field_count: 1
     };
-    let current: u64 = |publish|::push_name_bytes(@mutable b.input, "Root::Current");
-    let directory: u64 = |publish|::push_name_bytes(@mutable b.input, "Root::Directory");
-    b.input.structural_cases[3] = |publish|::PublishedStructuralCase { id: 12, name_start: current, name_len: 13, .. };
-    b.input.structural_cases[4] = |publish|::PublishedStructuralCase {
+    let current: u64 = |publish|::push_name_bytes(@mutable buffer.input, "Root::Current");
+    let directory: u64 = |publish|::push_name_bytes(@mutable buffer.input, "Root::Directory");
+    buffer.input.structural_cases[3] = |publish|::PublishedStructuralCase { id: 12, name_start: current, name_len: 13, .. };
+    buffer.input.structural_cases[4] = |publish|::PublishedStructuralCase {
         id: 14,
         name_start: directory,
         name_len: 15,
         first_field: 5,
         field_count: 1
     };
-    b.input.structural_case_count = 5;
-    b.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+    buffer.input.structural_case_count = 5;
+    buffer.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
         id: 1,
         name_start: bytes,
         name_len: 10,
@@ -144,7 +144,7 @@ machine publish_plan(
         has_target_access: true,
         ..
     };
-    b.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
+    buffer.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
         id: 2,
         name_start: choice,
         name_len: 11,
@@ -155,7 +155,7 @@ machine publish_plan(
         case_count: 3,
         ..
     };
-    b.input.structural_types[2] = |publish|::PublishedStructuralTypeSpec {
+    buffer.input.structural_types[2] = |publish|::PublishedStructuralTypeSpec {
         id: 3,
         name_start: plan,
         name_len: 9,
@@ -167,10 +167,10 @@ machine publish_plan(
         field_count: 3,
         ..
     };
-    let root_type: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Root");
-    let directory_type: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Directories");
-    let path_type: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Path");
-    b.input.structural_types[3] = |publish|::PublishedStructuralTypeSpec {
+    let root_type: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::Root");
+    let directory_type: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::Directories");
+    let path_type: u64 = |publish|::push_name_bytes(@mutable buffer.input, "pkg::Path");
+    buffer.input.structural_types[3] = |publish|::PublishedStructuralTypeSpec {
         id: 4,
         name_start: root_type,
         name_len: 9,
@@ -181,7 +181,7 @@ machine publish_plan(
         case_count: 2,
         ..
     };
-    b.input.structural_types[4] = |publish|::PublishedStructuralTypeSpec {
+    buffer.input.structural_types[4] = |publish|::PublishedStructuralTypeSpec {
         id: 5,
         name_start: directory_type,
         name_len: 16,
@@ -190,18 +190,18 @@ machine publish_plan(
         shape_tag: |types|::TAG_RECORD_PACKED,
         ..
     };
-    b.input.structural_types[5] = b.input.structural_types[4];
-    b.input.structural_types[5].id = 6;
-    b.input.structural_types[5].name_start = path_type;
-    b.input.structural_types[5].name_len = 9;
-    b.input.structural_type_count = 6;
-    check(|publish|::push_parameter_order(@mutable b.input, true));
-    check(|publish|::push_parameter_place(@mutable b.input, 0, 3, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
-    b.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
-    b.input.blocks.count = 1;
+    buffer.input.structural_types[5] = buffer.input.structural_types[4];
+    buffer.input.structural_types[5].id = 6;
+    buffer.input.structural_types[5].name_start = path_type;
+    buffer.input.structural_types[5].name_len = 9;
+    buffer.input.structural_type_count = 6;
+    check(|publish|::push_parameter_order(@mutable buffer.input, true));
+    check(|publish|::push_parameter_place(@mutable buffer.input, 0, 3, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
+    buffer.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
+    buffer.input.blocks.count = 1;
     mutable key: [u8; 32];
     key[0] = 17;
-    b.input.machines[0] = |publish|::PublishedMachineSpec {
+    buffer.input.machines[0] = |publish|::PublishedMachineSpec {
         package_key: key,
         promises: |publish|::ScalarPromises { termination: true, .. },
         id: 1,
@@ -215,8 +215,8 @@ machine publish_plan(
         structural_param_count: 1,
         ..
     };
-    b.input.machine_count = 1;
-    |publish|::publish_canonical_psiart_v4(@b.input, @mutable b.scratch, @mutable b.artifact[..])
+    buffer.input.machine_count = 1;
+    |publish|::publish_canonical_psiart_v4(@buffer.input, @mutable buffer.scratch, @mutable buffer.artifact[..])
 }
 
 public machine test_product_projects_the_active_case_on_the_returned_record(

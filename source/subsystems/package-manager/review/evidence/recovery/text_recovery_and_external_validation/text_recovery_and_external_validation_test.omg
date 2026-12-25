@@ -50,21 +50,11 @@ public machine test_quoted_escape_decoding_labels_digest_and_scope_bitset()
 
     // 2. Quoted escape decoding: `"a\"\\\x0a"` -> ['a', '"', '\\', 10]
     let q_ok: [u8; 11] = [
-        34u8,
-        97u8,
-        92u8,
-        34u8,
-        92u8,
-        92u8,
-        92u8,
-        120u8,
-        48u8,
-        97u8,
-        34u8
+        34u8, 97u8, 92u8, 34u8, 92u8, 92u8, 92u8, 120u8, 48u8, 97u8, 34u8
     ];
     mutable decoded: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let res: |tfs|::QuotedScanResult = |tfs|::scan_and_decode_quoted(@q_ok[..], 0u64, @mutable decoded[..], 0u64);
-    require_true(res.status == 0u8 && res.next_pos == 11u64 && res.decoded_len == 4u64);
+    let outcome: |tfs|::QuotedScanResult = |tfs|::scan_and_decode_quoted(@q_ok[..], 0u64, @mutable decoded[..], 0u64);
+    require_true(outcome.status == 0u8 && outcome.next_pos == 11u64 && outcome.decoded_len == 4u64);
     require_true(decoded[0u64] == 97u8 && decoded[1u64] == 34u8 && decoded[2u64] == 92u8 && decoded[3u64] == 10u8);
 
     // Invalid raw control byte inside quotes fails closed with status 3 without mutating out.
@@ -79,104 +69,13 @@ public machine test_quoted_escape_decoding_labels_digest_and_scope_bitset()
 
     // 3. 64-hex digest decoding: 32 pairs of "ab" -> 0xab (171u8).
     let hex_ok: [u8; 64] = [
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8,
-        97u8,
-        98u8
+        97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8,
+        98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8,
+        97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8, 97u8, 98u8
     ];
     mutable dig_out: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     require_true(|tfs|::decode_hex_digest(@hex_ok[..], 0u64, @mutable dig_out[..], 0u64));
     require_true(dig_out[0u64] == 171u8 && dig_out[31u64] == 171u8);

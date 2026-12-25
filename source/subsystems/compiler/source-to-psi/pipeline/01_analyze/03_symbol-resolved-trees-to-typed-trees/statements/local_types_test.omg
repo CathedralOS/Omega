@@ -47,12 +47,12 @@ public machine test_local_types_tail_append_insert_and_publish()
     expect_true(rows[2].symbol.arena_index == 20u32);
 
     // Single-publication insert + lookup + repeated/undeclared refusals.
-    let p1: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s15, 400u32);
+    let second_param: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s15, 400u32);
     let p_dup: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s15, 401u32);
     let p_miss: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s30, 500u32);
     let hit: |lt|::LookupTypeResult = |lt|::lookup_local_type(@rows[..], 3u64, s15);
     let unpub: |lt|::LookupTypeResult = |lt|::lookup_local_type(@rows[..], 3u64, s10);
-    expect_true(p1 == |lt|::LT_OK && p_dup == |lt|::LT_ERR_REPEATED_BINDER && p_miss == |lt|::LT_ERR_UNDECLARED_BINDER);
+    expect_true(second_param == |lt|::LT_OK && p_dup == |lt|::LT_ERR_REPEATED_BINDER && p_miss == |lt|::LT_ERR_UNDECLARED_BINDER);
     expect_true(hit.found && hit.type_ref == 400u32);
     expect_true(!unpub.found);
 }

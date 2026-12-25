@@ -56,7 +56,7 @@ machine make_bitops_inst(
     kind: u8,
     lhs: u32,
     rhs: u32,
-    dst: u32,
+    destination: u32,
     has_edges: bool8
 ) -> |bitops|::BitopsPackInst {
     |bitops|::BitopsPackInst {
@@ -64,7 +64,7 @@ machine make_bitops_inst(
         operand_count: 3u8,
         operand_0_vreg: lhs,
         operand_1_vreg: rhs,
-        operand_2_vreg: dst,
+        operand_2_vreg: destination,
         operand_3_vreg: 0u32,
         constraint_key: 1u32,
         has_provenance_edges: has_edges

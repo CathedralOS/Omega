@@ -250,8 +250,8 @@ public machine test_unified_execution_entrypoints()
     assert_true(bad_w.status != 0u8);
 
     // policy: contained default limits and explicit vs default work budget resolution.
-    let lim: |pol|::ContainedPolicyLimits = |entry|::contained_default_limits();
-    assert_true(lim.stdout_bytes == |pol|::CONTAINED_STDOUT_BYTES);
+    let limit: |pol|::ContainedPolicyLimits = |entry|::contained_default_limits();
+    assert_true(limit.stdout_bytes == |pol|::CONTAINED_STDOUT_BYTES);
     assert_true(|entry|::resolve_run_work_budget(true, 500u64, true) == 500u64);
     assert_true(|entry|::resolve_run_work_budget(false, 0u64, true) == |pol|::DEFAULT_PSI_WORK_ALLOWANCE);
 

@@ -174,7 +174,7 @@ public machine test_resource_profile_validation_invariants()
     let atom_rules: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: |rp|::ATOMIC_LOAD | |rp|::ATOMIC_STORE | |rp|::ATOMIC_FETCH_ADD, op_non_boolean: false }];
     let reach: [u64; 2] = [10u64, 20u64];
 
-    let r0: |rp|::RegionSpec = |rp|::RegionSpec {
+    let first_register: |rp|::RegionSpec = |rp|::RegionSpec {
         start: 0u64,
         length: 64u64,
         peer: 0u64,
@@ -190,7 +190,7 @@ public machine test_resource_profile_validation_invariants()
         reach_start: 0u64,
         reach_count: 2u64
     };
-    let r1: |rp|::RegionSpec = |rp|::RegionSpec {
+    let second_register: |rp|::RegionSpec = |rp|::RegionSpec {
         start: 64u64,
         length: 64u64,
         peer: 1u64,
@@ -206,19 +206,19 @@ public machine test_resource_profile_validation_invariants()
         reach_start: 1u64,
         reach_count: 1u64
     };
-    let valid_regions: [|rp|::RegionSpec; 2] = [r0, r1];
+    let valid_regions: [|rp|::RegionSpec; 2] = [first_register, second_register];
     assert_true(|rp|::validate_profile(@valid_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 128u64));
     // Exceeds available (120 < 128).
     assert_true(!|rp|::validate_profile(@valid_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 120u64));
 
     // Overlapping regions rejected.
-    mutable overlap_r1: |rp|::RegionSpec = r1;
+    mutable overlap_r1: |rp|::RegionSpec = second_register;
     overlap_r1.start = 60u64;
-    let overlap_regions: [|rp|::RegionSpec; 2] = [r0, overlap_r1];
+    let overlap_regions: [|rp|::RegionSpec; 2] = [first_register, overlap_r1];
     assert_true(!|rp|::validate_profile(@overlap_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 128u64));
 
     // Hostile peer + stable forbidden.
-    mutable hostile_stable: |rp|::RegionSpec = r1;
+    mutable hostile_stable: |rp|::RegionSpec = second_register;
     hostile_stable.stable = 1u64;
     let hostile_regions: [|rp|::RegionSpec; 1] = [hostile_stable];
     assert_true(!|rp|::validate_profile(@hostile_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 128u64));
@@ -238,7 +238,7 @@ public machine test_resource_profile_validation_invariants()
             op_non_boolean: false
         }
     ];
-    let r0_only: [|rp|::RegionSpec; 1] = [r0];
+    let r0_only: [|rp|::RegionSpec; 1] = [first_register];
     assert_true(!|rp|::validate_profile(@r0_only[..], @dup_rules[..], @atom_rules[..], @reach[..], 128u64));
 
     let bad_atom: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: 0u16, op_non_boolean: false }];
@@ -280,7 +280,7 @@ public machine test_resource_profile_compatibility_and_alignment()
     ];
     let atom_rules: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 32u64, alignment: 4u64, op_bits: |rp|::ATOMIC_LOAD | |rp|::ATOMIC_COMPARE_EXCHANGE, op_non_boolean: false }];
     let reach: [u64; 4] = [7u64, 11u64, 11u64, 7u64];
-    let r0: |rp|::RegionSpec = |rp|::RegionSpec {
+    let first_register: |rp|::RegionSpec = |rp|::RegionSpec {
         start: 0u64,
         length: 16u64,
         peer: 0u64,
@@ -296,7 +296,7 @@ public machine test_resource_profile_compatibility_and_alignment()
         reach_start: 0u64,
         reach_count: 2u64
     };
-    let r1: |rp|::RegionSpec = |rp|::RegionSpec {
+    let second_register: |rp|::RegionSpec = |rp|::RegionSpec {
         start: 16u64,
         length: 16u64,
         peer: 0u64,
@@ -312,11 +312,11 @@ public machine test_resource_profile_compatibility_and_alignment()
         reach_start: 2u64,
         reach_count: 2u64
     };
-    assert_true(|rp|::regions_equivalent(r0, r1, @ext_rules[..], @atom_rules[..], @reach[..]));
+    assert_true(|rp|::regions_equivalent(first_register, second_register, @ext_rules[..], @atom_rules[..], @reach[..]));
 
     // External Take cannot fall back to stable; External Read can fall back when no matching width rule exists.
     let take_res: |rp|::EffectiveAlignResult = |rp|::effective_alignment(
-        r0,
+        first_register,
         @ext_rules[..],
         @atom_rules[..],
         |rp|::FIELD_ACCESS_EXTERNAL,
@@ -329,7 +329,7 @@ public machine test_resource_profile_compatibility_and_alignment()
     );
     assert_true(take_res.ok && take_res.alignment == 0u64);
     let read_fallback: |rp|::EffectiveAlignResult = |rp|::effective_alignment(
-        r0,
+        first_register,
         @ext_rules[..],
         @atom_rules[..],
         |rp|::FIELD_ACCESS_EXTERNAL,
@@ -343,9 +343,9 @@ public machine test_resource_profile_compatibility_and_alignment()
     assert_true(read_fallback.ok && read_fallback.alignment == 2u64);
 
     // Alignment congruence composition: offset 8 with align 16 => residue 8 mod 16; compatible with offset 0 align 8 (residue 0 mod 8 since 8 & 7 == 0).
-    let a0: |rp|::AlignmentAcc = |rp|::AlignmentAcc { compatible: true, modulus: 1u64, residue: 0u64 };
-    let a1: |rp|::AlignmentAcc = |rp|::combine_alignment(a0, 8u64, 0u64);
-    let a2: |rp|::AlignmentAcc = |rp|::combine_alignment(a1, 16u64, 8u64);
+    let first_arg: |rp|::AlignmentAcc = |rp|::AlignmentAcc { compatible: true, modulus: 1u64, residue: 0u64 };
+    let second_arg: |rp|::AlignmentAcc = |rp|::combine_alignment(first_arg, 8u64, 0u64);
+    let a2: |rp|::AlignmentAcc = |rp|::combine_alignment(second_arg, 16u64, 8u64);
     assert_true(a2.compatible && a2.modulus == 16u64 && a2.residue == 8u64);
     // Inconsistent constraint: offset 4 with align 8 => residue 4 mod 8 conflicts with residue 8 mod 16 (8 & 7 == 0 != 4).
     let a3: |rp|::AlignmentAcc = |rp|::combine_alignment(a2, 8u64, 4u64);
@@ -353,7 +353,7 @@ public machine test_resource_profile_compatibility_and_alignment()
 
     // Assess a cell spanning r0 + r1 with a 64-bit external field at offset 12 (crosses r0/r1 seam, requires align 16 -> residue 4 mod 16)
     // and an atomic 32-bit field at offset 4.
-    let regions: [|rp|::RegionSpec; 2] = [r0, r1];
+    let regions: [|rp|::RegionSpec; 2] = [first_register, second_register];
     let req_svc: [u64; 1] = [11u64];
     let fds: [|rp|::FieldDescriptorSpec; 2] = [
         |rp|::FieldDescriptorSpec {
@@ -379,7 +379,7 @@ public machine test_resource_profile_compatibility_and_alignment()
     ];
     let fregs: [|rp|::FieldRegionSpec; 1] = [|rp|::FieldRegionSpec { byte_offset: 20u64, byte_length: 8u64, byte_alignment: 4u64, observation: |rp|::OBSERVATION_REPEATED, transfer_width_bits: 32u16, access_kind: |rp|::FIELD_ACCESS_EXTERNAL, stable_read: false, stable_write: false, external_read: |rp|::EXT_READ_READ, external_write: false, atomic_ops_mask: 0u16 }];
     let placement: |rp|::PlacementSpec = |rp|::PlacementSpec { layout_size_bytes: 32u64, layout_align: 4u64 };
-    let res: |rp|::CompatibilityResult = |rp|::assess_profile(
+    let outcome: |rp|::CompatibilityResult = |rp|::assess_profile(
         @regions[..],
         @ext_rules[..],
         @atom_rules[..],
@@ -390,7 +390,7 @@ public machine test_resource_profile_compatibility_and_alignment()
         placement,
         32u64
     );
-    assert_true(res.ok && res.well_formed && res.compatible && res.modulus == 16u64 && res.residue == 4u64);
+    assert_true(outcome.ok && outcome.well_formed && outcome.compatible && outcome.modulus == 16u64 && outcome.residue == 4u64);
 
     // Missing required reach service makes it incompatible.
     let missing_svc: [u64; 1] = [99u64];
@@ -910,53 +910,53 @@ public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
 
     machine fill_unsorted_placements(
         out: @mutable [|it|::LayoutPlacementSpec],
-        idx: u64
+        index: u64
     )
-        requires idx <= out.length && out.length == 48u64
-        terminates by out.length - idx
+        requires index <= out.length && out.length == 48u64
+        terminates by out.length - index
         reaches none {
-        match idx == 48u64 {
+        match index == 48u64 {
             true -> {},
             false -> {
-                let perm: u64 = ((47u64 - idx) * 7u64 + 11u64) % 48u64;
-                out[idx] = make_placement(|it|::PLACEMENT_AT, 100u64 + perm * 12u64);
-                fill_unsorted_placements(out, idx + 1u64)
+                let perm: u64 = ((47u64 - index) * 7u64 + 11u64) % 48u64;
+                out[index] = make_placement(|it|::PLACEMENT_AT, 100u64 + perm * 12u64);
+                fill_unsorted_placements(out, index + 1u64)
             }
         }
     }
 
     machine fill_sorted_placements(
         out: @mutable [|it|::LayoutPlacementSpec],
-        idx: u64
+        index: u64
     )
-        requires idx <= out.length && out.length == 48u64
-        terminates by out.length - idx
+        requires index <= out.length && out.length == 48u64
+        terminates by out.length - index
         reaches none {
-        match idx == 48u64 {
+        match index == 48u64 {
             true -> {},
             false -> {
-                out[idx] = make_placement(|it|::PLACEMENT_AT, 100u64 + idx * 12u64);
-                fill_sorted_placements(out, idx + 1u64)
+                out[index] = make_placement(|it|::PLACEMENT_AT, 100u64 + index * 12u64);
+                fill_sorted_placements(out, index + 1u64)
             }
         }
     }
 
     machine verify_48_chunks(
         chunks: @[|it|::ImageChunk],
-        idx: u64
+        index: u64
     )
-        requires idx <= chunks.length && chunks.length == 48u64
-        terminates by chunks.length - idx
+        requires index <= chunks.length && chunks.length == 48u64
+        terminates by chunks.length - index
         crashes? Trap {
-        match idx == 48u64 {
+        match index == 48u64 {
             true -> {},
             false -> {
-                let expected_src: u32 = (100u64 + idx * 12u64) as u32;
-                let expected_dst: u32 = (idx * 8u64) as u32;
-                assert_true(chunks[idx].source_offset == expected_src);
-                assert_true(chunks[idx].destination_offset == expected_dst);
-                assert_true(chunks[idx].byte_count == 4u32);
-                verify_48_chunks(chunks, idx + 1u64)
+                let expected_src: u32 = (100u64 + index * 12u64) as u32;
+                let expected_dst: u32 = (index * 8u64) as u32;
+                assert_true(chunks[index].source_offset == expected_src);
+                assert_true(chunks[index].destination_offset == expected_dst);
+                assert_true(chunks[index].byte_count == 4u32);
+                verify_48_chunks(chunks, index + 1u64)
             }
         }
     }

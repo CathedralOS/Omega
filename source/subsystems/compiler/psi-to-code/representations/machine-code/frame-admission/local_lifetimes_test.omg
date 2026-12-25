@@ -294,7 +294,7 @@ public machine test_shared_storage_checks_geometry_and_pinned_homes(
     bufs.occ_ranges[4u64] = |ll|::OccupiedRange { start_point: 9u64, end_point: 10u64 };
     bufs.occ_ranges[5u64] = |ll|::OccupiedRange { start_point: 11u64, end_point: 12u64 };
 
-    let res: |ll|::IntervalColoringCsrResult = |ll|::color_local_storage_overlays_csr(
+    let outcome: |ll|::IntervalColoringCsrResult = |ll|::color_local_storage_overlays_csr(
         @bufs.slots[..],
         @bufs.pinned[..],
         @bufs.occ_offsets[..],
@@ -306,7 +306,7 @@ public machine test_shared_storage_checks_geometry_and_pinned_homes(
         @mutable bufs.group_next_slot[..],
         @mutable bufs.backing[..]
     );
-    require_true(res.ok && res.has_any_sharing);
+    require_true(outcome.ok && outcome.has_any_sharing);
     require_true(bufs.backing[0u64] == 3u64);
     require_true(bufs.backing[1u64] == |ll|::NO_OVERLAY_BACKING);
     require_true(bufs.backing[2u64] == 3u64);
@@ -340,7 +340,7 @@ public machine test_uniform_interval_coloring_peak_storage_and_pins(
     bufs.occ_ranges[2u64] = |ll|::OccupiedRange { start_point: 4u64, end_point: 6u64 };
     bufs.occ_ranges[3u64] = |ll|::OccupiedRange { start_point: 2u64, end_point: 2u64 };
 
-    let r1: |ll|::IntervalColoringCsrResult = |ll|::color_local_storage_overlays_csr(
+    let second_value: |ll|::IntervalColoringCsrResult = |ll|::color_local_storage_overlays_csr(
         @bufs.slots[..],
         @bufs.pinned[..],
         @bufs.occ_offsets[..],
@@ -352,7 +352,7 @@ public machine test_uniform_interval_coloring_peak_storage_and_pins(
         @mutable bufs.group_next_slot[..],
         @mutable bufs.backing[..]
     );
-    require_true(r1.ok && !r1.has_any_sharing);
+    require_true(second_value.ok && !second_value.has_any_sharing);
 
     bufs.occ_offsets[1u64] = 1u64;
     bufs.occ_offsets[2u64] = 2u64;
@@ -985,25 +985,25 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
         edge_src: @mutable [u64],
         edge_dst: @mutable [u64],
         block_offsets: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires edge_src.length == 24u64 && edge_dst.length == 24u64 && block_offsets.length == 25u64 && idx <= 24u64
-        terminates by 24u64 - idx {
-        transition idx < 24u64 {
+        requires edge_src.length == 24u64 && edge_dst.length == 24u64 && block_offsets.length == 25u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                block_offsets[idx] = idx * 8u64;
-                match idx < 23u64 {
+                block_offsets[index] = index * 8u64;
+                match index < 23u64 {
                     true -> {
-                        edge_src[idx] = idx;
-                        edge_dst[idx] = idx + 1u64;
+                        edge_src[index] = index;
+                        edge_dst[index] = index + 1u64;
                     },
                     false -> {
-                        edge_src[idx] = 23u64;
-                        edge_dst[idx] = 1u64;
+                        edge_src[index] = 23u64;
+                        edge_dst[index] = 1u64;
                     }
                 };
-                init_24_block_cfg(edge_src, edge_dst, block_offsets, idx + 1u64)
+                init_24_block_cfg(edge_src, edge_dst, block_offsets, index + 1u64)
             }
         }
     }
@@ -1012,34 +1012,34 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
         starts: @mutable [u64],
         ends: @mutable [u64],
         eligible: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires starts.length == 24u64 && ends.length == 24u64 && eligible.length == 24u64 && idx <= 24u64
-        terminates by 24u64 - idx {
-        transition idx < 24u64 {
+        requires starts.length == 24u64 && ends.length == 24u64 && eligible.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                let stage: u64 = idx / 3u64;
+                let stage: u64 = index / 3u64;
                 let st: u64 = stage * 10u64;
-                starts[idx] = st;
-                ends[idx] = st + 5u64;
-                eligible[idx] = true;
-                init_24_slots(starts, ends, eligible, idx + 1u64)
+                starts[index] = st;
+                ends[index] = st + 5u64;
+                eligible[index] = true;
+                init_24_slots(starts, ends, eligible, index + 1u64)
             }
         }
     }
 
     machine check_21_overlaid(
         backing: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires backing.length == 24u64 && idx <= 24u64
-        terminates by 24u64 - idx {
-        transition idx < 24u64 {
+        requires backing.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> true,
             true ->
-                match backing[idx] < 3u64 {
-                    true -> check_21_overlaid(backing, idx + 1u64),
+                match backing[index] < 3u64 {
+                    true -> check_21_overlaid(backing, index + 1u64),
                     false -> false
                 }
         }
@@ -1282,40 +1282,40 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
 
     machine init_other_operands(
         operands: @mutable [|au|::CsrAddressOperand],
-        idx: u64,
+        index: u64,
         other_mask: u64
     )
-        requires operands.length == 10u64 && idx >= 1u64 && idx <= 6u64
-        terminates by 6u64 - idx {
-        transition idx < 6u64 {
+        requires operands.length == 10u64 && index >= 1u64 && index <= 6u64
+        terminates by 6u64 - index {
+        transition index < 6u64 {
             false -> {},
             true -> {
-                operands[idx] = |au|::CsrAddressOperand {
+                operands[index] = |au|::CsrAddressOperand {
                     storage_units_mask: other_mask,
                     read_units_mask: other_mask,
                     write_units_mask: 0u64,
                     view_id: 1u32,
-                    virtual_register: idx as u32,
-                    operand_id: (idx - 1u64) as u32,
+                    virtual_register: index as u32,
+                    operand_id: (index - 1u64) as u32,
                     write_semantics: |au|::WRITE_SEMANTICS_NONE as u32
                 };
-                init_other_operands(operands, idx + 1u64, other_mask)
+                init_other_operands(operands, index + 1u64, other_mask)
             }
         }
     }
 
     machine init_origin_reads(
         insts: @mutable [|au|::CsrAddressInstruction],
-        idx: u64,
+        index: u64,
         ptr_mask: u64,
         other_mask: u64
     )
-        requires insts.length == 114u64 && idx >= 2u64 && idx <= 41u64
-        terminates by 41u64 - idx {
-        transition idx < 41u64 {
+        requires insts.length == 114u64 && index >= 2u64 && index <= 41u64
+        terminates by 41u64 - index {
+        transition index < 41u64 {
             false -> {},
             true -> {
-                insts[idx] = |au|::CsrAddressInstruction {
+                insts[index] = |au|::CsrAddressInstruction {
                     implicit_unit_uses_mask: 0u64,
                     unit_uses_mask: ptr_mask,
                     unit_defs_mask: other_mask,
@@ -1325,26 +1325,26 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                     address_op_kind: |au|::ADDR_OP_LOAD_DIRECT as u32,
                     load_base_operand_id: 5u32
                 };
-                init_origin_reads(insts, idx + 1u64, ptr_mask, other_mask)
+                init_origin_reads(insts, index + 1u64, ptr_mask, other_mask)
             }
         }
     }
 
     machine init_origin_edges(
         edges: @mutable [|au|::CsrAddressEdge],
-        idx: u64
+        index: u64
     )
-        requires edges.length == 78u64 && idx <= 6u64
-        terminates by 6u64 - idx {
-        transition idx < 6u64 {
+        requires edges.length == 78u64 && index <= 6u64
+        terminates by 6u64 - index {
+        transition index < 6u64 {
             false -> {},
             true -> {
-                edges[idx] = |au|::CsrAddressEdge {
-                    target_block: idx + 1u64,
+                edges[index] = |au|::CsrAddressEdge {
+                    target_block: index + 1u64,
                     transports_vreg: 0u32,
                     transported_vreg: 0u32
                 };
-                init_origin_edges(edges, idx + 1u64)
+                init_origin_edges(edges, index + 1u64)
             }
         }
     }
@@ -1353,19 +1353,19 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
         blocks: @mutable [|au|::CsrAddressBlock],
         insts: @mutable [|au|::CsrAddressInstruction],
         edges: @mutable [|au|::CsrAddressEdge],
-        blk: u64,
+        block: u64,
         ptr_mask: u64,
         other_mask: u64
     )
         requires
-        blocks.length == 72u64 && insts.length == 114u64 && edges.length == 78u64 && blk >= 1u64 && blk <= 72u64
-        terminates by 72u64 - blk {
-        transition blk < 72u64 {
+        blocks.length == 72u64 && insts.length == 114u64 && edges.length == 78u64 && block >= 1u64 && block <= 72u64
+        terminates by 72u64 - block {
+        transition block < 72u64 {
             false -> {},
             true -> {
-                let inst_pos: u64 = 40u64 + blk;
-                let edge_pos: u64 = 5u64 + blk;
-                match blk == 40u64 {
+                let inst_pos: u64 = 40u64 + block;
+                let edge_pos: u64 = 5u64 + block;
+                match block == 40u64 {
                     true -> {
                         insts[inst_pos] = |au|::CsrAddressInstruction {
                             implicit_unit_uses_mask: 0u64,
@@ -1391,14 +1391,14 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                         };
                     }
                 };
-                match blk < 71u64 {
+                match block < 71u64 {
                     true -> {
                         edges[edge_pos] = |au|::CsrAddressEdge {
-                            target_block: blk + 1u64,
+                            target_block: block + 1u64,
                             transports_vreg: 0u32,
                             transported_vreg: 0u32
                         };
-                        blocks[blk] = |au|::CsrAddressBlock {
+                        blocks[block] = |au|::CsrAddressBlock {
                             inst_start: inst_pos,
                             inst_count: 1u64,
                             edge_start: edge_pos,
@@ -1407,7 +1407,7 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                         };
                     },
                     false -> {
-                        blocks[blk] = |au|::CsrAddressBlock {
+                        blocks[block] = |au|::CsrAddressBlock {
                             inst_start: inst_pos,
                             inst_count: 1u64,
                             edge_start: 0u64,
@@ -1416,7 +1416,7 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                         };
                     }
                 };
-                init_succ_blocks(blocks, insts, edges, blk + 1u64, ptr_mask, other_mask)
+                init_succ_blocks(blocks, insts, edges, block + 1u64, ptr_mask, other_mask)
             }
         }
     }
@@ -1621,28 +1621,28 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
         pred_blocks: @mutable [u64],
         block_offsets: @mutable [u64],
         block_state: @mutable [u8],
-        blk: u64
+        block: u64
     )
-        requires pred_offsets.length == 25u64 && pred_blocks.length == 24u64 && block_offsets.length == 25u64 && block_state.length == 24u64 && blk <= 24u64
-        terminates by 24u64 - blk {
-        transition blk < 24u64 {
+        requires pred_offsets.length == 25u64 && pred_blocks.length == 24u64 && block_offsets.length == 25u64 && block_state.length == 24u64 && block <= 24u64
+        terminates by 24u64 - block {
+        transition block < 24u64 {
             false -> {
                 pred_offsets[24u64] = 23u64;
                 block_offsets[24u64] = 240u64;
             },
             true -> {
-                block_offsets[blk] = blk * 10u64;
-                block_state[blk] = 90u8;
-                match blk == 0u64 {
+                block_offsets[block] = block * 10u64;
+                block_state[block] = 90u8;
+                match block == 0u64 {
                     true -> {
                         pred_offsets[0u64] = 0u64;
                     },
                     false -> {
-                        pred_offsets[blk] = blk - 1u64;
-                        pred_blocks[blk - 1u64] = blk - 1u64;
+                        pred_offsets[block] = block - 1u64;
+                        pred_blocks[block - 1u64] = block - 1u64;
                     }
                 };
-                init_chain_24(pred_offsets, pred_blocks, block_offsets, block_state, blk + 1u64)
+                init_chain_24(pred_offsets, pred_blocks, block_offsets, block_state, block + 1u64)
             }
         }
     }
@@ -1652,45 +1652,45 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
         pinned: @mutable [bool8],
         occ_offsets: @mutable [u64],
         occ_ranges: @mutable [|ll|::OccupiedRange],
-        idx: u64
+        index: u64
     )
-        requires slots.length == 24u64 && pinned.length == 24u64 && occ_offsets.length == 25u64 && occ_ranges.length == 25u64 && idx >= 1u64 && idx <= 24u64
-        terminates by 24u64 - idx {
-        transition idx < 24u64 {
+        requires slots.length == 24u64 && pinned.length == 24u64 && occ_offsets.length == 25u64 && occ_ranges.length == 25u64 && index >= 1u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                let r_pos: u64 = idx + 1u64;
-                let base_pt: u64 = match idx < 20u64 {
-                    true -> idx * 2u64,
-                    false -> idx * 2u64 + 2u64
+                let r_pos: u64 = index + 1u64;
+                let base_pt: u64 = match index < 20u64 {
+                    true -> index * 2u64,
+                    false -> index * 2u64 + 2u64
                 };
                 occ_ranges[r_pos] = |ll|::OccupiedRange { start_point: base_pt, end_point: base_pt + 1u64 };
-                occ_offsets[idx + 1u64] = r_pos + 1u64;
-                match idx == 12u64 {
+                occ_offsets[index + 1u64] = r_pos + 1u64;
+                match index == 12u64 {
                     true -> {
-                        slots[idx] = |ll|::OverlaySlotGeometry { byte_size: 32u32, alignment: 32u32 };
-                        pinned[idx] = false;
+                        slots[index] = |ll|::OverlaySlotGeometry { byte_size: 32u32, alignment: 32u32 };
+                        pinned[index] = false;
                     },
                     false ->
-                        match idx == 23u64 {
+                        match index == 23u64 {
                             true -> {
-                                slots[idx] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 8u32 };
-                                pinned[idx] = true;
+                                slots[index] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 8u32 };
+                                pinned[index] = true;
                             },
                             false ->
-                                match idx < 12u64 {
+                                match index < 12u64 {
                                     true -> {
-                                        slots[idx] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 8u32 };
-                                        pinned[idx] = false;
+                                        slots[index] = |ll|::OverlaySlotGeometry { byte_size: 64u32, alignment: 8u32 };
+                                        pinned[index] = false;
                                     },
                                     false -> {
-                                        slots[idx] = |ll|::OverlaySlotGeometry { byte_size: 16u32, alignment: 16u32 };
-                                        pinned[idx] = false;
+                                        slots[index] = |ll|::OverlaySlotGeometry { byte_size: 16u32, alignment: 16u32 };
+                                        pinned[index] = false;
                                     }
                                 }
                         }
                 };
-                init_mixed_slots_24(slots, pinned, occ_offsets, occ_ranges, idx + 1u64)
+                init_mixed_slots_24(slots, pinned, occ_offsets, occ_ranges, index + 1u64)
             }
         }
     }

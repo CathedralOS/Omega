@@ -844,11 +844,11 @@ public machine test_command_lifecycle_admission_and_target_merge()
     };
     require_true(|txe|::tx_admit_package_command(@base) == |cl|::ADMIT_REVIEW);
 
-    mutable rec: |cl|::CommandAdmissionInput = base;
-    rec.has_recovered_publication = true;
-    require_true(|txe|::tx_admit_package_command(@rec) == |cl|::ADMIT_PUBLISHED_RECOVERED);
-    rec.recovered_kind = |cl|::KIND_INSTALL;
-    require_true(|txe|::tx_admit_package_command(@rec) == |cl|::ADMIT_ERR_RECOVERED_OTHER_COMMAND);
+    mutable record: |cl|::CommandAdmissionInput = base;
+    record.has_recovered_publication = true;
+    require_true(|txe|::tx_admit_package_command(@record) == |cl|::ADMIT_PUBLISHED_RECOVERED);
+    record.recovered_kind = |cl|::KIND_INSTALL;
+    require_true(|txe|::tx_admit_package_command(@record) == |cl|::ADMIT_ERR_RECOVERED_OTHER_COMMAND);
 
     mutable bad: |cl|::CommandAdmissionInput = base;
     bad.has_build_inputs = true;
@@ -876,27 +876,34 @@ public machine test_command_lifecycle_admission_and_target_merge()
 
     // Target-set merge positive & negative twins.
     let req: [u64; 2] = [15u64, 3u64];
-    let acc: [u64; 2] = [4u64, 15u64];
+    let accumulator: [u64; 2] = [4u64, 15u64];
     mutable sorted_req: [u64; 4];
     mutable out_t: [u64; 4];
-    let ok_t: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(@req[..], @acc[..], true, 4u64, @mutable sorted_req[..], @mutable out_t[..]);
+    let ok_t: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(
+        @req[..],
+        @accumulator[..],
+        true,
+        4u64,
+        @mutable sorted_req[..],
+        @mutable out_t[..]
+    );
     require_true(ok_t.status == |cl|::TARGET_RESOLVE_OK && ok_t.count == 3u64 && out_t[0u64] == 3u64 && out_t[1u64] == 4u64 && out_t[2u64] == 15u64);
     let host_t: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(
         @req[0u64..0u64],
-        @acc[0u64..0u64],
+        @accumulator[0u64..0u64],
         true,
         6u64,
         @mutable sorted_req[..],
         @mutable out_t[..]
     );
     require_true(host_t.status == |cl|::TARGET_RESOLVE_OK && host_t.count == 1u64 && out_t[0u64] == 6u64);
-    require_true(|txe|::tx_resolve_command_targets(@req[0u64..0u64], @acc[0u64..0u64], false, 0u64, @mutable sorted_req[..], @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
+    require_true(|txe|::tx_resolve_command_targets(@req[0u64..0u64], @accumulator[0u64..0u64], false, 0u64, @mutable sorted_req[..], @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
     let dup_t: [u64; 2] = [4u64, 4u64];
-    require_true(|txe|::tx_resolve_command_targets(@dup_t[..], @acc[0u64..0u64], true, 4u64, @mutable sorted_req[..], @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_DUPLICATE);
+    require_true(|txe|::tx_resolve_command_targets(@dup_t[..], @accumulator[0u64..0u64], true, 4u64, @mutable sorted_req[..], @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_DUPLICATE);
     let bad_acc: [u64; 2] = [15u64, 4u64];
     require_true(|txe|::tx_resolve_command_targets(@req[..], @bad_acc[..], true, 4u64, @mutable sorted_req[..], @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
     mutable tiny_t: [u64; 2];
-    require_true(|txe|::tx_resolve_command_targets(@req[..], @acc[..], true, 4u64, @mutable sorted_req[..], @mutable tiny_t[..]).status == |cl|::TARGET_RESOLVE_ERR_CAPACITY);
+    require_true(|txe|::tx_resolve_command_targets(@req[..], @accumulator[..], true, 4u64, @mutable sorted_req[..], @mutable tiny_t[..]).status == |cl|::TARGET_RESOLVE_ERR_CAPACITY);
 
     // Review receipts & footer negative twins.
     let exp: [u64; 2] = [3u64, 4u64];
@@ -1111,121 +1118,121 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
 
     machine fill_prefix_chain_pool(
         pool: @mutable [u8],
-        idx: u64
+        index: u64
     )
-        requires pool.length == 272u64 && idx <= 272u64
-        terminates by 272u64 - idx {
-        transition idx < 272u64 {
+        requires pool.length == 272u64 && index <= 272u64
+        terminates by 272u64 - index {
+        transition index < 272u64 {
             false -> {},
             true -> {
-                pool[idx] = match idx == 0u64 {
+                pool[index] = match index == 0u64 {
                     true -> 97u8,
                     false -> 45u8
                 };
-                fill_prefix_chain_pool(pool, idx + 1u64)
+                fill_prefix_chain_pool(pool, index + 1u64)
             }
         }
     }
 
     machine fill_prefix_chain_inputs(
         inputs: @mutable [|pe|::ProposalBuildInput],
-        idx: u64
+        index: u64
     )
-        requires inputs.length == 270u64 && idx <= 270u64
-        terminates by 270u64 - idx {
-        transition idx < 270u64 {
+        requires inputs.length == 270u64 && index <= 270u64
+        terminates by 270u64 - index {
+        transition index < 270u64 {
             false -> {},
             true -> {
-                inputs[idx] = |pe|::ProposalBuildInput {
+                inputs[index] = |pe|::ProposalBuildInput {
                     is_required: true,
-                    path: |views|::FieldSpan { offset: 0u64, length: idx + 1u64 }
+                    path: |views|::FieldSpan { offset: 0u64, length: index + 1u64 }
                 };
-                fill_prefix_chain_inputs(inputs, idx + 1u64)
+                fill_prefix_chain_inputs(inputs, index + 1u64)
             }
         }
     }
 
     machine fill_req64(
         req: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires req.length == 64u64 && idx <= 64u64
-        terminates by 64u64 - idx {
-        transition idx < 64u64 {
+        requires req.length == 64u64 && index <= 64u64
+        terminates by 64u64 - index {
+        transition index < 64u64 {
             false -> {},
             true -> {
-                req[idx] = 1000u64 + idx * 10u64;
-                fill_req64(req, idx + 1u64)
+                req[index] = 1000u64 + index * 10u64;
+                fill_req64(req, index + 1u64)
             }
         }
     }
 
     machine fill_acc128(
-        acc: @mutable [u64],
-        idx: u64
+        accumulator: @mutable [u64],
+        index: u64
     )
-        requires acc.length == 128u64 && idx <= 128u64
-        terminates by 128u64 - idx {
-        transition idx < 128u64 {
+        requires accumulator.length == 128u64 && index <= 128u64
+        terminates by 128u64 - index {
+        transition index < 128u64 {
             false -> {},
             true -> {
                 // Reverse-ordered requested keys at even indices (0, 2, ..., 126), duplicates & noise at odd indices.
-                acc[idx] = match idx % 2u64 == 0u64 {
-                    true -> 1000u64 + (63u64 - (idx / 2u64)) * 10u64,
+                accumulator[index] = match index % 2u64 == 0u64 {
+                    true -> 1000u64 + (63u64 - (index / 2u64)) * 10u64,
                     false ->
-                        match idx < 64u64 {
-                            true -> 1000u64 + (63u64 - (idx / 2u64)) * 10u64,
-                            false -> 9000u64 + idx
+                        match index < 64u64 {
+                            true -> 1000u64 + (63u64 - (index / 2u64)) * 10u64,
+                            false -> 9000u64 + index
                         }
                 };
-                fill_acc128(acc, idx + 1u64)
+                fill_acc128(accumulator, index + 1u64)
             }
         }
     }
 
     machine set_all_true(
         flags: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires idx <= flags.length
-        terminates by flags.length - idx {
-        transition idx < flags.length {
+        requires index <= flags.length
+        terminates by flags.length - index {
+        transition index < flags.length {
             false -> {},
             true -> {
-                flags[idx] = true;
-                set_all_true(flags, idx + 1u64)
+                flags[index] = true;
+                set_all_true(flags, index + 1u64)
             }
         }
     }
 
     machine fill_sentinel64(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 99999u64;
-                fill_sentinel64(buf, idx + 1u64)
+                buffer[index] = 99999u64;
+                fill_sentinel64(buffer, index + 1u64)
             }
         }
     }
 
     machine u64_slices_equal(
-        a: @[u64],
-        b: @[u64],
-        idx: u64
+        left_slice: @[u64],
+        bytes: @[u64],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx {
-        transition idx < a.length {
+        requires left_slice.length == bytes.length && index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             false -> true,
             true ->
-                match a[idx] == b[idx] {
+                match left_slice[index] == bytes[index] {
                     false -> false,
-                    true -> u64_slices_equal(a, b, idx + 1u64)
+                    true -> u64_slices_equal(left_slice, bytes, index + 1u64)
                 }
         }
     }

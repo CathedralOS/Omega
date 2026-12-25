@@ -233,15 +233,15 @@ public machine test_reviewed_import_table_prepare_and_lookup_48()
     assert_true(|hip|::prepare_reviewed_import_table_into(@dup_in[..], @mutable prepared[..]) == |hip|::IMPORT_TABLE_DUP_LOCATOR);
 
     machine fill_imports_48(
-        dst: @mutable [|hip|::ReviewedImportRow],
-        idx: u64
+        destination: @mutable [|hip|::ReviewedImportRow],
+        index: u64
     )
-        requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        transition idx < 48u64 {
+        requires destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> done(),
             true -> {
-                let rev: u64 = 47u64 - idx;
+                let rev: u64 = 47u64 - index;
                 let cls: u64 = match rev % 3u64 == 0u64 {
                     true -> |hip|::CLASS_NONE,
                     false ->
@@ -250,13 +250,13 @@ public machine test_reviewed_import_table_prepare_and_lookup_48()
                             false -> |hip|::CLASS_FS_META_QUERY
                         }
                 };
-                dst[idx] = |hip|::ReviewedImportRow {
+                destination[index] = |hip|::ReviewedImportRow {
                     target: rev / 16u64 + 1u64,
                     locator_hi: (rev + 1u64) * 10u64,
                     locator_lo: (rev + 1u64) * 100u64,
                     classes: cls
                 };
-                fill_imports_48(dst, idx + 1u64)
+                fill_imports_48(destination, index + 1u64)
             }
         }
 

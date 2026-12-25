@@ -18,6 +18,6 @@ asm machine vpsraw<const Count: u64>(
 }
 
 machine main() {
-    let a: [i16; 8] = [-3i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16];
-    _ = sra_i16x8::<16u64>(@a);
+    let left_slice: [i16; 8] = [-3i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16];
+    _ = sra_i16x8::<16u64>(@left_slice);
 }

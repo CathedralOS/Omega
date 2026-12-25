@@ -41,19 +41,19 @@ machine matches_at_loop(
 machine contains_loop(
     haystack: @[u8],
     needle: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= haystack.length
-    terminates by haystack.length - idx {
+    requires index <= haystack.length
+    terminates by haystack.length - index {
     match needle.length == 0u64 {
         true -> true,
         false ->
-            match idx < haystack.length && needle.length <= haystack.length - idx {
+            match index < haystack.length && needle.length <= haystack.length - index {
                 false -> false,
                 true ->
-                    match matches_at_loop(haystack, needle, idx, 0u64) {
+                    match matches_at_loop(haystack, needle, index, 0u64) {
                         true -> true,
-                        false -> contains_loop(haystack, needle, idx + 1u64)
+                        false -> contains_loop(haystack, needle, index + 1u64)
                     }
             }
     }
@@ -191,11 +191,20 @@ public machine test_sibling_and_control_remain_visible()
 
     mutable out: [u8; 2048];
     mutable seen: [|sum|::TextSpan; 16];
-    let res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(doc, @id_pool[..], identity, false, "", "", @mutable out[..], @mutable seen[..]);
-    assert_true(res.ok);
-    assert_true(res.review);
-    assert_true(res.case_count == 2u64);
-    let report: @[u8] = @out[0u64..res.written];
+    let outcome: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+        doc,
+        @id_pool[..],
+        identity,
+        false,
+        "",
+        "",
+        @mutable out[..],
+        @mutable seen[..]
+    );
+    assert_true(outcome.ok);
+    assert_true(outcome.review);
+    assert_true(outcome.case_count == 2u64);
+    let report: @[u8] = @out[0u64..outcome.written];
     assert_true(contains (report, "ramp n=32 wall=-12.50% cycles=-22.22% relative=-12.50% same_binary=+0.50% improvement"));
     assert_true(contains (report, "noise n=32 wall=+15.00% cycles=+28.57% relative=+15.00% same_binary=+0.50% regression"));
     assert_true(contains (report, "Native binaries: producer-declared (unverified"));
@@ -435,69 +444,69 @@ public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binar
 }
 
 machine fill_byte_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8,
-    idx: u64
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = value;
-            fill_byte_loop(buf, value, idx + 1u64)
+            buffer[index] = value;
+            fill_byte_loop(buffer, value, index + 1u64)
         }
     }
 }
 
 machine copy_slice_loop(
-    dst: @mutable [u8],
-    src: @[u8],
-    idx: u64
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
 )
-    requires dst.length == src.length
-    requires idx <= src.length
-    terminates by src.length - idx {
-    match idx < src.length {
+    requires destination.length == source.length
+    requires index <= source.length
+    terminates by source.length - index {
+    match index < source.length {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_slice_loop(dst, src, idx + 1u64)
+            destination[index] = source[index];
+            copy_slice_loop(destination, source, index + 1u64)
         }
     }
 }
 
 machine find_first_byte_loop(
-    buf: @[u8],
+    buffer: @[u8],
     target: u8,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= buf.length
-    ensures result <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
-        false -> buf.length,
+    requires index <= buffer.length
+    ensures result <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
+        false -> buffer.length,
         true ->
-            match buf[idx] == target {
-                true -> idx,
-                false -> find_first_byte_loop(buf, target, idx + 1u64)
+            match buffer[index] == target {
+                true -> index,
+                false -> find_first_byte_loop(buffer, target, index + 1u64)
             }
     }
 }
 
 machine all_byte_loop(
-    buf: @[u8],
+    buffer: @[u8],
     expected: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> true,
         true ->
-            match buf[idx] == expected {
+            match buffer[index] == expected {
                 false -> false,
-                true -> all_byte_loop(buf, expected, idx + 1u64)
+                true -> all_byte_loop(buffer, expected, index + 1u64)
             }
     }
 }

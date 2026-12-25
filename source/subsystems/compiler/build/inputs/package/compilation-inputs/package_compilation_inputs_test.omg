@@ -33,21 +33,21 @@ data PoolWrite [copy] {
 machine push_str(
     pool: @mutable [u8],
     offset: u64,
-    src: @[u8]
+    source: @[u8]
 ) -> PoolWrite
     requires offset <= pool.length
     ensures result.next_offset <= pool.length {
-    let n: u64 = src.length;
-    transition n <= pool.length - offset {
+    let count: u64 = source.length;
+    transition count <= pool.length - offset {
         false -> PoolWrite {
                 span: |pc|::NameSpan { offset: offset, len: 0u64 },
                 next_offset: offset
             },
         true -> {
-            copy(pool, offset, src, n, 0u64);
+            copy(pool, offset, source, count, 0u64);
             PoolWrite {
-                span: |pc|::NameSpan { offset: offset, len: n },
-                next_offset: offset + n
+                span: |pc|::NameSpan { offset: offset, len: count },
+                next_offset: offset + count
             }
         }
     }
@@ -55,20 +55,20 @@ machine push_str(
     machine copy(
         pool: @mutable [u8],
         offset: u64,
-        src: @[u8],
-        n: u64,
-        idx: u64
+        source: @[u8],
+        count: u64,
+        index: u64
     )
         requires offset <= pool.length
-        requires n <= src.length
-        requires n <= pool.length - offset
-        requires idx <= n
-        terminates by n - idx {
-        transition idx == n {
+        requires count <= source.length
+        requires count <= pool.length - offset
+        requires index <= count
+        terminates by count - index {
+        transition index == count {
             true -> {},
             _ -> {
-                pool[offset + idx] = src[idx];
-                copy(pool, offset, src, n, idx + 1u64)
+                pool[offset + index] = source[index];
+                copy(pool, offset, source, count, index + 1u64)
             }
         }
     }
@@ -84,24 +84,24 @@ machine make_digest(
 }
 
 machine digests_equal(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        idx: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx == 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index == 32u64 {
             true -> true,
             _ -> {
-                transition a[idx] != b[idx] {
+                transition left_slice[index] != bytes[index] {
                     true -> false,
-                    _ -> walk(a, b, idx + 1u64)
+                    _ -> walk(left_slice, bytes, index + 1u64)
                 }
             }
         }
@@ -123,7 +123,7 @@ public machine test_acquisitions_shared_sources_graph_hash_and_owner_lookup()
 
     let d1: [u8; 32] = make_digest(1u8);
     let d2: [u8; 32] = make_digest(2u8);
-    let z: [u8; 32] = make_digest(0u8);
+    let third_value: [u8; 32] = make_digest(0u8);
 
     // Root (id=1) has 1 product dep ("shared" -> id=2) and 1 build dep ("shared" -> id=2).
     let edges: [|pc|::PackageEdgeRecord; 2] = [
@@ -147,10 +147,10 @@ public machine test_acquisitions_shared_sources_graph_hash_and_owner_lookup()
             source_root: w_root_dir.span,
             canonical_name: w_root_name.span,
             build_entries: |entries|::EntryRange { .. },
-            lineage_digest: z,
-            resolution_digest: z,
-            captured_source_digest: z,
-            captured_build_digest: z,
+            lineage_digest: third_value,
+            resolution_digest: third_value,
+            captured_source_digest: third_value,
+            captured_build_digest: third_value,
             product_dep_start: 0u64,
             product_dep_len: 1u64,
             build_dep_start: 1u64,
@@ -162,10 +162,10 @@ public machine test_acquisitions_shared_sources_graph_hash_and_owner_lookup()
             source_root: w_child_dir.span,
             canonical_name: w_child_name.span,
             build_entries: |entries|::EntryRange { .. },
-            lineage_digest: z,
-            resolution_digest: z,
-            captured_source_digest: z,
-            captured_build_digest: z,
+            lineage_digest: third_value,
+            resolution_digest: third_value,
+            captured_source_digest: third_value,
+            captured_build_digest: third_value,
             product_dep_start: 0u64,
             product_dep_len: 0u64,
             build_dep_start: 0u64,
@@ -201,7 +201,7 @@ public machine test_acquisitions_shared_sources_graph_hash_and_owner_lookup()
     require_true(|pc|::require_same_shared_product_sources(@pool[..], @empty[..0], @pkgs[..], 2u64, @edges[..], @pkgs[..], 2u64, @edges[..]) == |pc|::PKG_OK);
     require_true(|pc|::require_same_shared_product_sources(@pool[..], @empty[..0], @pkgs[..], 2u64, @edges[..], @pkgs[..], 2u64, @edges_alt[..]) == |pc|::PKG_ERR_SHARED_SOURCE_DISAGREEMENT);
 
-    let pkgs_conflict_owner: [|pc|::PackageSourceRecord; 1] = [|pc|::PackageSourceRecord { package_id: 99u64, package_digest: make_digest(9u8), source_root: w_child_dir.span, canonical_name: w_child_name.span, build_entries: |entries|::EntryRange { .. }, lineage_digest: z, resolution_digest: z, captured_source_digest: z, captured_build_digest: z, product_dep_start: 0u64, product_dep_len: 0u64, build_dep_start: 0u64, build_dep_len: 0u64 }];
+    let pkgs_conflict_owner: [|pc|::PackageSourceRecord; 1] = [|pc|::PackageSourceRecord { package_id: 99u64, package_digest: make_digest(9u8), source_root: w_child_dir.span, canonical_name: w_child_name.span, build_entries: |entries|::EntryRange { .. }, lineage_digest: third_value, resolution_digest: third_value, captured_source_digest: third_value, captured_build_digest: third_value, product_dep_start: 0u64, product_dep_len: 0u64, build_dep_start: 0u64, build_dep_len: 0u64 }];
     require_true(|pc|::require_same_shared_product_sources(@pool[..], @empty[..0], @pkgs[..], 2u64, @edges[..], @pkgs_conflict_owner[..], 1u64, @edges[..]) == |pc|::PKG_ERR_SHARED_ROOT_DIFFERENT_OWNER);
 
     // 3. `validate_dependency_acquisitions` mirrors `acquisition_tests` in `package.rs`.
@@ -271,21 +271,21 @@ public machine test_execution_context_bindings_and_components()
     crashes? Trap {
     mutable pool: [u8; 64];
     let w_a: PoolWrite = push_str(@mutable pool[..], 0u64, "a");
-    let z: [u8; 32] = make_digest(0u8);
+    let third_value: [u8; 32] = make_digest(0u8);
 
     // Packages 1 (root), 2 (child, depends on 3), 3 (grandchild).
-    let edges: [|pc|::PackageEdgeRecord; 1] = [|pc|::PackageEdgeRecord { alias: w_a.span, target_id: 3u64, target_digest: z, max_reach: 1u64 }];
+    let edges: [|pc|::PackageEdgeRecord; 1] = [|pc|::PackageEdgeRecord { alias: w_a.span, target_id: 3u64, target_digest: third_value, max_reach: 1u64 }];
     let pkgs: [|pc|::PackageSourceRecord; 3] = [
         |pc|::PackageSourceRecord {
             package_id: 1u64,
-            package_digest: z,
+            package_digest: third_value,
             source_root: w_a.span,
             canonical_name: w_a.span,
             build_entries: |entries|::EntryRange { .. },
-            lineage_digest: z,
-            resolution_digest: z,
-            captured_source_digest: z,
-            captured_build_digest: z,
+            lineage_digest: third_value,
+            resolution_digest: third_value,
+            captured_source_digest: third_value,
+            captured_build_digest: third_value,
             product_dep_start: 0u64,
             product_dep_len: 0u64,
             build_dep_start: 0u64,
@@ -293,14 +293,14 @@ public machine test_execution_context_bindings_and_components()
         },
         |pc|::PackageSourceRecord {
             package_id: 2u64,
-            package_digest: z,
+            package_digest: third_value,
             source_root: w_a.span,
             canonical_name: w_a.span,
             build_entries: |entries|::EntryRange { .. },
-            lineage_digest: z,
-            resolution_digest: z,
-            captured_source_digest: z,
-            captured_build_digest: z,
+            lineage_digest: third_value,
+            resolution_digest: third_value,
+            captured_source_digest: third_value,
+            captured_build_digest: third_value,
             product_dep_start: 0u64,
             product_dep_len: 1u64,
             build_dep_start: 0u64,
@@ -308,14 +308,14 @@ public machine test_execution_context_bindings_and_components()
         },
         |pc|::PackageSourceRecord {
             package_id: 3u64,
-            package_digest: z,
+            package_digest: third_value,
             source_root: w_a.span,
             canonical_name: w_a.span,
             build_entries: |entries|::EntryRange { .. },
-            lineage_digest: z,
-            resolution_digest: z,
-            captured_source_digest: z,
-            captured_build_digest: z,
+            lineage_digest: third_value,
+            resolution_digest: third_value,
+            captured_source_digest: third_value,
+            captured_build_digest: third_value,
             product_dep_start: 0u64,
             product_dep_len: 0u64,
             build_dep_start: 0u64,
@@ -435,18 +435,18 @@ public machine test_package_inputs_fail_closed_and_atomic_errors()
     mutable pool: [u8; 64];
     let w_a: PoolWrite = push_str(@mutable pool[..], 0u64, "/a");
     let w_b: PoolWrite = push_str(@mutable pool[..], w_a.next_offset, "/b");
-    let z: [u8; 32] = make_digest(0u8);
+    let third_value: [u8; 32] = make_digest(0u8);
 
-    let p1: |pc|::PackageSourceRecord = |pc|::PackageSourceRecord {
+    let second_param: |pc|::PackageSourceRecord = |pc|::PackageSourceRecord {
         package_id: 1u64,
         package_digest: make_digest(1u8),
         source_root: w_a.span,
         canonical_name: w_a.span,
         build_entries: |entries|::EntryRange { .. },
-        lineage_digest: z,
-        resolution_digest: z,
-        captured_source_digest: z,
-        captured_build_digest: z,
+        lineage_digest: third_value,
+        resolution_digest: third_value,
+        captured_source_digest: third_value,
+        captured_build_digest: third_value,
         product_dep_start: 0u64,
         product_dep_len: 1u64,
         build_dep_start: 0u64,
@@ -458,17 +458,17 @@ public machine test_package_inputs_fail_closed_and_atomic_errors()
         source_root: w_b.span,
         canonical_name: w_b.span,
         build_entries: |entries|::EntryRange { .. },
-        lineage_digest: z,
-        resolution_digest: z,
-        captured_source_digest: z,
-        captured_build_digest: z,
+        lineage_digest: third_value,
+        resolution_digest: third_value,
+        captured_source_digest: third_value,
+        captured_build_digest: third_value,
         product_dep_start: 0u64,
         product_dep_len: 0u64,
         build_dep_start: 0u64,
         build_dep_len: 0u64
     };
-    let sorted_pkgs: [|pc|::PackageSourceRecord; 2] = [p1, p2];
-    let unsorted_pkgs: [|pc|::PackageSourceRecord; 2] = [p2, p1];
+    let sorted_pkgs: [|pc|::PackageSourceRecord; 2] = [second_param, p2];
+    let unsorted_pkgs: [|pc|::PackageSourceRecord; 2] = [p2, second_param];
     let valid_edges: [|pc|::PackageEdgeRecord; 1] = [|pc|::PackageEdgeRecord { alias: w_b.span, target_id: 2u64, target_digest: make_digest(2u8), max_reach: 1u64 }];
 
     // 1. Checked graph hash accepts valid graph and rejects OOB alias or OOB edge slice or unsorted packages.
@@ -484,7 +484,7 @@ public machine test_package_inputs_fail_closed_and_atomic_errors()
     let gh_raw: |pc|::GraphHashOutcome = |pc|::hash_source_consumption_graph("pkg-graph-v1", @pool[..], @sorted_pkgs[..], @empty[..0], 2u64, @valid_edges[..]);
     require_true(gh_ok.ok && gh_raw.ok && digests_equal(@gh_ok.digest, @gh_raw.digest));
     require_true(!|pc|::try_hash_source_consumption_graph("pkg-graph-v1", @pool[..], @unsorted_pkgs[..], @empty[..0], 2u64, @valid_edges[..]).ok);
-    let oob_edges: [|pc|::PackageEdgeRecord; 1] = [|pc|::PackageEdgeRecord { alias: |pc|::NameSpan { offset: 60u64, len: 10u64 }, target_id: 2u64, target_digest: z, max_reach: 1u64 }];
+    let oob_edges: [|pc|::PackageEdgeRecord; 1] = [|pc|::PackageEdgeRecord { alias: |pc|::NameSpan { offset: 60u64, len: 10u64 }, target_id: 2u64, target_digest: third_value, max_reach: 1u64 }];
     require_true(!|pc|::try_hash_source_consumption_graph("pkg-graph-v1", @pool[..], @sorted_pkgs[..], @empty[..0], 2u64, @oob_edges[..]).ok);
 
     // 2. Unsorted packages and OOB source_root rejected in require_same_shared_product_sources.
@@ -498,7 +498,7 @@ public machine test_package_inputs_fail_closed_and_atomic_errors()
         2u64,
         @valid_edges[..]
     ) == |pc|::PKG_ERR_INVALID_INPUT);
-    let p_bad_root: [|pc|::PackageSourceRecord; 1] = [|pc|::PackageSourceRecord { package_id: 9u64, package_digest: z, source_root: |pc|::NameSpan { offset: 60u64, len: 10u64 }, canonical_name: w_a.span, build_entries: |entries|::EntryRange { .. }, lineage_digest: z, resolution_digest: z, captured_source_digest: z, captured_build_digest: z, product_dep_start: 0u64, product_dep_len: 0u64, build_dep_start: 0u64, build_dep_len: 0u64 }];
+    let p_bad_root: [|pc|::PackageSourceRecord; 1] = [|pc|::PackageSourceRecord { package_id: 9u64, package_digest: third_value, source_root: |pc|::NameSpan { offset: 60u64, len: 10u64 }, canonical_name: w_a.span, build_entries: |entries|::EntryRange { .. }, lineage_digest: third_value, resolution_digest: third_value, captured_source_digest: third_value, captured_build_digest: third_value, product_dep_start: 0u64, product_dep_len: 0u64, build_dep_start: 0u64, build_dep_len: 0u64 }];
     require_true(|pc|::require_same_shared_product_sources(
         @pool[..],
         @empty[..0],
@@ -583,38 +583,8 @@ public machine test_package_graph_streams_selected_entries()
     crashes? Trap {
     let body: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     let key: [u8; 32] = [
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8
+        9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8,
+        9u8, 9u8
     ];
     mutable pkgs: [|pc|::PackageSourceRecord; 1];
     pkgs[0].package_id = 1;
@@ -631,38 +601,8 @@ public machine test_package_graph_streams_selected_entries()
     mutable none: [|pc|::PackageEdgeRecord; 1];
     let outcome: |pc|::GraphHashOutcome = |pc|::try_hash_source_consumption_graph("pkg-graph-v1", "build.omg", @pkgs[..], @rows[..1], 1, @none[..0]);
     let expected: [u8; 32] = [
-        7u8,
-        245u8,
-        26u8,
-        116u8,
-        102u8,
-        230u8,
-        26u8,
-        233u8,
-        95u8,
-        167u8,
-        232u8,
-        182u8,
-        19u8,
-        244u8,
-        43u8,
-        249u8,
-        239u8,
-        119u8,
-        110u8,
-        34u8,
-        20u8,
-        141u8,
-        173u8,
-        223u8,
-        152u8,
-        103u8,
-        36u8,
-        89u8,
-        80u8,
-        146u8,
-        3u8,
-        128u8
+        7u8, 245u8, 26u8, 116u8, 102u8, 230u8, 26u8, 233u8, 95u8, 167u8, 232u8, 182u8, 19u8, 244u8, 43u8, 249u8, 239u8, 119u8, 110u8, 34u8, 20u8, 141u8, 173u8,
+        223u8, 152u8, 103u8, 36u8, 89u8, 80u8, 146u8, 3u8, 128u8
     ];
     require_true(outcome.ok && digests_equal(@outcome.digest, @expected));
     require_true(!|pc|::try_hash_source_consumption_graph("pkg-graph-v1", "build.omg", @pkgs[..], @rows[..0], 1, @none[..0]).ok);

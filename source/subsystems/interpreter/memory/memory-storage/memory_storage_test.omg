@@ -62,8 +62,8 @@ public machine test_scalar_slots_and_runtime_rows()
     let vac: |slots|::SlotInsertResult = |slots|::scalar_slot_insert_vacant_dense(@mutable table[..], 0u64, 5u64, ins2.live_count, ins2.leased_cells, 4u64);
     assert_true(vac.status == |slots|::SLOT_OCCUPIED);
     // Remove retires cell.
-    let rem: |slots|::SlotRemoveResult = |slots|::scalar_slot_remove_dense(@mutable table[..], 0u64, ins2.live_count, ins2.leased_cells);
-    assert_true(rem.removed && rem.previous == 99u64 && rem.live_count == 0u64 && rem.leased_cells == 0u64);
+    let remaining: |slots|::SlotRemoveResult = |slots|::scalar_slot_remove_dense(@mutable table[..], 0u64, ins2.live_count, ins2.leased_cells);
+    assert_true(remaining.removed && remaining.previous == 99u64 && remaining.live_count == 0u64 && remaining.leased_cells == 0u64);
 
     // RuntimeRows lease accounting: join retires overlapping cells without recharging.
     let left: |rr|::LeaseState = |rr|::LeaseState {
@@ -164,9 +164,9 @@ public machine test_resident_hint_tracks_promotion_and_transfer()
     assert_true(!|ss|::scalar_rows_may_have_residents(st));
 
     // Local insert + ordinary write_existing keep may_have_residents false.
-    let r1: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_insert_local(@mutable rows[..], st, 13u64, 64u64, 10u64);
-    assert_true(r1.status == |ss|::ROWS_OK && r1.state.count == 1u64 && !|ss|::scalar_rows_may_have_residents(r1.state));
-    let r2: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_write_existing(@mutable rows[..], r1.state, 13u64, 64u64, 37u64);
+    let second_value: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_insert_local(@mutable rows[..], st, 13u64, 64u64, 10u64);
+    assert_true(second_value.status == |ss|::ROWS_OK && second_value.state.count == 1u64 && !|ss|::scalar_rows_may_have_residents(second_value.state));
+    let r2: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_write_existing(@mutable rows[..], second_value.state, 13u64, 64u64, 37u64);
     assert_true(r2.status == |ss|::ROWS_OK && rows[0u64].cell.value == 37u64 && !|ss|::scalar_rows_may_have_residents(r2.state));
 
     // Tracked preflight takes the O(1) skip for local-only tables even with empty incoming + full root coverage.
@@ -199,13 +199,14 @@ public machine test_resident_hint_tracks_promotion_and_transfer()
     assert_true(!|ss|::scalar_rows_may_have_residents(tk.emptied));
 
     // append transfers rows and residency flag into destination and clears source.
-    mutable dst: [|ss|::CellRow; 4] = [zero_row, zero_row, zero_row, zero_row];
-    let app: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable dst[..], tk.emptied, @rows[..], tk.taken);
+    mutable destination: [|ss|::CellRow; 4] = [zero_row, zero_row, zero_row, zero_row];
+    let app: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable destination[..], tk.emptied, @rows[..], tk.taken);
     assert_true(app.status == |ss|::ROWS_OK && |ss|::scalar_rows_may_have_residents(app.dst) && !|ss|::scalar_rows_may_have_residents(app.src));
 
     // write_existing on resident cell preserves resident backing and updates value.
-    let w3: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_write_existing(@mutable dst[..], app.dst, 13u64, 64u64, 91u64);
-    assert_true(w3.status == |ss|::ROWS_OK && dst[0u64].cell.kind == |ss|::CELL_RESIDENT && dst[0u64].cell.backing_id == 99u64 && dst[0u64].cell.value == 91u64);
+    let w3: |ss|::ScalarRowsOpResult = |ss|::scalar_rows_write_existing(@mutable destination[..], app.dst, 13u64, 64u64, 91u64);
+    assert_true(w3.status == |ss|::ROWS_OK && destination[0u64].cell.kind == |ss|::CELL_RESIDENT && destination[0u64].cell.backing_id == 99u64
+        && destination[0u64].cell.value == 91u64);
 
     // insert_cell with a resident cell flips may_have_residents on a fresh table.
     mutable fresh: [|ss|::CellRow; 2] = [zero_row, zero_row];
@@ -248,10 +249,10 @@ public machine test_structural_identities()
     crashes? Trap {
     let reserved: [u64; 3] = [0u64, 1u64, 3u64];
     // Allocation skips reserved 0 and 1, returns 2 with next=3.
-    let a1: |si|::AllocIdentityResult = |si|::allocate_staged_loop(@reserved[..], 3u64, true, 0u64, 16u64);
-    assert_true(a1.ok && a1.identity == 2u64 && a1.has_next && a1.next == 3u64);
+    let second_arg: |si|::AllocIdentityResult = |si|::allocate_staged_loop(@reserved[..], 3u64, true, 0u64, 16u64);
+    assert_true(second_arg.ok && second_arg.identity == 2u64 && second_arg.has_next && second_arg.next == 3u64);
     // Next allocation skips reserved 3, returns 4 with next=5.
-    let a2: |si|::AllocIdentityResult = |si|::allocate_staged_loop(@reserved[..], 3u64, a1.has_next, a1.next, 16u64);
+    let a2: |si|::AllocIdentityResult = |si|::allocate_staged_loop(@reserved[..], 3u64, second_arg.has_next, second_arg.next, 16u64);
     assert_true(a2.ok && a2.identity == 4u64 && a2.has_next && a2.next == 5u64);
 
     assert_true(|si|::owns_allocated(@reserved[..], 3u64, a2.has_next, a2.next, 2u64));
@@ -895,10 +896,10 @@ public machine test_element_view_endpoints_le_codec_and_typed_selection()
     assert_true(wr.status == |evr|::EVR_OK && wr.element_length == 20u64);
     assert_true(|evr|::whole_representation_view_length(|evr|::ACCESS_MUTABLE_BORROW, 5u64, 8u64, 2u64).status == |evr|::EVR_ERR_MALFORMED);
 
-    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    assert_true(|evr|::encode_le_scalar_bits(@mutable buf[..], 2u64, 4u64, 305419896u64));
-    let dec: |evr|::CheckedU64 = |evr|::decode_le_scalar_bits(@buf[..], 2u64, 4u64);
-    assert_true(dec.ok && dec.val == 305419896u64 && buf[2u64] == 120u8 && buf[5u64] == 18u8);
+    mutable buffer: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    assert_true(|evr|::encode_le_scalar_bits(@mutable buffer[..], 2u64, 4u64, 305419896u64));
+    let dec: |evr|::CheckedU64 = |evr|::decode_le_scalar_bits(@buffer[..], 2u64, 4u64);
+    assert_true(dec.ok && dec.val == 305419896u64 && buffer[2u64] == 120u8 && buffer[5u64] == 18u8);
 
     // 2. Typed element view selection, bounds check, and write admission.
     let targets: [|evr|::TypedLeafSpec; 2] = [
@@ -1283,8 +1284,8 @@ public machine test_element_view_descriptor_home_and_backing_rules()
     assert_true(|evc|::view_lends_same_array_storage(struct_view, struct_view));
     assert_true(|evc|::view_lends_structural_storage(struct_view, 17u64, true, true, 5u64, false));
     assert_true(!|evc|::view_lends_structural_storage(struct_view, 17u64, true, true, 6u64, false));
-    let cap: |evc|::CapturedIndexOutcome = |evc|::view_captured_structural_index(struct_view, 17u64, true, true, 5u64, false, 0u64);
-    assert_true(cap.found && cap.relative_index == 3u64);
+    let capacity: |evc|::CapturedIndexOutcome = |evc|::view_captured_structural_index(struct_view, 17u64, true, true, 5u64, false, 0u64);
+    assert_true(capacity.found && capacity.relative_index == 3u64);
 
     let shared_sub: |evc|::SubsliceViewOutcome = |evc|::view_subslice(struct_view, 1u64, 3u64, |bsb|::BSB_ACCESS_SHARED_BORROW);
     assert_true(shared_sub.status == |evc|::EVC_OK && shared_sub.view.window_start == 3u64 && shared_sub.view.window_end == 5u64 && !shared_sub.view.has_descriptor_home);
@@ -1470,12 +1471,12 @@ public machine test_element_view_execution_ops()
 public machine test_structural_storage_subtrees_atoms_and_allocations()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap {
-    let z: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
+    let third_value: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
     let one: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
-    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: z, s1: z, s2: z };
-    let seg_0: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: z, s1: z, s2: z };
-    let seg_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: one, s1: z, s2: z };
-    let seg_0_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 2u32, s0: z, s1: one, s2: z };
+    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: third_value, s1: third_value, s2: third_value };
+    let seg_0: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: third_value, s1: third_value, s2: third_value };
+    let seg_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: one, s1: third_value, s2: third_value };
+    let seg_0_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 2u32, s0: third_value, s1: one, s2: third_value };
 
     // 1. Mirrors `tests.rs::selects_and_prunes_only_the_exact_subtree_at_identity_extremes` (u64::MAX).
     let max_id: u64 = |bsb|::BSB_U64_MAX;
@@ -1607,15 +1608,20 @@ public machine test_structural_storage_contents_and_retained_tracker()
 
     // 2. Mirrors `retirement.rs::whole_identity_subsumes_subpaths_and_projections_in_both_orders`
     // and `whole_identity_table_handles_zero_and_growth_and_subsumption`.
-    let idx0: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
-    let idx1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
+    let first_index: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
+    let second_index: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
     let idx2: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 2u64 };
-    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: idx0, s1: idx0, s2: idx0 };
-    let seg_0: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: idx0, s1: idx0, s2: idx0 };
-    let seg_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: idx1, s1: idx0, s2: idx0 };
-    let seg_2: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: idx2, s1: idx0, s2: idx0 };
-    let step_idx1: |sstor|::OriginStep = |sstor|::OriginStep { kind: |sstor|::SS_ORIGIN_STEP_EXACT, exact: idx1 };
-    let step_elem: |sstor|::OriginStep = |sstor|::OriginStep { kind: |sstor|::SS_ORIGIN_STEP_ELEMENT, exact: idx0 };
+    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: first_index, s1: first_index, s2: first_index };
+    let seg_0: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: first_index, s1: first_index, s2: first_index };
+    let seg_1: |sstor|::SegChain3 = |sstor|::SegChain3 {
+        len: 1u32,
+        s0: second_index,
+        s1: first_index,
+        s2: first_index
+    };
+    let seg_2: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: idx2, s1: first_index, s2: first_index };
+    let step_idx1: |sstor|::OriginStep = |sstor|::OriginStep { kind: |sstor|::SS_ORIGIN_STEP_EXACT, exact: second_index };
+    let step_elem: |sstor|::OriginStep = |sstor|::OriginStep { kind: |sstor|::SS_ORIGIN_STEP_ELEMENT, exact: first_index };
 
     mutable header: |sstor|::RetainedTrackerHeader = |sstor|::empty_retained_tracker_header();
     mutable whole_slots: [u64; 16];
@@ -1773,11 +1779,16 @@ public machine test_scalar_array_bindings_retirement_and_funding()
 public machine test_scalar_array_initialization_and_loans()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap {
-    let idx0: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
-    let idx1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
-    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: idx0, s1: idx0, s2: idx0 };
-    let seg_0: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: idx0, s1: idx0, s2: idx0 };
-    let seg_0_1: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 2u32, s0: idx0, s1: idx1, s2: idx0 };
+    let first_index: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
+    let second_index: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
+    let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: first_index, s1: first_index, s2: first_index };
+    let seg_0: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: first_index, s1: first_index, s2: first_index };
+    let seg_0_1: |sstor|::SegChain3 = |sstor|::SegChain3 {
+        len: 2u32,
+        s0: first_index,
+        s1: second_index,
+        s2: first_index
+    };
 
     // 1. ArrayInitialization establish, strict/non-strict ancestor walk, and vacancy retirement.
     let root_home: |sstor|::RefHome = |sstor|::RefHome { opaque_identity: 12u64, seg: empty_seg };
@@ -1970,8 +1981,8 @@ public machine test_scalar_array_cow_resident_and_strides()
     assert_true(|sao|::admit_scalar_array_snapshot(true, true, true, true, false, false, 4u64, 4u64) == |sao|::SAO_OK);
     assert_true(|sao|::admit_scalar_array_snapshot(true, true, true, true, false, false, 4u64, 3u64) == |sao|::SAO_ERR_STORAGE_LIMIT);
 
-    let c: |sao|::LeafCoords3D = |sao|::decode_leaf_indices_3d(17u64, 2u64, 3u64, 4u64);
-    assert_true(c.ok && c.i0 == 1u64 && c.i1 == 1u64 && c.i2 == 1u64);
+    let count: |sao|::LeafCoords3D = |sao|::decode_leaf_indices_3d(17u64, 2u64, 3u64, 4u64);
+    assert_true(count.ok && count.i0 == 1u64 && count.i1 == 1u64 && count.i2 == 1u64);
     assert_true(!|sao|::decode_leaf_indices_3d(24u64, 2u64, 3u64, 4u64).ok);
 }
 
@@ -2168,14 +2179,14 @@ public machine test_retained_tracker_unbounded_slices()
     assert_true(!|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5070u64));
 
     let f70: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 70u64 };
-    let idx0: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
+    let first_index: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
     let exact_q: |sstor|::RefHome = |sstor|::RefHome {
         opaque_identity: 5069u64,
         seg: |sstor|::SegChain3 { len: 1u32, s0: f70, s1: f70, s2: f70 }
     };
     let elem_q: |sstor|::RefHome = |sstor|::RefHome {
         opaque_identity: 5069u64,
-        seg: |sstor|::SegChain3 { len: 2u32, s0: f70, s1: idx0, s2: idx0 }
+        seg: |sstor|::SegChain3 { len: 2u32, s0: f70, s1: first_index, s2: first_index }
     };
     assert_true(|sstor|::retained_reference_is_retained_in_slices(@header, @whole_slots[..], @regions[..], exact_q));
     assert_true(|sstor|::retained_view_is_retained_in_slices(@header, @whole_slots[..], @regions[..], elem_q));
@@ -2310,8 +2321,8 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap {
     // 1. scalar_rows_append must be atomic on ROWS_CAPACITY_EXCEEDED and reject unknown cell kind.
-    mutable dst: [|ss|::CellRow; 2];
-    dst[0u64] = |ss|::CellRow {
+    mutable destination: [|ss|::CellRow; 2];
+    destination[0u64] = |ss|::CellRow {
         key: 10u64,
         cell: |ss|::ScalarCellMeta {
             kind: |ss|::CELL_LOCAL,
@@ -2351,8 +2362,8 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
         }
     ];
     let src_fail_st: |ss|::ScalarRowsState = |ss|::ScalarRowsState { count: 3u64, may_have_residents: false, version: 2u64 };
-    let app_fail: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable dst[..], dst_st, @src_fail[..], src_fail_st);
-    assert_true(app_fail.status == |ss|::ROWS_CAPACITY_EXCEEDED && dst[0u64].cell.value == 111u64);
+    let app_fail: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable destination[..], dst_st, @src_fail[..], src_fail_st);
+    assert_true(app_fail.status == |ss|::ROWS_CAPACITY_EXCEEDED && destination[0u64].cell.value == 111u64);
 
     // Positive twin: src with duplicate new key fits into 1 free slot cleanly.
     let src_ok: [|ss|::CellRow; 3] = [
@@ -2368,11 +2379,11 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
             }
         }
     ];
-    let app_ok: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable dst[..], dst_st, @src_ok[..], src_fail_st);
-    assert_true(app_ok.status == |ss|::ROWS_OK && app_ok.dst.count == 2u64 && dst[0u64].cell.value == 999u64 && dst[1u64].cell.value == 444u64);
+    let app_ok: |ss|::ScalarRowsAppendResult = |ss|::scalar_rows_append(@mutable destination[..], dst_st, @src_ok[..], src_fail_st);
+    assert_true(app_ok.status == |ss|::ROWS_OK && app_ok.dst.count == 2u64 && destination[0u64].cell.value == 999u64 && destination[1u64].cell.value == 444u64);
 
     let bad_cell: |ss|::ScalarCellMeta = |ss|::ScalarCellMeta { kind: 99u8, scalar_type: 1u64, backing_id: 0u64, value: 0u64 };
-    assert_true(|ss|::scalar_rows_insert_cell(@mutable dst[..], app_ok.dst, 10u64, bad_cell).status == |ss|::ROWS_MALFORMED);
+    assert_true(|ss|::scalar_rows_insert_cell(@mutable destination[..], app_ok.dst, 10u64, bad_cell).status == |ss|::ROWS_MALFORMED);
 
     // 2. Overlong SegChain3 (> 3) rejected by seg_chain_eq, seg_chain_starts_with, and relocate_storage_home.
     let atom: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 1u64 };

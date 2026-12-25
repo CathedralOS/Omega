@@ -2,17 +2,17 @@
 domain u32::Positive requires self > 0;
 
 machine use_positive(
-    x: u32 in u32::Positive
+    first_value: u32 in u32::Positive
 ) -> u32 {
-    (x as - u32::Positive) - 1
+    (first_value as - u32::Positive) - 1
 }
 
 machine main()
     crashes? Trap {
     let raw: u32 = 0;
-    let pos: u32 in u32::Positive = raw as + u32::Positive;
-    let v: u32 = use_positive(pos);
-    transition v == 9 {
+    let position: u32 in u32::Positive = raw as + u32::Positive;
+    let value: u32 = use_positive(position);
+    transition value == 9 {
         true -> done(),
         false -> bad()
     }

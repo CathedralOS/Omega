@@ -94,53 +94,53 @@ machine emit_run(
 
     machine move(
         job: @mutable |model|::Job,
-        x: i32 in |numeric_policy|::Wrapping,
-        y: i32 in |numeric_policy|::Wrapping,
-        z: i32 in |numeric_policy|::Wrapping,
+        first_value: i32 in |numeric_policy|::Wrapping,
+        second_value: i32 in |numeric_policy|::Wrapping,
+        third_value: i32 in |numeric_policy|::Wrapping,
         end_x: i32 in |numeric_policy|::Wrapping,
         end_y: i32 in |numeric_policy|::Wrapping
     ) {
-        let dx: i32 in |numeric_policy|::Wrapping = magnitude(x - job.previous_x);
-        let dy: i32 in |numeric_policy|::Wrapping = magnitude(y - job.previous_y);
-        let dz: i32 in |numeric_policy|::Wrapping = magnitude(z - job.previous_z);
+        let dx: i32 in |numeric_policy|::Wrapping = magnitude(first_value - job.previous_x);
+        let dy: i32 in |numeric_policy|::Wrapping = magnitude(second_value - job.previous_y);
+        let dz: i32 in |numeric_policy|::Wrapping = magnitude(third_value - job.previous_z);
         let distance: i32 in |numeric_policy|::Wrapping = dx + dy + dz;
         transition distance > 0 {
-            true -> travel(job, x, y, z, end_x, end_y, distance),
-            _ -> deposit(job, x, y, z, end_x, end_y)
+            true -> travel(job, first_value, second_value, third_value, end_x, end_y, distance),
+            _ -> deposit(job, first_value, second_value, third_value, end_x, end_y)
         }
     }
 
     machine travel(
         job: @mutable |model|::Job,
-        x: i32 in |numeric_policy|::Wrapping,
-        y: i32 in |numeric_policy|::Wrapping,
-        z: i32 in |numeric_policy|::Wrapping,
+        first_value: i32 in |numeric_policy|::Wrapping,
+        second_value: i32 in |numeric_policy|::Wrapping,
+        third_value: i32 in |numeric_policy|::Wrapping,
         end_x: i32 in |numeric_policy|::Wrapping,
         end_y: i32 in |numeric_policy|::Wrapping,
         distance: i32 in |numeric_policy|::Wrapping
     ) {
-        |report|::segment(false, job.previous_x, job.previous_y, job.previous_z, x, y, z);
+        |report|::segment(false, job.previous_x, job.previous_y, job.previous_z, first_value, second_value, third_value);
         job.travel = job.travel + distance;
         job.travel_segments = job.travel_segments + 1;
         transition {
-            _ -> deposit(job, x, y, z, end_x, end_y)
+            _ -> deposit(job, first_value, second_value, third_value, end_x, end_y)
         }
     }
 
     machine deposit(
         job: @mutable |model|::Job,
-        x: i32 in |numeric_policy|::Wrapping,
-        y: i32 in |numeric_policy|::Wrapping,
-        z: i32 in |numeric_policy|::Wrapping,
+        first_value: i32 in |numeric_policy|::Wrapping,
+        second_value: i32 in |numeric_policy|::Wrapping,
+        third_value: i32 in |numeric_policy|::Wrapping,
         end_x: i32 in |numeric_policy|::Wrapping,
         end_y: i32 in |numeric_policy|::Wrapping
     ) {
-        |report|::segment(true, x, y, z, end_x, end_y, z);
-        job.deposition = job.deposition + end_x - x + end_y - y;
+        |report|::segment(true, first_value, second_value, third_value, end_x, end_y, third_value);
+        job.deposition = job.deposition + end_x - first_value + end_y - second_value;
         job.deposition_segments = job.deposition_segments + 1;
         job.previous_x = end_x;
         job.previous_y = end_y;
-        job.previous_z = z;
+        job.previous_z = third_value;
     }
 }
 

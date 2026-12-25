@@ -38,10 +38,10 @@ asm machine vpsraw<const Count: u64>(
 
 machine main()
     crashes? Trap {
-    let a: [i16; 8] = [32767i16, -3i16, 10i16, 0i16, 0i16, 0i16, 0i16, 0i16];
-    let b: [i16; 8] = [1i16, 0i16, 32i16, 0i16, 0i16, 0i16, 0i16, 0i16];
-    let sum: [i16; 8] = add_i16x8(@a, @b);
-    let shifted: [i16; 8] = sra_i16x8::<1u64>(@a);
+    let left_slice: [i16; 8] = [32767i16, -3i16, 10i16, 0i16, 0i16, 0i16, 0i16, 0i16];
+    let bytes: [i16; 8] = [1i16, 0i16, 32i16, 0i16, 0i16, 0i16, 0i16, 0i16];
+    let sum: [i16; 8] = add_i16x8(@left_slice, @bytes);
+    let shifted: [i16; 8] = sra_i16x8::<1u64>(@left_slice);
     transition sum[0] == -32768i16 && sum[2] == 42i16 && shifted[1] == -2i16 {
         true -> done(),
         false -> bad()

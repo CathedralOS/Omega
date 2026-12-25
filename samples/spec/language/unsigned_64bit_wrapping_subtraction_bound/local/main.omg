@@ -13,9 +13,9 @@ machine compute_local(
     let w_rhs: u64 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
     let diff_wrap: u64 in |numeric_policy|::Wrapping = w_lhs - w_rhs;
     let diff: u64 = diff_wrap as - |numeric_policy|::Wrapping;
-    let d: u64 = diff;
-    let headroom: u64 = 100u64 - d;
-    let margin: u64 = d - 40u64;
+    let depth: u64 = diff;
+    let headroom: u64 = 100u64 - depth;
+    let margin: u64 = depth - 40u64;
     0i32
 }
 

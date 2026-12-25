@@ -162,21 +162,21 @@ machine main(
         blocks? {
         main.a = main.ps[main.pi].x;
         main.b = main.ps[main.pi].y;
-        let idx: i32 = (main.b * 20 + main.a) as - |numeric_policy|::Wrapping;
-        transition main.pi >= 0 && main.pi < 4 && idx >= 0 && idx < 200 {
-            true -> blocks? plot_set(main, idx),
+        let index: i32 = (main.b * 20 + main.a) as - |numeric_policy|::Wrapping;
+        transition main.pi >= 0 && main.pi < 4 && index >= 0 && index < 200 {
+            true -> blocks? plot_set(main, index),
             _ -> blocks? bad(main)
         }
     }
 
     machine plot_set(
         main: @mutable Main,
-        idx: i32
+        index: i32
     )
         terminates?
         blocks?
-        requires main.pi >= 0 && main.pi < 4 && idx >= 0 && idx < 200 {
-        main.grid[idx] = 1 as + |numeric_policy|::Wrapping;
+        requires main.pi >= 0 && main.pi < 4 && index >= 0 && index < 200 {
+        main.grid[index] = 1 as + |numeric_policy|::Wrapping;
         main.pi = main.pi + 1;
         transition {
             _ -> blocks? plot_loop(main)
@@ -234,21 +234,21 @@ machine main(
     )
         terminates?
         blocks? {
-        let idx: i32 = main.ry * 20 + main.cx;
-        transition main.cx >= 0 && main.cx < 20 && idx >= 0 && idx < 200 {
-            true -> blocks? render_read(main, idx),
+        let index: i32 = main.ry * 20 + main.cx;
+        transition main.cx >= 0 && main.cx < 20 && index >= 0 && index < 200 {
+            true -> blocks? render_read(main, index),
             _ -> blocks? bad(main)
         }
     }
 
     machine render_read(
         main: @mutable Main,
-        idx: i32
+        index: i32
     )
         terminates?
         blocks?
-        requires main.cx >= 0 && main.cx < 20 && idx >= 0 && idx < 200 {
-        let ch_idx: i32 = main.grid[idx] as - |numeric_policy|::Wrapping;
+        requires main.cx >= 0 && main.cx < 20 && index >= 0 && index < 200 {
+        let ch_idx: i32 = main.grid[index] as - |numeric_policy|::Wrapping;
         transition ch_idx >= 0 && ch_idx < 2 && main.cx >= 0 && main.cx < 20 {
             true -> blocks? render_put(main, ch_idx),
             _ -> blocks? bad(main)

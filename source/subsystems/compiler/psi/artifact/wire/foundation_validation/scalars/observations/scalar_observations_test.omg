@@ -453,17 +453,17 @@ public machine test_observation_terms_use_caller_storage()
     machine fill_obs_dag(
         nodes_out: @mutable [|so|::ObsTermNode],
         children_out: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires nodes_out.length == 600u64 && children_out.length == 1198u64 && idx <= 599u64
-        terminates by 599u64 - idx {
-        transition idx < 599u64 {
+        requires nodes_out.length == 600u64 && children_out.length == 1198u64 && index <= 599u64
+        terminates by 599u64 - index {
+        transition index < 599u64 {
             false -> {},
             true -> {
-                let cstart: u64 = idx * 2u64;
+                let cstart: u64 = index * 2u64;
                 children_out[cstart] = 599u64;
-                children_out[cstart + 1u64] = idx + 1u64;
-                nodes_out[idx] = |so|::ObsTermNode {
+                children_out[cstart + 1u64] = index + 1u64;
+                nodes_out[index] = |so|::ObsTermNode {
                     kind: |so|::TERM_BINARY,
                     scalar_type_id: 64u32,
                     value_or_app_id: 0u64,
@@ -478,7 +478,7 @@ public machine test_observation_terms_use_caller_storage()
                     child_start: cstart,
                     child_len: 2u64
                 };
-                fill_obs_dag(nodes_out, children_out, idx + 1u64)
+                fill_obs_dag(nodes_out, children_out, index + 1u64)
             }
         }
     }

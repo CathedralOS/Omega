@@ -66,8 +66,8 @@ machine main(
 )
     reaches |process_exit|::ProcessExit {
     main.values[0] = 3;
-    let p: u64 = search(@main.values, 0, 1, 1, 2);
-    transition p == 0 {
+    let position: u64 = search(@main.values, 0, 1, 1, 2);
+    transition position == 0 {
         true -> good(main),
         _ -> good(main)
     }

@@ -8,8 +8,16 @@ public machine parse(
     orders: @mutable |model|::Orders
 ) -> bool8
     terminates? {
-    let z: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
-    orders.values = [z, z, z, z, z, z, z];
+    let third_value: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+    orders.values = [
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value
+    ];
     transition {
         _ -> scan(bytes, orders, 0, 0)
     }

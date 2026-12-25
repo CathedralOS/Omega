@@ -64,11 +64,11 @@ machine make_scalar_result(
     ty_id: u64
 ) -> |ir|::CsrResultDescriptor
     reaches none {
-    mutable r: |ir|::CsrResultDescriptor;
-    r.kind = |ir|::RES_SCALAR;
-    r.value_id = val_id;
-    r.type_id = ty_id;
-    r
+    mutable range_value: |ir|::CsrResultDescriptor;
+    range_value.kind = |ir|::RES_SCALAR;
+    range_value.value_id = val_id;
+    range_value.type_id = ty_id;
+    range_value
 }
 
 machine make_struct_result(
@@ -79,14 +79,14 @@ machine make_struct_result(
     pq_len: u64
 ) -> |ir|::CsrResultDescriptor
     reaches none {
-    mutable r: |ir|::CsrResultDescriptor;
-    r.kind = |ir|::RES_STRUCTURAL;
-    r.type_id = ty_id;
-    r.multiplicity = mult;
-    r.qual_hash = qh;
-    r.proj_qual_start = pq_start;
-    r.proj_qual_len = pq_len;
-    r
+    mutable range_value: |ir|::CsrResultDescriptor;
+    range_value.kind = |ir|::RES_STRUCTURAL;
+    range_value.type_id = ty_id;
+    range_value.multiplicity = mult;
+    range_value.qual_hash = qh;
+    range_value.proj_qual_start = pq_start;
+    range_value.proj_qual_len = pq_len;
+    range_value
 }
 
 machine make_valid_call_fixture(
@@ -424,15 +424,15 @@ public machine test_validation_boundary_and_claims()
 
 machine fill_csr_proj_quals(
     pool: @mutable [u64],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= 100 && n <= pool.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= 100 && count <= pool.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            pool[i] = 100u64 + i * 10u64;
-            fill_csr_proj_quals(pool, i + 1u64, n)
+            pool[index] = 100u64 + index * 10u64;
+            fill_csr_proj_quals(pool, index + 1u64, count)
         },
         _ -> {}
     }
@@ -440,19 +440,22 @@ machine fill_csr_proj_quals(
 
 machine fill_csr_domains_sorted(
     domains: @mutable [|ir|::DomainDecl],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= 100 && n <= domains.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= 100 && count <= domains.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            domains[i] = |ir|::DomainDecl {
-                domain_id: 500u64 + i,
+            domains[index] = |ir|::DomainDecl {
+                domain_id: 500u64 + index,
                 has_projection: true,
-                projection: |ir|::ContentProjection { projection_id: i + 1u64, algebra_id: (i + 1u64) * 10u64 }
+                projection: |ir|::ContentProjection {
+                    projection_id: index + 1u64,
+                    algebra_id: (index + 1u64) * 10u64
+                }
             };
-            fill_csr_domains_sorted(domains, i + 1u64, n)
+            fill_csr_domains_sorted(domains, index + 1u64, count)
         },
         _ -> {}
     }
@@ -460,15 +463,19 @@ machine fill_csr_domains_sorted(
 
 machine fill_csr_param_quals_12(
     pqs: @mutable [|ir|::CsrParamQual],
-    i: u64
+    index: u64
 )
-    requires i <= 12u64 && pqs.length >= 14u64
-    terminates by 12u64 - i {
-    transition i < 12u64 {
+    requires index <= 12u64 && pqs.length >= 14u64
+    terminates by 12u64 - index {
+    transition index < 12u64 {
         true -> {
             // Insert domains 519..508 in reverse order for param 5, path 42 (> old 4 params & > old 8 projections).
-            pqs[i] = |ir|::CsrParamQual { param_index: 5u64, path_hash: 42u64, domain_id: 519u64 - i };
-            fill_csr_param_quals_12(pqs, i + 1u64)
+            pqs[index] = |ir|::CsrParamQual {
+                param_index: 5u64,
+                path_hash: 42u64,
+                domain_id: 519u64 - index
+            };
+            fill_csr_param_quals_12(pqs, index + 1u64)
         },
         _ -> {}
     }
@@ -476,19 +483,19 @@ machine fill_csr_param_quals_12(
 
 machine fill_csr_content_projs_12(
     projs: @mutable [|ir|::ContentProjection],
-    i: u64
+    index: u64
 )
-    requires i <= 12u64 && projs.length >= 12u64
-    terminates by 12u64 - i {
-    transition i < 12u64 {
+    requires index <= 12u64 && projs.length >= 12u64
+    terminates by 12u64 - index {
+    transition index < 12u64 {
         true -> {
             // Domains 508..519 correspond to domain indices 8..19 -> projection_id 9..20 (sorted ascending).
-            let dom_idx: u64 = 8u64 + i;
-            projs[i] = |ir|::ContentProjection {
+            let dom_idx: u64 = 8u64 + index;
+            projs[index] = |ir|::ContentProjection {
                 projection_id: dom_idx + 1u64,
                 algebra_id: (dom_idx + 1u64) * 10u64
             };
-            fill_csr_content_projs_12(projs, i + 1u64)
+            fill_csr_content_projs_12(projs, index + 1u64)
         },
         _ -> {}
     }
@@ -497,36 +504,36 @@ machine fill_csr_content_projs_12(
 machine fill_csr_claims_and_receipts_12(
     claims: @mutable [|ir|::EntryClaimRow],
     receipts: @mutable [|ir|::CompletionReceipt],
-    i: u64
+    index: u64
 )
-    requires i <= 12u64 && claims.length >= 12u64 && receipts.length >= 12u64
-    terminates by 12u64 - i {
-    transition i < 12u64 {
+    requires index <= 12u64 && claims.length >= 12u64 && receipts.length >= 12u64
+    terminates by 12u64 - index {
+    transition index < 12u64 {
         true -> {
             // Claim 0 uses param 5, path 42 (has 12 content projections); claims 1..11 use params 0..5 with unique paths (no content projections).
-            let param: u64 = match i == 0u64 {
+            let param: u64 = match index == 0u64 {
                 true -> 5u64,
-                _ -> i % 6u64
+                _ -> index % 6u64
             };
-            let path: u64 = match i == 0u64 {
+            let path: u64 = match index == 0u64 {
                 true -> 42u64,
-                _ -> 100u64 + i
+                _ -> 100u64 + index
             };
-            claims[i] = |ir|::EntryClaimRow {
+            claims[index] = |ir|::EntryClaimRow {
                 param_index: param,
                 valid_param: true,
                 path_hash: path,
-                claim_id: 700u64 + i
+                claim_id: 700u64 + index
             };
             // Store receipts in reverse order to exercise non-trivial matching & pigeonhole stamping.
-            let rev: u64 = 11u64 - i;
+            let rev: u64 = 11u64 - index;
             receipts[rev] = |ir|::CompletionReceipt {
                 argument_index: param,
                 path_hash: path,
-                claim_id: 800u64 + i,
-                source_has_content: i == 0u64
+                claim_id: 800u64 + index,
+                source_has_content: index == 0u64
             };
-            fill_csr_claims_and_receipts_12(claims, receipts, i + 1u64)
+            fill_csr_claims_and_receipts_12(claims, receipts, index + 1u64)
         },
         _ -> {}
     }
@@ -536,21 +543,21 @@ machine fill_csr_tables_sorted(
     inst: @mutable [|ir|::InstalledConformance],
     bdecl: @mutable [|ir|::CsrBoundaryDecl],
     mach: @mutable [|ir|::CsrTerminalMachine],
-    i: u64
+    index: u64
 )
-    requires i <= 20u64 && inst.length >= 20u64 && bdecl.length >= 20u64 && mach.length >= 21u64
-    terminates by 20u64 - i {
-    transition i < 20u64 {
+    requires index <= 20u64 && inst.length >= 20u64 && bdecl.length >= 20u64 && mach.length >= 21u64
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         true -> {
-            let bid: u64 = 101u64 + i;
-            let cid: u64 = 201u64 + i;
+            let bid: u64 = 101u64 + index;
+            let cid: u64 = 201u64 + index;
             let req_id: u64 = 9000u64 + bid;
-            let is_ext: bool8 = i == 0u64;
+            let is_ext: bool8 = index == 0u64;
             let sig_params: u64 = match is_ext {
                 true -> 0u64,
                 _ -> 6u64
             };
-            inst[i] = |ir|::InstalledConformance {
+            inst[index] = |ir|::InstalledConformance {
                 boundary_id: bid,
                 candidate_machine: cid,
                 requirement_identity: req_id,
@@ -595,7 +602,7 @@ machine fill_csr_tables_sorted(
                 true -> 7u64,
                 _ -> 0u64
             };
-            bdecl[i] = |ir|::CsrBoundaryDecl {
+            bdecl[index] = |ir|::CsrBoundaryDecl {
                 boundary_id: bid,
                 identity: req_id,
                 completion_kind: b_comp,
@@ -630,7 +637,7 @@ machine fill_csr_tables_sorted(
                 _ -> 1u64
             };
             // Caller machine 10 lives at mach[0] so mach is strictly sorted (10, 201..220).
-            mach[i + 1u64] = |ir|::CsrTerminalMachine {
+            mach[index + 1u64] = |ir|::CsrTerminalMachine {
                 machine_id: cid,
                 scalar_param_count: b_scalar,
                 structural_param_count: sig_params,
@@ -642,7 +649,7 @@ machine fill_csr_tables_sorted(
                 abs_result: m_res,
                 return_claim_paths_ok: 1u64
             };
-            fill_csr_tables_sorted(inst, bdecl, mach, i + 1u64)
+            fill_csr_tables_sorted(inst, bdecl, mach, index + 1u64)
         },
         _ -> {}
     }
@@ -650,20 +657,20 @@ machine fill_csr_tables_sorted(
 
 machine fill_csr_ops_40(
     ops: @mutable [|ir|::CsrPlanOp],
-    i: u64
+    index: u64
 )
-    requires i <= 40u64 && ops.length >= 40u64
-    terminates by 40u64 - i {
-    transition i < 40u64 {
+    requires index <= 40u64 && ops.length >= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         true -> {
-            let slot: u64 = i % 20u64;
+            let slot: u64 = index % 20u64;
             let bid: u64 = 101u64 + slot;
             let is_ext: bool8 = slot == 0u64;
             let op_kind: u64 = match is_ext {
                 true -> |ir|::OP_EXTERNAL_COMPLETION,
                 _ -> |ir|::OP_BOUNDARY_CALL
             };
-            let res: |ir|::CsrResultDescriptor = match is_ext {
+            let outcome: |ir|::CsrResultDescriptor = match is_ext {
                 true ->
                     |ir|::CsrResultDescriptor {
                         kind: |ir|::RES_UNIT,
@@ -701,10 +708,10 @@ machine fill_csr_ops_40(
                 true -> 0u64,
                 _ -> 12u64
             };
-            ops[i] = |ir|::CsrPlanOp {
+            ops[index] = |ir|::CsrPlanOp {
                 caller_machine: 10u64,
                 op_kind: op_kind,
-                site_id: 1u64 + i,
+                site_id: 1u64 + index,
                 boundary_id: bid,
                 ext_kind: ext_k,
                 terminal_matches_count: 1u64,
@@ -712,79 +719,79 @@ machine fill_csr_ops_40(
                 structural_arg_count: st_args,
                 receipt_start: 0u64,
                 receipt_len: rec_len,
-                abs_result: res,
-                terminal_result: res,
+                abs_result: outcome,
+                terminal_result: outcome,
                 flags: |ir|::OP_FLAG_TERMINAL_FIELDS_EQUAL
             };
-            fill_csr_ops_40(ops, i + 1u64)
+            fill_csr_ops_40(ops, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine rev_inst_loop(
-    src: @[|ir|::InstalledConformance],
-    dst: @mutable [|ir|::InstalledConformance],
-    i: u64,
-    n: u64
+    source: @[|ir|::InstalledConformance],
+    destination: @mutable [|ir|::InstalledConformance],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[n - 1u64 - i];
-            rev_inst_loop(src, dst, i + 1u64, n)
+            destination[index] = source[count - 1u64 - index];
+            rev_inst_loop(source, destination, index + 1u64, count)
         },
         _ -> {}
     }
 }
 
 machine rev_csr_bdecl_loop(
-    src: @[|ir|::CsrBoundaryDecl],
-    dst: @mutable [|ir|::CsrBoundaryDecl],
-    i: u64,
-    n: u64
+    source: @[|ir|::CsrBoundaryDecl],
+    destination: @mutable [|ir|::CsrBoundaryDecl],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[n - 1u64 - i];
-            rev_csr_bdecl_loop(src, dst, i + 1u64, n)
+            destination[index] = source[count - 1u64 - index];
+            rev_csr_bdecl_loop(source, destination, index + 1u64, count)
         },
         _ -> {}
     }
 }
 
 machine rev_csr_mach_loop(
-    src: @[|ir|::CsrTerminalMachine],
-    dst: @mutable [|ir|::CsrTerminalMachine],
-    i: u64,
-    n: u64
+    source: @[|ir|::CsrTerminalMachine],
+    destination: @mutable [|ir|::CsrTerminalMachine],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[n - 1u64 - i];
-            rev_csr_mach_loop(src, dst, i + 1u64, n)
+            destination[index] = source[count - 1u64 - index];
+            rev_csr_mach_loop(source, destination, index + 1u64, count)
         },
         _ -> {}
     }
 }
 
 machine rev_domains_loop(
-    src: @[|ir|::DomainDecl],
-    dst: @mutable [|ir|::DomainDecl],
-    i: u64,
-    n: u64
+    source: @[|ir|::DomainDecl],
+    destination: @mutable [|ir|::DomainDecl],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[n - 1u64 - i];
-            rev_domains_loop(src, dst, i + 1u64, n)
+            destination[index] = source[count - 1u64 - index];
+            rev_domains_loop(source, destination, index + 1u64, count)
         },
         _ -> {}
     }

@@ -46,7 +46,7 @@ public machine test_review_document_recovery(
 
     // Valid edit: accept first, reject second.
     let edited_ok: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 01 reject\nend-review\n";
-    let r1: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+    let second_value: |rd|::RecoveryResult = |rd|::recover_review_document_into(
         tmpl,
         edited_ok,
         1024u64,
@@ -54,7 +54,7 @@ public machine test_review_document_recovery(
         @mutable bufs.edit_lines[..],
         @mutable bufs.dispositions[..]
     );
-    require_true(r1.err == |rd|::DOC_OK && r1.decision_count == 2u64 && bufs.dispositions[0] == |rd|::DISP_ACCEPT && bufs.dispositions[1] == |rd|::DISP_REJECT);
+    require_true(second_value.err == |rd|::DOC_OK && second_value.decision_count == 2u64 && bufs.dispositions[0] == |rd|::DISP_ACCEPT && bufs.dispositions[1] == |rd|::DISP_REJECT);
 
     // Second choice left pending -> ERR_UNRESOLVED_DECISION at index 1.
     let edited_pend: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 01 pending\nend-review\n";

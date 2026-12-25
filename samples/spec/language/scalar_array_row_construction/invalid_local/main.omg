@@ -2,12 +2,12 @@
 // Invalid: the second row's element carrier is [u32; 2], so its element reads cannot supply [u64; 2] leaves.
 // Expected exit: 0
 machine pair(
-    a: [u64; 2],
-    b: [u64; 2]
+    left_slice: [u64; 2],
+    bytes: [u64; 2]
 ) -> [[u64; 2]; 2] {
-    let first: [u64; 2] = a;
+    let first: [u64; 2] = left_slice;
     let wrong: [u32; 2] = [7, 11];
-    let second: [u64; 2] = b;
+    let second: [u64; 2] = bytes;
     [first, wrong]
 }
 

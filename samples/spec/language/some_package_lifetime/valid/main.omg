@@ -10,23 +10,23 @@ data Stepper<'a, some S> {
 }
 
 machine read_counter(
-    c: @mutable Counter
+    count: @mutable Counter
 ) -> u32 {
-    c.value
+    count.value
 }
 
 machine run_stepper(
-    s: @mutable Stepper
+    slice: @mutable Stepper
 ) -> u32 {
-    invoke s.step(s.state)
+    invoke slice.step(slice.state)
 }
 
 machine main()
     crashes? Trap {
-    mutable c: Counter = Counter { value: 42 };
-    mutable s: Stepper = Stepper { state: @mutable c, step: read_counter };
-    let v: u32 = run_stepper(@mutable s);
-    transition v == 42 {
+    mutable count: Counter = Counter { value: 42 };
+    mutable slice: Stepper = Stepper { state: @mutable count, step: read_counter };
+    let entry_value: u32 = run_stepper(@mutable slice);
+    transition entry_value == 42 {
         true -> done(),
         false -> bad()
     }

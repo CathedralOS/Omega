@@ -191,8 +191,8 @@ public machine test_activation_claim_operations_and_refusals()
     try_c.attached_data_symbol = 77u64;
     try_c.receiver_symbol = 77u64;
     try_c.bound_value = 128u64;
-    let r1: |act|::ActivationOutcome = |act|::activation_claim(@mutable cache, try_c);
-    assert_true((r1.status == 1u64) && (r1.backing_record_id == 100u64));
+    let second_value: |act|::ActivationOutcome = |act|::activation_claim(@mutable cache, try_c);
+    assert_true((second_value.status == 1u64) && (second_value.backing_record_id == 100u64));
 
     // Mismatched runtime receiver fails with Violation (4).
     mutable bad_recv: |act|::ActivationCallSpec = try_c;

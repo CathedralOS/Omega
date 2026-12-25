@@ -212,17 +212,17 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     machine check(
         keys: @[|prefix|::IdentitySlot],
         links: @[|evidence|::GoalLink],
-        i: u64
+        index: u64
     )
-        requires keys.length == links.length && i <= keys.length
+        requires keys.length == links.length && index <= keys.length
         crashes? Trap
-        terminates by keys.length - i {
-        transition i < keys.length {
+        terminates by keys.length - index {
+        transition index < keys.length {
             false -> {},
             true -> {
-                let link: |evidence|::GoalLink = links[i];
+                let link: |evidence|::GoalLink = links[index];
                 require_true(link.site.operation == 0 && link.psi_operation == 0);
-                let key: |prefix|::IdentitySlot = keys[i];
+                let key: |prefix|::IdentitySlot = keys[index];
                 require_true(
                     match {
                         key.start == 0 -> link.start == 0 && link.fingerprint_start == 0,
@@ -231,7 +231,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
                         _ -> false
                     }
                 );
-                check(keys, links, i + 1)
+                check(keys, links, index + 1)
             }
         }
     }
@@ -249,15 +249,15 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     require_true(|evidence|::read(@data [..], module, @mutable keys[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
     // Receipt alone supplies no operation owner. Simulate the catalog
     // linking the second seal at a site with a full-width operation ID.
-    let op: u64 = 4294967299;
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    let op_entry: u64 = 4294967299;
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
     let index: u64 = match keys[0].end == 4 {
         true -> 0,
         false -> 1
     };
-    goals[index].psi_operation = op;
+    goals[index].psi_operation = op_entry;
     goals[index].site.operation = |scalar|::TAG_EXACT_ADD;
-    match |evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4, @mutable work) {
+    match |evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) {
         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
             let expected: [u8; 32] = |loading|::read_bytes32_from(@data [200..232]);
             require_true(|loading|::bytes32_eq(fingerprint, expected));
@@ -267,20 +267,20 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
         }
     };
     require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, 3, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    require_true(|evidence|::integer_seal(@data [..231], @keys[..], @goals[..], 1, op, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 4294967297, op, 4, @mutable work) in |evidence|::IntegerSeal::Unsealed);
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4294967300, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    require_true(|evidence|::integer_seal(@data [..231], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 4294967297, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4294967300, @mutable work) in |evidence|::IntegerSeal::Unsealed);
     // A projection uses the same owner index but cannot reuse an
     // integer goal or the seal for a different SSA index.
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op, 5, 4, @mutable work).start == 0);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
     goals[index].site.operation = 0;
     goals[index].projection_index = 5;
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op, 5, 4, @mutable work).start == 156);
-    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op, 6, 4, @mutable work).start == 0);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 156);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 6, 4, @mutable work).start == 0);
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, 3, 5, 4, @mutable work).start == 0);
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
     mutable spent: |loading|::LoadAccount;
-    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op_entry, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
 }
 
 public machine test_every_seal_binds_parts_and_all_digest_bytes()
@@ -752,17 +752,17 @@ machine wide_assumption(
     machine children(
         data: @mutable [u8],
         width: u64,
-        i: u64
+        index: u64
     )
-        requires i <= width && width <= 257
-        terminates by width - i
+        requires index <= width && width <= 257
+        terminates by width - index
         crashes? Trap {
-        match i == width {
+        match index == width {
             true -> {},
             false -> {
-                require_true(|bytes|::write_byte(data, 77 + i, 1).ok);
-                require_true(|bytes|::write_u32(data, 82 + width + i * 4, i as u32).ok);
-                children(data, width, i + 1)
+                require_true(|bytes|::write_byte(data, 77 + index, 1).ok);
+                require_true(|bytes|::write_u32(data, 82 + width + index * 4, index as u32).ok);
+                children(data, width, index + 1)
             }
         }
     }

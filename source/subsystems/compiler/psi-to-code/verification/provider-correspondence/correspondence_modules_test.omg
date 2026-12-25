@@ -274,7 +274,7 @@ public machine test_boundary_application_selection_and_bodies(
         application_id: 88u32
     };
 
-    let res: |bnd|::SelectBoundaryOutcome = |bnd|::select_boundary_applications(
+    let outcome: |bnd|::SelectBoundaryOutcome = |bnd|::select_boundary_applications(
         @bufs.plans[0u64..2u64],
         @bufs.provenance[0u64..2u64],
         @bufs.flat_rows[0u64..2u64],
@@ -283,8 +283,8 @@ public machine test_boundary_application_selection_and_bodies(
         @bufs.demands[0u64..2u64],
         @mutable bufs.out_realizations[..]
     );
-    require_true(res.status == |bnd|::BND_OK);
-    require_true(res.written == 2u64);
+    require_true(outcome.status == |bnd|::BND_OK);
+    require_true(outcome.written == 2u64);
     require_true(bufs.out_realizations[0u64].kind == |bnd|::REALIZATION_EXACT_INTRINSIC);
     require_true(bufs.out_realizations[0u64].execution_id == |ep|::EXEC_HOSTED_EXIT_PROCESS_I32);
     require_true(bufs.out_realizations[1u64].kind == |bnd|::REALIZATION_SPECIALIZED_BODY);
@@ -609,21 +609,24 @@ public machine test_visit_selected_intrinsics(
 }
 
 machine fill_reversed_registrations(
-    regs: @mutable [|cbr|::InstalledInterruptRegistration],
-    i: u64
+    registers: @mutable [|cbr|::InstalledInterruptRegistration],
+    index: u64
 )
-    requires i <= regs.length && regs.length == 48u64
-    terminates by regs.length - i {
-    transition i < 48u64 {
+    requires index <=
+    registers.length &&
+    registers.length == 48u64
+    terminates by
+    registers.length - index {
+    transition index < 48u64 {
         true -> {
             // Reversed keys with duplicate pairs at i = 10 and i = 30.
-            let raw_m: u32 = (48u64 - i) as u32;
-            let m_id: u32 = match i == 30u64 {
+            let raw_m: u32 = (48u64 - index) as u32;
+            let m_id: u32 = match index == 30u64 {
                 true -> 38u32,
                 _ -> raw_m
             };
-            regs[i] = |cbr|::InstalledInterruptRegistration { machine_id: m_id, operation_id: 100u32 };
-            fill_reversed_registrations(regs, i + 1u64)
+            registers[index] = |cbr|::InstalledInterruptRegistration { machine_id: m_id, operation_id: 100u32 };
+            fill_reversed_registrations(registers, index + 1u64)
         },
         _ -> {}
     }
@@ -631,19 +634,19 @@ machine fill_reversed_registrations(
 
 machine check_sorted_helper_entries(
     entries: @[|cbr|::InstalledHelperRootsEntry],
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 )
-    requires len <= entries.length && i <= len
-    terminates by len - i
+    requires byte_length <= entries.length && index <= byte_length
+    terminates by byte_length - index
     crashes? Trap {
-    transition i < len {
+    transition index < byte_length {
         true -> {
-            match i > 0u64 {
-                true -> require_true(entries[i - 1u64].machine_id < entries[i].machine_id),
+            match index > 0u64 {
+                true -> require_true(entries[index - 1u64].machine_id < entries[index].machine_id),
                 _ -> {}
             };
-            check_sorted_helper_entries(entries, len, i + 1u64)
+            check_sorted_helper_entries(entries, byte_length, index + 1u64)
         },
         _ -> {}
     }
@@ -655,9 +658,9 @@ public machine test_installed_helper_roots_heapsort_48_and_error_precedence(
 )
     satisfies CorrespondenceModulesTests::run
     crashes? Trap {
-    mutable regs: [|cbr|::InstalledInterruptRegistration; 48];
+    mutable registers: [|cbr|::InstalledInterruptRegistration; 48];
     mutable out: [|cbr|::InstalledHelperRootsEntry; 48];
-    fill_reversed_registrations(@mutable regs[..], 0u64);
+    fill_reversed_registrations(@mutable registers[..], 0u64);
 
     // Register unique helper apps + bodies for machine 38 (duplicated) and machine 48 (unique).
     let b1: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
@@ -738,9 +741,9 @@ public machine test_installed_helper_roots_heapsort_48_and_error_precedence(
         ops_len: 0u64
     };
 
-    let res: |cbr|::InstalledHelperRootsOutcome = |cbr|::installed_helper_roots(@regs[..], @apps[..], @machs[..], @mutable out[..]);
-    require_true(res.status == |cbr|::CBROOT_OK);
-    require_true(res.count == 47u64);
+    let outcome: |cbr|::InstalledHelperRootsOutcome = |cbr|::installed_helper_roots(@registers[..], @apps[..], @machs[..], @mutable out[..]);
+    require_true(outcome.status == |cbr|::CBROOT_OK);
+    require_true(outcome.count == 47u64);
     check_sorted_helper_entries(@out[..], 47u64, 0u64);
     // Machine 48 is at index 46 (last) and resolved cleanly.
     require_true(out[46u64].machine_id == 48u32);

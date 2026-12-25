@@ -55,7 +55,7 @@ machine insert_n_nodes(
     transition remaining == 0u32 {
         true -> |stg|::SymRowsInsertResult { ok: true, handle: |stg|::sym_handle_invalid(), meta: meta },
         _ -> {
-            let res: |stg|::SymRowsInsertResult = |stg|::sym_rows_insert_slice(
+            let outcome: |stg|::SymRowsInsertResult = |stg|::sym_rows_insert_slice(
                 rows,
                 meta,
                 |stg|::SymbolNode {
@@ -65,12 +65,12 @@ machine insert_n_nodes(
                     name_id: remaining
                 }
             );
-            transition res.ok && |stg|::sym_handle_is_valid_shape(res.handle) {
-                true -> insert_n_nodes(rows, res.meta, remaining - 1u32),
+            transition outcome.ok && |stg|::sym_handle_is_valid_shape(outcome.handle) {
+                true -> insert_n_nodes(rows, outcome.meta, remaining - 1u32),
                 _ -> |stg|::SymRowsInsertResult {
                         ok: false,
                         handle: |stg|::sym_handle_invalid(),
-                        meta: res.meta
+                        meta: outcome.meta
                     }
             }
         }
@@ -288,7 +288,7 @@ public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
     require_true(!|ste|::symt_source_map_retains_prefix_slices(@back_files[..], back_meta.file_len, @cand_files[..], cand_meta.file_len));
 
     machine fill_files(
-        m: @mutable |sel|::SourceMapSliceMeta,
+        map_table: @mutable |sel|::SourceMapSliceMeta,
         fs: @mutable [|sel|::SourceFileRow],
         fl: @mutable [bool8],
         step: u64,
@@ -305,8 +305,8 @@ public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
                     false -> |sel|::ORIGIN_USER
                 };
                 let selected: bool8 = (step & 3u64) == 0u64;
-                require_true(|ste|::symt_source_map_push_file_slices(m, fs, fl, origin, step * 100u64, step * 1000u64 + 7u64, selected));
-                fill_files(m, fs, fl, step + 1u64, limit)
+                require_true(|ste|::symt_source_map_push_file_slices(map_table, fs, fl, origin, step * 100u64, step * 1000u64 + 7u64, selected));
+                fill_files(map_table, fs, fl, step + 1u64, limit)
             }
         }
     }

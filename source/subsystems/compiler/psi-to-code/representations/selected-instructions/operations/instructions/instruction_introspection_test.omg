@@ -168,21 +168,21 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
 
     machine check_barriers(
         tags: @[u16; 6],
-        idx: u64
+        index: u64
     )
-        requires idx <= 6u64
+        requires index <= 6u64
         crashes? Trap
-        terminates by 6u64 - idx {
-        transition idx < 6u64 {
+        terminates by 6u64 - index {
+        transition index < 6u64 {
             true -> {
-                let d: |ii|::SelectedInstructionKindDesc = mk_desc(tags[idx]);
-                require_true(|ii|::is_call_or_barrier(d));
-                require_true(|ii|::may_write_memory(d));
-                require_true(!|ii|::is_pure_dce_eligible(d).some);
-                require_true(!|ii|::is_licm_safe(d));
-                require_true(!|ii|::is_if_convert_pure(d));
-                require_true(!|ii|::preserves_external_loads(d));
-                check_barriers(tags, idx + 1u64)
+                let depth: |ii|::SelectedInstructionKindDesc = mk_desc(tags[index]);
+                require_true(|ii|::is_call_or_barrier(depth));
+                require_true(|ii|::may_write_memory(depth));
+                require_true(!|ii|::is_pure_dce_eligible(depth).some);
+                require_true(!|ii|::is_licm_safe(depth));
+                require_true(!|ii|::is_if_convert_pure(depth));
+                require_true(!|ii|::preserves_external_loads(depth));
+                check_barriers(tags, index + 1u64)
             },
             _ -> {}
         }
@@ -190,20 +190,20 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
 
     machine check_writes(
         tags: @[u16; 5],
-        idx: u64
+        index: u64
     )
-        requires idx <= 5u64
+        requires index <= 5u64
         crashes? Trap
-        terminates by 5u64 - idx {
-        transition idx < 5u64 {
+        terminates by 5u64 - index {
+        transition index < 5u64 {
             true -> {
-                let d: |ii|::SelectedInstructionKindDesc = mk_desc(tags[idx]);
-                require_true(|ii|::may_write_memory(d));
-                require_true(!|ii|::is_pure_dce_eligible(d).some);
-                require_true(!|ii|::is_licm_safe(d));
-                require_true(!|ii|::is_if_convert_pure(d));
-                require_true(!|ii|::preserves_external_loads(d));
-                check_writes(tags, idx + 1u64)
+                let depth: |ii|::SelectedInstructionKindDesc = mk_desc(tags[index]);
+                require_true(|ii|::may_write_memory(depth));
+                require_true(!|ii|::is_pure_dce_eligible(depth).some);
+                require_true(!|ii|::is_licm_safe(depth));
+                require_true(!|ii|::is_if_convert_pure(depth));
+                require_true(!|ii|::preserves_external_loads(depth));
+                check_writes(tags, index + 1u64)
             },
             _ -> {}
         }

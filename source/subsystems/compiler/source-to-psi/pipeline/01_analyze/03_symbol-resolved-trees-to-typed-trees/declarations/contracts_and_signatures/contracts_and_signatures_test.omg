@@ -664,20 +664,20 @@ public machine test_inline_scope_list_and_call_use_binding()
     satisfies Stage03ContractsAndSignaturesTests::run
     crashes? Trap {
     mutable extra: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let r1: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
+    let second_value: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
         |runtime_callable_inventory|::SCOPE_ABSENT,
         @mutable extra[..],
         0u64,
         10u32
     );
-    assert_equal_bool(r1.inserted, true);
-    assert_equal_bool(r1.used_inline_slot, true);
-    assert_equal_u32(r1.new_first, 10u32);
-    assert_equal_bool(r1.new_extra_len == 0u64, true);
+    assert_equal_bool(second_value.inserted, true);
+    assert_equal_bool(second_value.used_inline_slot, true);
+    assert_equal_u32(second_value.new_first, 10u32);
+    assert_equal_bool(second_value.new_extra_len == 0u64, true);
 
     // Duplicate against inline slot returns inserted=false.
     let r_dup: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
-        r1.new_first,
+        second_value.new_first,
         @mutable extra[..],
         0u64,
         10u32
@@ -686,7 +686,7 @@ public machine test_inline_scope_list_and_call_use_binding()
 
     // Overflowing inline slot inserts 20, then O(1) append 30, then sorted insert 15.
     let r2: |runtime_callable_inventory|::ScopeInsertResult = |runtime_callable_inventory|::insert_scope_sorted_inline(
-        r1.new_first,
+        second_value.new_first,
         @mutable extra[..],
         0u64,
         20u32
@@ -887,15 +887,15 @@ public machine test_wired_all_contracts_and_signatures_entrypoints()
 
 machine init_even_scopes_4199(
     extra: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires extra.length == 4200u64 && idx <= 4199u64
-    terminates by 4199u64 - idx {
-    transition idx < 4199u64 {
+    requires extra.length == 4200u64 && index <= 4199u64
+    terminates by 4199u64 - index {
+    transition index < 4199u64 {
         false -> {},
         true -> {
-            extra[idx] = (idx * 2u64 + 10u64) as u32;
-            init_even_scopes_4199(extra, idx + 1u64)
+            extra[index] = (index * 2u64 + 10u64) as u32;
+            init_even_scopes_4199(extra, index + 1u64)
         }
     }
 }
@@ -903,24 +903,24 @@ machine init_even_scopes_4199(
 machine init_namespace_chain_4200(
     nodes: @mutable [|runtime_callable_inventory|::NamespaceSymbolNode],
     members: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 4200u64 && members.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires nodes.length == 4200u64 && members.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            nodes[idx] = match idx == 0u64 {
+            nodes[index] = match index == 0u64 {
                 true -> |runtime_callable_inventory|::NamespaceSymbolNode { valid: false, is_conformance: false, namespace_parent: 0u32 },
                 false ->
                     |runtime_callable_inventory|::NamespaceSymbolNode {
                         valid: true,
-                        is_conformance: idx == 4198u64,
-                        namespace_parent: (idx - 1u64) as u32
+                        is_conformance: index == 4198u64,
+                        namespace_parent: (index - 1u64) as u32
                     }
             };
-            members[idx] = idx as u32;
-            init_namespace_chain_4200(nodes, members, idx + 1u64)
+            members[index] = index as u32;
+            init_namespace_chain_4200(nodes, members, index + 1u64)
         }
     }
 }

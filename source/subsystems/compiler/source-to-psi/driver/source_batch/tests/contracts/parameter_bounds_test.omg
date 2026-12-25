@@ -141,7 +141,7 @@ public machine test_failed_call_keeps_the_limiting_comparison()
 
     machine check_limit(
         workspace: @|pipeline|::Stage06Workspace,
-        op: u8
+        operation: u8
     )
         crashes? Trap {
         let refusal: |verdict|::CheckRefusal = workspace.verdict.refusal;
@@ -149,7 +149,7 @@ public machine test_failed_call_keeps_the_limiting_comparison()
             |verdict|::RefusalEvidence::Requires { range_parameter,.. } -> {
                 let slot: u64 = range_parameter;
                 let value: u64 = refusal.related_id as u64;
-                check(slot > 0 && slot <= workspace.lowered.locals.length && workspace.lowered.locals[slot - 1].maximum_op == op);
+                check(slot > 0 && slot <= workspace.lowered.locals.length && workspace.lowered.locals[slot - 1].maximum_op == operation);
                 check(value > 0 && value <= |verdict|::MAX_CHECKED_VALUES && |verdict|::range_known_at(@workspace.verdict, value - 1) && |verdict|::value_range_at(
                     @workspace.verdict,
                     value - 1

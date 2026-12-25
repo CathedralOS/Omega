@@ -210,8 +210,8 @@ public machine test_restrict_to_loan_and_initialization_congruence()
         lineage_root: 50u64,
         rights_mask: 7u64
     };
-    let res: |sa|::RestrictResult = |sa|::restrict_to_loan(authority, good_loan);
-    assert_true(res.status == |sa|::SA_OK && res.relative_offset == 16u64 && res.length == 32u64);
+    let outcome: |sa|::RestrictResult = |sa|::restrict_to_loan(authority, good_loan);
+    assert_true(outcome.status == |sa|::SA_OK && outcome.relative_offset == 16u64 && outcome.length == 32u64);
 
     // Mismatched provenance short-circuits before rights check.
     let bad_prov: |sa|::LoanAuthorityView = |sa|::LoanAuthorityView {

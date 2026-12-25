@@ -91,9 +91,9 @@ machine execute_with_streams<'a>(
     terminates?
     crashes? Trap {
     let start: u64 = pages.files[0].source.start;
-    let len: u64 = pages.files[0].source.len;
+    let byte_length: u64 = pages.files[0].source.len;
     transition {
-        slots.length == 0 || start > pages_pool.length || len > pages_pool.length - start -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        slots.length == 0 || start > pages_pool.length || byte_length > pages_pool.length - start -> |test_entries|::GroupRunResult::DiscoveryFailed,
         _ -> {
             transition |storage|::create_interpreter_state() {
                 |storage|::CreateStateOutcome::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
@@ -105,7 +105,7 @@ machine execute_with_streams<'a>(
                         groups_streams,
                         roster,
                         input,
-                        @pages_pool[start..start + len],
+                        @pages_pool[start..start + byte_length],
                         @product.checked,
                         parsed_scratch,
                         @pages.entry_binding,

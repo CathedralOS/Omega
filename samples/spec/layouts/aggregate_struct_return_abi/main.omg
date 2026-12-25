@@ -17,8 +17,8 @@ machine make_quartet(
 machine probe(
 ) -> u64
     ensures result == 0u64 {
-    let q: Quartet = make_quartet();
-    let total: u64 = q.first + q.second + q.third + q.fourth;
+    let quotient: Quartet = make_quartet();
+    let total: u64 = quotient.first + quotient.second + quotient.third + quotient.fourth;
     total - 100
 }
 

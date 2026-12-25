@@ -29,7 +29,7 @@ machine require_ok(
 // Independent exhaustive oracle over all 3^4 = 81 (retain/flush/bypass) action plans for a 4-request trace.
 machine simulate_plan(
     requests: @[|sch|::SpillRequest],
-    idx: u64,
+    index: u64,
     plan_rem: u64,
     has_carried: bool8,
     carried_slot: u32,
@@ -37,17 +37,17 @@ machine simulate_plan(
     stores: u64,
     reloads: u64
 ) -> |sch|::TrafficCount
-    requires requests.length >= 4u64 && idx <= 4u64 && stores <= 16u64 && reloads <= 16u64
+    requires requests.length >= 4u64 && index <= 4u64 && stores <= 16u64 && reloads <= 16u64
     ensures result.stores <= 32u64 && result.reloads <= 32u64
-    terminates by 4u64 - idx {
+    terminates by 4u64 - index {
     let dirty_val: u64 = match has_carried && carried_dirty {
         true -> 1u64,
         false -> 0u64
     };
-    transition idx < 4u64 {
+    transition index < 4u64 {
         false -> |sch|::TrafficCount { stores: stores + dirty_val, reloads: reloads },
         true -> {
-            let req: |sch|::SpillRequest = requests[idx];
+            let req: |sch|::SpillRequest = requests[index];
             let action: u64 = plan_rem % 3u64;
             let next_plan: u64 = plan_rem / 3u64;
             let hit: bool8 = has_carried && carried_slot == req.slot;
@@ -75,7 +75,7 @@ machine simulate_plan(
                         true -> stores + evict_val,
                         false -> 16u64
                     };
-                    simulate_plan(requests, idx + 1u64, next_plan, true, req.slot, op_dirty, next_stores, next_reloads)
+                    simulate_plan(requests, index + 1u64, next_plan, true, req.slot, op_dirty, next_stores, next_reloads)
                 },
                 false ->
                     match action == 1u64 {
@@ -85,7 +85,7 @@ machine simulate_plan(
                                 true -> stores + evict_val + op_dirty_val,
                                 false -> 16u64
                             };
-                            simulate_plan(requests, idx + 1u64, next_plan, false, 0u32, false, next_stores, next_reloads)
+                            simulate_plan(requests, index + 1u64, next_plan, false, 0u32, false, next_stores, next_reloads)
                         },
                         false -> {
                             // Bypass: leave prior carried slot untouched on miss; flush on hit.
@@ -105,7 +105,7 @@ machine simulate_plan(
                                 true -> false,
                                 false -> carried_dirty
                             };
-                            simulate_plan(requests, idx + 1u64, next_plan, next_has, next_slot, next_dirty, next_stores, next_reloads)
+                            simulate_plan(requests, index + 1u64, next_plan, next_has, next_slot, next_dirty, next_stores, next_reloads)
                         }
                     }
             }
@@ -430,8 +430,8 @@ public machine test_initial_copies_csr_copy_metrics_spill_slots_and_recovery_cou
         |tr|::REWRITE_FIXED_VIEW_COPY,
         |tr|::REWRITE_FIXED_OCCURRENCES
     ];
-    let rec: |tr|::RecoveryRewriteCounts = |tr|::count_recovery_rewrites(@transforms[..], 1u64);
-    require_ok(rec.spills == 1u64 && rec.splits == 1u64 && rec.remats == 2u64 && rec.fixed_copies == 1u64 && rec.fixed_occurrences == 1u64);
+    let record: |tr|::RecoveryRewriteCounts = |tr|::count_recovery_rewrites(@transforms[..], 1u64);
+    require_ok(record.spills == 1u64 && record.splits == 1u64 && record.remats == 2u64 && record.fixed_copies == 1u64 && record.fixed_occurrences == 1u64);
 
     // 5. Fail-closed negative twins: undersized `out_ids` and inverted CSR offsets.
     mutable tiny_ids: [u32; 2] = [0u32, 0u32];
@@ -446,9 +446,9 @@ public machine test_traffic_entrypoints_wiring()
     require_ok(|tr|::traffic_is_direct_frame_access(|sc|::INST_LOAD64_FRAME));
     require_ok(!|tr|::traffic_is_direct_frame_access(|sc|::INST_OTHER));
 
-    let a: |sch|::TrafficCount = |sch|::TrafficCount { stores: 2u64, reloads: 3u64 };
-    let b: |sch|::TrafficCount = |sch|::TrafficCount { stores: 1u64, reloads: 4u64 };
-    let sum: |sch|::TrafficCount = |tr|::traffic_schedule_add(a, b);
+    let left: |sch|::TrafficCount = |sch|::TrafficCount { stores: 2u64, reloads: 3u64 };
+    let right: |sch|::TrafficCount = |sch|::TrafficCount { stores: 1u64, reloads: 4u64 };
+    let sum: |sch|::TrafficCount = |tr|::traffic_schedule_add(left, right);
     require_ok(sum.stores == 3u64 && sum.reloads == 7u64);
     require_ok(|tr|::traffic_schedule_better(1u64, 2u64, 2u64, 3u64));
     require_ok(!|tr|::traffic_schedule_better(3u64, 3u64, 1u64, 2u64));
@@ -463,15 +463,15 @@ public machine test_traffic_entrypoints_wiring()
 machine fill_280_spill_rows(
     rows: @mutable [|sc|::TrafficInstructionRow],
     reqs: @mutable [|sch|::SpillRequest],
-    i: u64
+    index: u64
 )
-    requires rows.length == 280u64 && reqs.length == 280u64 && i <= 280u64
-    terminates by 280u64 - i {
-    transition i < 280u64 {
+    requires rows.length == 280u64 && reqs.length == 280u64 && index <= 280u64
+    terminates by 280u64 - index {
+    transition index < 280u64 {
         false -> {},
         true -> {
-            let is_store: bool8 = (i % 2u64) == 0u64;
-            rows[i] = |sc|::TrafficInstructionRow {
+            let is_store: bool8 = (index % 2u64) == 0u64;
+            rows[index] = |sc|::TrafficInstructionRow {
                 kind: match is_store {
                     true -> |sc|::INST_STORE64,
                     false -> |sc|::INST_LOAD64_FRAME
@@ -484,8 +484,8 @@ machine fill_280_spill_rows(
                 first_def_vreg: |sc|::NO_VREG,
                 first_use_vreg: |sc|::NO_VREG
             };
-            reqs[i] = |sch|::SpillRequest { slot: 0u32, writes: is_store };
-            fill_280_spill_rows(rows, reqs, i + 1u64)
+            reqs[index] = |sch|::SpillRequest { slot: 0u32, writes: is_store };
+            fill_280_spill_rows(rows, reqs, index + 1u64)
         }
     }
 }

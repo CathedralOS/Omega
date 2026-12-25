@@ -96,10 +96,10 @@ public machine test_value_range_bit_widths_and_scalar_types(
 )
     satisfies OperationEvidenceTests::run
     crashes? Trap {
-    let r0: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(0i64));
-    require_true(r0.some);
-    let u0: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(r0.value);
-    let s0: |vr|::OptWidth = |vr|::value_range_signed_bit_width(r0.value);
+    let first_value: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(0i64));
+    require_true(first_value.some);
+    let u0: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(first_value.value);
+    let s0: |vr|::OptWidth = |vr|::value_range_signed_bit_width(first_value.value);
     require_true(u0.some && u0.bits == 0u8 && s0.some && s0.bits == 1u8);
 
     let r15: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(15i64));
@@ -175,10 +175,13 @@ public machine test_proposition_tightening_and_contradiction(
     ];
     |vr|::apply_constraints(@mutable bufs.m_ranges_a, @cs[..]);
 
-    let r1: |vr|::OptValueRange = |vr|::machine_ranges_parameter(@bufs.m_ranges_a, 1u64);
+    let second_value: |vr|::OptValueRange = |vr|::machine_ranges_parameter(@bufs.m_ranges_a, 1u64);
     let r2: |vr|::OptValueRange = |vr|::machine_ranges_parameter(@bufs.m_ranges_a, 2u64);
-    require_true(r1.some && |vr|::i128_eq(r1.value.min, |vr|::i128_from_u64(0u64)) && |vr|::i128_eq(r1.value.max, |vr|::i128_from_u64(15u64)));
-    require_true(|vr|::value_range_unsigned_bit_width(r1.value).bits == 4u8);
+    require_true(second_value.some && |vr|::i128_eq(second_value.value.min, |vr|::i128_from_u64(0u64)) && |vr|::i128_eq(
+        second_value.value.max,
+        |vr|::i128_from_u64(15u64)
+    ));
+    require_true(|vr|::value_range_unsigned_bit_width(second_value.value).bits == 4u8);
     require_true(r2.some && |vr|::i128_eq(r2.value.min, |vr|::i128_from_i64(0i64)) && |vr|::i128_eq(r2.value.max, |vr|::i128_from_i64(255i64)));
     require_true(|vr|::value_range_unsigned_bit_width(r2.value).bits == 8u8);
 
@@ -328,72 +331,12 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
 
     // SealedIndexOrder canonical sorting and O(log N) machine span lookup.
     let zero_fact: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let non_zero_fact: [u8; 32] = [
-        7u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     mutable sealed: [|vr|::SealedIndexOrder; 3] = [
         |vr|::SealedIndexOrder {
@@ -582,8 +525,8 @@ public machine test_wired_boundary_applications_entrypoints(
     require_true(!|oee|::terminal_psi_identities_match(@id_a, @id_diff_marker));
     require_true(!|oee|::terminal_psi_identities_match(@id_a, @id_diff_fp));
 
-    let r: |real|::BoundaryApplicationRealization = |oee|::build_nongeneric_realization(11u32, 22u32, nz_digest);
-    require_true(r.role == 0u8 && r.machine_decl == 11u32 && r.state_decl == 22u32 && |oee|::realization_digest_is_nonzero(@r.commitment_a));
+    let range_value: |real|::BoundaryApplicationRealization = |oee|::build_nongeneric_realization(11u32, 22u32, nz_digest);
+    require_true(range_value.role == 0u8 && range_value.machine_decl == 11u32 && range_value.state_decl == 22u32 && |oee|::realization_digest_is_nonzero(@range_value.commitment_a));
 }
 
 public machine test_wired_all_operation_evidence_direct_modules(
@@ -634,51 +577,51 @@ public machine test_value_ranges_heapsort_32_reverse(
 )
     satisfies OperationEvidenceTests::run
     crashes? Trap {
-    mutable m: |vr|::MachineValueRanges;
-    |vr|::machine_ranges_init(@mutable m);
-    fill_rev_params(@mutable m, 0u64);
-    |vr|::machine_ranges_sort_params(@mutable m);
-    verify_asc_params(@m, 0u64);
+    mutable machine_entry: |vr|::MachineValueRanges;
+    |vr|::machine_ranges_init(@mutable machine_entry);
+    fill_rev_params(@mutable machine_entry, 0u64);
+    |vr|::machine_ranges_sort_params(@mutable machine_entry);
+    verify_asc_params(@machine_entry, 0u64);
 
     mutable entries: [|vr|::MachineRangesRow; 32];
-    fill_rev_machines(@mutable entries[..], m, 0u64);
+    fill_rev_machines(@mutable entries[..], machine_entry, 0u64);
     mutable proved: |vr|::ProvedValueRanges;
     |vr|::proved_ranges_from_entries(@entries[..], @mutable proved);
     require_true(proved.count == 32u64);
     verify_asc_machines(@proved, 0u64);
 
     machine fill_rev_params(
-        dst: @mutable |vr|::MachineValueRanges,
-        idx: u64
+        destination: @mutable |vr|::MachineValueRanges,
+        index: u64
     )
-        requires idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> {},
             true -> {
-                let vid: u64 = 32u64 - idx;
-                let v: |vr|::I128 = |vr|::i128_from_u64(vid * 10u64);
-                let r: |vr|::ValueRange = |vr|::ValueRange { min: v, max: v };
-                _ = |vr|::machine_ranges_push_param(dst, vid, r);
-                fill_rev_params(dst, idx + 1u64)
+                let vid: u64 = 32u64 - index;
+                let value: |vr|::I128 = |vr|::i128_from_u64(vid * 10u64);
+                let range_value: |vr|::ValueRange = |vr|::ValueRange { min: value, max: value };
+                _ = |vr|::machine_ranges_push_param(destination, vid, range_value);
+                fill_rev_params(destination, index + 1u64)
             }
         }
     }
 
     machine verify_asc_params(
-        src: @|vr|::MachineValueRanges,
-        idx: u64
+        source: @|vr|::MachineValueRanges,
+        index: u64
     )
-        requires idx <= 32u64
-        terminates by 32u64 - idx
+        requires index <= 32u64
+        terminates by 32u64 - index
         crashes? Trap {
-        transition idx < 32u64 {
+        transition index < 32u64 {
             false -> {},
             true -> {
-                let vid: u64 = idx + 1u64;
-                let got: |vr|::OptValueRange = |vr|::machine_ranges_parameter(src, vid);
+                let vid: u64 = index + 1u64;
+                let got: |vr|::OptValueRange = |vr|::machine_ranges_parameter(source, vid);
                 require_true(got.some && got.value.min.lo == vid * 10u64);
-                verify_asc_params(src, idx + 1u64)
+                verify_asc_params(source, index + 1u64)
             }
         }
     }
@@ -686,33 +629,33 @@ public machine test_value_ranges_heapsort_32_reverse(
     machine fill_rev_machines(
         rows_out: @mutable [|vr|::MachineRangesRow],
         template: |vr|::MachineValueRanges,
-        idx: u64
+        index: u64
     )
-        requires rows_out.length >= 32u64 && idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        requires rows_out.length >= 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> {},
             true -> {
-                rows_out[idx] = |vr|::MachineRangesRow { machine_id: 32u64 - idx, ranges: template };
-                fill_rev_machines(rows_out, template, idx + 1u64)
+                rows_out[index] = |vr|::MachineRangesRow { machine_id: 32u64 - index, ranges: template };
+                fill_rev_machines(rows_out, template, index + 1u64)
             }
         }
     }
 
     machine verify_asc_machines(
         prv: @|vr|::ProvedValueRanges,
-        idx: u64
+        index: u64
     )
-        requires idx <= 32u64
-        terminates by 32u64 - idx
+        requires index <= 32u64
+        terminates by 32u64 - index
         crashes? Trap {
-        transition idx < 32u64 {
+        transition index < 32u64 {
             false -> {},
             true -> {
-                let mid: u64 = idx + 1u64;
+                let mid: u64 = index + 1u64;
                 let found: u64 = |vr|::proved_ranges_find_machine_idx(prv, mid);
-                require_true(found == idx);
-                verify_asc_machines(prv, idx + 1u64)
+                require_true(found == index);
+                verify_asc_machines(prv, index + 1u64)
             }
         }
     }

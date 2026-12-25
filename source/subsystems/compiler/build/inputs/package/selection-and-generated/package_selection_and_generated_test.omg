@@ -55,19 +55,19 @@ machine append_literal(
 
 machine copy_literal(
     pool: @mutable [u8],
-    dst: u64,
-    src: @[u8],
-    idx: u64
+    destination: u64,
+    source: @[u8],
+    index: u64
 )
-    requires dst <= pool.length
-    requires src.length <= pool.length - dst
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx == src.length {
+    requires destination <= pool.length
+    requires source.length <= pool.length - destination
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index == source.length {
         true -> {},
         false -> {
-            pool[dst + idx] = src[idx];
-            copy_literal(pool, dst, src, idx + 1u64)
+            pool[destination + index] = source[index];
+            copy_literal(pool, destination, source, index + 1u64)
         }
     }
 }
@@ -459,7 +459,7 @@ public machine test_wired_all_selection_and_generated_entrypoints()
 public machine test_finalize_captured_entries_with_scratch_last_wins()
     satisfies PackageSelectionAndGeneratedTests::run
     crashes? Trap {
-    let z: |sel|::CapturedEntryKeyed = |sel|::CapturedEntryKeyed { key: 0u64, node_kind: 0u8, payload_id: 0u64 };
+    let third_value: |sel|::CapturedEntryKeyed = |sel|::CapturedEntryKeyed { key: 0u64, node_kind: 0u8, payload_id: 0u64 };
     mutable entries: [|sel|::CapturedEntryKeyed; 8] = [
         |sel|::CapturedEntryKeyed { key: 30u64, node_kind: 1u8, payload_id: 101u64 },
         |sel|::CapturedEntryKeyed { key: 10u64, node_kind: 1u8, payload_id: 102u64 },
@@ -470,7 +470,16 @@ public machine test_finalize_captured_entries_with_scratch_last_wins()
         |sel|::CapturedEntryKeyed { key: 30u64, node_kind: 3u8, payload_id: 301u64 },
         |sel|::CapturedEntryKeyed { key: 20u64, node_kind: 2u8, payload_id: 205u64 }
     ];
-    mutable scratch: [|sel|::CapturedEntryKeyed; 8] = [z, z, z, z, z, z, z, z];
+    mutable scratch: [|sel|::CapturedEntryKeyed; 8] = [
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value
+    ];
 
     let out_len: u64 = |sel|::finalize_captured_entries_last_wins_with_scratch(@mutable entries[..], 8u64, @mutable scratch[..]);
     require_true(out_len == 4u64);

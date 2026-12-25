@@ -33,14 +33,14 @@ machine assert_true(
 public machine test_identity_and_owner_mode_checks()
     satisfies CacheCustodyLocksAndPlatformTests::run
     crashes? Trap {
-    let a: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
-    let b: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
-    let c: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 99u64, valid: true };
+    let left: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
+    let right: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
+    let count: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 99u64, valid: true };
     let inv: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: false };
 
-    assert_true(|ccp|::same_file_identity(a, b));
-    assert_true(!|ccp|::same_file_identity(a, c));
-    assert_true(!|ccp|::same_file_identity(a, inv));
+    assert_true(|ccp|::same_file_identity(left, right));
+    assert_true(!|ccp|::same_file_identity(left, count));
+    assert_true(!|ccp|::same_file_identity(left, inv));
 
     // Owner check outranks group/other write mode bits
     assert_eq_u64(|ccp|::verify_owner_and_mode(true, 1000u64, 501u64, 511u64, false), |ccp|::OWNER_MODE_ERR_WRONG_OWNER);
@@ -175,17 +175,17 @@ public machine test_fail_closed_counts_unknown_tags_and_large_timeouts()
 }
 
 machine fill_u64_const_loop(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition (idx >= buf.length) {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition (index >= buffer.length) {
         true -> {},
         false -> {
-            buf[idx] = val;
-            fill_u64_const_loop(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u64_const_loop(buffer, value, index + 1u64)
         }
     }
 }
@@ -205,9 +205,9 @@ public machine test_unbounded_slice_acl_tags_and_lock_wait_32()
     mutable outcomes: [u64; 32];
     fill_u64_const_loop(@mutable outcomes[..], |ccp|::TRY_LOCK_WOULD_BLOCK, 0u64);
     outcomes[31u64] = |ccp|::TRY_LOCK_OK;
-    let res: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@outcomes[..], 5u64, 500u64, 10u64);
-    assert_eq_u64(res.status, |ccp|::LOCK_WAIT_ACQUIRED);
-    assert_eq_u64(res.attempts, 32u64);
-    assert_eq_u64(res.total_sleep_ms, 310u64);
-    assert_true(!res.unlocked_after_timeout);
+    let outcome: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@outcomes[..], 5u64, 500u64, 10u64);
+    assert_eq_u64(outcome.status, |ccp|::LOCK_WAIT_ACQUIRED);
+    assert_eq_u64(outcome.attempts, 32u64);
+    assert_eq_u64(outcome.total_sleep_ms, 310u64);
+    assert_true(!outcome.unlocked_after_timeout);
 }

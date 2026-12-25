@@ -60,11 +60,11 @@ machine run<'firmware>(
     table: @'firmware EfiSystemTable<'firmware>
 ) -> i32
     invokes TextOutput {
-    let msg: [u16; 19] = utf16 "Hello from Omega\r\n\0";
+    let message: [u16; 19] = utf16 "Hello from Omega\r\n\0";
     // Project con_out through a frame local (the reference-param deref), then
     // dispatch OutputString(con_out, @msg) through the firmware's vtable.
     let con_out: @'firmware EfiTextOutputProtocol = table.con_out;
-    TextOutput::output_string(con_out, @msg);
+    TextOutput::output_string(con_out, @message);
     transition {
         _ -> (0)
     }

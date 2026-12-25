@@ -103,34 +103,42 @@ machine test_empty_bounds(
 }
 
 machine test_add_equal(
-    b: @mutable TestBoundsTable,
-    x: |irt|::Atom,
-    y: |irt|::Atom
+    right: @mutable TestBoundsTable,
+    first_value: |irt|::Atom,
+    second_value: |irt|::Atom
 )
     crashes? Trap {
-    assert_true(|irt|::add_equal_into(@mutable b.eqs[..], @mutable b.counts, x, y));
+    assert_true(|irt|::add_equal_into(@mutable right.eqs[..], @mutable right.counts, first_value, second_value));
 }
 
 machine test_add_weak(
-    b: @mutable TestBoundsTable,
-    x: |irt|::Atom,
-    y: |irt|::Atom
+    right: @mutable TestBoundsTable,
+    first_value: |irt|::Atom,
+    second_value: |irt|::Atom
 )
     crashes? Trap {
-    assert_true(|irt|::add_weak_into(@mutable b.eqs[..], @mutable b.weak[..], @mutable b.counts, x, y));
+    assert_true(|irt|::add_weak_into(@mutable right.eqs[..], @mutable right.weak[..], @mutable right.counts, first_value, second_value));
 }
 
 machine test_add_strict(
-    b: @mutable TestBoundsTable,
-    x: |irt|::Atom,
-    y: |irt|::Atom
+    right: @mutable TestBoundsTable,
+    first_value: |irt|::Atom,
+    second_value: |irt|::Atom
 )
     crashes? Trap {
-    assert_true(|irt|::add_strict_into(@mutable b.eqs[..], @mutable b.weak[..], @mutable b.strict[..], @mutable b.ne[..], @mutable b.counts, x, y));
+    assert_true(|irt|::add_strict_into(
+        @mutable right.eqs[..],
+        @mutable right.weak[..],
+        @mutable right.strict[..],
+        @mutable right.ne[..],
+        @mutable right.counts,
+        first_value,
+        second_value
+    ));
 }
 
 machine test_close_bounds(
-    b: @mutable TestBoundsTable
+    right: @mutable TestBoundsTable
 )
     crashes? Trap {
     mutable unique_atoms: [|irt|::Atom; 64] = zero_value::<[|irt|::Atom; 64]>();
@@ -144,11 +152,11 @@ machine test_close_bounds(
     mutable pending_weak: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
     mutable pending_strict: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
     assert_true(|irt|::close_bounds_into(
-        @mutable b.eqs[..],
-        @mutable b.weak[..],
-        @mutable b.strict[..],
-        @mutable b.ne[..],
-        @mutable b.counts,
+        @mutable right.eqs[..],
+        @mutable right.weak[..],
+        @mutable right.strict[..],
+        @mutable right.ne[..],
+        @mutable right.counts,
         @mutable unique_atoms[..],
         @mutable weak_pairs[..],
         @mutable strict_pairs[..],
@@ -164,11 +172,11 @@ machine test_close_bounds(
 }
 
 machine test_compare_atoms(
-    b: @TestBoundsTable,
-    x: |irt|::Atom,
-    y: |irt|::Atom
+    right: @TestBoundsTable,
+    first_value: |irt|::Atom,
+    second_value: |irt|::Atom
 ) -> u64 {
-    |irt|::compare_atoms_slice(@b.eqs[..], @b.ne[..], b.counts, x, y)
+    |irt|::compare_atoms_slice(@right.eqs[..], @right.ne[..], right.counts, first_value, second_value)
 }
 
 machine test_plan_reset(
@@ -241,32 +249,32 @@ machine test_site_rows_at(
 public machine test_index_bounds_closure_and_comparison()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap {
-    let x: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
-    let y: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
-    let z: |irt|::Atom = |irt|::Atom { is_literal: false, val: 3u64 };
+    let first_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
+    let second_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
+    let third_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 3u64 };
     let lit5: |irt|::Atom = |irt|::Atom { is_literal: true, val: 5u64 };
     let lit7: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
 
     // Empty bounds fast path: distinct variables are Unknown (2), distinct literals are NotEqual (1).
-    mutable b: TestBoundsTable = test_empty_bounds();
-    test_close_bounds(@mutable b);
-    assert_true(test_compare_atoms(@b, x, y) == 2u64);
-    assert_true(test_compare_atoms(@b, lit5, lit7) == 1u64);
+    mutable right: TestBoundsTable = test_empty_bounds();
+    test_close_bounds(@mutable right);
+    assert_true(test_compare_atoms(@right, first_value, second_value) == 2u64);
+    assert_true(test_compare_atoms(@right, lit5, lit7) == 1u64);
 
     // Antisymmetry (x <= y && y <= x => x == y) + literal collapse (y == 5 => x == 5).
-    test_add_weak(@mutable b, x, y);
-    test_add_weak(@mutable b, y, x);
-    test_add_equal(@mutable b, y, lit5);
-    assert_true(test_compare_atoms(@b, x, y) == 0u64);
-    assert_true(test_compare_atoms(@b, x, lit5) == 0u64);
-    assert_true(test_compare_atoms(@b, x, lit7) == 1u64);
+    test_add_weak(@mutable right, first_value, second_value);
+    test_add_weak(@mutable right, second_value, first_value);
+    test_add_equal(@mutable right, second_value, lit5);
+    assert_true(test_compare_atoms(@right, first_value, second_value) == 0u64);
+    assert_true(test_compare_atoms(@right, first_value, lit5) == 0u64);
+    assert_true(test_compare_atoms(@right, first_value, lit7) == 1u64);
 
     // Strict transitivity: x < y && y <= z => x != z after close_bounds_into.
-    mutable s: TestBoundsTable = test_empty_bounds();
-    test_add_strict(@mutable s, x, y);
-    test_add_weak(@mutable s, y, z);
-    test_close_bounds(@mutable s);
-    assert_true(test_compare_atoms(@s, x, z) == 1u64);
+    mutable slice: TestBoundsTable = test_empty_bounds();
+    test_add_strict(@mutable slice, first_value, second_value);
+    test_add_weak(@mutable slice, second_value, third_value);
+    test_close_bounds(@mutable slice);
+    assert_true(test_compare_atoms(@slice, first_value, third_value) == 1u64);
 }
 
 public machine test_transferred_input_second_move_detection()
@@ -288,8 +296,8 @@ public machine test_transferred_input_second_move_detection()
         path: p_whole,
         stays_moved_after: true
     };
-    let r1: |irt|::SecondMoveResult = |irt|::find_second_explicit_move(@one_move[..], @doms[..]);
-    assert_true(!r1.found);
+    let second_value: |irt|::SecondMoveResult = |irt|::find_second_explicit_move(@one_move[..], @doms[..]);
+    assert_true(!second_value.found);
 
     // Dominating first move on whole place followed by second move on sub-field detects op 20.
     mutable two_moves: [|irt|::MoveSiteRow; 2];
@@ -602,32 +610,32 @@ public machine test_close_bounds_csr_multihop_transitivity_and_weak_cycle()
     crashes? Trap {
     // Mirror Rust `close_propagates_multihop_weak_and_strict_transitivity_and_antisymmetry`:
     // Chain: v1 <= v2 <= v3 < v4 <= v5 <= v6
-    let v1: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
-    let v2: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
+    let second_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
+    let third_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
     let v3: |irt|::Atom = |irt|::Atom { is_literal: false, val: 3u64 };
     let v4: |irt|::Atom = |irt|::Atom { is_literal: false, val: 4u64 };
     let v5: |irt|::Atom = |irt|::Atom { is_literal: false, val: 5u64 };
     let v6: |irt|::Atom = |irt|::Atom { is_literal: false, val: 6u64 };
 
     mutable closed: TestBoundsTable = test_empty_bounds();
-    test_add_weak(@mutable closed, v1, v2);
-    test_add_weak(@mutable closed, v2, v3);
+    test_add_weak(@mutable closed, second_value, third_value);
+    test_add_weak(@mutable closed, third_value, v3);
     test_add_strict(@mutable closed, v3, v4);
     test_add_weak(@mutable closed, v4, v5);
     test_add_weak(@mutable closed, v5, v6);
     test_close_bounds(@mutable closed);
 
     // Multi-hop weak-before-strict and strict-before-weak both yield NotEqual (1).
-    assert_true(test_compare_atoms(@closed, v1, v6) == 1u64);
-    assert_true(test_compare_atoms(@closed, v1, v4) == 1u64);
-    assert_true(test_compare_atoms(@closed, v2, v5) == 1u64);
+    assert_true(test_compare_atoms(@closed, second_value, v6) == 1u64);
+    assert_true(test_compare_atoms(@closed, second_value, v4) == 1u64);
+    assert_true(test_compare_atoms(@closed, third_value, v5) == 1u64);
     assert_true(test_compare_atoms(@closed, v3, v6) == 1u64);
-    assert_true(|irt|::bounds_has_pair_slice(@closed.strict[..], closed.counts.strict_len, v1, v6));
-    assert_true(|irt|::bounds_has_pair_slice(@closed.weak[..], closed.counts.weak_len, v1, v3));
+    assert_true(|irt|::bounds_has_pair_slice(@closed.strict[..], closed.counts.strict_len, second_value, v6));
+    assert_true(|irt|::bounds_has_pair_slice(@closed.weak[..], closed.counts.weak_len, second_value, v3));
     assert_true(|irt|::bounds_has_pair_slice(@closed.weak[..], closed.counts.weak_len, v4, v6));
 
     // Weak-only pairs remain Unknown (2) for inequality.
-    assert_true(test_compare_atoms(@closed, v1, v3) == 2u64);
+    assert_true(test_compare_atoms(@closed, second_value, v3) == 2u64);
     assert_true(test_compare_atoms(@closed, v4, v6) == 2u64);
 
     // Multi-hop weak cycle collapses equalities via antisymmetry: v10 <= v11 <= v12 <= v10.
@@ -902,8 +910,8 @@ public machine test_wired_all_claims_and_indices_entrypoints()
     mutable ip: |csb|::InlinePath;
     assert_true(|entry|::claims_and_indices_paths_equal(ip, ip));
 
-    let a: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
-    assert_true(|entry|::claims_and_indices_atom_eq(a, a));
+    let left: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
+    assert_true(|entry|::claims_and_indices_atom_eq(left, left));
 }
 
 public machine test_bounds_table_and_csr_closure_unbounded_slices()
@@ -918,8 +926,8 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     mutable counts: |irt|::BoundsCounts = |irt|::empty_bounds_counts();
 
     let lit7: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
-    let v1: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
-    assert_true(|entry|::claims_and_indices_add_equal_into(@mutable eqs[..], @mutable counts, v1, lit7));
+    let second_value: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
+    assert_true(|entry|::claims_and_indices_add_equal_into(@mutable eqs[..], @mutable counts, second_value, lit7));
     add_eq_chain(@mutable eqs[..], @mutable counts, 1u64, 70u64);
     assert_true(counts.eq_len == 70u64);
 
@@ -999,14 +1007,14 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     ));
 
     // Verify derived strict + ne facts for first and last triple (triple 0 and triple 23):
-    let a0: |irt|::Atom = |irt|::Atom { is_literal: false, val: 100u64 };
+    let first_arg: |irt|::Atom = |irt|::Atom { is_literal: false, val: 100u64 };
     let c0: |irt|::Atom = |irt|::Atom { is_literal: false, val: 102u64 };
     let a23: |irt|::Atom = |irt|::Atom { is_literal: false, val: 169u64 };
     let c23: |irt|::Atom = |irt|::Atom { is_literal: false, val: 171u64 };
-    assert_true(|entry|::claims_and_indices_bounds_has_pair_slice(@c_strict[..], c_counts.strict_len, a0, c0));
+    assert_true(|entry|::claims_and_indices_bounds_has_pair_slice(@c_strict[..], c_counts.strict_len, first_arg, c0));
     assert_true(|entry|::claims_and_indices_bounds_has_pair_slice(@c_strict[..], c_counts.strict_len, a23, c23));
     assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, a23, c23) == 1u64);
-    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, a0, a23) == 2u64);
+    assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, first_arg, a23) == 2u64);
     // Antisymmetry cycle collapsed d0 == d1 == d2:
     assert_true(|entry|::claims_and_indices_compare_atoms_slice(@c_eqs[..], @c_ne[..], c_counts, d0, d2) == 0u64);
 
@@ -1019,19 +1027,19 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
     machine add_eq_chain(
         eqs: @mutable [|irt|::AtomPair],
         counts: @mutable |irt|::BoundsCounts,
-        cur: u64,
+        current: u64,
         limit: u64
     )
-        requires cur <= limit && limit <= 70u64
+        requires current <= limit && limit <= 70u64
         crashes? Trap
-        terminates by limit - cur {
-        transition cur == limit {
+        terminates by limit - current {
+        transition current == limit {
             true -> {},
             false -> {
-                let left: |irt|::Atom = |irt|::Atom { is_literal: false, val: cur + 1u64 };
-                let right: |irt|::Atom = |irt|::Atom { is_literal: false, val: cur };
+                let left: |irt|::Atom = |irt|::Atom { is_literal: false, val: current + 1u64 };
+                let right: |irt|::Atom = |irt|::Atom { is_literal: false, val: current };
                 assert_true(|entry|::claims_and_indices_add_equal_into(eqs, counts, left, right));
-                add_eq_chain(eqs, counts, cur + 1u64, limit)
+                add_eq_chain(eqs, counts, current + 1u64, limit)
             }
         }
     }
@@ -1042,22 +1050,22 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
         strict: @mutable [|irt|::AtomPair],
         ne: @mutable [|irt|::AtomPair],
         counts: @mutable |irt|::BoundsCounts,
-        k: u64,
+        key: u64,
         limit: u64
     )
-        requires k <= limit && limit <= 24u64
+        requires key <= limit && limit <= 24u64
         crashes? Trap
-        terminates by limit - k {
-        transition k == limit {
+        terminates by limit - key {
+        transition key == limit {
             true -> {},
             false -> {
-                let base: u64 = 100u64 + (k * 3u64);
+                let base: u64 = 100u64 + (key * 3u64);
                 let ak: |irt|::Atom = |irt|::Atom { is_literal: false, val: base };
                 let bk: |irt|::Atom = |irt|::Atom { is_literal: false, val: base + 1u64 };
                 let ck: |irt|::Atom = |irt|::Atom { is_literal: false, val: base + 2u64 };
                 assert_true(|entry|::claims_and_indices_add_strict_into(eqs, weak, strict, ne, counts, ak, bk));
                 assert_true(|entry|::claims_and_indices_add_weak_into(eqs, weak, counts, bk, ck));
-                add_triples(eqs, weak, strict, ne, counts, k + 1u64, limit)
+                add_triples(eqs, weak, strict, ne, counts, key + 1u64, limit)
             }
         }
     }
@@ -1207,17 +1215,17 @@ public machine test_claims_plan_tables_unbounded_slices()
         state: @mutable |cpt|::PlanTableSliceState,
         rows: @mutable [|cpt|::FrontierRow],
         slots: @mutable [u64],
-        cur: u64,
+        current: u64,
         limit: u64
     )
-        requires cur <= limit && limit <= 50u64
+        requires current <= limit && limit <= 50u64
         crashes? Trap
-        terminates by limit - cur {
-        match cur == limit {
+        terminates by limit - current {
+        match current == limit {
             true -> {},
             false -> {
-                assert_true(|entry|::claims_and_indices_plan_record_frontier_slice(state, rows, slots, make_site(cur), cur + 1u64, 1000u64 + cur));
-                insert_50_frontiers(state, rows, slots, cur + 1u64, limit)
+                assert_true(|entry|::claims_and_indices_plan_record_frontier_slice(state, rows, slots, make_site(current), current + 1u64, 1000u64 + current));
+                insert_50_frontiers(state, rows, slots, current + 1u64, limit)
             }
         }
     }
@@ -1226,17 +1234,17 @@ public machine test_claims_plan_tables_unbounded_slices()
         state: @mutable |cpt|::PlanTableSliceState,
         rows: @mutable [|cpt|::InvocationSiteKey],
         slots: @mutable [u64],
-        cur: u64,
+        current: u64,
         limit: u64
     )
-        requires cur <= limit && limit <= 50u64
+        requires current <= limit && limit <= 50u64
         crashes? Trap
-        terminates by limit - cur {
-        match cur == limit {
+        terminates by limit - current {
+        match current == limit {
             true -> {},
             false -> {
-                assert_true(|entry|::claims_and_indices_plan_mark_unreachable_slice(state, rows, slots, make_site(cur)));
-                insert_50_unreachable(state, rows, slots, cur + 1u64, limit)
+                assert_true(|entry|::claims_and_indices_plan_mark_unreachable_slice(state, rows, slots, make_site(current)));
+                insert_50_unreachable(state, rows, slots, current + 1u64, limit)
             }
         }
     }
@@ -1245,17 +1253,17 @@ public machine test_claims_plan_tables_unbounded_slices()
         state: @mutable |cpt|::AssignedClaimRosterSliceState,
         dense: @mutable [u64],
         sparse: @mutable [u64],
-        cur: u64,
+        current: u64,
         limit: u64
     )
-        requires cur <= limit && limit <= 60u64
+        requires current <= limit && limit <= 60u64
         crashes? Trap
-        terminates by limit - cur {
-        match cur == limit {
+        terminates by limit - current {
+        match current == limit {
             true -> {},
             false -> {
-                assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(state, dense, sparse, 70u64, 100000u64 + cur) == |cpt|::ROSTER_OK);
-                insert_60_sparse_ids(state, dense, sparse, cur + 1u64, limit)
+                assert_true(|entry|::claims_and_indices_roster_check_and_insert_slice(state, dense, sparse, 70u64, 100000u64 + current) == |cpt|::ROSTER_OK);
+                insert_60_sparse_ids(state, dense, sparse, current + 1u64, limit)
             }
         }
     }
@@ -1264,17 +1272,17 @@ public machine test_claims_plan_tables_unbounded_slices()
         state: @mutable |cpt|::PlanTableSliceState,
         rows: @mutable [|cpt|::SiteRowsSummary],
         slots: @mutable [u64],
-        cur: u64,
+        current: u64,
         limit: u64
     )
-        requires cur <= limit && limit <= 48u64
+        requires current <= limit && limit <= 48u64
         crashes? Trap
-        terminates by limit - cur {
-        match cur == limit {
+        terminates by limit - current {
+        match current == limit {
             true -> {},
             false -> {
-                assert_true(|entry|::claims_and_indices_released_claim_record_slice(state, rows, slots, cur, 5000u64 + cur));
-                insert_48_released_claims(state, rows, slots, cur + 1u64, limit)
+                assert_true(|entry|::claims_and_indices_released_claim_record_slice(state, rows, slots, current, 5000u64 + current));
+                insert_48_released_claims(state, rows, slots, current + 1u64, limit)
             }
         }
     }

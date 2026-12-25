@@ -273,17 +273,17 @@ public machine test_proof_nodes_equal_unbounded_slices()
     machine fill_wide_160(
         nodes: @mutable [|evidence|::ProofNode],
         children: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires nodes.length == 322u64 && children.length == 320u64 && i <= 160u64
-        terminates by 160u64 - i {
-        transition i < 160u64 {
+        requires nodes.length == 322u64 && children.length == 320u64 && index <= 160u64
+        terminates by 160u64 - index {
+        transition index < 160u64 {
             true -> {
-                nodes[i] = |evidence|::make_leaf_node(100u64 + i, |evidence|::RULE_ASSUMPTION, i);
-                nodes[160u64 + i] = |evidence|::make_leaf_node(100u64 + i, |evidence|::RULE_ASSUMPTION, i);
-                children[i] = i;
-                children[160u64 + i] = 160u64 + i;
-                fill_wide_160(nodes, children, i + 1u64)
+                nodes[index] = |evidence|::make_leaf_node(100u64 + index, |evidence|::RULE_ASSUMPTION, index);
+                nodes[160u64 + index] = |evidence|::make_leaf_node(100u64 + index, |evidence|::RULE_ASSUMPTION, index);
+                children[index] = index;
+                children[160u64 + index] = 160u64 + index;
+                fill_wide_160(nodes, children, index + 1u64)
             },
             _ -> {}
         }
@@ -291,14 +291,14 @@ public machine test_proof_nodes_equal_unbounded_slices()
 
     machine fill_leaf_pad(
         nodes: @mutable [|evidence|::ProofNode],
-        i: u64
+        index: u64
     )
-        requires nodes.length == 1054u64 && i <= 1054u64
-        terminates by 1054u64 - i {
-        transition i < 1054u64 {
+        requires nodes.length == 1054u64 && index <= 1054u64
+        terminates by 1054u64 - index {
+        transition index < 1054u64 {
             true -> {
-                nodes[i] = |evidence|::make_leaf_node(1u64, |evidence|::RULE_PRIMITIVE, 0u64);
-                fill_leaf_pad(nodes, i + 1u64)
+                nodes[index] = |evidence|::make_leaf_node(1u64, |evidence|::RULE_PRIMITIVE, 0u64);
+                fill_leaf_pad(nodes, index + 1u64)
             },
             _ -> {}
         }

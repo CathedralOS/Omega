@@ -63,41 +63,41 @@ machine require_true(
 }
 
 machine fill_digest(
-    b: u8
+    byte: u8
 ) -> [u8; 32] {
     [
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte
     ]
 }
 
@@ -1185,8 +1185,8 @@ public machine test_domain_issuance_access_and_alias_worklist(
     require_true(subj.status == |dom|::DOMAIN_OK && subj.is_subject);
     let fld_head: |dom|::AccessRegionResolution = |dom|::resolve_domain_access_region(1u32, @fields[..], 10u32);
     require_true(fld_head.status == |dom|::DOMAIN_OK && !fld_head.is_subject && !fld_head.has_case_name && fld_head.field_name_id == 101u32);
-    let fld: |dom|::AccessRegionResolution = |dom|::resolve_domain_access_region(1u32, @fields[..], 20u32);
-    require_true(fld.status == |dom|::DOMAIN_OK && !fld.is_subject && fld.has_case_name && fld.case_name_id == 200u32 && fld.field_name_id == 201u32);
+    let field: |dom|::AccessRegionResolution = |dom|::resolve_domain_access_region(1u32, @fields[..], 20u32);
+    require_true(field.status == |dom|::DOMAIN_OK && !field.is_subject && field.has_case_name && field.case_name_id == 200u32 && field.field_name_id == 201u32);
     require_true(|dom|::resolve_domain_access_region(1u32, @fields[..], 30u32).status == |dom|::DOMAIN_ERR_INVALID_OWNER_CASE);
     require_true(|dom|::resolve_domain_access_region(1u32, @fields[..], 5u32).status == |dom|::DOMAIN_ERR_MISSING_GOVERNED_FIELD);
     require_true(|dom|::resolve_domain_access_region(1u32, @fields[..], 15u32).status == |dom|::DOMAIN_ERR_MISSING_GOVERNED_FIELD);
@@ -1811,7 +1811,7 @@ public machine test_terminal_permissions_and_contract_expression_review(
 
     // Unique calling application match (`project_service`).
     let c1: [u8; 32] = fill_digest(5u8);
-    let p1: [u8; 32] = fill_digest(6u8);
+    let second_param: [u8; 32] = fill_digest(6u8);
     let p2: [u8; 32] = fill_digest(7u8);
     let apps: [|tp|::CallingApplicationSummary; 2] = [
         |tp|::CallingApplicationSummary {
@@ -1819,7 +1819,7 @@ public machine test_terminal_permissions_and_contract_expression_review(
             abi_tag: 1u8,
             report_fingerprint: 77u64,
             commitment: c1,
-            promise: p1
+            promise: second_param
         },
         |tp|::CallingApplicationSummary {
             requirement_id_key: 10u64,
@@ -2533,8 +2533,8 @@ public machine test_source_free_package_review_helpers(
 
     // 5. insert_accounted_service_sorted_unique sorts, deduplicates, and fails closed on capacity.
     mutable accounted: [u64; 3];
-    let r1: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 0u64, 30u64);
-    require_true(r1.ok && r1.count == 1u64);
+    let second_value: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 0u64, 30u64);
+    require_true(second_value.ok && second_value.count == 1u64);
     let r2: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 1u64, 10u64);
     require_true(r2.ok && r2.count == 2u64);
     let r3: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable accounted[..], 2u64, 10u64);
@@ -3616,48 +3616,48 @@ public machine test_domains_and_callables_review_heapsorts(
 }
 
 machine poison_u64_slice_pr(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = val;
-            poison_u64_slice_pr(buf, val, idx + 1u64)
+            buffer[index] = value;
+            poison_u64_slice_pr(buffer, value, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine poison_bool_slice_pr(
-    buf: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    buffer: @mutable [bool8],
+    value: bool8,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = val;
-            poison_bool_slice_pr(buf, val, idx + 1u64)
+            buffer[index] = value;
+            poison_bool_slice_pr(buffer, value, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine poison_u32_slice_pr(
-    buf: @mutable [u32],
-    val: u32,
-    idx: u64
+    buffer: @mutable [u32],
+    value: u32,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = val;
-            poison_u32_slice_pr(buf, val, idx + 1u64)
+            buffer[index] = value;
+            poison_u32_slice_pr(buffer, value, index + 1u64)
         },
         false -> {}
     }
@@ -3668,53 +3668,53 @@ machine poison_u32_slice_pr(
 machine fill_service_graph_300(
     services: @mutable [|dc|::ServiceParentNode],
     parent_pool: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= 300u64 && services.length >= 300u64 && parent_pool.length >= 600u64
-    terminates by 300u64 - idx {
-    transition idx == 300u64 {
+    requires index <= 300u64 && services.length >= 300u64 && parent_pool.length >= 600u64
+    terminates by 300u64 - index {
+    transition index == 300u64 {
         true -> {},
         false -> {
-            let sid_offset: u64 = 299u64 - idx;
+            let sid_offset: u64 = 299u64 - index;
             let sid: u32 = (1000u64 + sid_offset) as u32;
-            let p_start: u64 = idx * 2u64;
+            let p_start: u64 = index * 2u64;
             match sid_offset == 0u64 {
                 true -> {
                     // Add back-edge from root (1000) to leaf (1299) to exercise cycle termination.
                     parent_pool[p_start] = 1299u32;
-                    services[idx] = |dc|::ServiceParentNode { service_id: sid, parents_start: p_start, parents_len: 1u64 };
+                    services[index] = |dc|::ServiceParentNode { service_id: sid, parents_start: p_start, parents_len: 1u64 };
                 },
                 false ->
                     match sid_offset == 1u64 {
                         true -> {
                             parent_pool[p_start] = 1000u32;
                             parent_pool[p_start + 1u64] = 1000u32;
-                            services[idx] = |dc|::ServiceParentNode { service_id: sid, parents_start: p_start, parents_len: 2u64 };
+                            services[index] = |dc|::ServiceParentNode { service_id: sid, parents_start: p_start, parents_len: 2u64 };
                         },
                         false -> {
                             parent_pool[p_start] = (1000u64 + (sid_offset - 1u64)) as u32;
                             parent_pool[p_start + 1u64] = (1000u64 + (sid_offset - 2u64)) as u32;
-                            services[idx] = |dc|::ServiceParentNode { service_id: sid, parents_start: p_start, parents_len: 2u64 };
+                            services[index] = |dc|::ServiceParentNode { service_id: sid, parents_start: p_start, parents_len: 2u64 };
                         }
                     }
             };
-            fill_service_graph_300(services, parent_pool, idx + 1u64)
+            fill_service_graph_300(services, parent_pool, index + 1u64)
         }
     }
 }
 
 machine verify_service_reach_300(
     reach: @[u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= 300u64 && reach.length >= 300u64
+    requires index <= 300u64 && reach.length >= 300u64
     crashes? Trap
-    terminates by 300u64 - idx {
-    transition idx == 300u64 {
+    terminates by 300u64 - index {
+    transition index == 300u64 {
         true -> {},
         false -> {
-            require_true(reach[idx] == (1000u64 + idx) as u32);
-            verify_service_reach_300(reach, idx + 1u64)
+            require_true(reach[index] == (1000u64 + index) as u32);
+            verify_service_reach_300(reach, index + 1u64)
         }
     }
 }
@@ -3723,33 +3723,33 @@ machine fill_policy_rows_rev_pr(
     rows: @mutable [|dc|::ScopedPolicyRow],
     base: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= rows.length && base <= 10000u64 && count <= 1000u64
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count && count <= rows.length && base <= 10000u64 && count <= 1000u64
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            let key: u64 = base + ((count - 1u64) - idx);
-            rows[idx] = |dc|::ScopedPolicyRow { identity_key: key, record_hash: key * 37u64 + 13u64 };
-            fill_policy_rows_rev_pr(rows, base, count, idx + 1u64)
+            let key: u64 = base + ((count - 1u64) - index);
+            rows[index] = |dc|::ScopedPolicyRow { identity_key: key, record_hash: key * 37u64 + 13u64 };
+            fill_policy_rows_rev_pr(rows, base, count, index + 1u64)
         }
     }
 }
 
 machine verify_merged_rows_180_pr(
     rows: @[|dc|::ScopedPolicyRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= 180u64 && rows.length >= 180u64
+    requires index <= 180u64 && rows.length >= 180u64
     crashes? Trap
-    terminates by 180u64 - idx {
-    transition idx == 180u64 {
+    terminates by 180u64 - index {
+    transition index == 180u64 {
         true -> {},
         false -> {
-            let expected_key: u64 = 100u64 + idx;
-            require_true(rows[idx].identity_key == expected_key && rows[idx].record_hash == expected_key * 37u64 + 13u64);
-            verify_merged_rows_180_pr(rows, idx + 1u64)
+            let expected_key: u64 = 100u64 + index;
+            require_true(rows[index].identity_key == expected_key && rows[index].record_hash == expected_key * 37u64 + 13u64);
+            verify_merged_rows_180_pr(rows, index + 1u64)
         }
     }
 }
@@ -3979,8 +3979,8 @@ public machine test_accounted_services_bulk_heapsort_merge_and_helper_effects_va
     crashes? Trap {
     // 1. insert_accounted_service_sorted_unique: monotonic tail fast path + binary search mid/front insert + dup + capacity.
     mutable single_buf: [u64; 4] = zero_value::<[u64; 4]>();
-    let r1: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 0u64, 20u64);
-    require_true(r1.ok && r1.count == 1u64);
+    let second_value: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 0u64, 20u64);
+    require_true(second_value.ok && second_value.count == 1u64);
     let r2: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 1u64, 40u64);
     require_true(r2.ok && r2.count == 2u64);
     let r3: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 2u64, 40u64);
@@ -4083,36 +4083,36 @@ public machine test_accounted_services_bulk_heapsort_merge_and_helper_effects_va
     ));
 
     machine seed_rev_dup_40(
-        dst: @mutable [u64],
-        i: u64,
-        n: u64
+        destination: @mutable [u64],
+        index: u64,
+        count: u64
     )
-        requires n <= 40u64 && i <= n && dst.length >= 80u64
-        terminates by n - i {
-        transition i < n {
+        requires count <= 40u64 && index <= count && destination.length >= 80u64
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let v: u64 = 139u64 - i;
-                dst[i * 2u64] = v;
-                dst[i * 2u64 + 1u64] = v;
-                seed_rev_dup_40(dst, i + 1u64, n)
+                let value: u64 = 139u64 - index;
+                destination[index * 2u64] = value;
+                destination[index * 2u64 + 1u64] = value;
+                seed_rev_dup_40(destination, index + 1u64, count)
             }
         }
     }
 
     machine verify_seq_100(
         xs: @[u64],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= xs.length && n <= 40u64 && i <= n
+        requires count <= xs.length && count <= 40u64 && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                require_true(xs[i] == 100u64 + i);
-                verify_seq_100(xs, i + 1u64, n)
+                require_true(xs[index] == 100u64 + index);
+                verify_seq_100(xs, index + 1u64, count)
             }
         }
     }

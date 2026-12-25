@@ -25,15 +25,15 @@ machine require_true(
 }
 
 machine write_u32_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     word: u32
 )
-    requires buf.length >= 4u64 && offset <= buf.length - 4u64 {
-    buf[offset] = (word & 255u32) as u8;
-    buf[offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
-    buf[offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
-    buf[offset + 3u64] = ((word >> 24u32) & 255u32) as u8;
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
+    buffer[offset] = (word & 255u32) as u8;
+    buffer[offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
+    buffer[offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
+    buffer[offset + 3u64] = ((word >> 24u32) & 255u32) as u8;
 }
 
 public machine test_linux_write_line_custody_x86_64_and_aarch64()
@@ -56,61 +56,9 @@ public machine test_linux_write_line_custody_x86_64_and_aarch64()
     let x86_layout: |brb|::WriteLineLayoutResult = |brb|::x86_64_write_line_layout(2u64);
     require_true(x86_layout.valid && x86_layout.data_start == 52u64 && x86_layout.total_bytes == 55u64);
     mutable x86_stub: [u8; 55] = [
-        191u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        72u8,
-        141u8,
-        53u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        186u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        184u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        15u8,
-        5u8,
-        72u8,
-        133u8,
-        192u8,
-        15u8,
-        142u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        72u8,
-        1u8,
-        198u8,
-        72u8,
-        41u8,
-        194u8,
-        15u8,
-        133u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        233u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        15u8,
-        11u8,
-        104u8,
-        105u8,
-        10u8
+        191u8, 1u8, 0u8, 0u8, 0u8, 72u8, 141u8, 53u8, 0u8, 0u8, 0u8, 0u8, 186u8, 0u8, 0u8, 0u8, 0u8, 184u8, 1u8, 0u8, 0u8, 0u8, 15u8, 5u8, 72u8, 133u8, 192u8,
+        15u8, 142u8, 0u8, 0u8, 0u8, 0u8, 72u8, 1u8, 198u8, 72u8, 41u8, 194u8, 15u8, 133u8, 0u8, 0u8, 0u8, 0u8, 233u8, 0u8, 0u8, 0u8, 0u8, 15u8, 11u8, 104u8,
+        105u8, 10u8
     ];
     // target(8) = 12 + 40 = 52
     write_u32_le(@mutable x86_stub[..], 8u64, 40u32);
@@ -156,58 +104,8 @@ public machine test_linux_write_line_custody_x86_64_and_aarch64()
     let arm_layout: |brb|::WriteLineLayoutResult = |brb|::aarch64_write_line_layout(2u64);
     require_true(arm_layout.valid && arm_layout.data_start == 48u64 && arm_layout.data_end == 51u64 && arm_layout.total_bytes == 52u64);
     mutable arm_stub: [u8; 52] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        104u8,
-        105u8,
-        10u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 104u8, 105u8, 10u8, 0u8
     ];
     // word 0: adr x1, #48 => 0x1000_0001 | ((48 >> 2) << 5) = 0x1000_0181 = 268435841
     write_u32_le(@mutable arm_stub[..], 0u64, 268435841u32);

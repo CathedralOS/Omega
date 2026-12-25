@@ -22,22 +22,22 @@ machine require_true(
 machine fill_consent_req_names(
     pool: @mutable [u8],
     spans: @mutable [|consent|::TextSpan],
-    i: u64
+    index: u64
 )
-    requires pool.length == 160u64 && spans.length == 40u64 && i <= 40u64
-    terminates by 40u64 - i {
-    transition i < 40u64 {
+    requires pool.length == 160u64 && spans.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         true -> {
             // 4-byte ASCII name "r00_" .. "r39_" at offset i * 4.
-            let off: u64 = i * 4u64;
-            let tens: u8 = (48u64 + (i / 10u64)) as u8;
-            let ones: u8 = (48u64 + (i % 10u64)) as u8;
-            pool[off] = 114u8;
-            pool[off + 1u64] = tens;
-            pool[off + 2u64] = ones;
-            pool[off + 3u64] = 95u8;
-            spans[i] = |consent|::TextSpan { offset: off as u32, length: 4u32 };
-            fill_consent_req_names(pool, spans, i + 1u64)
+            let byte_offset: u64 = index * 4u64;
+            let tens: u8 = (48u64 + (index / 10u64)) as u8;
+            let ones: u8 = (48u64 + (index % 10u64)) as u8;
+            pool[byte_offset] = 114u8;
+            pool[byte_offset + 1u64] = tens;
+            pool[byte_offset + 2u64] = ones;
+            pool[byte_offset + 3u64] = 95u8;
+            spans[index] = |consent|::TextSpan { offset: byte_offset as u32, length: 4u32 };
+            fill_consent_req_names(pool, spans, index + 1u64)
         },
         _ -> {}
     }
@@ -52,43 +52,43 @@ machine fill_consent_permissions_and_reqs(
     binding_perms: @mutable [|consent|::ServiceTerminalAuthorityPermission],
     svc_reqs: @mutable [|consent|::RuntimeServiceRequirementRow],
     accepted_perms: @mutable [|consent|::RuntimeServicePermission],
-    i: u64
+    index: u64
 )
     requires spans.length == 40u64
         && proposal_perms.length == 40u64
         && binding_perms.length == 40u64
         && svc_reqs.length == 40u64
         && accepted_perms.length == 40u64
-        && i <= 40u64
-    terminates by 40u64 - i {
-    transition i < 40u64 {
+        && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         true -> {
-            let rev: u64 = 39u64 - i;
+            let rev: u64 = 39u64 - index;
             let disp_rev: |consent|::TerminalAuthorityDisposition = |consent|::TerminalAuthorityDisposition { authority_mask: 1u64 + (rev % 2u64) };
-            let disp_fwd: |consent|::TerminalAuthorityDisposition = |consent|::TerminalAuthorityDisposition { authority_mask: 1u64 + (i % 2u64) };
+            let disp_fwd: |consent|::TerminalAuthorityDisposition = |consent|::TerminalAuthorityDisposition { authority_mask: 1u64 + (index % 2u64) };
             // Proposal rows are supplied in reverse order to exercise unbounded sorting.
-            proposal_perms[i] = |consent|::ServiceTerminalAuthorityPermission {
+            proposal_perms[index] = |consent|::ServiceTerminalAuthorityPermission {
                 service_schema: schema,
                 requirement_identity_index: rev as u32,
                 permitted: disp_rev
             };
-            binding_perms[i] = |consent|::ServiceTerminalAuthorityPermission {
+            binding_perms[index] = |consent|::ServiceTerminalAuthorityPermission {
                 service_schema: schema,
-                requirement_identity_index: i as u32,
+                requirement_identity_index: index as u32,
                 permitted: disp_fwd
             };
             let req_ident: |consent|::PackageReviewNominalIdentity = |consent|::PackageReviewNominalIdentity {
                 owner_kind: |consent|::NOMINAL_OWNER_PACKAGE,
                 owner_digest: pkg_digest,
-                path: spans[i]
+                path: spans[index]
             };
-            svc_reqs[i] = |consent|::RuntimeServiceRequirementRow { callable_text: spans[i], requirement_identity: req_ident };
-            accepted_perms[i] = |consent|::RuntimeServicePermission {
+            svc_reqs[index] = |consent|::RuntimeServiceRequirementRow { callable_text: spans[index], requirement_identity: req_ident };
+            accepted_perms[index] = |consent|::RuntimeServicePermission {
                 service_identity: svc_id,
                 requirement_identity: req_ident,
                 permitted: disp_fwd
             };
-            fill_consent_permissions_and_reqs(schema, pkg_digest, spans, svc_id, proposal_perms, binding_perms, svc_reqs, accepted_perms, i + 1u64)
+            fill_consent_permissions_and_reqs(schema, pkg_digest, spans, svc_id, proposal_perms, binding_perms, svc_reqs, accepted_perms, index + 1u64)
         },
         _ -> {}
     }
@@ -97,20 +97,20 @@ machine fill_consent_permissions_and_reqs(
 machine fill_consent_assumptions(
     comp: |consent|::Digest32,
     inputs: @mutable [|consent|::ComponentAssumptionInput],
-    i: u64
+    index: u64
 )
-    requires inputs.length == 40u64 && i <= 40u64
-    terminates by 40u64 - i {
-    transition i < 40u64 {
+    requires inputs.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         true -> {
-            let rev: u64 = 39u64 - i;
-            inputs[i] = |consent|::ComponentAssumptionInput {
+            let rev: u64 = 39u64 - index;
+            inputs[index] = |consent|::ComponentAssumptionInput {
                 component: comp,
                 assumption_id: 100u64 + rev,
                 bound_rows_hash: 500u64 + rev,
                 valid: true
             };
-            fill_consent_assumptions(comp, inputs, i + 1u64)
+            fill_consent_assumptions(comp, inputs, index + 1u64)
         },
         _ -> {}
     }

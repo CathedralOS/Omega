@@ -310,15 +310,15 @@ machine insert_template_subjects_reverse_step(
         true -> state,
         false -> {
             let item_index: u64 = remaining - 1u64;
-            let res: |declaration_child_matching|::TemplateSubjectsInsertResult = |declaration_child_matching|::template_subjects_insert_slices(
+            let outcome: |declaration_child_matching|::TemplateSubjectsInsertResult = |declaration_child_matching|::template_subjects_insert_slices(
                 state,
                 rows,
                 slots,
                 item_index,
                 (item_index + 10u64) as u32
             );
-            assert_equal_bool(res.ok, true);
-            insert_template_subjects_reverse_step(res.state, rows, slots, item_index)
+            assert_equal_bool(outcome.ok, true);
+            insert_template_subjects_reverse_step(outcome.state, rows, slots, item_index)
         }
     }
 }
@@ -390,15 +390,15 @@ public machine test_wired_top_level_declarations_entrypoints()
 
 machine dirty_template_slots_loop(
     slots: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires i <= slots.length
-    terminates by slots.length - i {
-    transition i == slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index == slots.length {
         true -> {},
         false -> {
-            slots[i] = 999999u64;
-            dirty_template_slots_loop(slots, i + 1u64)
+            slots[index] = 999999u64;
+            dirty_template_slots_loop(slots, index + 1u64)
         }
     }
 }
@@ -407,25 +407,25 @@ machine insert_template_subjects_slices_loop(
     state: |declaration_child_matching|::TemplateSubjectsSliceState,
     rows: @mutable [|declaration_child_matching|::TemplateSubjectRow],
     slots: @mutable [u64],
-    i: u64,
+    index: u64,
     total: u64
 ) -> |declaration_child_matching|::TemplateSubjectsSliceState
-    requires i <= total && total <= 1000u64
-    terminates by total - i
+    requires index <= total && total <= 1000u64
+    terminates by total - index
     crashes? Trap {
-    transition i == total {
+    transition index == total {
         true -> state,
         false -> {
-            let key: u64 = total - 1u64 - i;
-            let res: |declaration_child_matching|::TemplateSubjectsInsertResult = |ep|::top_level_template_subjects_insert_slices(
+            let key: u64 = total - 1u64 - index;
+            let outcome: |declaration_child_matching|::TemplateSubjectsInsertResult = |ep|::top_level_template_subjects_insert_slices(
                 state,
                 rows,
                 slots,
                 key,
                 (key + 1000u64) as u32
             );
-            assert_equal_bool(res.ok, true);
-            insert_template_subjects_slices_loop(res.state, rows, slots, i + 1u64, total)
+            assert_equal_bool(outcome.ok, true);
+            insert_template_subjects_slices_loop(outcome.state, rows, slots, index + 1u64, total)
         }
     }
 }
@@ -434,21 +434,21 @@ machine verify_template_subjects_slices_loop(
     state: |declaration_child_matching|::TemplateSubjectsSliceState,
     rows: @[|declaration_child_matching|::TemplateSubjectRow],
     slots: @[u64],
-    i: u64,
+    index: u64,
     total: u64
 )
-    requires i <= total && total <= 1000u64
-    terminates by total - i
+    requires index <= total && total <= 1000u64
+    terminates by total - index
     crashes? Trap {
-    transition i == total {
+    transition index == total {
         true -> {},
         false -> {
-            let expected: u32 = match i == 77u64 {
+            let expected: u32 = match index == 77u64 {
                 true -> 7777u32,
-                false -> (i + 1000u64) as u32
+                false -> (index + 1000u64) as u32
             };
-            assert_equal_u32(|ep|::top_level_template_subjects_get_slices(state, rows, slots, i), expected);
-            verify_template_subjects_slices_loop(state, rows, slots, i + 1u64, total)
+            assert_equal_u32(|ep|::top_level_template_subjects_get_slices(state, rows, slots, index), expected);
+            verify_template_subjects_slices_loop(state, rows, slots, index + 1u64, total)
         }
     }
 }

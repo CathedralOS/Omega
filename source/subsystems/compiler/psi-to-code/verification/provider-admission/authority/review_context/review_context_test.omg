@@ -240,19 +240,19 @@ public machine test_build_and_settlements()
     reaches none {
     // 1. Valid construction + lookups (unsorted inputs sorted & indexed)
     let valid: TestContextInput = make_valid_context_input();
-    let ctx: TestContext = test_build_review_context(@valid);
-    require_true(ctx.status == |rc|::RC_OK);
+    let context: TestContext = test_build_review_context(@valid);
+    require_true(context.status == |rc|::RC_OK);
 
-    let b20: |rc|::LookupResult = test_lookup_boundary(@ctx, 20);
+    let b20: |rc|::LookupResult = test_lookup_boundary(@context, 20);
     require_true(b20.found && b20.value == 200 && b20.extra == 2);
-    require_true(!test_lookup_boundary(@ctx, 99).found);
+    require_true(!test_lookup_boundary(@context, 99).found);
 
-    let m30: |rc|::LookupResult = test_lookup_mechanism(@ctx, 30);
+    let m30: |rc|::LookupResult = test_lookup_mechanism(@context, 30);
     require_true(m30.found && m30.value == 3000 && m30.extra == |rc|::MECH_SYSCALL);
 
-    let nb20: |rc|::LookupResult = test_lookup_native_binding(@ctx, 20);
+    let nb20: |rc|::LookupResult = test_lookup_native_binding(@context, 20);
     require_true(nb20.found && nb20.value == 501 && nb20.extra == 601);
-    require_true(!test_lookup_native_binding(@ctx, 10).found);
+    require_true(!test_lookup_native_binding(@context, 10).found);
 
     // 2. Single-boundary fast path (<= 1 boundary skips identity sort)
     mutable one_b: TestContextInput;
@@ -312,13 +312,13 @@ public machine test_queries_and_roles()
     crashes? Trap
     reaches none {
     let valid: TestContextInput = make_valid_context_input();
-    let ctx: TestContext = test_build_review_context(@valid);
-    require_true(ctx.status == |rc|::RC_OK);
+    let context: TestContext = test_build_review_context(@valid);
+    require_true(context.status == |rc|::RC_OK);
 
     // 1. component_authority: unique, absent, and competing
-    let ca40: |rc|::StatusValueResult = test_component_authority(@ctx, 40);
+    let ca40: |rc|::StatusValueResult = test_component_authority(@context, 40);
     require_true(ca40.status == |rc|::RC_OK && ca40.found && ca40.value == 8001);
-    let ca99: |rc|::StatusValueResult = test_component_authority(@ctx, 99);
+    let ca99: |rc|::StatusValueResult = test_component_authority(@context, 99);
     require_true(ca99.status == |rc|::RC_OK && !ca99.found);
 
     mutable dup_c: TestContextInput = make_valid_context_input();
@@ -339,29 +339,29 @@ public machine test_queries_and_roles()
     spec.machine_identity = 90;
     spec.machine_package_id = 5;
     spec.origin_package_id = 5;
-    let ad_base: |rc|::StatusValueResult = test_checked_adapter(@ctx, 100, @spec);
+    let ad_base: |rc|::StatusValueResult = test_checked_adapter(@context, 100, @spec);
     require_true(ad_base.status == |rc|::RC_OK && ad_base.found && ad_base.value == 12);
 
     spec.has_specialization = true;
     spec.specialized_machine_identity = 91;
-    let ad_spec: |rc|::StatusValueResult = test_checked_adapter(@ctx, 100, @spec);
+    let ad_spec: |rc|::StatusValueResult = test_checked_adapter(@context, 100, @spec);
     require_true(ad_spec.status == |rc|::RC_OK && ad_spec.found && ad_spec.value == 13);
 
     spec.binding_kind = |rc|::BIND_IMPORT;
-    let ad_none: |rc|::StatusValueResult = test_checked_adapter(@ctx, 100, @spec);
+    let ad_none: |rc|::StatusValueResult = test_checked_adapter(@context, 100, @spec);
     require_true(ad_none.status == |rc|::RC_OK && !ad_none.found);
 
     spec.binding_kind = |rc|::BIND_CHECKED_ADAPTER;
     spec.plan_target = 2;
-    require_true(test_checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_TARGET_MISMATCH);
+    require_true(test_checked_adapter(@context, 100, @spec).status == |rc|::RC_ERR_TARGET_MISMATCH);
 
     spec.plan_target = 1;
     spec.machine_package_id = 99;
-    require_true(test_checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_ADAPTER_CUSTODY_INVALID);
+    require_true(test_checked_adapter(@context, 100, @spec).status == |rc|::RC_ERR_ADAPTER_CUSTODY_INVALID);
 
     spec.machine_package_id = 5;
     spec.specialized_machine_identity = 999;
-    require_true(test_checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_ADAPTER_NOT_INSTALLED);
+    require_true(test_checked_adapter(@context, 100, @spec).status == |rc|::RC_ERR_ADAPTER_NOT_INSTALLED);
 
     mutable dup_ad: TestContextInput = make_valid_context_input();
     dup_ad.candidates[2] = dup_ad.candidates[0];
@@ -371,18 +371,18 @@ public machine test_queries_and_roles()
     require_true(test_checked_adapter(@ctx_da, 100, @spec).status == |rc|::RC_ERR_ADAPTER_DUPLICATE);
 
     // 3. exact_mechanism: intrinsic, import, syscall matching + absent / role mismatch / wrong syscall number
-    let em10: |rc|::StatusValueResult = test_exact_mechanism(@ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0);
+    let em10: |rc|::StatusValueResult = test_exact_mechanism(@context, 10, |rc|::BIND_COMPILER_INTRINSIC, 0);
     require_true(em10.status == |rc|::RC_OK && em10.value == 1000);
 
-    let em20: |rc|::StatusValueResult = test_exact_mechanism(@ctx, 20, |rc|::BIND_IMPORT, 0);
+    let em20: |rc|::StatusValueResult = test_exact_mechanism(@context, 20, |rc|::BIND_IMPORT, 0);
     require_true(em20.status == |rc|::RC_OK && em20.value == 2000);
 
-    let em30: |rc|::StatusValueResult = test_exact_mechanism(@ctx, 30, |rc|::BIND_SYSCALL, 42);
+    let em30: |rc|::StatusValueResult = test_exact_mechanism(@context, 30, |rc|::BIND_SYSCALL, 42);
     require_true(em30.status == |rc|::RC_OK && em30.value == 3000);
 
-    require_true(test_exact_mechanism(@ctx, 99, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
-    require_true(test_exact_mechanism(@ctx, 20, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
-    require_true(test_exact_mechanism(@ctx, 30, |rc|::BIND_SYSCALL, 99).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
+    require_true(test_exact_mechanism(@context, 99, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
+    require_true(test_exact_mechanism(@context, 20, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
+    require_true(test_exact_mechanism(@context, 30, |rc|::BIND_SYSCALL, 99).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
 
     // 4. Over-capacity counts and unknown tags fail closed
     mutable over_b: TestContextInput = make_valid_context_input();
@@ -406,9 +406,9 @@ public machine test_queries_and_roles()
     require_true(test_build_review_context(@bad_mech).status == |rc|::RC_ERR_INVALID_TAG);
 
     spec.binding_kind = 99;
-    require_true(test_checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_INVALID_TAG);
+    require_true(test_checked_adapter(@context, 100, @spec).status == |rc|::RC_ERR_INVALID_TAG);
 
-    mutable over_ctx: TestContext = ctx;
+    mutable over_ctx: TestContext = context;
     over_ctx.component_count = 17;
     require_true(test_component_authority(@over_ctx, 40).status == |rc|::RC_ERR_CAPACITY);
 
@@ -425,15 +425,15 @@ public machine test_queries_and_roles()
     require_true(test_exact_mechanism(@fail_ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
 
     // 6. Missing keys smaller than midpoint (left-branch binary search recursion) must not false-match
-    require_true(!test_lookup_boundary(@ctx, 1).found);
-    require_true(!test_lookup_boundary(@ctx, 15).found);
-    require_true(!test_lookup_mechanism(@ctx, 1).found);
-    require_true(!test_lookup_mechanism(@ctx, 15).found);
-    require_true(!test_lookup_native_binding(@ctx, 1).found);
-    require_true(test_exact_mechanism(@ctx, 1, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
-    require_true(test_exact_mechanism(@ctx, 15, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
+    require_true(!test_lookup_boundary(@context, 1).found);
+    require_true(!test_lookup_boundary(@context, 15).found);
+    require_true(!test_lookup_mechanism(@context, 1).found);
+    require_true(!test_lookup_mechanism(@context, 15).found);
+    require_true(!test_lookup_native_binding(@context, 1).found);
+    require_true(test_exact_mechanism(@context, 1, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
+    require_true(test_exact_mechanism(@context, 15, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
 
-    mutable bad_status_ctx: TestContext = ctx;
+    mutable bad_status_ctx: TestContext = context;
     bad_status_ctx.status = |rc|::RC_ERR_FOREIGN_COMPETING;
     require_true(!test_lookup_boundary(@bad_status_ctx, 20).found);
     require_true(!test_lookup_mechanism(@bad_status_ctx, 30).found);

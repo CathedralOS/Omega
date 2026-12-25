@@ -295,12 +295,12 @@ public machine test_scalar_applications_and_subject_constant_checks()
         measurement: 0u64,
         scalar_type_id: 3u64
     };
-    let r1: |cv|::RegisterAppResult = |cv|::register_scalar_application(@mutable apps[..], 0u64, eval_row);
-    assert_eq_u64(r1.status, |cv|::STATUS_OK);
-    assert_eq_u64(r1.app_id, 1u64);
-    assert_eq_u64(r1.new_count, 1u64);
+    let second_register: |cv|::RegisterAppResult = |cv|::register_scalar_application(@mutable apps[..], 0u64, eval_row);
+    assert_eq_u64(second_register.status, |cv|::STATUS_OK);
+    assert_eq_u64(second_register.app_id, 1u64);
+    assert_eq_u64(second_register.new_count, 1u64);
     // Duplicate registration returns the same 1-based ID without growing count.
-    let r2: |cv|::RegisterAppResult = |cv|::register_scalar_application(@mutable apps[..], r1.new_count, eval_row);
+    let r2: |cv|::RegisterAppResult = |cv|::register_scalar_application(@mutable apps[..], second_register.new_count, eval_row);
     assert_eq_u64(r2.status, |cv|::STATUS_OK);
     assert_eq_u64(r2.app_id, 1u64);
     assert_eq_u64(r2.new_count, 1u64);
@@ -506,14 +506,14 @@ public machine test_wired_all_typing_conversions_entrypoints()
         scalar_type_id: 0u64
     };
     mutable rows: [|cv|::ScalarApplicationRow; 2] = [zero_row, zero_row];
-    let src: |cv|::ScalarApplicationRow = |cv|::ScalarApplicationRow {
+    let source: |cv|::ScalarApplicationRow = |cv|::ScalarApplicationRow {
         kind: 1u64,
         subject_or_entry: 42u64,
         measurement: 0u64,
         scalar_type_id: 7u64
     };
-    let reg: |cv|::RegisterAppResult = |ep|::register_scalar_application(@mutable rows[..], 0u64, src);
-    assert_eq_u64(reg.new_count, 1u64);
-    assert_eq_u64(|ep|::lookup_scalar_application_type(@rows[..], reg.new_count, reg.app_id), 7u64);
-    assert_eq_u64(|ep|::lookup_scalar_application_type(@rows[..], reg.new_count, 99u64), 0u64);
+    let register: |cv|::RegisterAppResult = |ep|::register_scalar_application(@mutable rows[..], 0u64, source);
+    assert_eq_u64(register.new_count, 1u64);
+    assert_eq_u64(|ep|::lookup_scalar_application_type(@rows[..], register.new_count, register.app_id), 7u64);
+    assert_eq_u64(|ep|::lookup_scalar_application_type(@rows[..], register.new_count, 99u64), 0u64);
 }

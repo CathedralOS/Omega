@@ -91,7 +91,7 @@ machine fixture(
 }
 
 machine provider_request(
-    f: @ProviderFixture
+    field_value: @ProviderFixture
 ) -> |providers|::ProviderPhaseRequest {
     |providers|::ProviderPhaseRequest {
         binding: |provider_acceptance|::AcceptedSemanticBinding {
@@ -101,26 +101,26 @@ machine provider_request(
             has_selected_plan_digest: true,
             selected_provider_plan_digest: provider_digest(1u8)
         },
-        plan_header: f.plan_header,
+        plan_header: field_value.plan_header,
         selected_index: 0
     }
 }
 
 machine admit_fixture(
-    f: @ProviderFixture
+    field_value: @ProviderFixture
 ) -> |providers|::ProviderPhaseResult {
     |providers|::admit_and_settle_providers(
-        provider_request(f),
+        provider_request(field_value),
         "core/console/ConsoleIo",
-        @f.permissions[..],
+        @field_value.permissions[..],
         "write_stdout",
-        @f.identities[..],
-        @f.schema_methods[..],
-        @f.plan_rows[..],
-        @f.selected_plans[..],
-        @f.recovered_settled_ids[..],
-        @f.resolved_service_ids[..],
-        @f.upper_bound_service_ids[..]
+        @field_value.identities[..],
+        @field_value.schema_methods[..],
+        @field_value.plan_rows[..],
+        @field_value.selected_plans[..],
+        @field_value.recovered_settled_ids[..],
+        @field_value.resolved_service_ids[..],
+        @field_value.upper_bound_service_ids[..]
     )
 }
 

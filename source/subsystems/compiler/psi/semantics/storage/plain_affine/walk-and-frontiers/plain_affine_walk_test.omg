@@ -219,36 +219,36 @@ public machine test_plain_affine_walk_unbounded_csr_slices()
     ) == |paw|::WALK_ERR_INVALID_CSR);
 
     machine fill_bool_range(
-        buf: @mutable [bool8],
-        idx: u64,
+        buffer: @mutable [bool8],
+        index: u64,
         end: u64,
-        val: bool8
+        value: bool8
     )
-        requires end <= buf.length && idx <= end
-        terminates by end - idx {
-        match idx >= end {
+        requires end <= buffer.length && index <= end
+        terminates by end - index {
+        match index >= end {
             true -> {},
             false -> {
-                buf[idx] = val;
-                fill_bool_range(buf, idx + 1u64, end, val)
+                buffer[index] = value;
+                fill_bool_range(buffer, index + 1u64, end, value)
             }
         }
     }
 
     machine assert_bool_range(
-        buf: @[bool8],
-        idx: u64,
+        buffer: @[bool8],
+        index: u64,
         end: u64,
         expected: bool8
     )
         crashes? Trap
-        requires end <= buf.length && idx <= end
-        terminates by end - idx {
-        match idx >= end {
+        requires end <= buffer.length && index <= end
+        terminates by end - index {
+        match index >= end {
             true -> {},
             false -> {
-                assert_true(buf[idx] == expected);
-                assert_bool_range(buf, idx + 1u64, end, expected)
+                assert_true(buffer[index] == expected);
+                assert_bool_range(buffer, index + 1u64, end, expected)
             }
         }
     }
@@ -256,18 +256,18 @@ public machine test_plain_affine_walk_unbounded_csr_slices()
     machine build_chain_edges(
         offsets: @mutable [u64],
         targets: @mutable [u64],
-        cur: u64,
+        current: u64,
         end: u64,
         edge_pos: u64
     )
-        requires cur <= end && end <= 1000u64 && end < offsets.length && edge_pos <= 1000u64
-        terminates by end - cur {
-        match cur >= end || edge_pos >= targets.length || edge_pos >= 1000u64 {
+        requires current <= end && end <= 1000u64 && end < offsets.length && edge_pos <= 1000u64
+        terminates by end - current {
+        match current >= end || edge_pos >= targets.length || edge_pos >= 1000u64 {
             true -> {},
             false -> {
-                offsets[cur] = edge_pos;
-                targets[edge_pos] = cur + 1u64;
-                build_chain_edges(offsets, targets, cur + 1u64, end, edge_pos + 1u64)
+                offsets[current] = edge_pos;
+                targets[edge_pos] = current + 1u64;
+                build_chain_edges(offsets, targets, current + 1u64, end, edge_pos + 1u64)
             }
         }
     }

@@ -93,8 +93,8 @@ machine probe(
     crashes? Trap
     ensures result == 0u64
     crashes? Trap {
-    let q: Quartet = SelectedMakeQuartet::make_quartet();
-    let total: u64 = q.first + q.second + q.third + q.fourth;
+    let quotient: Quartet = SelectedMakeQuartet::make_quartet();
+    let total: u64 = quotient.first + quotient.second + quotient.third + quotient.fourth;
     total - 100
 }
 

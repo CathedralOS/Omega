@@ -1486,7 +1486,7 @@ public machine test_recursive_planning_chain_success_cycle_and_issuer_refusal()
 public machine test_fail_closed_atomicity_and_tag_validation()
     satisfies CompilerProjectBuildTests::run
     crashes? Trap {
-    let cap: |project_build|::CapturedLocalSourceSummary = sample_capture(1u64, 2u64, 3u64);
+    let capacity: |project_build|::CapturedLocalSourceSummary = sample_capture(1u64, 2u64, 3u64);
     let eval_grants: [|project_build|::ProgramLaunchGrantSummary; 2] = [
         |project_build|::ProgramLaunchGrantSummary { logical_path_hash: 101u64, executable_digest: 1001u64 },
         |project_build|::ProgramLaunchGrantSummary { logical_path_hash: 102u64, executable_digest: 1002u64 }
@@ -1538,7 +1538,7 @@ public machine test_fail_closed_atomicity_and_tag_validation()
             declaration_kind: |project_build|::BUILD_DECLARATION_NONE,
             has_successor_source: true,
             successor_entry_path_hash: 55u64,
-            successor_capture: cap,
+            successor_capture: capacity,
             has_successor_directory: false,
             successor_directories_digest: 0u64,
             has_dependency_validation: false,
@@ -1567,7 +1567,7 @@ public machine test_fail_closed_atomicity_and_tag_validation()
     let succ_in: |project_build|::FinishSuccessorInput = |project_build|::FinishSuccessorInput {
         libraries_digest: 1u64,
         freeze_ok: true,
-        frozen_capture: cap,
+        frozen_capture: capacity,
         computed_path_hash: 10u64,
         computed_providers_digest: 2u64,
         has_source_owner: false,
@@ -1703,7 +1703,7 @@ public machine test_fail_closed_atomicity_and_tag_validation()
         declaration_kind: 9u8,
         has_successor_source: false,
         successor_entry_path_hash: 0u64,
-        successor_capture: cap,
+        successor_capture: capacity,
         has_successor_directory: false,
         successor_directories_digest: 0u64,
         has_dependency_validation: false,
@@ -1780,7 +1780,7 @@ public machine test_fail_closed_atomicity_and_tag_validation()
         declaration_kind: |project_build|::BUILD_DECLARATION_NONE,
         has_successor_source: false,
         successor_entry_path_hash: 0u64,
-        successor_capture: cap,
+        successor_capture: capacity,
         has_successor_directory: false,
         successor_directories_digest: 0u64,
         has_dependency_validation: false,
@@ -1833,8 +1833,13 @@ public machine test_register_validation_subject()
         purpose: |project_build|::DEPENDENCY_PURPOSE_PRODUCT,
         profile_or_target: 3u8
     };
-    let r1: |project_build|::ValidationSubjectMergeResult = |project_build|::register_validation_subject(@mutable subjects[..], @mutable count, 5u64, reg_prod);
-    require_true(r1.status == |project_build|::VAL_SUBJECT_OK && r1.added_new && count == 1u64);
+    let second_value: |project_build|::ValidationSubjectMergeResult = |project_build|::register_validation_subject(
+        @mutable subjects[..],
+        @mutable count,
+        5u64,
+        reg_prod
+    );
+    require_true(second_value.status == |project_build|::VAL_SUBJECT_OK && second_value.added_new && count == 1u64);
     // Duplicate same (instance, purpose, profile) is idempotent.
     let r2: |project_build|::ValidationSubjectMergeResult = |project_build|::register_validation_subject(@mutable subjects[..], @mutable count, 5u64, reg_prod);
     require_true(r2.status == |project_build|::VAL_SUBJECT_OK && !r2.added_new && count == 1u64);

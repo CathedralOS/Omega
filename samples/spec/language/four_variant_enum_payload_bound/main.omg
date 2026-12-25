@@ -36,14 +36,14 @@ machine extract(
 machine probe(
     packet: Packet
 ) -> u64 {
-    let res: u64 = extract(packet);
-    verify_payload(res)
+    let outcome: u64 = extract(packet);
+    verify_payload(outcome)
 }
 
 machine main()
     crashes? Trap {
-    let p: Packet = Packet::Gamma { v: 60u64 };
-    let combined: u64 = probe(p);
+    let position: Packet = Packet::Gamma { v: 60u64 };
+    let combined: u64 = probe(position);
     transition combined == 40u64 {
         true -> done(),
         _ -> bad()

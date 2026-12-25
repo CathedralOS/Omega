@@ -57,36 +57,36 @@ machine require_true(
 }
 
 machine bytes_eq_range(
-    a: @[u8],
+    left_slice: @[u8],
     a_start: u64,
     a_end: u64,
-    b: @[u8],
+    bytes: @[u8],
     b_start: u64,
     b_end: u64
 ) -> bool8 {
-    match a_start <= a_end && a_end <= a.length && b_start <= b_end && b_end <= b.length {
-        true -> |tp|::bytes_eq(@a[a_start..a_end], @b[b_start..b_end]),
+    match a_start <= a_end && a_end <= left_slice.length && b_start <= b_end && b_end <= bytes.length {
+        true -> |tp|::bytes_eq(@left_slice[a_start..a_end], @bytes[b_start..b_end]),
         _ -> false
     }
 }
 
 machine all_bytes_equal(
-    buf: @[u8; 32],
-    val: u8
+    buffer: @[u8; 32],
+    value: u8
 ) -> bool8 {
-    walk(buf, val, 0u64)
+    walk(buffer, value, 0u64)
 
     machine walk(
-        buf: @[u8; 32],
-        val: u8,
-        i: u64
+        buffer: @[u8; 32],
+        value: u8,
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match buf[i] == val {
-                    true -> walk(buf, val, i + 1u64),
+                match buffer[index] == value {
+                    true -> walk(buffer, value, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -96,24 +96,24 @@ machine all_bytes_equal(
 
 machine write_fill32(
     out: @mutable [u8],
-    pos: u64,
-    val: u8
+    position: u64,
+    value: u8
 ) -> u64
-    requires pos <= out.length && out.length - pos >= 32u64 {
-    walk(@mutable out[pos..(pos + 32u64)], val, 0u64);
-    pos + 32u64
+    requires position <= out.length && out.length - position >= 32u64 {
+    walk(@mutable out[position..(position + 32u64)], value, 0u64);
+    position + 32u64
 
     machine walk(
-        dst: @mutable [u8],
-        val: u8,
-        i: u64
+        destination: @mutable [u8],
+        value: u8,
+        index: u64
     )
-        requires dst.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires destination.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                dst[i] = val;
-                walk(dst, val, i + 1u64)
+                destination[index] = value;
+                walk(destination, value, index + 1u64)
             },
             _ -> done()
         }
@@ -131,11 +131,11 @@ machine build_review_bytes(
     out: @mutable [u8]
 ) -> u64
     requires out.length >= 256u64 {
-    let r0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "OMGINST2");
+    let first_value: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "OMGINST2");
     let c1: [u8; 8] = |cb|::u64_to_le_bytes(1u64);
-    let r1: |cb|::WriteResult = |cb|::write_bytes(out, r0.next_pos, @c1[..]);
+    let second_value: |cb|::WriteResult = |cb|::write_bytes(out, first_value.next_pos, @c1[..]);
     let cond_b: [u8; 1] = [condition];
-    let r2: |cb|::WriteResult = |cb|::write_bytes(out, r1.next_pos, @cond_b[..]);
+    let r2: |cb|::WriteResult = |cb|::write_bytes(out, second_value.next_pos, @cond_b[..]);
     let vm: [u8; 2] = |cb|::u16_to_le_bytes(|pid|::VOCABULARY_MARKER_CURRENT);
     let r3: |cb|::WriteResult = |cb|::write_bytes(out, r2.next_pos, @vm[..]);
     let p4: u64 = match r3.next_pos <= out.length && out.length - r3.next_pos >= 32u64 {
@@ -148,10 +148,10 @@ machine build_review_bytes(
     let r6: |cb|::WriteResult = |cb|::write_bytes(out, r5.next_pos, @e9[..]);
     let i17: [u8; 8] = |cb|::u64_to_le_bytes(17u64);
     let r7: |cb|::WriteResult = |cb|::write_bytes(out, r6.next_pos, @i17[..]);
-    let z: [u8; 1] = [0u8];
-    let r8: |cb|::WriteResult = |cb|::write_bytes(out, r7.next_pos, @z[..]);
+    let third_value: [u8; 1] = [0u8];
+    let r8: |cb|::WriteResult = |cb|::write_bytes(out, r7.next_pos, @third_value[..]);
     let p9: u64 = match condition == 1u8 {
-        true -> |cb|::write_bytes(out, r8.next_pos, @z[..]).next_pos,
+        true -> |cb|::write_bytes(out, r8.next_pos, @third_value[..]).next_pos,
         _ -> r8.next_pos
     };
     let p10: u64 = match p9 <= out.length && out.length - p9 >= 32u64 {
@@ -169,12 +169,12 @@ machine build_review_bytes(
 
 machine decode_raw_in(
     bufs: @mutable ConditionsTestBufs,
-    len: u64,
+    length: u64,
     host: |tp|::NativeTarget
 ) -> |rev|::DecodeAssumptionsResult
     crashes? Trap {
-    match len <= 512u64 {
-        true -> |rev|::decode_installation_assumptions(@bufs.raw_in[0u64..len], host, @mutable bufs.reader, @mutable bufs.rows[..]),
+    match length <= 512u64 {
+        true -> |rev|::decode_installation_assumptions(@bufs.raw_in[0u64..length], host, @mutable bufs.reader, @mutable bufs.rows[..]),
         _ -> {
             crash Trap;
         }
@@ -189,9 +189,9 @@ machine verify_case_roundtrip(
 )
     crashes? Trap {
     let host: |tp|::NativeTarget = |tp|::target_linux_x64();
-    let len: u64 = build_review_bytes(condition, tag, @mutable bufs.raw_in[..]);
-    match len > 16u64 && len <= 512u64 {
-        true -> run_checked(bufs, condition, expected_profile, host, len),
+    let length: u64 = build_review_bytes(condition, tag, @mutable bufs.raw_in[..]);
+    match length > 16u64 && length <= 512u64 {
+        true -> run_checked(bufs, condition, expected_profile, host, length),
         _ -> {
             crash Trap;
         }
@@ -202,12 +202,12 @@ machine verify_case_roundtrip(
         condition: u8,
         expected_profile: u8,
         host: |tp|::NativeTarget,
-        len: u64
+        length: u64
     )
-        requires len > 16u64 && len <= 512u64
+        requires length > 16u64 && length <= 512u64
         crashes? Trap {
         let dec: |rev|::DecodeAssumptionsResult = |rev|::decode_installation_assumptions(
-            @bufs.raw_in[0u64..len],
+            @bufs.raw_in[0u64..length],
             host,
             @mutable bufs.reader,
             @mutable bufs.rows[..]
@@ -221,7 +221,7 @@ machine verify_case_roundtrip(
         require_true(all_bytes_equal(@bufs.rows[0].psi.program_fingerprint.bytes, 3u8));
         require_true(all_bytes_equal(@bufs.rows[0].environment_description_sha256, 8u8));
         require_true(bytes_eq_range(
-            @bufs.raw_in[0u64..len],
+            @bufs.raw_in[0u64..length],
             bufs.rows[0].source_provenance.start,
             bufs.rows[0].source_provenance.end,
             "published machine",
@@ -229,7 +229,7 @@ machine verify_case_roundtrip(
             17u64
         ));
         require_true(bytes_eq_range(
-            @bufs.raw_in[0u64..len],
+            @bufs.raw_in[0u64..length],
             bufs.rows[0].caller_provenance.start,
             bufs.rows[0].caller_provenance.end,
             "caller review",
@@ -239,19 +239,19 @@ machine verify_case_roundtrip(
         let enc: |rev|::ReviewStatus = |rev|::encode_installation_assumptions(
             @bufs.rows[..],
             1u64,
-            @bufs.raw_in[0u64..len],
+            @bufs.raw_in[0u64..length],
             host,
             @mutable bufs.writer,
             @mutable bufs.raw_out[..]
         );
         require_true(enc.code == |rev|::REVIEW_OK);
-        require_true(enc.bytes_written == len);
-        require_true(bytes_eq_range(@bufs.raw_out[..], 0u64, enc.bytes_written, @bufs.raw_in[..], 0u64, len));
+        require_true(enc.bytes_written == length);
+        require_true(bytes_eq_range(@bufs.raw_out[..], 0u64, enc.bytes_written, @bufs.raw_in[..], 0u64, length));
         |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
-        let emb: |rev|::ReviewStatus = |rev|::write_assumption(@bufs.rows[0], @bufs.raw_in[0u64..len], @mutable bufs.writer, @mutable bufs.embed_out[..]);
+        let emb: |rev|::ReviewStatus = |rev|::write_assumption(@bufs.rows[0], @bufs.raw_in[0u64..length], @mutable bufs.writer, @mutable bufs.embed_out[..]);
         require_true(emb.code == |rev|::REVIEW_OK);
-        require_true(emb.bytes_written == len - 16u64);
-        require_true(bytes_eq_range(@bufs.embed_out[..], 0u64, emb.bytes_written, @bufs.raw_in[..], 16u64, len));
+        require_true(emb.bytes_written == length - 16u64);
+        require_true(bytes_eq_range(@bufs.embed_out[..], 0u64, emb.bytes_written, @bufs.raw_in[..], 16u64, length));
     }
 }
 
@@ -404,18 +404,18 @@ public machine test_review_profile_table_covers_every_target_profile(
     verify_case_roundtrip(bufs, 0u8, 15u16, |tp|::PROFILE_WASM64_FREESTANDING);
 
     machine check_all_profiles(
-        i: u64
+        index: u64
     )
-        requires i <= 15u64
+        requires index <= 15u64
         crashes? Trap
-        terminates by 15u64 - i {
-        transition i < 15u64 {
+        terminates by 15u64 - index {
+        transition index < 15u64 {
             true -> {
-                let p: u8 = |tp|::PROFILE_ALL_ORDER[i];
-                let tag: u16 = |rev|::profile_to_review_tag(p);
-                require_true(tag == (|tp|::profile_identity_tag(p) as u16));
-                require_true(|rev|::review_tag_to_profile(tag) == p);
-                check_all_profiles(i + 1u64)
+                let position: u8 = |tp|::PROFILE_ALL_ORDER[index];
+                let tag: u16 = |rev|::profile_to_review_tag(position);
+                require_true(tag == (|tp|::profile_identity_tag(position) as u16));
+                require_true(|rev|::review_tag_to_profile(tag) == position);
+                check_all_profiles(index + 1u64)
             },
             _ -> done()
         }
@@ -431,72 +431,12 @@ public machine test_description_and_interrupt_stack_validation(
     satisfies InstallationConditionsTests::run
     crashes? Trap {
     let zero: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let nonzero: [u8; 32] = [
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     require_true(|entry|::installation_conditions_validate_description_slices(@zero, "src", "caller") == |env|::DESC_ERR_ZERO_DIGEST);
     require_true(|entry|::installation_conditions_validate_description_slices(@nonzero, "   ", "caller") == |env|::DESC_ERR_PROVENANCE_EMPTY_OR_BLANK);

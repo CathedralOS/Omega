@@ -314,9 +314,9 @@ public machine test_wired_all_data_and_domain_declarations_entrypoints()
     // imports through facade
     assert_true(|ep|::is_packed_contract_import_path("omega", "language/core/hardware/assembly_packed_integer.omg"));
     assert_true(!|ep|::is_packed_contract_import_path("user", "app.omg"));
-    let src: @[u8] = "alpha beta alpha";
+    let source: @[u8] = "alpha beta alpha";
     let items: [|imports|::UseItem; 3] = [import_at(0, 5), import_at(6, 10), import_at(11, 16)];
-    assert_true(|ep|::check_file_aliases(src, @items[..2]).length == 0u64);
-    let dup: |imports|::DuplicateAlias = |ep|::check_file_aliases(src, @items[..]);
+    assert_true(|ep|::check_file_aliases(source, @items[..2]).length == 0u64);
+    let dup: |imports|::DuplicateAlias = |ep|::check_file_aliases(source, @items[..]);
     assert_true(dup.length == 5u64 && dup.first == 0u64 && dup.second == 11u64);
 }

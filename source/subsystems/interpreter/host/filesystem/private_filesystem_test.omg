@@ -37,16 +37,16 @@ machine bytes_equal(
     machine scan(
         left: @[u8],
         right: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires left.length == right.length && idx <= left.length
+        requires left.length == right.length && index <= left.length
         reaches none
-        terminates by left.length - idx {
-        transition idx < left.length {
+        terminates by left.length - index {
+        transition index < left.length {
             false -> true,
             true ->
-                match left[idx] == right[idx] {
-                    true -> scan(left, right, idx + 1u64),
+                match left[index] == right[index] {
+                    true -> scan(left, right, index + 1u64),
                     false -> false
                 }
         }
@@ -67,14 +67,14 @@ machine expect_fd(
 }
 
 machine read_u32_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> u32
     reaches none {
-    transition offset <= buf.length {
+    transition offset <= buffer.length {
         false -> 0u32,
         true -> {
-            let window: @[u8] = @buf[offset..];
+            let window: @[u8] = @buffer[offset..];
             transition window.length >= 4u64 {
                 false -> 0u32,
                 true -> (window[0u64] as u32) | ((window[1u64] as u32) *% 256u32) | ((window[2u64] as u32) *% 65536u32) | ((window[3u64] as u32) *% 16777216u32)
@@ -84,14 +84,14 @@ machine read_u32_le(
 }
 
 machine read_u64_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> u64
     reaches none {
-    transition offset <= buf.length {
+    transition offset <= buffer.length {
         false -> 0u64,
         true -> {
-            let window: @[u8] = @buf[offset..];
+            let window: @[u8] = @buffer[offset..];
             transition window.length >= 8u64 {
                 false -> 0u64,
                 true ->
@@ -130,16 +130,16 @@ public machine test_io_empty_start_and_dup_append()
             let rfd_raw: i64 = |pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "notes.txt", |pfs|::O_RDONLY, 0i64);
             require_true(rfd_raw == 3i64);
             let rfd: i32 = expect_fd(rfd_raw);
-            mutable buf: [u8; 16];
-            require_true(|pfs|::read(@mutable fs, rfd, @mutable buf[..]) == 6i64);
-            require_true(bytes_equal(@buf[..6u64], "hello!"));
-            require_true(|pfs|::pread64(@mutable fs, rfd, @mutable buf[..4u64], 2i64) == 4i64);
-            require_true(bytes_equal(@buf[..4u64], "llo!"));
+            mutable buffer: [u8; 16];
+            require_true(|pfs|::read(@mutable fs, rfd, @mutable buffer[..]) == 6i64);
+            require_true(bytes_equal(@buffer[..6u64], "hello!"));
+            require_true(|pfs|::pread64(@mutable fs, rfd, @mutable buffer[..4u64], 2i64) == 4i64);
+            require_true(bytes_equal(@buffer[..4u64], "llo!"));
             // Unlinked file survives while open descriptor remains.
             require_true(|pfs|::unlinkat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/notes.txt", 0i64) == 0i64);
             require_true(|pfs|::live_node_count(@fs) == 2u64);
-            require_true(|pfs|::pread64(@mutable fs, rfd, @mutable buf[..5u64], 0i64) == 5i64);
-            require_true(bytes_equal(@buf[..5u64], "hello"));
+            require_true(|pfs|::pread64(@mutable fs, rfd, @mutable buffer[..5u64], 0i64) == 5i64);
+            require_true(bytes_equal(@buffer[..5u64], "hello"));
             require_true(|pfs|::close(@mutable fs, rfd) == 0i64);
             require_true(|pfs|::live_node_count(@fs) == 1u64);
             require_true(|pfs|::stored_byte_count(@fs) == 0u64);
@@ -189,8 +189,8 @@ public machine test_directories_stat_abis_and_dirents()
             require_true(|pfs|::select_abi(@mutable fs, |pfs|::ABI_DARWIN_ARM64));
             let d2: i64 = |pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/data", |pfs|::O_RDONLY, 0i64);
             require_true(d2 >= 3i64 && d2 <= 1024i64);
-            let res: |pfs|::DirentriesOutcome = |pfs|::getdirentries64(@mutable fs, d2 as i32, @mutable dbuf[..]);
-            require_true(res.errno == 0i64 && res.bytes_written > 0u64 && res.next_position == 3i64);
+            let outcome: |pfs|::DirentriesOutcome = |pfs|::getdirentries64(@mutable fs, d2 as i32, @mutable dbuf[..]);
+            require_true(outcome.errno == 0i64 && outcome.bytes_written > 0u64 && outcome.next_position == 3i64);
             require_true(|pfs|::close(@mutable fs, d2 as i32) == 0i64);
             require_true(|pfs|::newfstatat(@fs, |pfs|::LINUX_AT_FDCWD, "/data/a", @mutable stat_buf[..], 0i64) == 0i64);
             require_true(read_u64_le(@stat_buf[..], 96u64) == 5u64);

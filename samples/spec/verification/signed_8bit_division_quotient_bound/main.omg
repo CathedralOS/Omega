@@ -2,10 +2,10 @@
 // Expected exit: 0
 
 machine verify_i8_quotient(
-    q: i8
+    quotient: i8
 ) -> i32
-    requires q >= 30i8 && q <= 30i8 {
-    let diff: i8 = q - 30i8;
+    requires quotient >= 30i8 && quotient <= 30i8 {
+    let diff: i8 = quotient - 30i8;
     transition diff == 0i8 {
         true -> 0i32,
         _ -> 1i32

@@ -666,14 +666,14 @@ public machine test_wired_all_stage03_selections_entrypoints()
 
 machine init_observations_4200(
     obs: @mutable [|elf|::OwnerSiteObservation],
-    idx: u64
+    index: u64
 )
-    requires obs.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires obs.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            obs[idx] = |elf|::OwnerSiteObservation {
+            obs[index] = |elf|::OwnerSiteObservation {
                 has_left: true,
                 left_identity: 101u64,
                 left_is_plain_builtin: false,
@@ -683,30 +683,30 @@ machine init_observations_4200(
                 has_own_synthesis: true,
                 own_synthesis_identity: 303u64
             };
-            init_observations_4200(obs, idx + 1u64)
+            init_observations_4200(obs, index + 1u64)
         }
     }
 }
 
 machine init_variants_4200(
     rows: @mutable [|elf|::VariantCompareRow],
-    idx: u64
+    index: u64
 )
-    requires rows.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires rows.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
             // Variants 0..4198 have 1 payload each (2 ANDs each -> 4199 * 2 = 8398);
             // variant 4199 has 5,000 payloads (> old 4,096 clamp -> 5,001 ANDs; total 13,399 ANDs).
-            rows[idx] = |elf|::VariantCompareRow {
-                variant_symbol: (idx + 1u64) as u32,
-                non_erased_payload_count: match idx == 4199u64 {
+            rows[index] = |elf|::VariantCompareRow {
+                variant_symbol: (index + 1u64) as u32,
+                non_erased_payload_count: match index == 4199u64 {
                     true -> 5000u32,
                     false -> 1u32
                 }
             };
-            init_variants_4200(rows, idx + 1u64)
+            init_variants_4200(rows, index + 1u64)
         }
     }
 }

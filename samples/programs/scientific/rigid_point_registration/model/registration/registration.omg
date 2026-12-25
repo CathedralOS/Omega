@@ -315,23 +315,23 @@ machine sweeps(
 machine pair01(
     problem: @mutable Problem
 ) {
-    let off: f64 = problem.matrix.values[1];
-    transition magnitude(off) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[5])) {
-        true -> rotate(problem, off),
+    let offset: f64 = problem.matrix.values[1];
+    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[5])) {
+        true -> rotate(problem, offset),
         false -> done()
     }
 
     machine rotate(
         problem: @mutable Problem,
-        off: f64
+        offset: f64
     ) {
-        let theta: f64 = (problem.matrix.values[5] - problem.matrix.values[0]) / (2.0 * off);
+        let theta: f64 = (problem.matrix.values[5] - problem.matrix.values[0]) / (2.0 * offset);
         let unsigned: f64 = 1.0 / (magnitude(theta) + |float_operations|::F64::square_root(1.0 + theta * theta));
         let tangent: f64 = signed_tangent(unsigned, theta);
         let cosine: f64 = 1.0 / |float_operations|::F64::square_root(1.0 + tangent * tangent);
         let sine: f64 = tangent * cosine;
-        problem.matrix.values[0] = problem.matrix.values[0] - tangent * off;
-        problem.matrix.values[5] = problem.matrix.values[5] + tangent * off;
+        problem.matrix.values[0] = problem.matrix.values[0] - tangent * offset;
+        problem.matrix.values[5] = problem.matrix.values[5] + tangent * offset;
         problem.matrix.values[1] = 0.0;
         problem.matrix.values[4] = 0.0;
         let left2: f64 = problem.matrix.values[8];
@@ -371,23 +371,23 @@ machine pair01(
 machine pair02(
     problem: @mutable Problem
 ) {
-    let off: f64 = problem.matrix.values[2];
-    transition magnitude(off) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[10])) {
-        true -> rotate(problem, off),
+    let offset: f64 = problem.matrix.values[2];
+    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[10])) {
+        true -> rotate(problem, offset),
         false -> done()
     }
 
     machine rotate(
         problem: @mutable Problem,
-        off: f64
+        offset: f64
     ) {
-        let theta: f64 = (problem.matrix.values[10] - problem.matrix.values[0]) / (2.0 * off);
+        let theta: f64 = (problem.matrix.values[10] - problem.matrix.values[0]) / (2.0 * offset);
         let unsigned: f64 = 1.0 / (magnitude(theta) + |float_operations|::F64::square_root(1.0 + theta * theta));
         let tangent: f64 = signed_tangent(unsigned, theta);
         let cosine: f64 = 1.0 / |float_operations|::F64::square_root(1.0 + tangent * tangent);
         let sine: f64 = tangent * cosine;
-        problem.matrix.values[0] = problem.matrix.values[0] - tangent * off;
-        problem.matrix.values[10] = problem.matrix.values[10] + tangent * off;
+        problem.matrix.values[0] = problem.matrix.values[0] - tangent * offset;
+        problem.matrix.values[10] = problem.matrix.values[10] + tangent * offset;
         problem.matrix.values[2] = 0.0;
         problem.matrix.values[8] = 0.0;
         let left1: f64 = problem.matrix.values[4];
@@ -427,23 +427,23 @@ machine pair02(
 machine pair03(
     problem: @mutable Problem
 ) {
-    let off: f64 = problem.matrix.values[3];
-    transition magnitude(off) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[15])) {
-        true -> rotate(problem, off),
+    let offset: f64 = problem.matrix.values[3];
+    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[15])) {
+        true -> rotate(problem, offset),
         false -> done()
     }
 
     machine rotate(
         problem: @mutable Problem,
-        off: f64
+        offset: f64
     ) {
-        let theta: f64 = (problem.matrix.values[15] - problem.matrix.values[0]) / (2.0 * off);
+        let theta: f64 = (problem.matrix.values[15] - problem.matrix.values[0]) / (2.0 * offset);
         let unsigned: f64 = 1.0 / (magnitude(theta) + |float_operations|::F64::square_root(1.0 + theta * theta));
         let tangent: f64 = signed_tangent(unsigned, theta);
         let cosine: f64 = 1.0 / |float_operations|::F64::square_root(1.0 + tangent * tangent);
         let sine: f64 = tangent * cosine;
-        problem.matrix.values[0] = problem.matrix.values[0] - tangent * off;
-        problem.matrix.values[15] = problem.matrix.values[15] + tangent * off;
+        problem.matrix.values[0] = problem.matrix.values[0] - tangent * offset;
+        problem.matrix.values[15] = problem.matrix.values[15] + tangent * offset;
         problem.matrix.values[3] = 0.0;
         problem.matrix.values[12] = 0.0;
         let left1: f64 = problem.matrix.values[4];
@@ -483,23 +483,23 @@ machine pair03(
 machine pair12(
     problem: @mutable Problem
 ) {
-    let off: f64 = problem.matrix.values[6];
-    transition magnitude(off) > 0.000000000000001 * (magnitude(problem.matrix.values[5]) + magnitude(problem.matrix.values[10])) {
-        true -> rotate(problem, off),
+    let offset: f64 = problem.matrix.values[6];
+    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[5]) + magnitude(problem.matrix.values[10])) {
+        true -> rotate(problem, offset),
         false -> done()
     }
 
     machine rotate(
         problem: @mutable Problem,
-        off: f64
+        offset: f64
     ) {
-        let theta: f64 = (problem.matrix.values[10] - problem.matrix.values[5]) / (2.0 * off);
+        let theta: f64 = (problem.matrix.values[10] - problem.matrix.values[5]) / (2.0 * offset);
         let unsigned: f64 = 1.0 / (magnitude(theta) + |float_operations|::F64::square_root(1.0 + theta * theta));
         let tangent: f64 = signed_tangent(unsigned, theta);
         let cosine: f64 = 1.0 / |float_operations|::F64::square_root(1.0 + tangent * tangent);
         let sine: f64 = tangent * cosine;
-        problem.matrix.values[5] = problem.matrix.values[5] - tangent * off;
-        problem.matrix.values[10] = problem.matrix.values[10] + tangent * off;
+        problem.matrix.values[5] = problem.matrix.values[5] - tangent * offset;
+        problem.matrix.values[10] = problem.matrix.values[10] + tangent * offset;
         problem.matrix.values[6] = 0.0;
         problem.matrix.values[9] = 0.0;
         let left0: f64 = problem.matrix.values[1];
@@ -539,23 +539,23 @@ machine pair12(
 machine pair13(
     problem: @mutable Problem
 ) {
-    let off: f64 = problem.matrix.values[7];
-    transition magnitude(off) > 0.000000000000001 * (magnitude(problem.matrix.values[5]) + magnitude(problem.matrix.values[15])) {
-        true -> rotate(problem, off),
+    let offset: f64 = problem.matrix.values[7];
+    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[5]) + magnitude(problem.matrix.values[15])) {
+        true -> rotate(problem, offset),
         false -> done()
     }
 
     machine rotate(
         problem: @mutable Problem,
-        off: f64
+        offset: f64
     ) {
-        let theta: f64 = (problem.matrix.values[15] - problem.matrix.values[5]) / (2.0 * off);
+        let theta: f64 = (problem.matrix.values[15] - problem.matrix.values[5]) / (2.0 * offset);
         let unsigned: f64 = 1.0 / (magnitude(theta) + |float_operations|::F64::square_root(1.0 + theta * theta));
         let tangent: f64 = signed_tangent(unsigned, theta);
         let cosine: f64 = 1.0 / |float_operations|::F64::square_root(1.0 + tangent * tangent);
         let sine: f64 = tangent * cosine;
-        problem.matrix.values[5] = problem.matrix.values[5] - tangent * off;
-        problem.matrix.values[15] = problem.matrix.values[15] + tangent * off;
+        problem.matrix.values[5] = problem.matrix.values[5] - tangent * offset;
+        problem.matrix.values[15] = problem.matrix.values[15] + tangent * offset;
         problem.matrix.values[7] = 0.0;
         problem.matrix.values[13] = 0.0;
         let left0: f64 = problem.matrix.values[1];
@@ -595,23 +595,23 @@ machine pair13(
 machine pair23(
     problem: @mutable Problem
 ) {
-    let off: f64 = problem.matrix.values[11];
-    transition magnitude(off) > 0.000000000000001 * (magnitude(problem.matrix.values[10]) + magnitude(problem.matrix.values[15])) {
-        true -> rotate(problem, off),
+    let offset: f64 = problem.matrix.values[11];
+    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[10]) + magnitude(problem.matrix.values[15])) {
+        true -> rotate(problem, offset),
         false -> done()
     }
 
     machine rotate(
         problem: @mutable Problem,
-        off: f64
+        offset: f64
     ) {
-        let theta: f64 = (problem.matrix.values[15] - problem.matrix.values[10]) / (2.0 * off);
+        let theta: f64 = (problem.matrix.values[15] - problem.matrix.values[10]) / (2.0 * offset);
         let unsigned: f64 = 1.0 / (magnitude(theta) + |float_operations|::F64::square_root(1.0 + theta * theta));
         let tangent: f64 = signed_tangent(unsigned, theta);
         let cosine: f64 = 1.0 / |float_operations|::F64::square_root(1.0 + tangent * tangent);
         let sine: f64 = tangent * cosine;
-        problem.matrix.values[10] = problem.matrix.values[10] - tangent * off;
-        problem.matrix.values[15] = problem.matrix.values[15] + tangent * off;
+        problem.matrix.values[10] = problem.matrix.values[10] - tangent * offset;
+        problem.matrix.values[15] = problem.matrix.values[15] + tangent * offset;
         problem.matrix.values[11] = 0.0;
         problem.matrix.values[14] = 0.0;
         let left0: f64 = problem.matrix.values[2];
@@ -674,19 +674,19 @@ public machine rotation(
     problem: @mutable Problem
 ) {
     let norm: f64 = |float_operations|::F64::square_root(problem.quaternion[0] * problem.quaternion[0] + problem.quaternion[1] * problem.quaternion[1] + problem.quaternion[2] * problem.quaternion[2] + problem.quaternion[3] * problem.quaternion[3]);
-    let w: f64 = problem.quaternion[0] / norm;
-    let x: f64 = problem.quaternion[1] / norm;
-    let y: f64 = problem.quaternion[2] / norm;
-    let z: f64 = problem.quaternion[3] / norm;
-    problem.rotation.values[0] = 1.0 - 2.0 * (y * y + z * z);
-    problem.rotation.values[1] = 2.0 * (x * y - z * w);
-    problem.rotation.values[2] = 2.0 * (x * z + y * w);
-    problem.rotation.values[3] = 2.0 * (x * y + z * w);
-    problem.rotation.values[4] = 1.0 - 2.0 * (x * x + z * z);
-    problem.rotation.values[5] = 2.0 * (y * z - x * w);
-    problem.rotation.values[6] = 2.0 * (x * z - y * w);
-    problem.rotation.values[7] = 2.0 * (y * z + x * w);
-    problem.rotation.values[8] = 1.0 - 2.0 * (x * x + y * y);
+    let width: f64 = problem.quaternion[0] / norm;
+    let first_value: f64 = problem.quaternion[1] / norm;
+    let second_value: f64 = problem.quaternion[2] / norm;
+    let third_value: f64 = problem.quaternion[3] / norm;
+    problem.rotation.values[0] = 1.0 - 2.0 * (second_value * second_value + third_value * third_value);
+    problem.rotation.values[1] = 2.0 * (first_value * second_value - third_value * width);
+    problem.rotation.values[2] = 2.0 * (first_value * third_value + second_value * width);
+    problem.rotation.values[3] = 2.0 * (first_value * second_value + third_value * width);
+    problem.rotation.values[4] = 1.0 - 2.0 * (first_value * first_value + third_value * third_value);
+    problem.rotation.values[5] = 2.0 * (second_value * third_value - first_value * width);
+    problem.rotation.values[6] = 2.0 * (first_value * third_value - second_value * width);
+    problem.rotation.values[7] = 2.0 * (second_value * third_value + first_value * width);
+    problem.rotation.values[8] = 1.0 - 2.0 * (first_value * first_value + second_value * second_value);
     problem.translation[0] = problem.target_center[0] - problem.rotation.values[0] * problem.source_center[0] - problem.rotation.values[1] * problem.source_center[1] - problem.rotation.values[2] * problem.source_center[2];
     problem.translation[1] = problem.target_center[1] - problem.rotation.values[3] * problem.source_center[0] - problem.rotation.values[4] * problem.source_center[1] - problem.rotation.values[5] * problem.source_center[2];
     problem.translation[2] = problem.target_center[2] - problem.rotation.values[6] * problem.source_center[0] - problem.rotation.values[7] * problem.source_center[1] - problem.rotation.values[8] * problem.source_center[2];

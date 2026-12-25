@@ -75,13 +75,13 @@ machine accumulate(
     value: @|model|::Vector,
     field: @mutable Field
 ) {
-    let a: f64 = power(value.a, reaction.a);
-    let b: f64 = power(value.b, reaction.b);
-    let c: f64 = power(value.c, reaction.c);
-    let rate: f64 = reaction.rate * a * b * c;
-    let da: f64 = reaction.rate * derivative(value.a, reaction.a) * b * c;
-    let db: f64 = reaction.rate * a * derivative(value.b, reaction.b) * c;
-    let dc: f64 = reaction.rate * a * b * derivative(value.c, reaction.c);
+    let left: f64 = power(value.a, reaction.a);
+    let right: f64 = power(value.b, reaction.b);
+    let count: f64 = power(value.c, reaction.c);
+    let rate: f64 = reaction.rate * left * right * count;
+    let da: f64 = reaction.rate * derivative(value.a, reaction.a) * right * count;
+    let db: f64 = reaction.rate * left * derivative(value.b, reaction.b) * count;
+    let dc: f64 = reaction.rate * left * right * derivative(value.c, reaction.c);
     let first: f64 = |float_operations|::F64::from_u64(reaction.p) - |float_operations|::F64::from_u64(reaction.a);
     let second: f64 = |float_operations|::F64::from_u64(reaction.q) - |float_operations|::F64::from_u64(reaction.b);
     let third: f64 = |float_operations|::F64::from_u64(reaction.r) - |float_operations|::F64::from_u64(reaction.c);
@@ -121,20 +121,20 @@ public machine norm(
     baseline: @|model|::Vector,
     problem: @|model|::Problem
 ) -> f64 {
-    let a: f64 = magnitude(value.a) / (problem.absolute + problem.relative * magnitude(baseline.a));
-    let b: f64 = magnitude(value.b) / (problem.absolute + problem.relative * magnitude(baseline.b));
-    let c: f64 = magnitude(value.c) / (problem.absolute + problem.relative * magnitude(baseline.c));
-    transition a >= 0.0 && a < 1e100 && b >= 0.0 && b < 1e100 && c >= 0.0 && c < 1e100 {
-        true -> finite(a, b, c),
+    let left: f64 = magnitude(value.a) / (problem.absolute + problem.relative * magnitude(baseline.a));
+    let right: f64 = magnitude(value.b) / (problem.absolute + problem.relative * magnitude(baseline.b));
+    let count: f64 = magnitude(value.c) / (problem.absolute + problem.relative * magnitude(baseline.c));
+    transition left >= 0.0 && left < 1e100 && right >= 0.0 && right < 1e100 && count >= 0.0 && count < 1e100 {
+        true -> finite(left, right, count),
         false -> invalid()
     }
 
     machine finite(
-        a: f64,
-        b: f64,
-        c: f64
+        left: f64,
+        right: f64,
+        count: f64
     ) -> f64 {
-        maximum(a, maximum(b, c))
+        maximum(left, maximum(right, count))
     }
 
     machine invalid(

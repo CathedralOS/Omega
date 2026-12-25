@@ -114,9 +114,9 @@ public machine overlapping_fields_sweep_test(
     bufs.intervals[2u64] = |tl|::BitInterval { start: 16u64, end: 20u64, field_id: 1u32 };
     bufs.intervals[3u64] = |tl|::BitInterval { start: 24u64, end: 32u64, field_id: 3u32 };
 
-    let res: |tl|::OverlapSweepResult = |tl|::overlapping_fields_from_sorted_intervals(@bufs.intervals[..], 4u64, @mutable bufs.pairs[..]);
-    require_true(res.ok && res.count == 2u64);
-    let plen: u64 = res.count;
+    let outcome: |tl|::OverlapSweepResult = |tl|::overlapping_fields_from_sorted_intervals(@bufs.intervals[..], 4u64, @mutable bufs.pairs[..]);
+    require_true(outcome.ok && outcome.count == 2u64);
+    let plen: u64 = outcome.count;
     require_true(|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 1u32, 2u32));
     require_true(|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 2u32, 1u32));
     require_true(!|tl|::overlapping_fields_intersects(@bufs.pairs[..], plen, 2u32, 3u32));

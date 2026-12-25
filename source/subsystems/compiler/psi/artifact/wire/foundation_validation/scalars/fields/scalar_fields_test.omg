@@ -341,32 +341,32 @@ public machine test_contains_membership_and_storage_interpretation_into_unbounde
     machine fill_type_cycle_80(
         nodes_out: @mutable [|sf|::TypeGraphNode],
         edges_out: @mutable [|sf|::TypeFieldEdge],
-        idx: u64
+        index: u64
     )
-        requires nodes_out.length == 80u64 && edges_out.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires nodes_out.length == 80u64 && edges_out.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let next_id: u64 = match idx < 79u64 {
-                    true -> 10000u64 + idx + 1u64,
+                let next_id: u64 = match index < 79u64 {
+                    true -> 10000u64 + index + 1u64,
                     false -> 10000u64
                 };
-                nodes_out[idx] = |sf|::TypeGraphNode {
-                    type_id: 10000u64 + idx,
+                nodes_out[index] = |sf|::TypeGraphNode {
+                    type_id: 10000u64 + index,
                     shape_kind: |sf|::TYPE_SHAPE_COMPOSITE,
                     array_is_zero_len: false,
                     elem_type_id: 0u64,
-                    field_start: idx,
+                    field_start: index,
                     field_count: 1u64
                 };
-                edges_out[idx] = |sf|::TypeFieldEdge {
-                    field_id: 500u64 + idx,
+                edges_out[index] = |sf|::TypeFieldEdge {
+                    field_id: 500u64 + index,
                     is_erased: false,
                     is_structural: true,
                     child_type_id: next_id
                 };
-                fill_type_cycle_80(nodes_out, edges_out, idx + 1u64)
+                fill_type_cycle_80(nodes_out, edges_out, index + 1u64)
             }
         }
     }

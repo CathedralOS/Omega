@@ -170,12 +170,12 @@ public machine test_caller_edge_range_soa()
 
     let sorted: [u64; 6] = [1u64, 3u64, 3u64, 7u64, 7u64, 7u64];
     assert_true(|sc|::call_edges_sorted(@sorted[..]));
-    let r1: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 1u64);
+    let second_value: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 1u64);
     let r3: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 3u64);
     let r5: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 5u64);
     let r7: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 7u64);
     let r9: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 9u64);
-    assert_true(r1.start == 0u64 && r1.count == 1u64);
+    assert_true(second_value.start == 0u64 && second_value.count == 1u64);
     assert_true(r3.start == 1u64 && r3.count == 2u64);
     assert_true(r5.start == 3u64 && r5.count == 0u64);
     assert_true(r7.start == 3u64 && r7.count == 3u64);

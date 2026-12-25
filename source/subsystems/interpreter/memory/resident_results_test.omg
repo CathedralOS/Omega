@@ -25,32 +25,32 @@ public trait ResidentResultTests {
 // Populate the indexed shape of a record containing a flag and a nested
 // record with another flag. Field IDs deliberately differ from identities.
 machine records(
-    b: @mutable |fixtures|::EngineTestBufs
+    right: @mutable |fixtures|::EngineTestBufs
 )
     crashes? Trap {
-    b.tables.structural_types[0].header.type_id = 15;
-    b.tables.structural_types[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
-    b.tables.structural_types[0].header.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
-    b.tables.structural_types[0].header.descriptor_cleanup = true;
-    b.tables.structural_types[0].header.no_code_affine_cleanup = true;
-    b.tables.structural_types[0].field_count = 1;
-    b.tables.structural_types[1] = b.tables.structural_types[0];
-    b.tables.structural_types[1].header.type_id = 21;
-    b.tables.structural_types[1].field_count = 2;
-    b.tables.structural_types[2].header.type_id = 22;
-    b.tables.structural_types[2].header.shape.shape_tag = |types|::TAG_REFERENCE;
-    b.tables.structural_types[2].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
-    b.tables.structural_types[2].header.descriptor_cleanup = true;
-    b.tables.structural_types[2].header.no_code_affine_cleanup = true;
-    b.tables.structural_types[2].target_access = |tags|::ACCESS_MUTABLE_BORROW;
-    b.tables.structural_types[2].target_type = 21;
-    |fixtures|::require_ok(|st|::register_field_map(@mutable b.vm, 15, 65, 3, 0, |st|::plain_layout()));
-    |fixtures|::require_ok(|st|::register_field_map(@mutable b.vm, 21, 67, 4, 0, |st|::plain_layout()));
-    |fixtures|::require_ok(|st|::register_field_map(@mutable b.vm, 21, 68, 7, 15, |st|::plain_layout()));
-    |fixtures|::set_vm_field_zero(@mutable b.vm, 0, |vals|::bool_val(false));
-    |fixtures|::set_vm_field_zero(@mutable b.vm, 1, |vals|::bool_val(false));
-    |fixtures|::set_vm_zero_shape(@mutable b.vm, 0, |st|::ZeroShape { fields_start: 0, fields_end: 1, payload_start: 1,.. });
-    |fixtures|::set_vm_zero_shape(@mutable b.vm, 1, |st|::ZeroShape { fields_start: 1, fields_end: 3, payload_start: 3,.. });
+    right.tables.structural_types[0].header.type_id = 15;
+    right.tables.structural_types[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    right.tables.structural_types[0].header.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    right.tables.structural_types[0].header.descriptor_cleanup = true;
+    right.tables.structural_types[0].header.no_code_affine_cleanup = true;
+    right.tables.structural_types[0].field_count = 1;
+    right.tables.structural_types[1] = right.tables.structural_types[0];
+    right.tables.structural_types[1].header.type_id = 21;
+    right.tables.structural_types[1].field_count = 2;
+    right.tables.structural_types[2].header.type_id = 22;
+    right.tables.structural_types[2].header.shape.shape_tag = |types|::TAG_REFERENCE;
+    right.tables.structural_types[2].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    right.tables.structural_types[2].header.descriptor_cleanup = true;
+    right.tables.structural_types[2].header.no_code_affine_cleanup = true;
+    right.tables.structural_types[2].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    right.tables.structural_types[2].target_type = 21;
+    |fixtures|::require_ok(|st|::register_field_map(@mutable right.vm, 15, 65, 3, 0, |st|::plain_layout()));
+    |fixtures|::require_ok(|st|::register_field_map(@mutable right.vm, 21, 67, 4, 0, |st|::plain_layout()));
+    |fixtures|::require_ok(|st|::register_field_map(@mutable right.vm, 21, 68, 7, 15, |st|::plain_layout()));
+    |fixtures|::set_vm_field_zero(@mutable right.vm, 0, |vals|::bool_val(false));
+    |fixtures|::set_vm_field_zero(@mutable right.vm, 1, |vals|::bool_val(false));
+    |fixtures|::set_vm_zero_shape(@mutable right.vm, 0, |st|::ZeroShape { fields_start: 0, fields_end: 1, payload_start: 1,.. });
+    |fixtures|::set_vm_zero_shape(@mutable right.vm, 1, |st|::ZeroShape { fields_start: 1, fields_end: 3, payload_start: 3,.. });
 }
 
 machine release_and_return(
@@ -68,24 +68,24 @@ machine release_and_return(
 // Supply the suspended cursor after a response has been consumed. The next
 // instruction is a wire operation in an indexed machine with a real meter.
 machine prepare(
-    b: @mutable |fixtures|::EngineTestBufs,
+    right: @mutable |fixtures|::EngineTestBufs,
     place: u64,
     budget: u64
 ) -> |mi|::ModuleSummary
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
     let start: u64 = writer.offset;
-    |fixtures|::write_block_prefix(@mutable writer, @mutable b.semantic[..], 10, 1);
-    release_and_return(@mutable writer, @mutable b.semantic[..], place);
-    |fixtures|::register_entry_machine(b, 0, start, writer.offset);
+    |fixtures|::write_block_prefix(@mutable writer, @mutable right.semantic[..], 10, 1);
+    release_and_return(@mutable writer, @mutable right.semantic[..], place);
+    |fixtures|::register_entry_machine(right, 0, start, writer.offset);
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
-    |fixtures|::require_ok(|eng|::init(@b.semantic[..], @summary, @b.tables, budget, @mutable b.vm) == |eng|::INIT_OK);
-    records(b);
+    |fixtures|::require_ok(|eng|::init(@right.semantic[..], @summary, @right.tables, budget, @mutable right.vm) == |eng|::INIT_OK);
+    records(right);
     summary.counts.structural_type_count = 3;
-    b.vm.next_root_id = 41;
+    right.vm.next_root_id = 41;
     |fixtures|::require_ok(|st|::frame_set_place(
-        @mutable b.vm,
+        @mutable right.vm,
         8,
         |st|::PlaceBinding {
             root_id: 41,
@@ -95,8 +95,8 @@ machine prepare(
             ..
         }
     ));
-    b.vm.waiting.serial = 17;
-    b.vm.waiting.call = |requests|::Pending {
+    right.vm.waiting.serial = 17;
+    right.vm.waiting.call = |requests|::Pending {
         serial: 17,
         scoped_reference: true,
         site: |requests|::Site { machine_id: 1, operation_id: 202, boundary_id: 13 },
@@ -105,18 +105,18 @@ machine prepare(
         result_type: 22,
         ..
     };
-    b.vm.waiting.depth = b.vm.frame_depth;
-    b.vm.waiting.offset = |fixtures|::vm_frame(@b.vm, 0).op_offset;
-    b.vm.waiting.used = b.vm.work.usage.total_units;
+    right.vm.waiting.depth = right.vm.frame_depth;
+    right.vm.waiting.offset = |fixtures|::vm_frame(@right.vm, 0).op_offset;
+    right.vm.waiting.used = right.vm.work.usage.total_units;
     summary
 }
 
 machine supply(
-    b: @mutable |fixtures|::EngineTestBufs,
+    right: @mutable |fixtures|::EngineTestBufs,
     summary: @|mi|::ModuleSummary,
     serial: u64
 ) -> |eng|::OpOutcome {
-    |resident|::supply(@b.semantic[..], summary, @b.tables, @mutable b.vm, serial, 22)
+    |resident|::supply(@right.semantic[..], summary, @right.tables, @mutable right.vm, serial, 22)
 }
 
 machine revoked(
@@ -139,9 +139,10 @@ public machine test_release_charges_once_and_retires_only_the_result(
     let first: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 4);
     let parent: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7);
     let second: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, 3);
-    let a: |st|::ScalarLookupResult = |st|::cell_get(@b.vm, 42, first);
-    let z: |st|::ScalarLookupResult = |st|::cell_get(@b.vm, 42, second);
-    |fixtures|::require_ok(a.found && z.found && a.val.tag == |vals|::VAL_BOOL && z.val.tag == |vals|::VAL_BOOL && a.val.lo == 0 && z.val.lo == 0);
+    let left: |st|::ScalarLookupResult = |st|::cell_get(@b.vm, 42, first);
+    let third_value: |st|::ScalarLookupResult = |st|::cell_get(@b.vm, 42, second);
+    |fixtures|::require_ok(left.found && third_value.found && left.val.tag == |vals|::VAL_BOOL && third_value.val.tag == |vals|::VAL_BOOL && left.val.lo == 0
+        && third_value.val.lo == 0);
     let cost: u64 = b.vm.work.usage.total_units;
     |fixtures|::require_ok(cost > 0 && supply(b, @summary, 17).event in |eng|::RunEvent::SynchronizationRefused);
     |fixtures|::require_ok(revoked(@b.vm) && b.vm.work.usage.total_units == cost && b.vm.next_root_id == 42 && b.vm.cell_count == 2);
@@ -188,21 +189,21 @@ public machine test_failed_materialization_or_exhausted_work_leaves_no_loan(
 // Exercise the real request cursor with a scalar ticket and an affine
 // settings reference. Change only the release operand for the refusal.
 machine begin_request(
-    b: @mutable |fixtures|::EngineTestBufs,
+    right: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site],
     release: u64
 ) -> |eng|::RecordStart
     terminates?
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
     let result: u64 = writer.offset;
-    _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], |tags|::CALL_RESULT_STRUCTURAL);
-    _ = |wire|::write_id(@mutable writer, @mutable b.semantic[..], 22);
-    _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
-    b.tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
+    _ = |wire|::write_u8(@mutable writer, @mutable right.semantic[..], |tags|::CALL_RESULT_STRUCTURAL);
+    _ = |wire|::write_id(@mutable writer, @mutable right.semantic[..], 22);
+    _ = |wire|::write_u8(@mutable writer, @mutable right.semantic[..], |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
+    right.tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
         start: result,
         result_start: result,
         end: writer.offset,
@@ -221,71 +222,71 @@ machine begin_request(
     match consume {
         false -> {},
         true -> {
-            mutable unit: |calling|::BoundaryMachineRow = b.tables.boundary_machines[0];
+            mutable unit: |calling|::BoundaryMachineRow = right.tables.boundary_machines[0];
             unit.start = writer.offset;
             unit.result_start = writer.offset;
-            _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], |tags|::CALL_RESULT_UNIT);
+            _ = |wire|::write_u8(@mutable writer, @mutable right.semantic[..], |tags|::CALL_RESULT_UNIT);
             unit.end = writer.offset;
             unit.boundary_id = 14;
             unit.structural_parameter_count = 1;
             unit.scalar_parameter_count = 0;
             unit.result_tag = |tags|::CALL_RESULT_UNIT;
-            b.tables.boundary_machines[1] = unit;
+            right.tables.boundary_machines[1] = unit;
         }
     };
     let start: u64 = writer.offset;
-    |tests|::machine_header(@mutable writer, b);
+    |tests|::machine_header(@mutable writer, right);
     let blocks: u64 = writer.offset;
     |fixtures|::write_block_prefix(
         @mutable writer,
-        @mutable b.semantic[..],
+        @mutable right.semantic[..],
         10,
         match consume {
             true -> 4,
             false -> 3
         }
     );
-    |fixtures|::write_u64_const_op(@mutable writer, @mutable b.semantic[..], 201, 1, |fixtures|::scalar_u64_type(), 0, 0);
-    |fixtures|::write_structural_result(@mutable writer, @mutable b.semantic[..], 202, 9, 22, |tags|::MULTIPLICITY_AFFINE);
-    _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], 35);
-    _ = |wire|::write_id(@mutable writer, @mutable b.semantic[..], 13);
-    _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 1);
-    _ = |wire|::write_id(@mutable writer, @mutable b.semantic[..], 1);
-    _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
-    |fixtures|::write_op_trailer(@mutable writer, @mutable b.semantic[..]);
+    |fixtures|::write_u64_const_op(@mutable writer, @mutable right.semantic[..], 201, 1, |fixtures|::scalar_u64_type(), 0, 0);
+    |fixtures|::write_structural_result(@mutable writer, @mutable right.semantic[..], 202, 9, 22, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable right.semantic[..], 35);
+    _ = |wire|::write_id(@mutable writer, @mutable right.semantic[..], 13);
+    _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable right.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
+    |fixtures|::write_op_trailer(@mutable writer, @mutable right.semantic[..]);
     match consume {
         false -> {},
         true -> {
-            |fixtures|::write_op_header_unit(@mutable writer, @mutable b.semantic[..], 203);
-            _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], 35);
-            _ = |wire|::write_id(@mutable writer, @mutable b.semantic[..], 14);
-            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
-            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 1);
-            _ = |wire|::write_id(@mutable writer, @mutable b.semantic[..], 9);
-            _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], |tags|::ACCESS_MUTABLE_BORROW);
-            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 1);
-            _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], |places|::SEG_REFERENT);
-            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
-            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
-            |fixtures|::write_op_trailer(@mutable writer, @mutable b.semantic[..]);
+            |fixtures|::write_op_header_unit(@mutable writer, @mutable right.semantic[..], 203);
+            _ = |wire|::write_u8(@mutable writer, @mutable right.semantic[..], 35);
+            _ = |wire|::write_id(@mutable writer, @mutable right.semantic[..], 14);
+            _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
+            _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 1);
+            _ = |wire|::write_id(@mutable writer, @mutable right.semantic[..], 9);
+            _ = |wire|::write_u8(@mutable writer, @mutable right.semantic[..], |tags|::ACCESS_MUTABLE_BORROW);
+            _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 1);
+            _ = |wire|::write_u8(@mutable writer, @mutable right.semantic[..], |places|::SEG_REFERENT);
+            _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
+            _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
+            |fixtures|::write_op_trailer(@mutable writer, @mutable right.semantic[..]);
         }
     };
-    release_and_return(@mutable writer, @mutable b.semantic[..], release);
-    |fixtures|::register_entry_machine(b, 0, blocks, writer.offset);
-    b.tables.machines[0].body.start = start;
-    |fixtures|::require_ok(|tests|::launch_with(b, calls, calls.length));
-    records(b);
-    b.tables.structural_types[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    release_and_return(@mutable writer, @mutable right.semantic[..], release);
+    |fixtures|::register_entry_machine(right, 0, blocks, writer.offset);
+    right.tables.machines[0].body.start = start;
+    |fixtures|::require_ok(|tests|::launch_with(right, calls, calls.length));
+    records(right);
+    right.tables.structural_types[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(calls.length, 12);
     summary.counts.structural_type_count = 3;
     summary.sections.semantic_len = writer.offset;
-    b.vm.next_root_id = 41;
+    right.vm.next_root_id = 41;
     mutable pending: |requests|::Pending;
-    let event: |eng|::RunEvent = |eng|::step_until_event(@b.semantic[..], @summary, @b.tables, @mutable b.vm, calls, @mutable pending);
-    b.vm.waiting.summary = summary;
-    |eng|::finish_record(@b.semantic[..], calls, 41, pending, event, @mutable b.vm)
+    let event: |eng|::RunEvent = |eng|::step_until_event(@right.semantic[..], @summary, @right.tables, @mutable right.vm, calls, @mutable pending);
+    right.vm.waiting.summary = summary;
+    |eng|::finish_record(@right.semantic[..], calls, 41, pending, event, @mutable right.vm)
 }
 
 public machine test_scoped_reply_executes_the_indexed_release_once(

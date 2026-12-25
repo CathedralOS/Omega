@@ -18,12 +18,12 @@ data Main {
 }
 
 machine contribution(
-    r: u64,
-    d: i32 in |numeric_policy|::Wrapping
+    range_value: u64,
+    depth: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping {
-    transition r % 2 == 1 {
-        true -> adjust(d * 2),
-        false -> d
+    transition range_value % 2 == 1 {
+        true -> adjust(depth * 2),
+        false -> depth
     }
 
     machine adjust(
@@ -38,16 +38,16 @@ machine contribution(
 
 machine scan(
     digits: @[i32; 11],
-    r: u64,
+    range_value: u64,
     sum: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping
-    requires r <= 10
-    terminates by r {
-    let d: i32 in |numeric_policy|::Wrapping = digits[r] as + |numeric_policy|::Wrapping;
-    let digit_sum: i32 in |numeric_policy|::Wrapping = contribution(r, d);
+    requires range_value <= 10
+    terminates by range_value {
+    let depth: i32 in |numeric_policy|::Wrapping = digits[range_value] as + |numeric_policy|::Wrapping;
+    let digit_sum: i32 in |numeric_policy|::Wrapping = contribution(range_value, depth);
     let next: i32 in |numeric_policy|::Wrapping = sum + digit_sum;
-    transition r > 0 {
-        true -> scan(digits, r - 1, next),
+    transition range_value > 0 {
+        true -> scan(digits, range_value - 1, next),
         false -> next
     }
 }

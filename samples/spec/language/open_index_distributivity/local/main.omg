@@ -30,8 +30,8 @@ trait IndexSemiring {
 // Both selected operations are constant three: normalization consumes the laws the
 // conformance proves, not integer arithmetic.
 machine plus_index(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     ensures result == 3 {
     transition {
@@ -40,8 +40,8 @@ machine plus_index(
 }
 
 machine times_index(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     ensures result == 3 {
     transition {
@@ -51,31 +51,31 @@ machine times_index(
 
 Canonical satisfies IndexSemiring {
     machine add(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> u64
         ensures result == 3 {
-        plus_index(a, b)
+        plus_index(left, right)
     }
 
     machine multiply(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> u64
         ensures result == 3 {
-        times_index(a, b)
+        times_index(left, right)
     }
 
     machine distribute(
-        a: u64,
-        b: u64,
-        c: u64
+        first: u64,
+        second: u64,
+        count: u64
     )
-        ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c)) {
-        let sum: u64 = add(b, c);
-        let left: u64 = multiply(a, sum);
-        let ab: u64 = multiply(a, b);
-        let ac: u64 = multiply(a, c);
+        ensures multiply(first, add(second, count)) == add(multiply(first, second), multiply(first, count)) {
+        let sum: u64 = add(second, count);
+        let left: u64 = multiply(first, sum);
+        let ab: u64 = multiply(first, second);
+        let ac: u64 = multiply(first, count);
         let right: u64 = add(ab, ac);
     }
 }

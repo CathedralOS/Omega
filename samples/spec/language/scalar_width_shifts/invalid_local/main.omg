@@ -1,30 +1,30 @@
 // A bounded shift count shift < 4 on a Wrapping u32 value preserves in-width shift validity and recovers the original scalar across all nine places.
 // Place: local (invalid twin). An unqualified u32 value without in Wrapping may overflow on shift left.
 machine shift_round_trip(
-    val: u32,
+    value: u32,
     shift: u32
 ) -> u32
     requires shift < 4 {
-    let v: u32 = val;
-    let s: u32 = shift;
-    let shifted: u32 = v << s;
-    shifted >> s
+    let entry_value: u32 = value;
+    let slice: u32 = shift;
+    let shifted: u32 = entry_value << slice;
+    shifted >> slice
 }
 
 machine probe(
-    val: u32,
+    value: u32,
     shift: u32
 ) -> u32
     requires shift < 4 {
-    shift_round_trip(val, shift)
+    shift_round_trip(value, shift)
 }
 
 machine main()
     crashes? Trap {
-    let val: u32 = 21;
+    let value: u32 = 21;
     let shift: u32 = 1;
-    let recovered: u32 = probe(val, shift);
-    let shifted: u32 = val << shift;
+    let recovered: u32 = probe(value, shift);
+    let shifted: u32 = value << shift;
     transition shifted == 42 && recovered == 21 {
         true -> done(),
         _ -> bad()

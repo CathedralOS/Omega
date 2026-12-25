@@ -118,8 +118,8 @@ public machine test_original_owned_allocation_resolution()
         }
     ];
     // Shallowest owned ancestor is depth=2, path_len=0 (borrow at depth=1 ignored).
-    let res: |oa|::OriginalAllocationResult = |oa|::owned_allocation_at(@rows[..], 3u64, 55u64, 2u64, 2u64, 9u64);
-    assert_true(res.status == |oa|::ALLOC_FOUND && res.depth == 2u64 && res.place_id == 3u64 && res.path_len == 0u64);
+    let outcome: |oa|::OriginalAllocationResult = |oa|::owned_allocation_at(@rows[..], 3u64, 55u64, 2u64, 2u64, 9u64);
+    assert_true(outcome.status == |oa|::ALLOC_FOUND && outcome.depth == 2u64 && outcome.place_id == 3u64 && outcome.path_len == 0u64);
 
     // Equal-depth competing owned allocations rejected.
     let tie_rows: [|oa|::FrameAllocationRow; 2] = [
@@ -150,17 +150,17 @@ public machine test_original_owned_allocation_resolution()
 
 machine mk_rr_seg(
     kind: u64,
-    val: u64
+    item_value: u64
 ) -> |rr|::PathSegment {
-    |rr|::PathSegment { kind: kind, value: val }
+    |rr|::PathSegment { kind: kind, value: item_value }
 }
 
 machine mk_rr_proj(
     kind: u64,
     seg_kind: u64,
-    val: u64
+    value: u64
 ) -> |rr|::OriginProjection {
-    |rr|::OriginProjection { kind: kind, seg: mk_rr_seg(seg_kind, val) }
+    |rr|::OriginProjection { kind: kind, seg: mk_rr_seg(seg_kind, value) }
 }
 
 public machine test_region_selected_suffix_and_elements_window()
@@ -367,8 +367,8 @@ public machine test_retained_index_subsumption_and_deduplication()
     let st0: |rr|::RetainedIndexCsrState = |rr|::retained_index_csr_empty();
     let empty_root: [|rr|::PathSegment; 0] = [];
     let empty_proj: [|rr|::OriginProjection; 0] = [];
-    let idx0: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIXED_INDEX, 0u64)];
-    let idx1: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIXED_INDEX, 1u64)];
+    let first_index: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIXED_INDEX, 0u64)];
+    let second_index: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIXED_INDEX, 1u64)];
     let idx2: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIXED_INDEX, 2u64)];
     let idx3: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIXED_INDEX, 3u64)];
     let idx5: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIXED_INDEX, 5u64)];
@@ -388,7 +388,7 @@ public machine test_retained_index_subsumption_and_deduplication()
         st0,
         |rr|::REGION_SUBTREE,
         7u64,
-        @idx0[..],
+        @first_index[..],
         0u64,
         0u64,
         @empty_proj[..]
@@ -403,7 +403,7 @@ public machine test_retained_index_subsumption_and_deduplication()
         i1.state,
         |rr|::REGION_SUBTREE,
         7u64,
-        @idx0[..],
+        @first_index[..],
         0u64,
         0u64,
         @empty_proj[..]
@@ -434,7 +434,7 @@ public machine test_retained_index_subsumption_and_deduplication()
         @buckets[..],
         i2.state,
         7u64,
-        @idx0[..]
+        @first_index[..]
     ));
     assert_true(|rr|::retained_index_csr_reference_is_retained(
         @regions[..],
@@ -444,7 +444,7 @@ public machine test_retained_index_subsumption_and_deduplication()
         @buckets[..],
         i2.state,
         7u64,
-        @idx1[..]
+        @second_index[..]
     ));
     assert_true(!|rr|::retained_index_csr_reference_is_retained(
         @regions[..],
@@ -464,7 +464,7 @@ public machine test_retained_index_subsumption_and_deduplication()
         @buckets[..],
         i2.state,
         8u64,
-        @idx0[..]
+        @first_index[..]
     ));
     assert_true(!|rr|::retained_index_csr_should_skip_queued(@buckets[..], i2.state, |rr|::REGION_SUBTREE, 1u64, 7u64));
 
@@ -758,33 +758,33 @@ machine fill_deep_root_and_proj_loop(
     root12: @mutable [|rr|::PathSegment],
     proj10: @mutable [|rr|::OriginProjection],
     place22: @mutable [|rr|::PathSegment],
-    idx: u64
+    index: u64
 )
-    requires root12.length == 12u64 && proj10.length == 10u64 && place22.length == 22u64 && idx <= 12u64
-    terminates by 12u64 - idx {
-    transition (idx >= 12u64) {
+    requires root12.length == 12u64 && proj10.length == 10u64 && place22.length == 22u64 && index <= 12u64
+    terminates by 12u64 - index {
+    transition (index >= 12u64) {
         true -> {},
         false -> {
-            let seg: |rr|::PathSegment = |rr|::PathSegment { kind: |rr|::SEG_FIELD, value: 100u64 + idx };
-            root12[idx] = seg;
-            place22[idx] = seg;
-            transition (idx < 10u64) {
+            let seg: |rr|::PathSegment = |rr|::PathSegment { kind: |rr|::SEG_FIELD, value: 100u64 + index };
+            root12[index] = seg;
+            place22[index] = seg;
+            transition (index < 10u64) {
                 true -> {
-                    let pseg: |rr|::PathSegment = match idx == 9u64 {
+                    let pseg: |rr|::PathSegment = match index == 9u64 {
                         true -> |rr|::PathSegment { kind: |rr|::SEG_FIXED_INDEX, value: 7u64 },
-                        false -> |rr|::PathSegment { kind: |rr|::SEG_FIELD, value: 200u64 + idx }
+                        false -> |rr|::PathSegment { kind: |rr|::SEG_FIELD, value: 200u64 + index }
                     };
-                    proj10[idx] = |rr|::OriginProjection {
-                        kind: match idx == 9u64 {
+                    proj10[index] = |rr|::OriginProjection {
+                        kind: match index == 9u64 {
                             true -> |rr|::PROJ_ELEMENT,
                             false -> |rr|::PROJ_EXACT
                         },
                         seg: pseg
                     };
-                    place22[12u64 + idx] = pseg;
-                    fill_deep_root_and_proj_loop(root12, proj10, place22, idx + 1u64)
+                    place22[12u64 + index] = pseg;
+                    fill_deep_root_and_proj_loop(root12, proj10, place22, index + 1u64)
                 },
-                false -> fill_deep_root_and_proj_loop(root12, proj10, place22, idx + 1u64)
+                false -> fill_deep_root_and_proj_loop(root12, proj10, place22, index + 1u64)
             }
         }
     }
@@ -799,12 +799,12 @@ machine insert_20_csr_regions_loop(
     state: |rr|::RetainedIndexCsrState,
     root12: @[|rr|::PathSegment],
     proj10: @[|rr|::OriginProjection],
-    idx: u64
+    index: u64
 ) -> |rr|::RetainedIndexCsrState
-    requires idx <= 20u64
-    terminates by 20u64 - idx
+    requires index <= 20u64
+    terminates by 20u64 - index
     crashes? Trap {
-    transition (idx >= 20u64) {
+    transition (index >= 20u64) {
         true -> state,
         false -> {
             let ins: |rr|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
@@ -815,14 +815,14 @@ machine insert_20_csr_regions_loop(
                 buckets,
                 state,
                 |rr|::REGION_PROJECTION,
-                1000u64 + idx,
+                1000u64 + index,
                 root12,
                 0u64,
                 0u64,
                 proj10
             );
             assert_true(ins.status == |rr|::RETAINED_INSERTED);
-            insert_20_csr_regions_loop(regions, root_segments, projections, next_in_bucket, buckets, ins.state, root12, proj10, idx + 1u64)
+            insert_20_csr_regions_loop(regions, root_segments, projections, next_in_bucket, buckets, ins.state, root12, proj10, index + 1u64)
         }
     }
 }

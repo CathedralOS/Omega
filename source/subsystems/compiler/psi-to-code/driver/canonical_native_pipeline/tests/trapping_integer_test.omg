@@ -52,22 +52,22 @@ machine require_ok(
 
 machine text_has_u32(
     bytes: @[u8],
-    len: u64,
+    byte_length: u64,
     word: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= 131072u64 && len <= bytes.length && idx <= len
-    terminates by len - idx {
-    transition idx + 3u64 < len {
+    requires byte_length <= 131072u64 && byte_length <= bytes.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index + 3u64 < byte_length {
         false -> false,
         true -> {
             let b0: u8 = (word & 255u32) as u8;
             let b1: u8 = ((word >> 8u32) & 255u32) as u8;
             let b2: u8 = ((word >> 16u32) & 255u32) as u8;
             let b3: u8 = ((word >> 24u32) & 255u32) as u8;
-            match bytes[idx] == b0 && bytes[idx + 1u64] == b1 && bytes[idx + 2u64] == b2 && bytes[idx + 3u64] == b3 {
+            match bytes[index] == b0 && bytes[index + 1u64] == b1 && bytes[index + 2u64] == b2 && bytes[index + 3u64] == b3 {
                 true -> true,
-                false -> text_has_u32(bytes, len, word, idx + 1u64)
+                false -> text_has_u32(bytes, byte_length, word, index + 1u64)
             }
         }
     }

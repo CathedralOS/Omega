@@ -41,7 +41,7 @@ machine scalar_prefix_xor_step(
     mask: u64,
     bit: u64,
     parity: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires bit <= 64u64
     reaches none
@@ -49,10 +49,10 @@ machine scalar_prefix_xor_step(
     transition bit < 64u64 {
         true -> {
             let next_parity: u64 = parity ^ ((mask >> bit) & 1u64);
-            let next_acc: u64 = acc | (next_parity <<% bit);
+            let next_acc: u64 = accumulator | (next_parity <<% bit);
             scalar_prefix_xor_step(mask, bit + 1u64, next_parity, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -60,7 +60,7 @@ machine scalar_find_escaped_step(
     bs_mask: u64,
     bit: u64,
     prev: u64,
-    acc: u64
+    accumulator: u64
 ) -> |sm|::EscapedMaskResult
     requires bit <= 64u64 && prev <= 1u64
     ensures result.next_prev_escaped <= 1u64
@@ -68,7 +68,7 @@ machine scalar_find_escaped_step(
     terminates by 64u64 - bit {
     transition bit < 64u64 {
         true -> {
-            let next_acc: u64 = acc | (prev <<% bit);
+            let next_acc: u64 = accumulator | (prev <<% bit);
             let is_bs: u64 = (bs_mask >> bit) & 1u64;
             let next_prev: u64 = match prev == 0u64 && is_bs != 0u64 {
                 true -> 1u64,
@@ -76,7 +76,7 @@ machine scalar_find_escaped_step(
             };
             scalar_find_escaped_step(bs_mask, bit + 1u64, next_prev, next_acc)
         },
-        _ -> |sm|::EscapedMaskResult { escaped: acc, next_prev_escaped: prev }
+        _ -> |sm|::EscapedMaskResult { escaped: accumulator, next_prev_escaped: prev }
     }
 }
 

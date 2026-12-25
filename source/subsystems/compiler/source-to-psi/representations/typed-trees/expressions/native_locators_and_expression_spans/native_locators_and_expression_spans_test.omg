@@ -233,22 +233,7 @@ public machine test_expression_span_in_place_reuse_and_saved_subject()
     satisfies NativeLocatorsAndExpressionSpansTests::run
     crashes? Trap {
     mutable arena: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     let empty_span: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 0u64 };
 
@@ -311,8 +296,8 @@ public machine test_wired_all_native_locators_and_expression_spans_entrypoints()
     require_true(|ep|::find_capture_position_loop(@caps[..], 0u64, 3u64, 20u64) == 1u64);
     require_true(|ep|::find_capture_position_loop(@caps[..], 0u64, 3u64, 99u64) == 3u64);
     mutable arena: [u64; 8] = [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let src: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 2u64 };
-    let snap: |spans|::SpanUpdateResult = |ep|::snapshot_span_fast(@mutable arena[..], 2u64, src);
+    let source: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 2u64 };
+    let snap: |spans|::SpanUpdateResult = |ep|::snapshot_span_fast(@mutable arena[..], 2u64, source);
     require_true(snap.arena_len == 4u64 && snap.span.start == 2u64 && snap.span.len == 2u64);
 
     // native_locator_shapes.omg through facade

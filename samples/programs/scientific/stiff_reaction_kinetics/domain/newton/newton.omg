@@ -47,12 +47,12 @@ machine linear(
         cc: f64,
         determinant: f64
     ) -> bool8 {
-        let a: f64 = 0.0 - newton.residual.a;
-        let b: f64 = 0.0 - newton.residual.b;
-        let c: f64 = 0.0 - newton.residual.c;
-        newton.delta.a = (a * (bb * cc - bc * cb) + b * (ac * cb - ab * cc) + c * (ab * bc - ac * bb)) / determinant;
-        newton.delta.b = (a * (bc * ca - ba * cc) + b * (aa * cc - ac * ca) + c * (ac * ba - aa * bc)) / determinant;
-        newton.delta.c = (a * (ba * cb - bb * ca) + b * (ab * ca - aa * cb) + c * (aa * bb - ab * ba)) / determinant;
+        let left: f64 = 0.0 - newton.residual.a;
+        let right: f64 = 0.0 - newton.residual.b;
+        let count: f64 = 0.0 - newton.residual.c;
+        newton.delta.a = (left * (bb * cc - bc * cb) + right * (ac * cb - ab * cc) + count * (ab * bc - ac * bb)) / determinant;
+        newton.delta.b = (left * (bc * ca - ba * cc) + right * (aa * cc - ac * ca) + count * (ac * ba - aa * bc)) / determinant;
+        newton.delta.c = (left * (ba * cb - bb * ca) + right * (ab * ca - aa * cb) + count * (aa * bb - ab * ba)) / determinant;
         true
     }
 

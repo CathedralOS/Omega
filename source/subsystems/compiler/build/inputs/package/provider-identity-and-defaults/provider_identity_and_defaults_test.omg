@@ -288,11 +288,15 @@ public machine test_fail_closed_owner_tags_and_anonymous_digest_normalization()
         resolution_stratum: |provider_identity_and_defaults|::STRATUM_BASE,
         content_digest: 30u64
     };
-    let r1: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(@mutable pool[..], 0u64, anon_a);
-    assert_true(r1.status == |provider_identity_and_defaults|::INTERN_STATUS_INSERTED && pool[0u64].package_identity_digest == 0u64);
+    let second_value: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+        @mutable pool[..],
+        0u64,
+        anon_a
+    );
+    assert_true(second_value.status == |provider_identity_and_defaults|::INTERN_STATUS_INSERTED && pool[0u64].package_identity_digest == 0u64);
     let r2: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
         @mutable pool[..],
-        r1.next_pool_count,
+        second_value.next_pool_count,
         anon_b
     );
     assert_true(r2.status == |provider_identity_and_defaults|::INTERN_STATUS_HIT && r2.slot_identifier == 0u64 && r2.next_pool_count == 1u64);

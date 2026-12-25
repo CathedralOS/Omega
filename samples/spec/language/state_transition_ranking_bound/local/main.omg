@@ -14,12 +14,12 @@ machine ranked_loop(
     }
 
     machine step(
-        c: u64
+        count: u64
     ) -> u64
-        requires c <= 100 && c > 60
-        terminates by c
+        requires count <= 100 && count > 60
+        terminates by count
         ensures result <= 60 {
-        let next: u64 = c - 10;
+        let next: u64 = count - 10;
         transition next <= 60 {
             true -> done(next),
             false -> step(next)
@@ -27,18 +27,18 @@ machine ranked_loop(
     }
 
     machine done(
-        rem: u64
+        remaining: u64
     ) -> u64
-        requires rem <= 60
+        requires remaining <= 60
         ensures result <= 60 {
-        rem
+        remaining
     }
 }
 
 machine probe(
 ) -> i32 {
-    let rem: u64 = ranked_loop(100u64);
-    let local_rem: u64 = rem;
+    let remaining: u64 = ranked_loop(100u64);
+    let local_rem: u64 = remaining;
     let diff: u64 = 60u64 - local_rem;
     diff as i32
 }

@@ -148,14 +148,14 @@ public machine test_transaction_forward_recovery_and_inspection_open()
 
 machine fill_captured_tree_rows_loop(
     rows: @mutable [|wat|::CapturedTreeRow],
-    idx: u64
+    index: u64
 )
-    requires rows.length <= 1024u64 && idx <= rows.length
-    terminates by rows.length - idx {
-    transition (idx >= rows.length) {
+    requires rows.length <= 1024u64 && index <= rows.length
+    terminates by rows.length - index {
+    transition (index >= rows.length) {
         true -> {},
         false -> {
-            let row: |wat|::CapturedTreeRow = match idx == 0u64 {
+            let row: |wat|::CapturedTreeRow = match index == 0u64 {
                 true -> |wat|::CapturedTreeRow {
                         parent_dir_id: 1u64,
                         self_dir_id: 10u64,
@@ -164,13 +164,13 @@ machine fill_captured_tree_rows_loop(
                     },
                 false -> |wat|::CapturedTreeRow {
                         parent_dir_id: 10u64,
-                        self_dir_id: 100u64 + idx,
+                        self_dir_id: 100u64 + index,
                         node_kind: |wat|::NODE_FILE,
                         byte_len: 25u64
                     }
             };
-            rows[idx] = row;
-            fill_captured_tree_rows_loop(rows, idx + 1u64)
+            rows[index] = row;
+            fill_captured_tree_rows_loop(rows, index + 1u64)
         }
     }
 }

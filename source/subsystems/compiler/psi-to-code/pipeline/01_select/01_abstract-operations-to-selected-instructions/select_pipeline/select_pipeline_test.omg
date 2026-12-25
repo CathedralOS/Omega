@@ -3217,12 +3217,12 @@ public machine test_branch_transfers_preserve_parallel_bindings(
     ) != |selected_ir|::SELECT_OK);
 
     machine pair(
-        src: u32,
-        dst: u32
+        source: u32,
+        destination: u32
     ) -> |abstract_ir|::ScalarBinding {
         |abstract_ir|::ScalarBinding {
-            argument: src,
-            parameter: dst,
+            argument: source,
+            parameter: destination,
             scalar_type: |abstract_ir|::SCALAR_TYPE_U64
         }
     }
@@ -3853,7 +3853,7 @@ public machine test_indirect_result_selects_one_transfer_for_each_packed_field(
     ];
     mutable layout: |record|::Layout = |record|::layout(@types[..]);
     layout.indirect = true;
-    let regs: [u32; 4] = [1, 2, 3, 4];
+    let registers: [u32; 4] = [1, 2, 3, 4];
     let out: @mutable |selected_ir|::SelectedInstructionProgram = @mutable bufs.selected_program;
     out.instruction_count = 0;
     require_ok(|indirect|::returned(
@@ -3867,7 +3867,7 @@ public machine test_indirect_result_selects_one_transfer_for_each_packed_field(
         @mutable bufs.si_arg_vregs[..],
         @mutable bufs.si_arg_param_bits[..],
         5,
-        @regs[..],
+        @registers[..],
         10
     ));
     require_ok(|selected_ir|::selected_program_count_opcode(out, @bufs.si_instructions[..], |selected_ir|::SEL_OP_STORE_MEM) == 4);
@@ -3908,11 +3908,11 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     let fields: |record|::Layout = |record|::layout(@types[..]);
     require_ok(fields.count == 3 && fields.bytes == 8 && fields.alignment == 4);
     require_ok(fields.offsets[0] == 0 && fields.offsets[1] == 1 && fields.offsets[2] == 4);
-    let regs: [u32; 3] = [3, 1, 2];
+    let registers: [u32; 3] = [3, 1, 2];
     let out: @mutable |selected_ir|::SelectedInstructionProgram = @mutable bufs.selected_program;
     let value: u64 = |record|::pack_word(
         @fields,
-        @regs[..],
+        @registers[..],
         out,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -3962,7 +3962,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     ));
     require_ok(|record|::pack_word(
         @fields,
-        @regs[..2],
+        @registers[..2],
         out,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -3979,7 +3979,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     require_ok(pair.low_count == 1 && pair.bytes == 16 && pair.offsets[1] == 8);
     require_ok(|record|::pack_word(
         @pair,
-        @regs[..2],
+        @registers[..2],
         out,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -3990,7 +3990,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
         @mutable bufs.si_arg_param_bits[..],
         true,
         20
-    ) == (regs[1] as u64));
+    ) == (registers[1] as u64));
     require_ok(!|record|::unpack(
         @pair,
         out,
@@ -4028,7 +4028,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     require_ok(slot.count == 3 && slot.bytes == 24 && slot.offsets[2] == 16);
     require_ok(|record|::pack_word(
         @slot,
-        @regs[..],
+        @registers[..],
         out,
         @mutable bufs.si_functions[..],
         @mutable bufs.si_blocks[..],
@@ -4065,7 +4065,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
         @mutable bufs.si_arg_vregs[..],
         @mutable bufs.si_arg_param_bits[..],
         18,
-        @regs[..],
+        @registers[..],
         20
     ));
     require_ok(|indirect|::project(
@@ -4105,7 +4105,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
         @mutable bufs.si_arg_vregs[..],
         @mutable bufs.si_arg_param_bits[..],
         0,
-        @regs[..],
+        @registers[..],
         20
     ));
 }

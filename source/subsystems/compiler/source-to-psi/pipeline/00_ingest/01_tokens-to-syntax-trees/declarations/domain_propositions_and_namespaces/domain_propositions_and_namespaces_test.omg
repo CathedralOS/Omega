@@ -38,21 +38,7 @@ public machine test_domain_naming_classification()
 
     // Compiler-owned classification word `ProgressProfile`.
     let progress_profile: [u8; 15] = [
-        80u8,
-        114u8,
-        111u8,
-        103u8,
-        114u8,
-        101u8,
-        115u8,
-        115u8,
-        80u8,
-        114u8,
-        111u8,
-        102u8,
-        105u8,
-        108u8,
-        101u8
+        80u8, 114u8, 111u8, 103u8, 114u8, 101u8, 115u8, 115u8, 80u8, 114u8, 111u8, 102u8, 105u8, 108u8, 101u8
     ];
     let unknown_word: [u8; 4] = [84u8, 101u8, 115u8, 116u8];
     assert_true(|d|::classify_domain_classification_word(@progress_profile[..]) == |d|::DOMAIN_CLASSIFICATION_PROGRESS_PROFILE);
@@ -78,6 +64,6 @@ public machine test_wired_all_domain_propositions_and_namespaces_entrypoints()
     stream.finished = true;
     mutable members: [|identifiers|::Identifier; 2];
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    let res: |ns|::PackageResult = |ns|::parse_package_declaration(@stream, cursor, 1u32, @mutable members[..], 0u32, 1u32);
-    assert_true(res in |ns|::PackageResult::Refused);
+    let outcome: |ns|::PackageResult = |ns|::parse_package_declaration(@stream, cursor, 1u32, @mutable members[..], 0u32, 1u32);
+    assert_true(outcome in |ns|::PackageResult::Refused);
 }

@@ -438,10 +438,10 @@ public machine test_completion_entrypoints_wiring()
     satisfies ReferenceCompletionTests::run
     crashes? Trap {
     let occs: [|rc|::OccurrenceRow; 1] = [|rc|::OccurrenceRow { identity: 7u64, parent_start: 0u64, parent_len: 0u64, returned: false, in_caller_storage: false, disposed: true }];
-    mutable idx: [|fci|::OccurrenceIndexRow; 2];
-    let built: |fci|::IndexBuildResult = |entry|::build_occurrence_index(@occs[..], @mutable idx[..]);
+    mutable index: [|fci|::OccurrenceIndexRow; 2];
+    let built: |fci|::IndexBuildResult = |entry|::build_occurrence_index(@occs[..], @mutable index[..]);
     require_true(built.ok);
-    let hit: |fci|::IndexLookupResult = |entry|::lookup_occurrence_indexed(@idx[..], 1u64, 7u64);
+    let hit: |fci|::IndexLookupResult = |entry|::lookup_occurrence_indexed(@index[..], 1u64, 7u64);
     require_true(hit.found && (hit.position == 0u64));
 
     let shape: |rc|::ParamShapeRow = |rc|::ParamShapeRow {
@@ -495,20 +495,20 @@ public machine test_flat_occurrence_index_heapsort_48()
         occs: @mutable [|rc|::OccurrenceRow],
         parents: @mutable [u64],
         closing: @mutable [bool8],
-        i: u64
+        index: u64
     )
-        requires occs.length == 48u64 && parents.length == 48u64 && closing.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires occs.length == 48u64 && parents.length == 48u64 && closing.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                let perm: u64 = (i * 29u64 + 7u64) % 48u64;
+                let perm: u64 = (index * 29u64 + 7u64) % 48u64;
                 let id: u64 = 100u64 + perm * 10u64;
                 let parent17_perm: u64 = (17u64 * 29u64 + 7u64) % 48u64;
-                parents[i] = 100u64 + parent17_perm * 10u64;
-                closing[i] = false;
-                let is_child0: bool8 = i == 0u64;
-                occs[i] = |rc|::OccurrenceRow {
+                parents[index] = 100u64 + parent17_perm * 10u64;
+                closing[index] = false;
+                let is_child0: bool8 = index == 0u64;
+                occs[index] = |rc|::OccurrenceRow {
                     identity: id,
                     parent_start: 0u64,
                     parent_len: match is_child0 {
@@ -519,54 +519,54 @@ public machine test_flat_occurrence_index_heapsort_48()
                     in_caller_storage: !is_child0,
                     disposed: false
                 };
-                fill_unsorted(occs, parents, closing, i + 1u64)
+                fill_unsorted(occs, parents, closing, index + 1u64)
             }
         }
     }
 
     machine verify_sorted_and_lookup(
-        idx: @[|fci|::OccurrenceIndexRow],
+        index: @[|fci|::OccurrenceIndexRow],
         occs: @[|rc|::OccurrenceRow],
-        i: u64
+        entry_index: u64
     )
-        requires idx.length == 48u64 && occs.length == 48u64 && i <= 48u64
+        requires index.length == 48u64 && occs.length == 48u64 && entry_index <= 48u64
         crashes? Trap
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        terminates by 48u64 - entry_index {
+        transition entry_index < 48u64 {
             false -> {},
             true -> {
-                let expected_id: u64 = 100u64 + i * 10u64;
-                let row: |fci|::OccurrenceIndexRow = idx[i];
+                let expected_id: u64 = 100u64 + entry_index * 10u64;
+                let row: |fci|::OccurrenceIndexRow = index[entry_index];
                 require_true(row.identity == expected_id);
                 match row.position < 48u64 {
                     true -> require_true(occs[row.position].identity == expected_id),
                     false -> require_true(false)
                 };
-                let hit: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(idx, 48u64, expected_id);
+                let hit: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(index, 48u64, expected_id);
                 require_true(hit.found && hit.position == row.position);
-                verify_sorted_and_lookup(idx, occs, i + 1u64)
+                verify_sorted_and_lookup(index, occs, entry_index + 1u64)
             }
         }
     }
 
     machine fill_sorted(
         occs: @mutable [|rc|::OccurrenceRow],
-        i: u64
+        index: u64
     )
-        requires occs.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires occs.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                occs[i] = |rc|::OccurrenceRow {
-                    identity: 100u64 + i * 10u64,
+                occs[index] = |rc|::OccurrenceRow {
+                    identity: 100u64 + index * 10u64,
                     parent_start: 0u64,
                     parent_len: 0u64,
                     returned: false,
                     in_caller_storage: true,
                     disposed: false
                 };
-                fill_sorted(occs, i + 1u64)
+                fill_sorted(occs, index + 1u64)
             }
         }
     }

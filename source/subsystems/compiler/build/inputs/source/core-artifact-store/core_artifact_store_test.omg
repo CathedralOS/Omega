@@ -27,25 +27,25 @@ machine require_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        _ -> walk(a, b, 0u64)
+        _ -> walk(left_slice, bytes, 0u64)
     }
 
     machine walk(
-        x: @[u8],
-        y: @[u8],
-        idx: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        index: u64
     ) -> bool8
-        requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx {
-        transition idx < x.length {
+        requires first_value.length == second_value.length && index <= first_value.length
+        terminates by first_value.length - index {
+        transition index < first_value.length {
             true ->
-                match x[idx] == y[idx] {
-                    true -> walk(x, y, idx + 1u64),
+                match first_value[index] == second_value[index] {
+                    true -> walk(first_value, second_value, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -79,27 +79,7 @@ public machine test_blake3_domain_hash_separation_and_chunked_tamper()
 
     // Chunked leaf-folding mode (`chunk_bytes = 8`, `threshold = 16`, segment len = 21 => 3 chunks: 8 + 8 + 5).
     mutable chunk_pool: [u8; 21] = [
-        1u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        2u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        90u8,
-        3u8
+        1u8, 90u8, 90u8, 90u8, 90u8, 90u8, 90u8, 90u8, 2u8, 90u8, 90u8, 90u8, 90u8, 90u8, 90u8, 90u8, 90u8, 90u8, 90u8, 90u8, 3u8
     ];
     let cseg: [|cas|::ByteSegment; 1] = [|cas|::ByteSegment { start: 0u64, len: 21u64 }];
     let hc_base: |cas|::DomainHashResult = |cas|::blake3_hash_domain_chunked(@mutable enc, "payload", @chunk_pool[..], @cseg[..], 8u64);
@@ -140,8 +120,8 @@ public machine test_declaration_query_alias_and_profile_dedup()
     satisfies CoreArtifactStoreTests::run
     crashes? Trap {
     let q1: @[u8] = "|math|::add";
-    let a1: |dq|::AliasSpanResult = |dq|::extract_qualified_alias(q1);
-    require_true(a1.has_alias && a1.start == 1u64 && a1.len == 4u64);
+    let second_arg: |dq|::AliasSpanResult = |dq|::extract_qualified_alias(q1);
+    require_true(second_arg.has_alias && second_arg.start == 1u64 && second_arg.len == 4u64);
 
     let q_unqual: @[u8] = "plain::add";
     let a_unqual: |dq|::AliasSpanResult = |dq|::extract_qualified_alias(q_unqual);

@@ -808,9 +808,9 @@ public machine test_wired_all_host_requests_entrypoints()
     crashes? Trap {
     // 1. activation_handles.omg
     mutable handles: |ah|::ActivationHandles;
-    let p0: u64 = |hre|::host_req_activation_prefix(handles, 0u8);
-    let p1: u64 = |hre|::host_req_activation_prefix(handles, 1u8);
-    require_true(p0 != p1);
+    let first_param: u64 = |hre|::host_req_activation_prefix(handles, 0u8);
+    let second_param: u64 = |hre|::host_req_activation_prefix(handles, 1u8);
+    require_true(first_param != second_param);
 
     // 2. dependency_options.omg (fail-closed empty services)
     let empty_svcs: [|opts|::ServiceNode; 0] = [];

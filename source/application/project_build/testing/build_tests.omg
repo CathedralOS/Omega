@@ -56,8 +56,8 @@ public machine execute<'a>(
     crashes? Abort {
     report.count = 0;
     let start: u64 = pages.files[0].source.start;
-    let len: u64 = pages.files[0].source.len;
-    transition start > pages_pool.length || len > pages_pool.length - start {
+    let byte_length: u64 = pages.files[0].source.len;
+    transition start > pages_pool.length || byte_length > pages_pool.length - start {
         true -> |test_entries|::GroupRunResult::DiscoveryFailed,
         false ->
             blocks? allocate_and_run(
@@ -65,7 +65,7 @@ public machine execute<'a>(
                 compare,
                 roster,
                 input,
-                @pages_pool[start..start + len],
+                @pages_pool[start..start + byte_length],
                 @product.checked,
                 parsed_scratch,
                 @pages.entry_binding,

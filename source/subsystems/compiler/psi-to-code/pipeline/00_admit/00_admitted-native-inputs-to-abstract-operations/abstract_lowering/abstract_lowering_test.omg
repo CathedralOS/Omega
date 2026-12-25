@@ -169,8 +169,8 @@ public machine test_access_view_establishment_empty_and_capacity()
     let empty_ests: [|ea|::AccessViewEstRow; 0] = [];
     require_ok(|ea|::validate_access_view_establishments(@empty_rows[..], @empty_ests[..], @mutable matched[..]) == |ea|::EST_OK);
 
-    let r: |ea|::AccessViewInputRow = |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false };
-    let one: [|ea|::AccessViewInputRow; 1] = [r];
+    let row: |ea|::AccessViewInputRow = |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false };
+    let one: [|ea|::AccessViewInputRow; 1] = [row];
     require_ok(|ea|::validate_access_view_establishments(@one[..], @empty_ests[..], @mutable matched[..]) == |ea|::EST_CAPACITY);
 }
 
@@ -415,7 +415,7 @@ public machine test_loop_fusion_recognition_and_dependence_flags()
         preheader_cleanup_empty: true,
         bound_def_block: 0u64
     };
-    let rec: |lf|::CountedLoopSummary = |lf|::recognize_counted_loop(
+    let record: |lf|::CountedLoopSummary = |lf|::recognize_counted_loop(
         cand,
         @header_params[..],
         @header_homes[..],
@@ -428,7 +428,8 @@ public machine test_loop_fusion_recognition_and_dependence_flags()
         @back_hb[..],
         @consts[..]
     );
-    require_ok(rec.recognized && rec.preheader == 0u64 && rec.iv_header == 10u64 && rec.iv_body == 12u64 && rec.iv_next == 14u64 && rec.bound == 11u64);
+    require_ok(record.recognized && record.preheader == 0u64 && record.iv_header == 10u64 && record.iv_body == 12u64 && record.iv_next == 14u64
+        && record.bound == 11u64);
 
     // Non-zero start rejected.
     let bad_entry_sb: [|lf|::BindingPair; 2] = [
@@ -1167,23 +1168,23 @@ public machine test_header_dependencies_path_aliases_and_noop_shapes()
 machine init_24_establishments_loop(
     entries: @mutable [|ea|::AccessViewInputRow],
     ests: @mutable [|ea|::AccessViewEstRow],
-    idx: u64
+    index: u64
 )
-    requires entries.length == 24u64 && ests.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires entries.length == 24u64 && ests.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> {},
         true -> {
-            entries[idx] = |ea|::AccessViewInputRow { machine_id: 1u32, position: idx as u32, is_exclusive: true };
-            ests[idx] = |ea|::AccessViewEstRow {
+            entries[index] = |ea|::AccessViewInputRow { machine_id: 1u32, position: index as u32, is_exclusive: true };
+            ests[index] = |ea|::AccessViewEstRow {
                 machine_id: 1u32,
-                position: idx as u32,
-                opaque_identity: 200u64 + idx,
+                position: index as u32,
+                opaque_identity: 200u64 + index,
                 path_len: 0u8,
                 path0: 0u32,
                 path1: 0u32
             };
-            init_24_establishments_loop(entries, ests, idx + 1u64)
+            init_24_establishments_loop(entries, ests, index + 1u64)
         }
     }
 }
@@ -1191,27 +1192,27 @@ machine init_24_establishments_loop(
 machine init_280_machine_chain_loop(
     nodes: @mutable [|lftc|::MachineGraphNode],
     callees: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 280u64 && callees.length == 279u64 && idx <= 280u64
-    terminates by 280u64 - idx {
-    transition idx < 280u64 {
+    requires nodes.length == 280u64 && callees.length == 279u64 && index <= 280u64
+    terminates by 280u64 - index {
+    transition index < 280u64 {
         false -> {},
         true -> {
-            let has_next: bool8 = idx < 279u64;
+            let has_next: bool8 = index < 279u64;
             match has_next {
                 true -> {
-                    callees[idx] = 1000u64 + idx + 1u64;
+                    callees[index] = 1000u64 + index + 1u64;
                 },
                 false -> {}
             };
-            nodes[idx] = |lftc|::MachineGraphNode {
-                machine_id: 1000u64 + idx,
+            nodes[index] = |lftc|::MachineGraphNode {
+                machine_id: 1000u64 + index,
                 has_select_machine: false,
                 addr_targets_start: 0u64,
                 addr_targets_len: 0u64,
                 callees_start: match has_next {
-                    true -> idx,
+                    true -> index,
                     false -> 0u64
                 },
                 callees_len: match has_next {
@@ -1219,51 +1220,51 @@ machine init_280_machine_chain_loop(
                     false -> 0u64
                 }
             };
-            init_280_machine_chain_loop(nodes, callees, idx + 1u64)
+            init_280_machine_chain_loop(nodes, callees, index + 1u64)
         }
     }
 }
 
 machine init_70_h1_dep_ops_loop(
     ops: @mutable [|lf|::LoopOpRow],
-    idx: u64
+    index: u64
 )
-    requires ops.length == 70u64 && idx <= 70u64
-    terminates by 70u64 - idx {
-    transition idx < 70u64 {
+    requires ops.length == 70u64 && index <= 70u64
+    terminates by 70u64 - index {
+    transition index < 70u64 {
         false -> {},
         true -> {
             mutable row: |lf|::LoopOpRow = empty_loop_op();
             row.kind = |lf|::OP_INTEGER_ARITHMETIC;
             row.arith_op = |lf|::ARITH_OP_ADD;
-            row.result_val = 1001u64 + idx;
+            row.result_val = 1001u64 + index;
             row.result_scalar_type = 1u32;
-            row.left_val = 1000u64 + idx;
+            row.left_val = 1000u64 + index;
             row.right_val = |lf|::NO_VAL_ID;
-            ops[idx] = row;
-            init_70_h1_dep_ops_loop(ops, idx + 1u64)
+            ops[index] = row;
+            init_70_h1_dep_ops_loop(ops, index + 1u64)
         }
     }
 }
 
 machine init_140_dead_pure_ops_loop(
     ops: @mutable [|lf|::LoopOpRow],
-    idx: u64
+    index: u64
 )
-    requires ops.length == 140u64 && idx <= 140u64
-    terminates by 140u64 - idx {
-    transition idx < 140u64 {
+    requires ops.length == 140u64 && index <= 140u64
+    terminates by 140u64 - index {
+    transition index < 140u64 {
         false -> {},
         true -> {
             mutable row: |lf|::LoopOpRow = empty_loop_op();
             row.kind = |lf|::OP_INTEGER_ARITHMETIC;
             row.arith_op = |lf|::ARITH_OP_ADD;
-            row.result_val = 2000u64 + idx;
+            row.result_val = 2000u64 + index;
             row.result_scalar_type = 1u32;
             row.left_val = 32u64;
             row.right_val = 31u64;
-            ops[idx] = row;
-            init_140_dead_pure_ops_loop(ops, idx + 1u64)
+            ops[index] = row;
+            init_140_dead_pure_ops_loop(ops, index + 1u64)
         }
     }
 }

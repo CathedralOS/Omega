@@ -38,27 +38,27 @@ machine assert_true(
 
 machine append_text(
     pool: @mutable [u8],
-    pos: u64,
-    src: @[u8]
+    position: u64,
+    source: @[u8]
 ) -> |cu|::TextSpan
-    requires src.length <= pool.length && pos <= pool.length - src.length
+    requires source.length <= pool.length && position <= pool.length - source.length
     reaches none {
-    copy_loop(pool, pos, src, 0u64);
-    |cu|::TextSpan { start: pos, len: src.length }
+    copy_loop(pool, position, source, 0u64);
+    |cu|::TextSpan { start: position, len: source.length }
 
     machine copy_loop(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         dst_pos: u64,
-        src: @[u8],
-        i: u64
+        source: @[u8],
+        index: u64
     )
-        requires i <= src.length && dst_pos <= dst.length
+        requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by src.length - i {
-        transition i < src.length && dst_pos < dst.length {
+        terminates by source.length - index {
+        transition index < source.length && dst_pos < destination.length {
             true -> {
-                dst[dst_pos] = src[i];
-                copy_loop(dst, dst_pos + 1u64, src, i + 1u64)
+                destination[dst_pos] = source[index];
+                copy_loop(destination, dst_pos + 1u64, source, index + 1u64)
             },
             _ -> {}
         }
@@ -66,25 +66,25 @@ machine append_text(
 }
 
 machine filled_bytes32(
-    val: u8
+    value: u8
 ) -> [u8; 32]
     reaches none {
     mutable out: [u8; 32];
-    fill(@mutable out[..], val, 0u64);
+    fill(@mutable out[..], value, 0u64);
     out
 
     machine fill(
-        dst: @mutable [u8],
-        val: u8,
-        i: u64
+        destination: @mutable [u8],
+        value: u8,
+        index: u64
     )
-        requires i <= dst.length
+        requires index <= destination.length
         reaches none
-        terminates by dst.length - i {
-        transition i < dst.length {
+        terminates by destination.length - index {
+        transition index < destination.length {
             true -> {
-                dst[i] = val;
-                fill(dst, val, i + 1u64)
+                destination[index] = value;
+                fill(destination, value, index + 1u64)
             },
             _ -> {}
         }

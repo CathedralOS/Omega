@@ -225,7 +225,7 @@ machine verify_all_tags(
     transition tag < 39u8 {
         true -> {
             mutable cursor: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
-            let m: |eff|::EncodedMemoryEffect = |eff|::EncodedMemoryEffect {
+            let mask: |eff|::EncodedMemoryEffect = |eff|::EncodedMemoryEffect {
                 tag: tag,
                 u16_0: 0x0201u16,
                 u16_1: 0x0403u16,
@@ -236,7 +236,7 @@ machine verify_all_tags(
                 u32_0: 0x06050403u32,
                 atomic_ordinal: 7u8
             };
-            |eff|::encode_memory_effect_slice(out, @mutable cursor, m);
+            |eff|::encode_memory_effect_slice(out, @mutable cursor, mask);
             let want: u64 = expected_memory_effect_len(tag);
             match want == 0u64 {
                 true -> {
@@ -464,10 +464,10 @@ public machine test_wired_effects_entrypoints(
 
     // Unbounded slice encoders for memory, stack, and control effects (positive + fail-closed).
     mutable slice_out: [u8; 32];
-    mutable cur: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
+    mutable current: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
     |eff_ep|::eff_encode_memory_effect_slice(
         @mutable slice_out[..],
-        @mutable cur,
+        @mutable current,
         |eff|::EncodedMemoryEffect {
             tag: |eff|::MEM_READ_TABLE_FIELD,
             u16_0: 0x0102u16,
@@ -480,26 +480,27 @@ public machine test_wired_effects_entrypoints(
             atomic_ordinal: 0u8
         }
     );
-    require_true(!cur.failed && cur.len == 7u64 && slice_out[0u64] == |eff|::MEM_READ_TABLE_FIELD && slice_out[1u64] == 2u8 && slice_out[6u64] == 3u8);
+    require_true(!current.failed && current.len == 7u64 && slice_out[0u64] == |eff|::MEM_READ_TABLE_FIELD && slice_out[1u64] == 2u8 && slice_out[6u64] == 3u8);
     |eff_ep|::eff_encode_stack_effect_slice(
         @mutable slice_out[..],
-        @mutable cur,
+        @mutable current,
         |eff|::EncodedStackEffect {
             tag: |eff|::STACK_POP_BYTES,
             stack_pointer: 0x0201u16,
             byte_count: 0x0403u16
         }
     );
-    require_true(!cur.failed && cur.len == 12u64 && slice_out[7u64] == |eff|::STACK_POP_BYTES && slice_out[8u64] == 1u8 && slice_out[11u64] == 4u8);
+    require_true(!current.failed && current.len == 12u64 && slice_out[7u64] == |eff|::STACK_POP_BYTES && slice_out[8u64] == 1u8 && slice_out[11u64] == 4u8);
     |eff_ep|::eff_encode_control_effect_slice(
         @mutable slice_out[..],
-        @mutable cur,
+        @mutable current,
         |eff|::EncodedControlEffect {
             tag: |eff|::CTRL_RETURN_INDIRECT_REGISTER,
             target_view: 0x0605u16
         }
     );
-    require_true(!cur.failed && cur.len == 15u64 && slice_out[12u64] == |eff|::CTRL_RETURN_INDIRECT_REGISTER && slice_out[13u64] == 5u8 && slice_out[14u64] == 6u8);
+    require_true(!current.failed && current.len == 15u64 && slice_out[12u64] == |eff|::CTRL_RETURN_INDIRECT_REGISTER && slice_out[13u64] == 5u8
+        && slice_out[14u64] == 6u8);
 
     // Fail-closed: retired/unknown tags and undersized output slices mark cursor failed and reset len to 0.
     mutable cur_bad_mem: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
@@ -614,16 +615,16 @@ public machine test_unbounded_encoded_effects_slices_above_caps(
         && wide_out[461u64] == 6u8);
 
     machine fill_u16_seq(
-        dst: @mutable [u16],
+        destination: @mutable [u16],
         base: u16,
-        i: u64
+        index: u64
     )
-        requires i <= dst.length && dst.length <= 1024u64 && base <= 10000u16
-        terminates by dst.length - i {
-        transition i < dst.length {
+        requires index <= destination.length && destination.length <= 1024u64 && base <= 10000u16
+        terminates by destination.length - index {
+        transition index < destination.length {
             true -> {
-                dst[i] = base + (i as u16);
-                fill_u16_seq(dst, base, i + 1u64)
+                destination[index] = base + (index as u16);
+                fill_u16_seq(destination, base, index + 1u64)
             },
             _ -> {}
         }

@@ -27,8 +27,8 @@ public machine test_page_addressing_and_chunk_splitting()
     assert_true(|pc|::page_for_root(5u64) == 1u64);
     assert_true(|pc|::page_for_root(12u64) == 2u64);
 
-    let p0: |pc|::ChunkPlan = |pc|::plan_split_chunks(0u64);
-    assert_true(p0.chunk_count == 0u64);
+    let first_param: |pc|::ChunkPlan = |pc|::plan_split_chunks(0u64);
+    assert_true(first_param.chunk_count == 0u64);
 
     let p_flat: |pc|::ChunkPlan = |pc|::plan_split_chunks(32u64);
     assert_true(p_flat.chunk_count == 1u64 && p_flat.base_size == 32u64 && p_flat.remainder == 0u64);
@@ -710,114 +710,114 @@ public machine test_unbounded_location_map_slices_and_deep_directory_diff()
     assert_true(diffs[0u64].page_number == 0u64 && diffs[1u64].page_number == 70u64);
 
     machine fill_sorted_keys(
-        buf: @mutable [u64],
-        idx: u64,
+        buffer: @mutable [u64],
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= buf.length && limit <= 24u64
-        terminates by limit - idx {
-        transition idx == limit {
+        requires index <= limit && limit <= buffer.length && limit <= 24u64
+        terminates by limit - index {
+        transition index == limit {
             true -> {},
             false -> {
-                buf[idx] = (idx + 1u64) * 10u64;
-                fill_sorted_keys(buf, idx + 1u64, limit)
+                buffer[index] = (index + 1u64) * 10u64;
+                fill_sorted_keys(buffer, index + 1u64, limit)
             }
         }
     }
 
     machine fill_pages(
-        buf: @mutable [|smr|::DirectoryPageEntry],
-        idx: u64,
+        buffer: @mutable [|smr|::DirectoryPageEntry],
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= buf.length && limit <= 71u64
-        terminates by limit - idx {
-        transition idx == limit {
+        requires index <= limit && limit <= buffer.length && limit <= 71u64
+        terminates by limit - index {
+        transition index == limit {
             true -> {},
             false -> {
-                buf[idx] = |smr|::DirectoryPageEntry { page_number: idx, page_identity: 1000u64 + idx };
-                fill_pages(buf, idx + 1u64, limit)
+                buffer[index] = |smr|::DirectoryPageEntry { page_number: index, page_identity: 1000u64 + index };
+                fill_pages(buffer, index + 1u64, limit)
             }
         }
     }
 
     machine fill_leaf_nodes(
-        buf: @mutable [|smr|::DirectoryTreeNode],
-        idx: u64,
+        buffer: @mutable [|smr|::DirectoryTreeNode],
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= buf.length && limit <= 73u64
-        terminates by limit - idx {
-        transition idx == limit {
+        requires index <= limit && limit <= buffer.length && limit <= 73u64
+        terminates by limit - index {
+        transition index == limit {
             true -> {},
             false -> {
-                buf[idx] = |smr|::DirectoryTreeNode {
+                buffer[index] = |smr|::DirectoryTreeNode {
                     kind: |smr|::DIR_NODE_LEAF,
                     split: 0u64,
                     left_child: 0u64,
                     right_child: 0u64,
-                    leaf_start: idx,
+                    leaf_start: index,
                     leaf_len: 1u64
                 };
-                fill_leaf_nodes(buf, idx + 1u64, limit)
+                fill_leaf_nodes(buffer, index + 1u64, limit)
             }
         }
     }
 
     machine fill_left_spine(
-        buf: @mutable [|smr|::DirectoryTreeNode],
-        k: u64,
+        buffer: @mutable [|smr|::DirectoryTreeNode],
+        key: u64,
         limit: u64
     )
-        requires k <= limit && limit == 70u64 && buf.length == 214u64
-        terminates by limit - k {
-        transition k == limit {
+        requires key <= limit && limit == 70u64 && buffer.length == 214u64
+        terminates by limit - key {
+        transition key == limit {
             true -> {},
             false -> {
-                let left_c: u64 = match k == 0u64 {
+                let left_c: u64 = match key == 0u64 {
                     true -> 0u64,
-                    false -> 72u64 + k
+                    false -> 72u64 + key
                 };
-                buf[73u64 + k] = |smr|::DirectoryTreeNode {
+                buffer[73u64 + key] = |smr|::DirectoryTreeNode {
                     kind: |smr|::DIR_NODE_BRANCH,
-                    split: k + 1u64,
+                    split: key + 1u64,
                     left_child: left_c,
-                    right_child: k + 1u64,
+                    right_child: key + 1u64,
                     leaf_start: 0u64,
                     leaf_len: 0u64
                 };
-                fill_left_spine(buf, k + 1u64, limit)
+                fill_left_spine(buffer, key + 1u64, limit)
             }
         }
     }
 
     machine fill_right_spine(
-        buf: @mutable [|smr|::DirectoryTreeNode],
-        k: u64,
+        buffer: @mutable [|smr|::DirectoryTreeNode],
+        key: u64,
         limit: u64
     )
-        requires k <= limit && limit == 70u64 && buf.length == 214u64
-        terminates by limit - k {
-        transition k == limit {
+        requires key <= limit && limit == 70u64 && buffer.length == 214u64
+        terminates by limit - key {
+        transition key == limit {
             true -> {},
             false -> {
-                let left_c: u64 = match k == 0u64 {
+                let left_c: u64 = match key == 0u64 {
                     true -> 71u64,
-                    false -> 142u64 + k
+                    false -> 142u64 + key
                 };
-                let right_c: u64 = match k == 69u64 {
+                let right_c: u64 = match key == 69u64 {
                     true -> 72u64,
-                    false -> k + 1u64
+                    false -> key + 1u64
                 };
-                buf[143u64 + k] = |smr|::DirectoryTreeNode {
+                buffer[143u64 + key] = |smr|::DirectoryTreeNode {
                     kind: |smr|::DIR_NODE_BRANCH,
-                    split: k + 1u64,
+                    split: key + 1u64,
                     left_child: left_c,
                     right_child: right_c,
                     leaf_start: 0u64,
                     leaf_len: 0u64
                 };
-                fill_right_spine(buf, k + 1u64, limit)
+                fill_right_spine(buffer, key + 1u64, limit)
             }
         }
     }

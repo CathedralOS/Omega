@@ -175,7 +175,7 @@ public machine body_services_inheritance_cycle_and_worklist_test()
 public machine domain_issuance_routes_and_exclusion_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap {
-    let m: |di|::CheckedMachineDeclRow = |di|::CheckedMachineDeclRow {
+    let machine_entry: |di|::CheckedMachineDeclRow = |di|::CheckedMachineDeclRow {
         machine_id: 7u32,
         has_declaration: true,
         callable_identity: 100u32,
@@ -212,14 +212,14 @@ public machine domain_issuance_routes_and_exclusion_test()
         issuer_declaration_id: 200u32,
         target_identity: 101u32
     };
-    expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    expect(!|di|::excludes_machine(machine_entry, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
 
     routes[0u64] = |di|::IssuanceRouteRow {
         kind: |di|::ROUTE_EXACT_MACHINE,
         issuer_declaration_id: 400u32,
         target_identity: 300u32
     };
-    expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    expect(!|di|::excludes_machine(machine_entry, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
 
     // Checked requirement via conformance row.
     routes[0u64] = |di|::IssuanceRouteRow {
@@ -227,7 +227,7 @@ public machine domain_issuance_routes_and_exclusion_test()
         issuer_declaration_id: 666u32,
         target_identity: 555u32
     };
-    expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    expect(!|di|::excludes_machine(machine_entry, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
 
     // A matching provider cannot authorize an unknown kind or absent issuer.
     routes[0u64] = |di|::IssuanceRouteRow {
@@ -235,12 +235,12 @@ public machine domain_issuance_routes_and_exclusion_test()
         issuer_declaration_id: 666u32,
         target_identity: 888u32
     };
-    expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    expect(!|di|::excludes_machine(machine_entry, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
     routes[0u64].kind = 255u8;
-    expect(|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    expect(|di|::excludes_machine(machine_entry, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
     routes[0u64].kind = |di|::ROUTE_BOUNDARY_REQUIREMENT;
     routes[0u64].issuer_declaration_id = 0u32;
-    expect(|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    expect(|di|::excludes_machine(machine_entry, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
 
     // Unrelated route excludes the machine.
     routes[0u64] = |di|::IssuanceRouteRow {
@@ -248,7 +248,7 @@ public machine domain_issuance_routes_and_exclusion_test()
         issuer_declaration_id: 999u32,
         target_identity: 101u32
     };
-    expect(|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    expect(|di|::excludes_machine(machine_entry, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
 }
 
 public machine external_completion_argument_forwarding_and_faults_test()
@@ -442,7 +442,7 @@ public machine test_wired_all_supply_contracts_entrypoints()
     };
     mutable frames: [|ec|::TraceFrame; 8];
     mutable done: [|ec|::TraceDoneEntry; 8];
-    let rec: |ec|::ReceivedResult = |ep|::received_value_with_scratch(
+    let record: |ec|::ReceivedResult = |ep|::received_value_with_scratch(
         @formals[..],
         1u64,
         @blocks[..],
@@ -453,7 +453,7 @@ public machine test_wired_all_supply_contracts_entrypoints()
         @mutable frames[..],
         @mutable done[..]
     );
-    expect(rec.found && rec.value_id == 10u32);
+    expect(record.found && record.value_id == 10u32);
     expect(|ep|::validate_external_completion_machine_with_scratch(
         true,
         1u8,
@@ -564,19 +564,19 @@ public machine test_unbounded_external_completions_past_legacy_caps()
         block_params: @mutable [u32],
         edge_args: @mutable [u32],
         blocks: @mutable [|ec|::ExtBlockRow],
-        idx: u64
+        index: u64
     )
         requires block_params.length == 69u64 && edge_args.length == 70u64 &&
         blocks.length == 132u64
-        requires idx <= 132u64
-        terminates by 132u64 - idx {
-        transition idx < 132u64 {
+        requires index <= 132u64
+        terminates by 132u64 - index {
+        transition index < 132u64 {
             false -> {},
             true -> {
-                match idx < 62u64 {
+                match index < 62u64 {
                     true -> {
-                        blocks[idx] = |ec|::ExtBlockRow {
-                            block_id: idx as u32,
+                        blocks[index] = |ec|::ExtBlockRow {
+                            block_id: index as u32,
                             params_start: 0u64,
                             params_len: 0u64,
                             term_kind: |ec|::TERM_CRASH_OR_ELIM,
@@ -591,7 +591,7 @@ public machine test_unbounded_external_completions_past_legacy_caps()
                         };
                     },
                     false -> {
-                        let step: u64 = idx - 62u64;
+                        let step: u64 = index - 62u64;
                         edge_args[step] = (step + 1u64) as u32;
                         let has_param: bool8 = step > 0u64;
                         let p_start: u64 = match has_param {
@@ -608,9 +608,9 @@ public machine test_unbounded_external_completions_past_legacy_caps()
                             },
                             false -> {}
                         };
-                        let is_last: bool8 = idx == 131u64;
-                        blocks[idx] = |ec|::ExtBlockRow {
-                            block_id: idx as u32,
+                        let is_last: bool8 = index == 131u64;
+                        blocks[index] = |ec|::ExtBlockRow {
+                            block_id: index as u32,
                             params_start: p_start,
                             params_len: p_len,
                             term_kind: match is_last {
@@ -624,7 +624,7 @@ public machine test_unbounded_external_completions_past_legacy_caps()
                             has_struct_args: false,
                             target1: match is_last {
                                 true -> 0u32,
-                                false -> (idx + 1u64) as u32
+                                false -> (index + 1u64) as u32
                             },
                             args1_start: step,
                             args1_len: 1u64,
@@ -634,7 +634,7 @@ public machine test_unbounded_external_completions_past_legacy_caps()
                         };
                     }
                 };
-                fill_ext_chain(block_params, edge_args, blocks, idx + 1u64)
+                fill_ext_chain(block_params, edge_args, blocks, index + 1u64)
             }
         }
     }

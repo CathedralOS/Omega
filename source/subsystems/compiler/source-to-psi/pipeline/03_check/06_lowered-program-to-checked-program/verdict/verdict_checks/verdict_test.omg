@@ -254,10 +254,10 @@ public machine test_unsupported_dedup_and_site_upgrade()
     assert_true(c3 == 2u64);
 
     mutable further: [|vd|::Refusal; 4];
-    let res: |vd|::UnsupportedVerdictResult = |vd|::unsupported_verdict(@entries[..], c3, @mutable further[..]);
-    assert_true(res.has_verdict);
-    assert_true(res.first.site_kind == |vd|::SITE_MACHINE && res.first.machine == 10u64 && res.first.detail_code == 101u64);
-    assert_true(res.further_count == 1u64);
+    let outcome: |vd|::UnsupportedVerdictResult = |vd|::unsupported_verdict(@entries[..], c3, @mutable further[..]);
+    assert_true(outcome.has_verdict);
+    assert_true(outcome.first.site_kind == |vd|::SITE_MACHINE && outcome.first.machine == 10u64 && outcome.first.detail_code == 101u64);
+    assert_true(outcome.further_count == 1u64);
     assert_true(further[0u64].machine == 20u64 && further[0u64].construct == 9u64);
 }
 

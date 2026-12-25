@@ -45,14 +45,14 @@ public machine test_wire_codecs()
     assert_true(|sec6|::MACHINE_ENTRY_BYTES == |sec6|::MACHINE_RECORD_BYTES + 32u64);
 
     // loading_and_sections: default limits admit input; exceeded cap fails closed.
-    mutable lim: |loading|::PsiLoadLimits = |loading|::psi_load_limits_default();
-    let ok_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(lim, 64u64);
+    mutable limit: |loading|::PsiLoadLimits = |loading|::psi_load_limits_default();
+    let ok_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(limit, 64u64);
     assert_true(ok_open.status == |loading|::LOAD_OK);
     let ok_charge: |loading|::LoadChargeResult = |loading|::load_account_charge(ok_open.account, 10u64);
     assert_true(ok_charge.status == |loading|::LOAD_OK && ok_charge.account.used == 10u64);
-    lim.has_max_input_bytes = true;
-    lim.max_input_bytes = 32u64;
-    let bad_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(lim, 64u64);
+    limit.has_max_input_bytes = true;
+    limit.max_input_bytes = 32u64;
+    let bad_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(limit, 64u64);
     assert_true(bad_open.status == |loading|::LOAD_ERR_INPUT_TOO_LARGE);
 
     // observation_profile: bool schema passes; zero-bit unsigned fails closed.

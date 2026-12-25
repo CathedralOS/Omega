@@ -33,8 +33,8 @@ public machine test_storage_budget_replace_and_concat()
     // Mirrors `staged_growth_shares_the_budget_and_refuses_without_replacing_contents`.
     let init: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 0u64, peak_bytes: 0u64, limit_bytes: 8u64 };
     let abc: [u8; 3] = [97u8, 98u8, 99u8];
-    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let c1: |st|::StorageCopyResult = |bs|::bs_storage_copy_into(init, @abc[..], 3u64, @mutable buf[..]);
+    mutable buffer: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let c1: |st|::StorageCopyResult = |bs|::bs_storage_copy_into(init, @abc[..], 3u64, @mutable buffer[..]);
     assert_true(c1.status == |st|::BS_OK && c1.new_len == 3u64 && c1.ledger.live_bytes == 3u64);
     mutable tiny_dst: [u8; 2];
     assert_true(|bs|::bs_storage_copy_into(init, @abc[..], 3u64, @mutable tiny_dst[..]).status == |st|::BS_ERR_CAPACITY);
@@ -45,20 +45,20 @@ public machine test_storage_budget_replace_and_concat()
 
     // Replace with 5 bytes fails without altering contents or live budget.
     let five: [u8; 5] = [49u8, 50u8, 51u8, 52u8, 53u8];
-    let r_fail: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(sib.ledger, c1.new_len, @five[..], 5u64, @mutable buf[..]);
+    let r_fail: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(sib.ledger, c1.new_len, @five[..], 5u64, @mutable buffer[..]);
     assert_true(r_fail.status == |st|::BS_ERR_BUDGET_EXCEEDED && r_fail.new_len == 3u64 && r_fail.ledger.live_bytes == 7u64);
-    assert_true(buf[0u64] == 97u8 && buf[1u64] == 98u8 && buf[2u64] == 99u8);
+    assert_true(buffer[0u64] == 97u8 && buffer[1u64] == 98u8 && buffer[2u64] == 99u8);
 
     // Drop sibling -> live=3; now replace with 5 bytes succeeds (live=5).
     let after_drop: |st|::BudgetOpResult = |st|::budget_shrink(r_fail.ledger, 4u64);
     assert_true(after_drop.status == |st|::BS_OK && after_drop.ledger.live_bytes == 3u64);
-    let r_ok: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(after_drop.ledger, 3u64, @five[..], 5u64, @mutable buf[..]);
+    let r_ok: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(after_drop.ledger, 3u64, @five[..], 5u64, @mutable buffer[..]);
     assert_true(r_ok.status == |st|::BS_OK && r_ok.new_len == 5u64 && r_ok.ledger.live_bytes == 5u64);
-    assert_true(buf[0u64] == 49u8 && buf[4u64] == 53u8);
+    assert_true(buffer[0u64] == 49u8 && buffer[4u64] == 53u8);
 
     // Shrink to 1 byte releases 4 bytes of budget (live=1).
     let one: [u8; 1] = [120u8];
-    let r_shrink: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(r_ok.ledger, r_ok.new_len, @one[..], 1u64, @mutable buf[..]);
+    let r_shrink: |st|::StorageCopyResult = |bs|::bs_storage_replace_into(r_ok.ledger, r_ok.new_len, @one[..], 1u64, @mutable buffer[..]);
     assert_true(r_shrink.status == |st|::BS_OK && r_shrink.new_len == 1u64 && r_shrink.ledger.live_bytes == 1u64);
 
     // Direct concatenation without pre-zeroing.
@@ -372,11 +372,11 @@ public machine test_wired_all_byte_sequences_entrypoints()
     assert_true(|bs|::view_len(vm) == 8u64);
 
     // 2. equality + predicate
-    let a: [u8; 3] = [65u8, 66u8, 67u8];
-    let b: [u8; 3] = [65u8, 66u8, 68u8];
-    assert_true(|bs|::bs_sequences_equal(@a[..], 3u64, @a[..], 3u64));
-    assert_true(!|bs|::bs_sequences_equal(@a[..], 3u64, @b[..], 3u64));
-    assert_true(|bs|::bs_bytes_are_valid_utf8(@a[..], 3u64));
+    let left_slice: [u8; 3] = [65u8, 66u8, 67u8];
+    let bytes: [u8; 3] = [65u8, 66u8, 68u8];
+    assert_true(|bs|::bs_sequences_equal(@left_slice[..], 3u64, @left_slice[..], 3u64));
+    assert_true(!|bs|::bs_sequences_equal(@left_slice[..], 3u64, @bytes[..], 3u64));
+    assert_true(|bs|::bs_bytes_are_valid_utf8(@left_slice[..], 3u64));
     let bad_utf8: [u8; 2] = [0xffu8, 0xfeu8];
     assert_true(!|bs|::bs_bytes_are_valid_utf8(@bad_utf8[..], 2u64));
 
@@ -489,9 +489,9 @@ public machine test_byte_sequences_hardened_atomicity_bounds_and_tags()
         |rd|::ScalarByteCell { is_unsigned_u8: true, value: 42u64 },
         |rd|::ScalarByteCell { is_unsigned_u8: true, value: 300u64 }
     ];
-    mutable dst: [u8; 2] = [77u8, 88u8];
-    assert_true(|rd|::copy_cells_to(@late_bad_cells[..], 0u64, 2u64, @mutable dst[..]) == |st|::BS_ERR_MALFORMED);
-    assert_true(dst[0u64] == 77u8 && dst[1u64] == 88u8);
+    mutable destination: [u8; 2] = [77u8, 88u8];
+    assert_true(|rd|::copy_cells_to(@late_bad_cells[..], 0u64, 2u64, @mutable destination[..]) == |st|::BS_ERR_MALFORMED);
+    assert_true(destination[0u64] == 77u8 && destination[1u64] == 88u8);
 
     // 2. Unique in-place view_replace_byte rejects backing_buf shorter than view.window_end.
     mutable short_backing: [u8; 2] = [10u8, 20u8];

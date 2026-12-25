@@ -500,17 +500,17 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
     machine fill_origin_chain(
         nodes: @mutable [|unchanged|::ScalarOriginNode],
         incoming: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires nodes.length == 4200u64 && incoming.length == 300u64 && idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires nodes.length == 4200u64 && incoming.length == 300u64 && index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                match idx == 3899u64 {
+                match index == 3899u64 {
                     true -> {
-                        nodes[idx] = |unchanged|::ScalarOriginNode {
-                            value_id: idx,
+                        nodes[index] = |unchanged|::ScalarOriginNode {
+                            value_id: index,
                             kind: |unchanged|::ORIGIN_KNOWN,
                             identity: 777u64,
                             incoming_start: 0u64,
@@ -518,12 +518,12 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
                         };
                     },
                     false ->
-                        match idx >= 3900u64 {
+                        match index >= 3900u64 {
                             true -> {
-                                let edge_idx: u64 = idx - 3900u64;
-                                incoming[edge_idx] = idx - 1u64;
-                                nodes[idx] = |unchanged|::ScalarOriginNode {
-                                    value_id: idx,
+                                let edge_idx: u64 = index - 3900u64;
+                                incoming[edge_idx] = index - 1u64;
+                                nodes[index] = |unchanged|::ScalarOriginNode {
+                                    value_id: index,
                                     kind: |unchanged|::ORIGIN_INCOMING,
                                     identity: 0u64,
                                     incoming_start: edge_idx,
@@ -531,8 +531,8 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
                                 };
                             },
                             false -> {
-                                nodes[idx] = |unchanged|::ScalarOriginNode {
-                                    value_id: idx,
+                                nodes[index] = |unchanged|::ScalarOriginNode {
+                                    value_id: index,
                                     kind: |unchanged|::ORIGIN_NONE,
                                     identity: 0u64,
                                     incoming_start: 0u64,
@@ -541,7 +541,7 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
                             }
                         }
                 };
-                fill_origin_chain(nodes, incoming, idx + 1u64)
+                fill_origin_chain(nodes, incoming, index + 1u64)
             }
         }
     }

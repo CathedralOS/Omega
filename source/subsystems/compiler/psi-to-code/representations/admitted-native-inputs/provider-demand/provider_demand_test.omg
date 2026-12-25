@@ -97,11 +97,11 @@ public machine test_from_publication_scopes_and_metadata(
     };
 
     // Unscoped succeeds even without publication metadata.
-    let r1: |pd|::IssuedDemandOutcome = |pd|::from_publication(5u32, art_no_pub, false, 0u32, unscoped_src, false, 0u64, 0u64);
-    require_true(r1.status == |pd|::DEMAND_OK);
-    require_true(r1.demand.inputs.kind == |pubp|::DEMAND_UNSCOPED);
-    require_true(r1.demand.inputs.roots_len == 2u64);
-    require_true(r1.demand.publisher.publisher_id == 5u32);
+    let second_value: |pd|::IssuedDemandOutcome = |pd|::from_publication(5u32, art_no_pub, false, 0u32, unscoped_src, false, 0u64, 0u64);
+    require_true(second_value.status == |pd|::DEMAND_OK);
+    require_true(second_value.demand.inputs.kind == |pubp|::DEMAND_UNSCOPED);
+    require_true(second_value.demand.inputs.roots_len == 2u64);
+    require_true(second_value.demand.publisher.publisher_id == 5u32);
 
     // Target succeeds when publication metadata is present.
     let r2: |pd|::IssuedDemandOutcome = |pd|::from_publication(6u32, art_ok, true, 1u32, target_src, true, 0u64, 4u64);
@@ -204,7 +204,7 @@ public machine test_from_saved_program_arrival_and_dedup(
         physical_arrival_id: 77u32
     };
 
-    let res: |pd|::IssuedDemandOutcome = |pd|::from_saved_program(
+    let outcome: |pd|::IssuedDemandOutcome = |pd|::from_saved_program(
         art,
         profile,
         slot,
@@ -220,14 +220,14 @@ public machine test_from_saved_program_arrival_and_dedup(
         777u64,
         @mutable bufs.out_labels[..]
     );
-    require_true(res.status == |pd|::DEMAND_OK);
+    require_true(outcome.status == |pd|::DEMAND_OK);
     // Expanded boundaries: [20, 5, 12, 5] -> sorted & deduped: [5, 12, 20].
-    require_true(res.requested_boundaries_len == 3u64);
+    require_true(outcome.requested_boundaries_len == 3u64);
     require_true(bufs.requested_boundaries[0u64] == 5u32);
     require_true(bufs.requested_boundaries[1u64] == 12u32);
     require_true(bufs.requested_boundaries[2u64] == 20u32);
     // Labels collected for 5 and 12 (20 has no boundary machine record).
-    require_true(res.labels_written == 2u64);
+    require_true(outcome.labels_written == 2u64);
     require_true(bufs.out_labels[0u64].boundary_id == 5u32);
     require_true(bufs.out_labels[0u64].identity_id == 50u32);
     require_true(bufs.out_labels[1u64].boundary_id == 12u32);
@@ -399,7 +399,7 @@ public machine test_heapsort_large_boundaries_dedup(
         identity_id: 490u32,
         has_identity_text: true
     };
-    let res: |pd|::IssuedDemandOutcome = |pd|::from_saved_shared_library(
+    let outcome: |pd|::IssuedDemandOutcome = |pd|::from_saved_shared_library(
         art,
         2u32,
         1u64,
@@ -410,9 +410,9 @@ public machine test_heapsort_large_boundaries_dedup(
         55u64,
         @mutable bufs.out_labels[..]
     );
-    require_true(res.status == |pd|::DEMAND_OK);
-    require_true(res.requested_boundaries_len == 40u64);
+    require_true(outcome.status == |pd|::DEMAND_OK);
+    require_true(outcome.requested_boundaries_len == 40u64);
     require_true(check_boundaries_strictly_ascending_from_ten(@large_boundaries[..], 40u64, 0u64));
-    require_true(res.labels_written == 2u64);
+    require_true(outcome.labels_written == 2u64);
     require_true(bufs.out_labels[0u64].boundary_id == 10u32 && bufs.out_labels[1u64].boundary_id == 49u32);
 }

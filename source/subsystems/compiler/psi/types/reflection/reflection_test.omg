@@ -476,45 +476,45 @@ data ReflectionSliceTestBufs {
 }
 
 machine fill_name_20(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     tag: u8,
-    idx: u64
+    index: u64
 )
-    requires buf.length >= 20u64
+    requires buffer.length >= 20u64
     reaches none {
-    buf[0u64] = tag;
-    buf[1u64] = 95u8;
-    buf[2u64] = 109u8;
-    buf[3u64] = 101u8;
-    buf[4u64] = 109u8;
-    buf[5u64] = 98u8;
-    buf[6u64] = 101u8;
-    buf[7u64] = 114u8;
-    buf[8u64] = 95u8;
-    buf[9u64] = 102u8;
-    buf[10u64] = 105u8;
-    buf[11u64] = 101u8;
-    buf[12u64] = 108u8;
-    buf[13u64] = 100u8;
-    buf[14u64] = 95u8;
-    buf[15u64] = 110u8;
-    buf[16u64] = 111u8;
-    buf[17u64] = 95u8;
-    buf[18u64] = (48u64 + ((idx / 10u64) % 10u64)) as u8;
-    buf[19u64] = (48u64 + (idx % 10u64)) as u8;
+    buffer[0u64] = tag;
+    buffer[1u64] = 95u8;
+    buffer[2u64] = 109u8;
+    buffer[3u64] = 101u8;
+    buffer[4u64] = 109u8;
+    buffer[5u64] = 98u8;
+    buffer[6u64] = 101u8;
+    buffer[7u64] = 114u8;
+    buffer[8u64] = 95u8;
+    buffer[9u64] = 102u8;
+    buffer[10u64] = 105u8;
+    buffer[11u64] = 101u8;
+    buffer[12u64] = 108u8;
+    buffer[13u64] = 100u8;
+    buffer[14u64] = 95u8;
+    buffer[15u64] = 110u8;
+    buffer[16u64] = 111u8;
+    buffer[17u64] = 95u8;
+    buffer[18u64] = (48u64 + ((index / 10u64) % 10u64)) as u8;
+    buffer[19u64] = (48u64 + (index % 10u64)) as u8;
 }
 
 machine dirty_seen_buf(
     seen: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= seen.length
+    requires index <= seen.length
     reaches none
-    terminates by seen.length - idx {
-    transition idx < seen.length {
+    terminates by seen.length - index {
+    transition index < seen.length {
         true -> {
-            seen[idx] = true;
-            dirty_seen_buf(seen, idx + 1u64)
+            seen[index] = true;
+            dirty_seen_buf(seen, index + 1u64)
         },
         _ -> {}
     }
@@ -528,26 +528,26 @@ machine push_fields_loop(
     tmp_text: @mutable [u8],
     owner_case: u32,
     tag: u8,
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx <= count && count <= tmp_handles.length && count <= 4294967295u64 && tmp_text.length >= 20u64
+    requires index <= count && count <= tmp_handles.length && count <= 4294967295u64 && tmp_text.length >= 20u64
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            fill_name_20(tmp_text, tag, idx);
+            fill_name_20(tmp_text, tag, index);
             let name_sp: |n|::TextSpan = |sre|::sr_schema_push_bytes_slice(hdr, bytes, @tmp_text[..]);
-            mutable fld: |n|::SchemaNode = |n|::node_invalid();
-            fld.kind = |n|::NODE_FIELD;
-            fld.declaration_position = idx as u32;
-            fld.owner_case = owner_case;
-            fld.text_b = name_sp;
-            let h: u32 = |sre|::sr_schema_push_node_slice(hdr, nodes, fld);
-            match name_sp.some && h != 0u32 {
+            mutable field: |n|::SchemaNode = |n|::node_invalid();
+            field.kind = |n|::NODE_FIELD;
+            field.declaration_position = index as u32;
+            field.owner_case = owner_case;
+            field.text_b = name_sp;
+            let handle: u32 = |sre|::sr_schema_push_node_slice(hdr, nodes, field);
+            match name_sp.some && handle != 0u32 {
                 true -> {
-                    tmp_handles[idx] = h;
-                    push_fields_loop(hdr, nodes, bytes, tmp_handles, tmp_text, owner_case, tag, idx + 1u64, count)
+                    tmp_handles[index] = handle;
+                    push_fields_loop(hdr, nodes, bytes, tmp_handles, tmp_text, owner_case, tag, index + 1u64, count)
                 },
                 _ -> false
             }
@@ -596,19 +596,19 @@ public machine test_reflection_unbounded_slices(
     require_true(st.hdr.root == 1u32);
 
     // Nodes 2..4: 3 sorted parameter binders.
-    mutable p0: |n|::SchemaNode = |n|::node_invalid();
-    p0.kind = |n|::NODE_PARAM_REF;
-    p0.declaration_position = 0u32;
-    p0.text_a = owner_sp;
-    p0.text_b = name_sp;
-    p0.text_c = p_app_sp;
-    p0.text_d = st.hdr.requester;
-    p0.text_e = p_rev_sp;
-    let ph0: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], p0);
-    p0.declaration_position = 1u32;
-    let ph1: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], p0);
-    p0.declaration_position = 2u32;
-    let ph2: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], p0);
+    mutable first_param: |n|::SchemaNode = |n|::node_invalid();
+    first_param.kind = |n|::NODE_PARAM_REF;
+    first_param.declaration_position = 0u32;
+    first_param.text_a = owner_sp;
+    first_param.text_b = name_sp;
+    first_param.text_c = p_app_sp;
+    first_param.text_d = st.hdr.requester;
+    first_param.text_e = p_rev_sp;
+    let ph0: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], first_param);
+    first_param.declaration_position = 1u32;
+    let ph1: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], first_param);
+    first_param.declaration_position = 2u32;
+    let ph2: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], first_param);
     let pref_arr: [u32; 3] = [ph0, ph1, ph2];
     st.nodes[1].handles_b = |sre|::sr_schema_push_handles_slice(@mutable st.hdr, @mutable st.handles[..], @pref_arr[..]);
 

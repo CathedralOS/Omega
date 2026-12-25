@@ -40,8 +40,8 @@ public machine test_sorted_imports_and_field_bindings()
     ];
     mutable imports: [|tsi|::NormalizedImportDecl; 4];
     mutable bindings: [|tsi|::BoundImportField; 4];
-    let res: |tsi|::BuildImportsResult = |tsi|::build_normalized_imports_and_bindings(1u64, @fields[..], @mutable imports[..], @mutable bindings[..]);
-    assert_true(res.ok && res.import_count == 2u64 && res.field_count == 3u64 && res.fixed_activation_count == 1u64);
+    let outcome: |tsi|::BuildImportsResult = |tsi|::build_normalized_imports_and_bindings(1u64, @fields[..], @mutable imports[..], @mutable bindings[..]);
+    assert_true(outcome.ok && outcome.import_count == 2u64 && outcome.field_count == 3u64 && outcome.fixed_activation_count == 1u64);
     assert_true(imports[0u64].symbol == 2u64 && imports[0u64].boundary == 3u64 && imports[0u64].ordinal == 1u64);
     assert_true(imports[1u64].symbol == 3u64 && imports[1u64].boundary == 3u64 && imports[1u64].ordinal == 2u64);
     assert_true(bindings[0u64].symbol == 3u64 && bindings[0u64].field_index == 0u64);
@@ -145,8 +145,8 @@ public machine test_direct_import_validation_and_overflow_over_64()
     ];
     mutable imports: [|tsi|::NormalizedImportDecl; 3];
     mutable bindings: [|tsi|::BoundImportField; 3];
-    let res: |tsi|::BuildImportsResult = |tsi|::build_normalized_imports_and_bindings(4u64, @fields[..], @mutable imports[..], @mutable bindings[..]);
-    assert_true(res.ok && res.import_count == 2u64 && res.field_count == 2u64 && res.fixed_activation_count == 1u64);
+    let outcome: |tsi|::BuildImportsResult = |tsi|::build_normalized_imports_and_bindings(4u64, @fields[..], @mutable imports[..], @mutable bindings[..]);
+    assert_true(outcome.ok && outcome.import_count == 2u64 && outcome.field_count == 2u64 && outcome.fixed_activation_count == 1u64);
     assert_true(|tsi|::validate_bound_imports_inline(4u64, @fields[..], @imports[0u64..2u64], @bindings[0u64..2u64], 1u64));
 
     // Wrong fixed-activation count fails closed.

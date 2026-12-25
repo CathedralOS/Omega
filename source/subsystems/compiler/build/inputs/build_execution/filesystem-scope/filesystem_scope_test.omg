@@ -52,19 +52,19 @@ machine append_literal(
 
 machine copy_literal(
     pool: @mutable [u8],
-    dst: u64,
-    src: @[u8],
-    idx: u64
+    destination: u64,
+    source: @[u8],
+    index: u64
 )
-    requires dst <= pool.length
-    requires src.length <= pool.length - dst
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx == src.length {
+    requires destination <= pool.length
+    requires source.length <= pool.length - destination
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index == source.length {
         true -> {},
         false -> {
-            pool[dst + idx] = src[idx];
-            copy_literal(pool, dst, src, idx + 1u64)
+            pool[destination + index] = source[index];
+            copy_literal(pool, destination, source, index + 1u64)
         }
     }
 }
@@ -73,9 +73,9 @@ public machine test_required_outputs_and_scope_policy()
     satisfies FilesystemScopeTests::run
     crashes? Trap {
     mutable pool: [u8; 512];
-    let p0: PoolWrite = append_literal(@mutable pool[..], 0u64, "dir/z.bin");
-    let p1: PoolWrite = append_literal(@mutable pool[..], p0.next_len, "dir-a");
-    let p2: PoolWrite = append_literal(@mutable pool[..], p1.next_len, "dir.b");
+    let first_param: PoolWrite = append_literal(@mutable pool[..], 0u64, "dir/z.bin");
+    let second_param: PoolWrite = append_literal(@mutable pool[..], first_param.next_len, "dir-a");
+    let p2: PoolWrite = append_literal(@mutable pool[..], second_param.next_len, "dir.b");
     let p3: PoolWrite = append_literal(@mutable pool[..], p2.next_len, "dir0");
     let p4: PoolWrite = append_literal(@mutable pool[..], p3.next_len, "dir/a.bin");
     let p5: PoolWrite = append_literal(@mutable pool[..], p4.next_len, "dir");
@@ -91,8 +91,8 @@ public machine test_required_outputs_and_scope_policy()
     // 1. Canonical sorting + non-colliding ASCII sibling prefixes.
     let empty_span: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 0u64 };
     mutable inputs: [|core|::TextSpan; 8];
-    inputs[0u64] = p0.span;
-    inputs[1u64] = p1.span;
+    inputs[0u64] = first_param.span;
+    inputs[1u64] = second_param.span;
     inputs[2u64] = p2.span;
     inputs[3u64] = p3.span;
     inputs[4u64] = p4.span;
@@ -101,10 +101,10 @@ public machine test_required_outputs_and_scope_policy()
     let ok: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(@pool[..], @inputs[..], 5u64, @mutable roster[..], @mutable scratch[..]);
     require_true(ok.status == |core|::SCOPE_OK);
     require_true(ok.count == 5u64);
-    require_true(|core|::spans_equal(@pool[..], roster[0u64], p1.span));
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], second_param.span));
     require_true(|core|::spans_equal(@pool[..], roster[1u64], p2.span));
     require_true(|core|::spans_equal(@pool[..], roster[2u64], p4.span));
-    require_true(|core|::spans_equal(@pool[..], roster[3u64], p0.span));
+    require_true(|core|::spans_equal(@pool[..], roster[3u64], first_param.span));
     require_true(|core|::spans_equal(@pool[..], roster[4u64], p3.span));
 
     // Verify required outputs against sorted completed list (all present vs missing one vs unsorted).
@@ -112,14 +112,14 @@ public machine test_required_outputs_and_scope_policy()
     require_true(|core|::verify_required_outputs_sorted(@pool[..], @roster[..], 5u64, @roster[..], 4u64) == |core|::SCOPE_ERR_MISSING_REQUIRED_OUTPUT);
     mutable unsorted_comp: [|core|::TextSpan; 2];
     unsorted_comp[0u64] = p3.span;
-    unsorted_comp[1u64] = p1.span;
+    unsorted_comp[1u64] = second_param.span;
     require_true(|core|::verify_required_outputs_sorted(@pool[..], @roster[..], 1u64, @unsorted_comp[..], 2u64) == |core|::SCOPE_ERR_MISSING_REQUIRED_OUTPUT);
 
     // 2. Reject duplicates without partially mutating out_roster.
     roster[0u64] = p13.span;
-    inputs[0u64] = p1.span;
+    inputs[0u64] = second_param.span;
     inputs[1u64] = p2.span;
-    inputs[2u64] = p1.span;
+    inputs[2u64] = second_param.span;
     let dup: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(@pool[..], @inputs[..], 3u64, @mutable roster[..], @mutable scratch[..]);
     require_true(dup.status == |core|::SCOPE_ERR_DUPLICATE_OR_COLLISION);
     require_true(|core|::spans_equal(@pool[..], roster[0u64], p13.span));
@@ -134,7 +134,7 @@ public machine test_required_outputs_and_scope_policy()
     require_true(|core|::spans_equal(@pool[..], roster[0u64], p13.span));
 
     // 4. Reject non-canonical relative names without mutating out_roster.
-    inputs[0u64] = p1.span;
+    inputs[0u64] = second_param.span;
     inputs[1u64] = p9.span;
     let bad_name: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(
         @pool[..],
@@ -244,14 +244,14 @@ public machine test_delegated_memory_tree_and_successor_freeze()
     mutable dirs: [|core|::TextSpan; 8];
 
     // Mirrors `memory_filesystem_tree_handles_ascending_out_of_order_overwrites_and_dir_rules`.
-    let r1: |ds|::MemoryTreeCounts = |ds|::memory_write_file(@pool[..], @mutable files[..], 0u64, @mutable dirs[..], 0u64, p_a_one.span, p_first.span);
-    require_true(r1.status == |ds|::FS_OK);
+    let second_value: |ds|::MemoryTreeCounts = |ds|::memory_write_file(@pool[..], @mutable files[..], 0u64, @mutable dirs[..], 0u64, p_a_one.span, p_first.span);
+    require_true(second_value.status == |ds|::FS_OK);
     let r2: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
         @pool[..],
         @mutable files[..],
-        r1.file_count,
+        second_value.file_count,
         @mutable dirs[..],
-        r1.dir_count,
+        second_value.dir_count,
         p_b_two.span,
         p_second.span
     );

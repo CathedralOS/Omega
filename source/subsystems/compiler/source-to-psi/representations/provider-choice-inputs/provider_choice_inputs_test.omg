@@ -34,26 +34,26 @@ machine assert_true(
 }
 
 machine copy_bytes(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     offset: u64
 ) -> |cu|::TextSpan
-    requires offset <= dst.length && src.length <= dst.length - offset {
-    loop (src, dst, offset, 0u64);
-    |cu|::TextSpan { start: offset, len: src.length }
+    requires offset <= destination.length && source.length <= destination.length - offset {
+    loop (source, destination, offset, 0u64);
+    |cu|::TextSpan { start: offset, len: source.length }
 
     machine loop(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         offset: u64,
-        idx: u64
+        index: u64
     )
-        requires offset <= dst.length && src.length <= dst.length - offset && idx <= src.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[offset + idx] = src[idx];
-                loop (src, dst, offset, idx + 1u64)
+                destination[offset + index] = source[index];
+                loop (source, destination, offset, index + 1u64)
             },
             _ -> {}
         }
@@ -71,9 +71,9 @@ machine pkg_key(
     tag: u8
 ) -> |sp|::PackageKeyIdentity
     reaches none {
-    mutable d: [u8; 32];
-    d[0] = tag;
-    |sp|::PackageKeyIdentity { digest: d }
+    mutable depth: [u8; 32];
+    depth[0] = tag;
+    |sp|::PackageKeyIdentity { digest: depth }
 }
 
 public trait ProviderChoiceInputsTests {

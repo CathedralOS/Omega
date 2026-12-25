@@ -2,8 +2,8 @@
 // Expected rejection: exact arithmetic in machine main state entry local diff may overflow `u64`.
 machine main()
     crashes? Trap {
-    let val: u64 = 100u64;
-    let masked: u64 = val & 64u64;
+    let value: u64 = 100u64;
+    let masked: u64 = value & 64u64;
     let diff: u64 = 63u64 - masked;
     transition diff == 27u64 {
         true -> done(),

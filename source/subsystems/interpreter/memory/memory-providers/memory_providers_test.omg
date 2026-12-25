@@ -30,29 +30,29 @@ machine assert_true(
 public machine test_provider_backing_rw_and_retire()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap {
-    mutable buf: [u8; 3] = [7u8, 11u8, 13u8];
+    mutable buffer: [u8; 3] = [7u8, 11u8, 13u8];
     let patch: [u8; 1] = [23u8];
     mutable out: [u8; 3] = [0u8, 0u8, 0u8];
-    let header: |pb|::BackingHeader = |pb|::new_backing_header(1u64, buf.length);
-    let wr: |pb|::BackingHeaderResult = |pb|::write_backing_bytes_from(header, @mutable buf[..], 1u64, @patch[..], 1u64);
+    let header: |pb|::BackingHeader = |pb|::new_backing_header(1u64, buffer.length);
+    let wr: |pb|::BackingHeaderResult = |pb|::write_backing_bytes_from(header, @mutable buffer[..], 1u64, @patch[..], 1u64);
     assert_true(wr.ok);
-    let rd: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(wr.header, @buf[..], 0u64, 3u64, @mutable out[..]);
+    let rd: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(wr.header, @buffer[..], 0u64, 3u64, @mutable out[..]);
     assert_true(rd.ok && rd.count == 3u64 && out[0u64] == 7u8 && out[1u64] == 23u8 && out[2u64] == 13u8);
-    assert_true(!|pb|::read_backing_bytes_into(header, @buf[..], 2u64, 2u64, @mutable out[..]).ok);
-    let retired: |pb|::BackingHeaderResult = |pb|::retire_backing_bytes_slice(header, @mutable buf[..]);
-    assert_true(retired.ok && buf[0u64] == 0u8 && buf[1u64] == 0u8 && buf[2u64] == 0u8);
-    assert_true(!|pb|::retire_backing_bytes_slice(retired.header, @mutable buf[..]).ok);
-    assert_true(!|pb|::read_backing_bytes_into(retired.header, @buf[..], 0u64, 1u64, @mutable out[..]).ok);
+    assert_true(!|pb|::read_backing_bytes_into(header, @buffer[..], 2u64, 2u64, @mutable out[..]).ok);
+    let retired: |pb|::BackingHeaderResult = |pb|::retire_backing_bytes_slice(header, @mutable buffer[..]);
+    assert_true(retired.ok && buffer[0u64] == 0u8 && buffer[1u64] == 0u8 && buffer[2u64] == 0u8);
+    assert_true(!|pb|::retire_backing_bytes_slice(retired.header, @mutable buffer[..]).ok);
+    assert_true(!|pb|::read_backing_bytes_into(retired.header, @buffer[..], 0u64, 1u64, @mutable out[..]).ok);
 }
 
 public machine test_provider_storage_liveness_and_prepare_view()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap {
-    let a0: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 256u64 };
+    let first_arg: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 256u64 };
     let ea: |ps|::AllocationSlotMeta = |ps|::empty_alloc_slot();
-    let allocs: [|ps|::AllocationSlotMeta; 8] = [a0, ea, ea, ea, ea, ea, ea, ea];
+    let allocs: [|ps|::AllocationSlotMeta; 8] = [first_arg, ea, ea, ea, ea, ea, ea, ea];
 
-    let r0: |ps|::ResidentSlotMeta = |ps|::ResidentSlotMeta {
+    let first_value: |ps|::ResidentSlotMeta = |ps|::ResidentSlotMeta {
         live: true,
         window_alloc_slot: 0u64,
         window_offset: 16u64,
@@ -60,7 +60,7 @@ public machine test_provider_storage_liveness_and_prepare_view()
         cell_count: 1u64
     };
     let er: |ps|::ResidentSlotMeta = |ps|::empty_resident_slot();
-    let residents: [|ps|::ResidentSlotMeta; 8] = [r0, er, er, er, er, er, er, er];
+    let residents: [|ps|::ResidentSlotMeta; 8] = [first_value, er, er, er, er, er, er, er];
 
     let good_b: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
         allocation_slot: 0u64,
@@ -143,44 +143,27 @@ public machine test_value_image_carrier_and_endian_codecs()
     let overflow: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(|vi|::U64_MAX_VI, 8u64, 4u64, 4u64);
     assert_true(layout.ok && layout.descriptor_byte_size == 16u64 && !overflow.ok);
 
-    let val: u128 = 305419896u128;
-    mutable buf: [u8; 18] = [
-        7u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        9u8
+    let value: u128 = 305419896u128;
+    mutable buffer: [u8; 18] = [
+        7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 9u8
     ];
-    assert_true(|vi|::encode_scalar_bytes(val, 4u64, true, @mutable buf[1u64..5u64]));
-    assert_true(buf[1u64] == 120u8 && buf[4u64] == 18u8 && |vi|::decode_scalar_bytes(@buf[1u64..5u64], 4u64, true).bits == val);
-    assert_true(|vi|::encode_scalar_bytes(val, 4u64, false, @mutable buf[1u64..5u64]));
-    assert_true(buf[1u64] == 18u8 && buf[4u64] == 120u8 && |vi|::decode_scalar_bytes(@buf[1u64..5u64], 4u64, false).bits == val);
+    assert_true(|vi|::encode_scalar_bytes(value, 4u64, true, @mutable buffer[1u64..5u64]));
+    assert_true(buffer[1u64] == 120u8 && buffer[4u64] == 18u8 && |vi|::decode_scalar_bytes(@buffer[1u64..5u64], 4u64, true).bits == value);
+    assert_true(|vi|::encode_scalar_bytes(value, 4u64, false, @mutable buffer[1u64..5u64]));
+    assert_true(buffer[1u64] == 18u8 && buffer[4u64] == 120u8 && |vi|::decode_scalar_bytes(@buffer[1u64..5u64], 4u64, false).bits == value);
     let odd: u128 = (171u128 << 64u128) | 4660u128;
-    assert_true(|vi|::encode_scalar_bytes(odd, 9u64, false, @mutable buf[1u64..10u64]));
-    assert_true(buf[1u64] == 171u8 && buf[8u64] == 18u8 && buf[9u64] == 52u8 && |vi|::decode_scalar_bytes(@buf[1u64..10u64], 9u64, false).bits == odd);
+    assert_true(|vi|::encode_scalar_bytes(odd, 9u64, false, @mutable buffer[1u64..10u64]));
+    assert_true(buffer[1u64] == 171u8 && buffer[8u64] == 18u8 && buffer[9u64] == 52u8 && |vi|::decode_scalar_bytes(@buffer[1u64..10u64], 9u64, false).bits == odd);
     let wide: u128 = (254u128 << 120u128) | odd;
-    assert_true(|vi|::encode_scalar_bytes(wide, 16u64, true, @mutable buf[1u64..17u64]));
-    assert_true(buf[1u64] == 52u8 && buf[9u64] == 171u8 && buf[16u64] == 254u8 && |vi|::decode_scalar_bytes(@buf[1u64..17u64], 16u64, true).bits == wide);
-    assert_true(|vi|::encode_scalar_bytes(wide, 16u64, false, @mutable buf[1u64..17u64]));
-    assert_true(buf[1u64] == 254u8 && buf[8u64] == 171u8 && buf[16u64] == 52u8 && |vi|::decode_scalar_bytes(@buf[1u64..17u64], 16u64, false).bits == wide);
-    assert_true(!|vi|::encode_scalar_bytes(0u128, 0u64, true, @mutable buf[0u64..0u64]));
-    assert_true(!|vi|::encode_scalar_bytes(0u128, 17u64, true, @mutable buf[0u64..17u64]));
-    assert_true(!|vi|::encode_scalar_bytes(0u128, 16u64, true, @mutable buf[1u64..16u64]));
-    assert_true(!|vi|::decode_scalar_bytes(@buf[1u64..17u64], 8u64, false).ok && !|vi|::decode_scalar_bytes(@buf[..], 18u64, true).ok);
-    assert_true(buf[0u64] == 7u8 && buf[1u64] == 254u8 && buf[16u64] == 52u8 && buf[17u64] == 9u8);
+    assert_true(|vi|::encode_scalar_bytes(wide, 16u64, true, @mutable buffer[1u64..17u64]));
+    assert_true(buffer[1u64] == 52u8 && buffer[9u64] == 171u8 && buffer[16u64] == 254u8 && |vi|::decode_scalar_bytes(@buffer[1u64..17u64], 16u64, true).bits == wide);
+    assert_true(|vi|::encode_scalar_bytes(wide, 16u64, false, @mutable buffer[1u64..17u64]));
+    assert_true(buffer[1u64] == 254u8 && buffer[8u64] == 171u8 && buffer[16u64] == 52u8 && |vi|::decode_scalar_bytes(@buffer[1u64..17u64], 16u64, false).bits == wide);
+    assert_true(!|vi|::encode_scalar_bytes(0u128, 0u64, true, @mutable buffer[0u64..0u64]));
+    assert_true(!|vi|::encode_scalar_bytes(0u128, 17u64, true, @mutable buffer[0u64..17u64]));
+    assert_true(!|vi|::encode_scalar_bytes(0u128, 16u64, true, @mutable buffer[1u64..16u64]));
+    assert_true(!|vi|::decode_scalar_bytes(@buffer[1u64..17u64], 8u64, false).ok && !|vi|::decode_scalar_bytes(@buffer[..], 18u64, true).ok);
+    assert_true(buffer[0u64] == 7u8 && buffer[1u64] == 254u8 && buffer[16u64] == 52u8 && buffer[17u64] == 9u8);
 }
 
 public machine test_replacement_receipt_sorted_validation()
@@ -257,9 +240,9 @@ public machine test_provider_ranges_bindings_and_empty_tables()
     let no_rcpt: [|ps|::CompletionReceiptRow; 0] = [];
     assert_true(|ps|::validate_replacement_receipts_sorted(@no_proj[..], 0u64, @no_rcpt[..], 0u64));
 
-    let regs: [|prof|::ResourceRegion; 0] = [];
-    assert_true(|rf|::check_complete_stable_read_supply(@regs[..], 0u64));
-    assert_true(!|rf|::check_complete_stable_read_supply(@regs[..], 8u64));
+    let registers: [|prof|::ResourceRegion; 0] = [];
+    assert_true(|rf|::check_complete_stable_read_supply(@registers[..], 0u64));
+    assert_true(!|rf|::check_complete_stable_read_supply(@registers[..], 8u64));
 
     assert_true(|run_ops|::empty_run_descriptor().length == 0u64);
 }
@@ -268,120 +251,18 @@ public machine test_provider_backing_unbounded_slices()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap {
     mutable primary_bytes: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     mutable secondary_bytes: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     mutable read_buffer: [u8; 24] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let payload: [u8; 20] = [
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8,
-        26u8,
-        27u8,
-        28u8,
-        29u8
+        10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8
     ];
 
     let primary_header: |pb|::BackingHeader = |pb|::new_backing_header(101u64, 30u64);
@@ -671,43 +552,43 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
     assert_true(state.span_count == 5u64 && state.segment_count == 120u64);
 
     machine push_twelve_vacancies(
-        cur: |rf|::FlatSegmentSpansState,
+        current: |rf|::FlatSegmentSpansState,
         sp: @mutable [|rf|::SegmentSpan],
         segs: @mutable [|rf|::PathSegment],
-        idx: u64
+        index: u64
     ) -> |rf|::FlatSegmentSpansState
-        requires idx <= 12u64
-        terminates by 12u64 - idx
+        requires index <= 12u64
+        terminates by 12u64 - index
         crashes? Trap {
-        transition idx < 12u64 {
-            false -> cur,
+        transition index < 12u64 {
+            false -> current,
             true -> {
                 mutable path_24: [|rf|::PathSegment; 24] = zero_value::<[|rf|::PathSegment; 24]>();
-                path_24[0u64] = |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 100u64 + idx };
-                let prep: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(cur, @sp[..], @segs[..], @path_24[..], |rf|::ACCESSOR_TAKE);
+                path_24[0u64] = |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 100u64 + index };
+                let prep: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(current, @sp[..], @segs[..], @path_24[..], |rf|::ACCESSOR_TAKE);
                 assert_true(prep.status == |rf|::RESIDENT_OK && prep.change.kind == |rf|::OCCUPANCY_TAKE);
-                let pushed: |rf|::FlatSpanMutationResult = |rf|::flat_spans_push(cur, sp, segs, @path_24[..]);
+                let pushed: |rf|::FlatSpanMutationResult = |rf|::flat_spans_push(current, sp, segs, @path_24[..]);
                 assert_true(pushed.status == |rf|::RESIDENT_OK);
-                push_twelve_vacancies(pushed.state, sp, segs, idx + 1u64)
+                push_twelve_vacancies(pushed.state, sp, segs, index + 1u64)
             }
         }
     }
 
     machine remove_interior_loop(
-        cur: |rf|::FlatSegmentSpansState,
+        current: |rf|::FlatSegmentSpansState,
         sp: @mutable [|rf|::SegmentSpan],
         segs: @mutable [|rf|::PathSegment],
         scr: @mutable [|rf|::PathSegment],
-        rem: u64
+        remaining: u64
     ) -> |rf|::FlatSegmentSpansState
-        terminates by rem
+        terminates by remaining
         crashes? Trap {
-        transition rem > 0u64 {
-            false -> cur,
+        transition remaining > 0u64 {
+            false -> current,
             true -> {
-                let res: |rf|::FlatSpanMutationResult = |rf|::flat_spans_swap_remove(cur, sp, segs, scr, 1u64);
-                assert_true(res.status == |rf|::RESIDENT_OK);
-                remove_interior_loop(res.state, sp, segs, scr, rem - 1u64)
+                let outcome: |rf|::FlatSpanMutationResult = |rf|::flat_spans_swap_remove(current, sp, segs, scr, 1u64);
+                assert_true(outcome.status == |rf|::RESIDENT_OK);
+                remove_interior_loop(outcome.state, sp, segs, scr, remaining - 1u64)
             }
         }
     }

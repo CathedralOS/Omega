@@ -197,7 +197,7 @@ public machine test_callback_settlement_and_registrar_imports(
     require_true(bufs.cb_placements[0u64].application_index == 0u32);
     require_true(bufs.cb_placements[0u64].has_private_materialization);
 
-    let reg: |cb|::InstalledInterruptRegistration = |cb|::InstalledInterruptRegistration {
+    let register: |cb|::InstalledInterruptRegistration = |cb|::InstalledInterruptRegistration {
         machine_id: 10u64,
         operation_id: 100u64,
         registrar_boundary: 30u64,
@@ -209,7 +209,7 @@ public machine test_callback_settlement_and_registrar_imports(
         callback_count: 1u64
     };
     let inst_ok: |cb|::CallbackPlacementOutcome = |cb|::settle_installed_callback_placements(
-        reg,
+        register,
         1u32,
         @bufs.cb_apps[..],
         2u64,
@@ -1138,7 +1138,7 @@ public machine test_wired_all_proposal_entrypoints(
 }
 
 machine fill_unbounded_callbacks(
-    idx: u64,
+    index: u64,
     count: u64,
     apps: @mutable [|cb|::CallbackApplicationSummary],
     ops: @mutable [|cb|::TerminalOpEntry],
@@ -1147,7 +1147,7 @@ machine fill_unbounded_callbacks(
     occs: @mutable [|cb|::CallbackRegistrarOccurrence],
     ext_rows: @mutable [|cb|::ExternalImportRow]
 )
-    requires idx <= count
+    requires index <= count
         && count <= apps.length
         && count <= ops.length
         && count <= sels.length
@@ -1155,11 +1155,11 @@ machine fill_unbounded_callbacks(
         && count <= occs.length
         && count <= ext_rows.length
         && count <= 24u64
-    terminates by count - idx {
-    transition (idx >= count) {
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            let ordinal: u32 = match idx {
+            let ordinal: u32 = match index {
                 0u64 -> 100u32,
                 1u64 -> 101u32,
                 2u64 -> 102u32,
@@ -1186,18 +1186,18 @@ machine fill_unbounded_callbacks(
                 _ -> 123u32
             };
             let app_idx: u32 = ordinal - 100u32;
-            let reg_op: u64 = 1000u64 + idx;
-            let boundary_id: u64 = 2000u64 + idx;
-            let req_hash: u64 = 0xAA00u64 + idx;
-            let sel_req_hash: u64 = 0xBB00u64 + idx;
-            let reg_abi_hash: u64 = 0x3300u64 + idx;
-            let commit_hash: u64 = 0x9900u64 + idx;
-            let fp_hash: u64 = 0x7700u64 + idx;
-            apps[idx] = |cb|::CallbackApplicationSummary {
+            let reg_op: u64 = 1000u64 + index;
+            let boundary_id: u64 = 2000u64 + index;
+            let req_hash: u64 = 0xAA00u64 + index;
+            let sel_req_hash: u64 = 0xBB00u64 + index;
+            let reg_abi_hash: u64 = 0x3300u64 + index;
+            let commit_hash: u64 = 0x9900u64 + index;
+            let fp_hash: u64 = 0x7700u64 + index;
+            apps[index] = |cb|::CallbackApplicationSummary {
                 application_index: app_idx,
                 static_machine_ordinal: ordinal,
                 requirement_hash: req_hash,
-                contract_commitment: 0xCC00u64 + idx,
+                contract_commitment: 0xCC00u64 + index,
                 registrar_machine: 10u64,
                 registrar_op: reg_op,
                 entry_admitted: true,
@@ -1206,13 +1206,13 @@ machine fill_unbounded_callbacks(
                 inbound_abi_hash: 0x1111u64,
                 calling_owner_hash: 0x2222u64
             };
-            ops[idx] = |cb|::TerminalOpEntry {
+            ops[index] = |cb|::TerminalOpEntry {
                 machine_id: 10u64,
                 operation_id: reg_op,
                 kind: |cb|::CB_OP_BOUNDARY_CALL,
                 boundary_id: boundary_id
             };
-            sels[idx] = |cb|::RegistrarSelectionInfo {
+            sels[index] = |cb|::RegistrarSelectionInfo {
                 boundary_id: boundary_id,
                 requirement_hash: sel_req_hash,
                 selected_requirement_hash: sel_req_hash,
@@ -1222,17 +1222,17 @@ machine fill_unbounded_callbacks(
                 expected_commitment: commit_hash,
                 expected_report_fingerprint: fp_hash
             };
-            calling[idx + 1u64] = |cb|::CallingAppSummary {
+            calling[index + 1u64] = |cb|::CallingAppSummary {
                 abi_hash: reg_abi_hash,
                 target_id: 1u32,
-                calling_owner_hash: 0x8800u64 + idx,
+                calling_owner_hash: 0x8800u64 + index,
                 has_calling_owner: true,
                 commitment: commit_hash,
                 report_fingerprint: fp_hash,
                 dispatch_only_formal: false,
                 callback_context_closed: true,
                 has_materializations: true,
-                binder_id: 1u64 + idx,
+                binder_id: 1u64 + index,
                 binder_static_ordinal: ordinal,
                 binder_requirement_hash: req_hash,
                 destination_kind: |cb|::CB_DEST_FIELD,
@@ -1240,22 +1240,22 @@ machine fill_unbounded_callbacks(
                 param_origin_matches: true,
                 param_geometry_matches: true,
                 field_layout_matches: true,
-                timer_slot_commitment: 0xD000u64 + idx,
-                timer_slot_encoding: 0xE000u64 + idx
+                timer_slot_commitment: 0xD000u64 + index,
+                timer_slot_encoding: 0xE000u64 + index
             };
-            occs[idx] = |cb|::CallbackRegistrarOccurrence {
-                placement_index: idx,
+            occs[index] = |cb|::CallbackRegistrarOccurrence {
+                placement_index: index,
                 registrar_machine: 10u64,
                 terminal_operation: reg_op
             };
-            ext_rows[idx] = |cb|::ExternalImportRow {
+            ext_rows[index] = |cb|::ExternalImportRow {
                 requirement_hash: sel_req_hash,
                 is_import: true,
                 abi_hash: reg_abi_hash,
                 abi_match_count: 1u32,
                 applied_commitment: 0u64
             };
-            fill_unbounded_callbacks(idx + 1u64, count, apps, ops, sels, calling, occs, ext_rows)
+            fill_unbounded_callbacks(index + 1u64, count, apps, ops, sels, calling, occs, ext_rows)
         }
     }
 }

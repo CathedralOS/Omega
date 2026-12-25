@@ -5,20 +5,20 @@
 // `requires` would infer the bound its sum needs from its callers instead
 // (state_contracts.md, "Private entry inference").
 machine add(
-    a: u64,
-    b: u64
+    first: u64,
+    second: u64
 ) -> u64
     requires true {
-    let left: u64 = a;
-    let right: u64 = b;
+    let left: u64 = first;
+    let right: u64 = second;
     left + right
 }
 
 machine probe(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    add(a, b)
+    add(left, right)
 }
 
 machine main()

@@ -86,16 +86,16 @@ machine bytes_equal(
     machine scan(
         left_bytes: @[u8],
         right_bytes: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires left_bytes.length == right_bytes.length && idx <= left_bytes.length
-        terminates by left_bytes.length - idx
+        requires left_bytes.length == right_bytes.length && index <= left_bytes.length
+        terminates by left_bytes.length - index
         reaches none {
-        transition idx >= left_bytes.length {
+        transition index >= left_bytes.length {
             true -> true,
             false ->
-                match left_bytes[idx] == right_bytes[idx] {
-                    true -> scan(left_bytes, right_bytes, idx + 1u64),
+                match left_bytes[index] == right_bytes[index] {
+                    true -> scan(left_bytes, right_bytes, index + 1u64),
                     false -> false
                 }
         }
@@ -131,16 +131,16 @@ machine write_int_const(
     op_id: u64,
     value_id: u64,
     scalar_type: |places|::ScalarTypeWire,
-    val: i64
+    value: i64
 ) {
-    let hi: u64 = match val < 0i64 {
+    let hi: u64 = match value < 0i64 {
         true -> 18446744073709551615u64,
         false -> 0u64
     };
     write_op_scalar(writer, buffer, op_id, value_id, scalar_type);
     _ = |wire|::write_u8(writer, buffer, 1u8);
     _ = |wire|::write_u8(writer, buffer, 2u8);
-    _ = |wire|::write_u64(writer, buffer, i64_to_u64_bits(val));
+    _ = |wire|::write_u64(writer, buffer, i64_to_u64_bits(value));
     _ = |wire|::write_u64(writer, buffer, hi);
     write_trailer(writer, buffer);
 }
@@ -257,7 +257,7 @@ machine step_loop(
 machine make_semantic_bytes_place(
     vm: @mutable |st|::InterpreterState,
     offset: u64,
-    len: u64
+    length: u64
 ) -> |st|::PlaceBinding {
     |st|::PlaceBinding {
         access: |tags|::ACCESS_SHARED_BORROW,
@@ -266,8 +266,8 @@ machine make_semantic_bytes_place(
         root_id: |st|::fresh_root_id(vm),
         type_id: 22u64,
         offset: offset,
-        len: len,
-        cap: len,
+        len: length,
+        cap: length,
         path: |st|::empty_path()
     }
 }
@@ -324,16 +324,16 @@ machine run_openat_call(
     register_machine_row(bufs, 900u64, 10u64, empty_off, blocks_off, writer.offset);
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
-    let len: u64 = writer.offset;
-    transition len <= 4096u64 {
+    let byte_length: u64 = writer.offset;
+    transition byte_length <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..len], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let p_place: |st|::PlaceBinding = make_semantic_bytes_place(@mutable bufs.vm, path_off, path.length);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, p_place));
-            step_loop(@bufs.semantic[0u64..len], @summary, @bufs.tables, @mutable bufs.vm)
+            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm)
         }
     }
 }
@@ -341,7 +341,7 @@ machine run_openat_call(
 machine run_read_call(
     bufs: @mutable |fixtures|::EngineTestBufs,
     fd: i64,
-    cap: u64
+    capacity: u64
 ) -> |eng|::RunEvent
     terminates?
     crashes? Trap {
@@ -366,16 +366,16 @@ machine run_read_call(
     register_machine_row(bufs, 901u64, 10u64, empty_off, blocks_off, writer.offset);
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
-    let len: u64 = writer.offset;
-    transition len <= 4096u64 {
+    let length: u64 = writer.offset;
+    transition length <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..len], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            let out_place: |st|::PlaceBinding = make_writable_bytes_place(@mutable bufs.vm, cap);
+            expect_true(|eng|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            let out_place: |st|::PlaceBinding = make_writable_bytes_place(@mutable bufs.vm, capacity);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, out_place));
-            step_loop(@bufs.semantic[0u64..len], @summary, @bufs.tables, @mutable bufs.vm)
+            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @mutable bufs.vm)
         }
     }
 }
@@ -410,16 +410,16 @@ machine run_write_call(
     register_machine_row(bufs, 902u64, 10u64, empty_off, blocks_off, writer.offset);
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
-    let len: u64 = writer.offset;
-    transition len <= 4096u64 {
+    let byte_length: u64 = writer.offset;
+    transition byte_length <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..len], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let d_place: |st|::PlaceBinding = make_semantic_bytes_place(@mutable bufs.vm, data_off, data.length);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, d_place));
-            step_loop(@bufs.semantic[0u64..len], @summary, @bufs.tables, @mutable bufs.vm)
+            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm)
         }
     }
 }
@@ -450,14 +450,14 @@ machine run_close_call(
     register_machine_row(bufs, 903u64, 10u64, empty_off, blocks_off, writer.offset);
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
-    let len: u64 = writer.offset;
-    transition len <= 4096u64 {
+    let length: u64 = writer.offset;
+    transition length <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..len], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            step_loop(@bufs.semantic[0u64..len], @summary, @bufs.tables, @mutable bufs.vm)
+            expect_true(|eng|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @mutable bufs.vm)
         }
     }
 }

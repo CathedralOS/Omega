@@ -144,44 +144,14 @@ public machine test_recast_storage_nested_erased_and_lifo_order()
         |rc|::MemberField { type_ref: 6u32, is_erased: false }
     ];
     mutable visited: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     mutable pending: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     mutable out_storage: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let res: |rc|::RecastOutcome = |rc|::collect_recast_storage(
+    let outcome: |rc|::RecastOutcome = |rc|::collect_recast_storage(
         @nodes[..],
         @members[..],
         0u32,
@@ -189,9 +159,9 @@ public machine test_recast_storage_nested_erased_and_lifo_order()
         @mutable pending[..],
         @mutable out_storage[..]
     );
-    assert_eq_u8(res.status, |rc|::RECAST_OK);
+    assert_eq_u8(outcome.status, |rc|::RECAST_OK);
     // LIFO member order: 100 -> 300 (last non-erased) -> 200 (first non-erased). 999 skipped.
-    assert_eq_u64(res.count, 3u64);
+    assert_eq_u64(outcome.count, 3u64);
     assert_eq_u32(out_storage[0u64], 100u32);
     assert_eq_u32(out_storage[1u64], 300u32);
     assert_eq_u32(out_storage[2u64], 200u32);
@@ -278,7 +248,7 @@ public machine test_recast_storage_cycles_and_unplannable_stop()
     mutable pending: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable out_storage: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let res: |rc|::RecastOutcome = |rc|::collect_recast_storage(
+    let outcome: |rc|::RecastOutcome = |rc|::collect_recast_storage(
         @nodes[..],
         @members[..],
         0u32,
@@ -286,23 +256,23 @@ public machine test_recast_storage_cycles_and_unplannable_stop()
         @mutable pending[..],
         @mutable out_storage[..]
     );
-    assert_eq_u8(res.status, |rc|::RECAST_OK);
-    assert_eq_u64(res.count, 1u64);
+    assert_eq_u8(outcome.status, |rc|::RECAST_OK);
+    assert_eq_u64(outcome.count, 1u64);
     assert_eq_u32(out_storage[0u64], 50u32);
 }
 
 machine fill_constrained_chain_150(
     nodes: @mutable [|rc|::TypeRefNode],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 151u64 && idx <= 150u64
-    terminates by 150u64 - idx {
-    transition idx < 150u64 {
+    requires nodes.length == 151u64 && index <= 150u64
+    terminates by 150u64 - index {
+    transition index < 150u64 {
         false -> {},
         true -> {
-            nodes[idx] = |rc|::TypeRefNode {
+            nodes[index] = |rc|::TypeRefNode {
                 kind: |rc|::KIND_CONSTRAINED,
-                inner: (idx + 1u64) as u32,
+                inner: (index + 1u64) as u32,
                 member_start: 0u32,
                 member_count: 0u32,
                 has_layout_storage: false,
@@ -310,7 +280,7 @@ machine fill_constrained_chain_150(
                 semantic_type: 0u32,
                 storage_id: 0u32
             };
-            fill_constrained_chain_150(nodes, idx + 1u64)
+            fill_constrained_chain_150(nodes, index + 1u64)
         }
     }
 }
@@ -318,15 +288,15 @@ machine fill_constrained_chain_150(
 machine fill_wide_recast_160(
     nodes: @mutable [|rc|::TypeRefNode],
     members: @mutable [|rc|::MemberField],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 162u64 && members.length == 160u64 && idx <= 160u64
-    terminates by 160u64 - idx {
-    transition idx < 160u64 {
+    requires nodes.length == 162u64 && members.length == 160u64 && index <= 160u64
+    terminates by 160u64 - index {
+    transition index < 160u64 {
         false -> {},
         true -> {
-            let n_idx: u64 = idx + 1u64;
-            members[idx] = |rc|::MemberField { type_ref: n_idx as u32, is_erased: false };
+            let n_idx: u64 = index + 1u64;
+            members[index] = |rc|::MemberField { type_ref: n_idx as u32, is_erased: false };
             nodes[n_idx] = |rc|::TypeRefNode {
                 kind: |rc|::KIND_OTHER,
                 inner: 0u32,
@@ -335,9 +305,9 @@ machine fill_wide_recast_160(
                 has_layout_storage: true,
                 can_be_planned: true,
                 semantic_type: 161u32,
-                storage_id: (1000u64 + idx) as u32
+                storage_id: (1000u64 + index) as u32
             };
-            fill_wide_recast_160(nodes, members, idx + 1u64)
+            fill_wide_recast_160(nodes, members, index + 1u64)
         }
     }
 }

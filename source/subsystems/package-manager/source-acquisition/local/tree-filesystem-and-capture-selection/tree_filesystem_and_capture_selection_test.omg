@@ -147,12 +147,12 @@ public machine test_shared_budget_and_worker_batching()
     assert_eq_u64(u3.status, |tfcs|::BUDGET_ERR_TOO_MANY_FILES);
 
     // Reserve file bytes returns remaining before addition
-    let r1: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(u2.state, 200u64);
-    assert_eq_u64(r1.status, |tfcs|::BUDGET_OK);
-    assert_eq_u64(r1.remaining_bytes, 500u64);
-    assert_eq_u64(r1.state.captured_bytes, 200u64);
+    let second_value: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(u2.state, 200u64);
+    assert_eq_u64(second_value.status, |tfcs|::BUDGET_OK);
+    assert_eq_u64(second_value.remaining_bytes, 500u64);
+    assert_eq_u64(second_value.state.captured_bytes, 200u64);
 
-    let r2: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(r1.state, 301u64);
+    let r2: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(second_value.state, 301u64);
     assert_eq_u64(r2.status, |tfcs|::BUDGET_ERR_TOO_MANY_BYTES);
 
     // Worker selection & batch counts
@@ -201,15 +201,15 @@ public machine test_scoped_path_table_tail_fast_path_and_binary_search()
     mutable count: u64 = 0u64;
 
     // Ascending insertions hit O(1) tail fast path.
-    let r0: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 0u64, 1u64, true);
-    assert_true(r0.status == |tfcs|::SCOPED_INSERT_OK);
-    assert_eq_u64(r0.slot_index, 0u64);
-    count = r0.new_count;
+    let first_value: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 0u64, 1u64, true);
+    assert_true(first_value.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(first_value.slot_index, 0u64);
+    count = first_value.new_count;
 
-    let r1: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 1u64, 3u64, true);
-    assert_true(r1.status == |tfcs|::SCOPED_INSERT_OK);
-    assert_eq_u64(r1.slot_index, 1u64);
-    count = r1.new_count;
+    let second_value: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 1u64, 3u64, true);
+    assert_true(second_value.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(second_value.slot_index, 1u64);
+    count = second_value.new_count;
 
     let r2: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 4u64, 12u64, false);
     assert_true(r2.status == |tfcs|::SCOPED_INSERT_OK);
@@ -256,35 +256,35 @@ public machine test_scoped_path_table_tail_fast_path_and_binary_search()
 
 machine fill_normal_components_loop(
     kinds: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= kinds.length
-    terminates by kinds.length - idx {
-    transition (idx >= kinds.length) {
+    requires index <= kinds.length
+    terminates by kinds.length - index {
+    transition (index >= kinds.length) {
         true -> {},
         false -> {
-            kinds[idx] = |tfcs|::COMP_NORMAL;
-            fill_normal_components_loop(kinds, idx + 1u64)
+            kinds[index] = |tfcs|::COMP_NORMAL;
+            fill_normal_components_loop(kinds, index + 1u64)
         }
     }
 }
 
 machine fill_scoped_arena_loop(
     arena: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires idx <= 33u64
+    requires index <= 33u64
     requires arena.length >= 132u64
-    terminates by 33 - idx {
-    transition (idx >= 33u64) {
+    terminates by 33 - index {
+    transition (index >= 33u64) {
         true -> {},
         false -> {
-            let off: u64 = idx * 4u64;
-            arena[off] = 112u8; // 'p'
-            arena[off + 1u64] = (48u64 + (idx / 10u64)) as u8;
-            arena[off + 2u64] = (48u64 + (idx % 10u64)) as u8;
-            arena[off + 3u64] = 47u8; // '/'
-            fill_scoped_arena_loop(arena, idx + 1u64)
+            let offset: u64 = index * 4u64;
+            arena[offset] = 112u8; // 'p'
+            arena[offset + 1u64] = (48u64 + (index / 10u64)) as u8;
+            arena[offset + 2u64] = (48u64 + (index % 10u64)) as u8;
+            arena[offset + 3u64] = 47u8; // '/'
+            fill_scoped_arena_loop(arena, index + 1u64)
         }
     }
 }
@@ -292,24 +292,24 @@ machine fill_scoped_arena_loop(
 machine insert_ascending_scoped_loop(
     arena: @[u8],
     entries: @mutable [|tfcs|::ScopedPathSlice],
-    idx: u64,
+    index: u64,
     limit: u64,
     count: u64
 ) -> u64
     requires arena.length >= 132u64
     requires limit <= 32u64
-    requires idx <= limit
+    requires index <= limit
     requires count <= entries.length
     ensures result <= entries.length
-    terminates by limit - idx
+    terminates by limit - index
     crashes? Trap {
-    transition (idx >= limit) {
+    transition (index >= limit) {
         true -> count,
         false -> {
-            let off: u64 = idx * 4u64;
-            let res: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(arena, entries, count, off, 3u64, idx % 2u64 == 0u64);
-            assert_true(res.status == |tfcs|::SCOPED_INSERT_OK);
-            insert_ascending_scoped_loop(arena, entries, idx + 1u64, limit, res.new_count)
+            let offset: u64 = index * 4u64;
+            let outcome: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(arena, entries, count, offset, 3u64, index % 2u64 == 0u64);
+            assert_true(outcome.status == |tfcs|::SCOPED_INSERT_OK);
+            insert_ascending_scoped_loop(arena, entries, index + 1u64, limit, outcome.new_count)
         }
     }
 }

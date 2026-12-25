@@ -43,10 +43,10 @@ public machine test_region_resolution_and_storage_paths()
     };
 
     // Transitive substitution resolves p0 -> p1 -> fixed(7).
-    let res: |rl|::RegionResolveResult = |rl|::resolve_region(r_p0, @subs[..], 2u64);
-    assert_true(res.status == |rl|::rl_ok());
-    assert_true(res.known);
-    assert_true(|rl|::region_key_eq(res.region, r_fix));
+    let outcome: |rl|::RegionResolveResult = |rl|::resolve_region(r_p0, @subs[..], 2u64);
+    assert_true(outcome.status == |rl|::rl_ok());
+    assert_true(outcome.known);
+    assert_true(|rl|::region_key_eq(outcome.region, r_fix));
 
     // Unresolved inference variable returns known=false.
     let res_var: |rl|::RegionResolveResult = |rl|::resolve_region(r_var, @subs[..], 2u64);
@@ -121,11 +121,11 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     types[4u64].field_ids[0u64] = 1u64;
     types[4u64].field_types[0u64] = 0u64;
 
-    let r0: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 0u64);
-    let r1: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 1u64);
-    mutable regs: [|rl|::RegionKey; 4];
-    regs[0u64] = r0;
-    regs[1u64] = r1;
+    let first_register: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 0u64);
+    let second_register: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 1u64);
+    mutable registers: [|rl|::RegionKey; 4];
+    registers[0u64] = first_register;
+    registers[1u64] = second_register;
 
     mutable stack: [|rl|::WorkFrame; 16];
     mutable members: [|rl|::MemberEntry; 8];
@@ -134,7 +134,7 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     let req_sum: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
         @types[..],
         3u64,
-        @regs[..],
+        @registers[..],
         2u64,
         true,
         true,
@@ -145,7 +145,7 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     assert_true(req_sum.known);
     assert_true(req_sum.saw_borrowing_opaque);
     assert_true(req_sum.member_count == 1u64);
-    assert_true(|rl|::region_key_eq(members[0u64].region, r0));
+    assert_true(|rl|::region_key_eq(members[0u64].region, first_register));
     assert_true(members[0u64].path.seg_kind[0u64] == |rl|::seg_case());
     assert_true(members[0u64].path.seg_id[0u64] == 10u64);
 
@@ -153,7 +153,7 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     let ord_sum: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
         @types[..],
         3u64,
-        @regs[..],
+        @registers[..],
         2u64,
         false,
         false,
@@ -168,7 +168,7 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     let inp_sum: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
         @types[..],
         3u64,
-        @regs[..],
+        @registers[..],
         2u64,
         false,
         true,
@@ -184,7 +184,7 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     let erased_rec: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
         @types[..],
         4u64,
-        @regs[..],
+        @registers[..],
         1u64,
         false,
         false,
@@ -194,7 +194,7 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     assert_true(erased_rec.status == |rl|::rl_ok());
     assert_true(erased_rec.known);
     assert_true(erased_rec.member_count == 1u64);
-    assert_true(|rl|::region_key_eq(members[0u64].region, r0));
+    assert_true(|rl|::region_key_eq(members[0u64].region, first_register));
     assert_true(members[0u64].access == |rl|::access_shared());
 }
 
@@ -366,27 +366,27 @@ public machine test_result_lifetimes_and_views_entrypoints_wiring()
 
 machine fill_sub_chain(
     subs: @mutable [|rl|::RegionSubEntry],
-    idx: u64,
+    index: u64,
     count: u64,
     terminal: |rl|::RegionKey
 )
     requires count <= subs.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            let next_target: |rl|::RegionKey = match idx + 1u64 == count {
+            let next_target: |rl|::RegionKey = match index + 1u64 == count {
                 true -> terminal,
-                false -> |rl|::make_region_param(5u32, 1u32, idx + 1u64)
+                false -> |rl|::make_region_param(5u32, 1u32, index + 1u64)
             };
-            subs[idx] = |rl|::RegionSubEntry {
+            subs[index] = |rl|::RegionSubEntry {
                 param_arena: 5u32,
                 param_gen: 1u32,
-                param_ordinal: idx,
+                param_ordinal: index,
                 target: next_target
             };
-            fill_sub_chain(subs, idx + 1u64, count, terminal)
+            fill_sub_chain(subs, index + 1u64, count, terminal)
         }
     }
 }
@@ -440,63 +440,63 @@ machine init_deep_spine_levels(
 machine fill_ref_output_slots_and_inputs(
     slots: @mutable [|rl|::OutputSlotInput],
     inputs: @mutable [|rl|::InputDependency],
-    idx: u64,
+    index: u64,
     slot_count: u64
 )
     requires slot_count <= 1000u64
     requires slot_count <= slots.length
     requires slot_count + slot_count <= inputs.length
-    requires idx <= slot_count
-    terminates by slot_count - idx {
-    match idx == slot_count {
+    requires index <= slot_count
+    terminates by slot_count - index {
+    match index == slot_count {
         true -> {},
         false -> {
-            let reg: |rl|::RegionKey = |rl|::make_region_param(9u32, 1u32, idx);
+            let register: |rl|::RegionKey = |rl|::make_region_param(9u32, 1u32, index);
             let slot_path: |rl|::StructuralPath = |rl|::path_push(
-                |rl|::path_push(|rl|::empty_path(), |rl|::seg_field(), idx + 1u64),
+                |rl|::path_push(|rl|::empty_path(), |rl|::seg_field(), index + 1u64),
                 |rl|::seg_fixed_index(),
-                idx
+                index
             );
             let fam_path: |rl|::StructuralPath = |rl|::declared_storage_path(slot_path);
-            slots[idx] = |rl|::OutputSlotInput {
-                position: idx,
+            slots[index] = |rl|::OutputSlotInput {
+                position: index,
                 path: slot_path,
                 formal_access: |rl|::access_mutable(),
                 descriptor_access: |rl|::access_shared()
             };
-            inputs[idx] = |rl|::InputDependency {
-                region: reg,
+            inputs[index] = |rl|::InputDependency {
+                region: register,
                 is_stored: true,
-                arg_index: idx,
+                arg_index: index,
                 access: |rl|::access_write_only(),
                 path: fam_path
             };
-            inputs[slot_count + idx] = |rl|::InputDependency {
-                region: reg,
+            inputs[slot_count + index] = |rl|::InputDependency {
+                region: register,
                 is_stored: false,
-                arg_index: slot_count + idx,
+                arg_index: slot_count + index,
                 access: |rl|::access_shared(),
                 path: |rl|::empty_path()
             };
-            fill_ref_output_slots_and_inputs(slots, inputs, idx + 1u64, slot_count)
+            fill_ref_output_slots_and_inputs(slots, inputs, index + 1u64, slot_count)
         }
     }
 }
 
 machine check_ref_outputs(
     entries: @[|rl|::RefOutputEntry],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> true,
         false ->
-            match entries[idx].position == idx && entries[idx].access == |rl|::access_shared() && entries[idx].dep_count == 1u64 {
+            match entries[index].position == index && entries[index].access == |rl|::access_shared() && entries[index].dep_count == 1u64 {
                 false -> false,
-                true -> check_ref_outputs(entries, idx + 1u64, count)
+                true -> check_ref_outputs(entries, index + 1u64, count)
             }
     }
 }
@@ -530,11 +530,11 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     types[1u64].child_type = 0u64;
     init_deep_spine_levels(@mutable types[..], 0u64, 6u64);
 
-    let r0: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 0u64);
-    let r1: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 1u64);
+    let first_register: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 0u64);
+    let second_register: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 1u64);
     let r2: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 2u64);
     let r3: |rl|::RegionKey = |rl|::make_region_param(7u32, 1u32, 3u64);
-    let root_regs: [|rl|::RegionKey; 4] = [r0, r1, r2, r3];
+    let root_regs: [|rl|::RegionKey; 4] = [first_register, second_register, r2, r3];
 
     // Dirty caller-owned stack and output buffers must be overwritten cleanly.
     mutable stack_buf: [|rl|::WorkFrame; 32];
@@ -558,8 +558,8 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     assert_true(walk_ok.known);
     assert_true(walk_ok.member_count == 22u64);
     // Deepest level-0 leaves emit r0, r1, r2, r3 first, then unwind levels 1..6 (r1, r2, r3 each).
-    assert_true(|rl|::region_key_eq(member_buf[0u64].region, r0));
-    assert_true(|rl|::region_key_eq(member_buf[1u64].region, r1));
+    assert_true(|rl|::region_key_eq(member_buf[0u64].region, first_register));
+    assert_true(|rl|::region_key_eq(member_buf[1u64].region, second_register));
     assert_true(|rl|::region_key_eq(member_buf[2u64].region, r2));
     assert_true(|rl|::region_key_eq(member_buf[3u64].region, r3));
     assert_true(|rl|::region_key_eq(member_buf[20u64].region, r2));

@@ -60,9 +60,9 @@ public machine test_canonical_fixed_reads_and_entry_bindings()
         |base|::PathSegment { kind: 0u64, payload: 0u64 },
         |base|::PathSegment { kind: 0u64, payload: 0u64 }
     ];
-    let res: |base|::FixedSegmentsResult = |base|::fixed_read_segments(@projs[..], @mutable out_segs[..]);
-    assert_true(res.valid);
-    assert_true(res.written == 3u64);
+    let outcome: |base|::FixedSegmentsResult = |base|::fixed_read_segments(@projs[..], @mutable out_segs[..]);
+    assert_true(outcome.valid);
+    assert_true(outcome.written == 3u64);
     assert_true(out_segs[0u64].kind == |base|::SEG_FIELD && out_segs[0u64].payload == 2u64);
     assert_true(out_segs[1u64].kind == |base|::SEG_REFERENT);
     assert_true(out_segs[2u64].kind == |base|::SEG_FIXED_INDEX && out_segs[2u64].payload == 7u64);
