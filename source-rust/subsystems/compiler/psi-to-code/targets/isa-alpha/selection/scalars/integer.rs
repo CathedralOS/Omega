@@ -1142,7 +1142,7 @@ impl Selector<'_> {
             .map(|idx| self.known_constants[idx].1)
     }
 
-    fn shift_left_const(&mut self, shift_amount: u8) {
+    pub(super) fn shift_left_const(&mut self, shift_amount: u8) {
         if shift_amount == 0 {
             return;
         }
@@ -1153,7 +1153,7 @@ impl Selector<'_> {
         ]);
     }
 
-    fn shift_right_const(&mut self, shift_amount: u8, signed: bool) {
+    pub(super) fn shift_right_const(&mut self, shift_amount: u8, signed: bool) {
         if shift_amount == 0 {
             return;
         }

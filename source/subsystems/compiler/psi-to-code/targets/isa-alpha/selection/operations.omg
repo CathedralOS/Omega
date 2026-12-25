@@ -659,7 +659,7 @@ machine emit_shift_64_binary(
 // Kind: 0 = SHL, 1 = SHR_U, 2 = SHR_S. Reduces count modulo 64 into `[0, 63]`
 // using non-negative `MOD 64`, then shifts in O(log n) via 6 binary steps;
 // `SHR_U` peels bit 63 on step 1; `SHR_S` uses `x >>_s c == ~((~x) >>_u c)`.
-machine shift_64(
+public machine shift_64(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     kind: u8
