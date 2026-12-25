@@ -43,10 +43,21 @@ impl Selector<'_> {
         if self.is_wide_value(left) || self.is_wide_value(right) {
             return self.wide_compare(predicate, types, result, left, right);
         }
+        if left == right {
+            self.code.push(Instruction::Imm(
+                Value(result),
+                u64::from(matches!(
+                    predicate,
+                    Comparison::Equal | Comparison::LessOrEqual
+                )),
+            ));
+            return Ok(());
+        }
         let equal = predicate == Comparison::Equal;
         let invert = predicate == Comparison::LessOrEqual;
         let done = self.label();
         let (mut left_register, mut right_register) = (Value(left), Value(right));
+        let mut mixed_signedness = false;
 
         if let [
             ClosedScalarType::Integer(left_type),
@@ -56,6 +67,7 @@ impl Selector<'_> {
             let left_signed = left_type.as_checking().sign() == IntegerSign::Signed;
             let right_signed = right_type.as_checking().sign() == IntegerSign::Signed;
             if left_signed != right_signed {
+                mixed_signedness = true;
                 // A negative signed operand orders before every unsigned value.
                 // Otherwise compare the original bits as unsigned.
                 let negative = if left_signed {
@@ -86,7 +98,13 @@ impl Selector<'_> {
         self.code
             .push(Instruction::Imm(AUXILIARY, u64::from(!invert)));
         self.code.push(if equal {
-            Instruction::JumpEqual(left_register, right_register, done)
+            if !mixed_signedness && self.known_constant(right) == Some(0) {
+                Instruction::JumpZero(left_register, done)
+            } else if !mixed_signedness && self.known_constant(left) == Some(0) {
+                Instruction::JumpZero(right_register, done)
+            } else {
+                Instruction::JumpEqual(left_register, right_register, done)
+            }
         } else if invert {
             Instruction::JumpLess(right_register, left_register, done)
         } else {
@@ -148,10 +166,30 @@ impl Selector<'_> {
                         .push(Instruction::Mov(Value(result), Value(right)));
                     return Ok(());
                 }
+                if right_const == Some(2) || left_const == Some(2) {
+                    let doubled = if right_const == Some(2) { left } else { right };
+                    self.code.extend([
+                        Instruction::Mov(SCRATCH, Value(doubled)),
+                        Instruction::Add(SCRATCH, SCRATCH),
+                    ]);
+                    if bits < 64 && wrapping {
+                        self.wrap(bits, signed);
+                    }
+                    self.code.push(Instruction::Mov(Value(result), SCRATCH));
+                    return Ok(());
+                }
             }
             Operator::Divide => {
                 if right_const == Some(1) {
                     self.code.push(Instruction::Mov(Value(result), Value(left)));
+                    return Ok(());
+                }
+                if bits == 64 && signed && right_const == Some(u64::MAX) {
+                    self.code.extend([
+                        Instruction::Imm(SCRATCH, 0),
+                        Instruction::Sub(SCRATCH, Value(left)),
+                        Instruction::Mov(Value(result), SCRATCH),
+                    ]);
                     return Ok(());
                 }
                 if bits == 64
@@ -168,7 +206,8 @@ impl Selector<'_> {
                 }
             }
             Operator::Remainder => {
-                if right_const == Some(1) {
+                if right_const == Some(1) || (bits == 64 && signed && right_const == Some(u64::MAX))
+                {
                     self.code.push(Instruction::Imm(Value(result), 0));
                     return Ok(());
                 }
@@ -199,6 +238,8 @@ impl Selector<'_> {
                 self.code
                     .push(Instruction::Mov(RIGHT_SCRATCH, Value(right)));
                 self.div_rem_u64(operator == Operator::Remainder);
+            } else if right_const.is_some_and(|divisor| divisor != u64::MAX && divisor != 0) {
+                self.code.push(instruction);
             } else {
                 // Alpha traps on MIN / -1 and MIN % -1. Omega wrapping division
                 // negates modulo 2^64, and even an exact remainder is zero.
