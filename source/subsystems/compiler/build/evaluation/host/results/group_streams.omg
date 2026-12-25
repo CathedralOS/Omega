@@ -15,9 +15,71 @@ public data Slot [copy] {
     length: u64;
 }
 
+// An in-flight fixture and the packed expectations use the same byte
+// storage. Only a complete snapshot may replace a registered stream.
+public data Payload [linear] {
+    buffer: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data PayloadOutcome {
+    case Ok(payload: Payload);
+    case Failed;
+}
+
+machine reserve_payload(
+    capacity: u64
+) -> PayloadOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<u8>(capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PayloadOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> PayloadOutcome::Ok { payload: Payload { buffer: move buffer } }
+    }
+}
+
+public machine release_payload(
+    payload: Payload
+)
+    reaches |vm|::OsPageMemory {
+    let { buffer } = move payload;
+    |dynamic_buffer|::release::<u8>(move buffer);
+}
+
+machine resize_payload(
+    payload: @mutable Payload,
+    length: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable payload.buffer, length)
+}
+
+public machine allocate_snapshot(
+    length: u64
+) -> PayloadOutcome
+    reaches |vm|::OsPageMemory {
+    transition reserve_payload(length) {
+        PayloadOutcome::Failed -> PayloadOutcome::Failed,
+        PayloadOutcome::Ok { payload } -> {
+            mutable snapshot: Payload = move payload;
+            transition resize_payload(@mutable snapshot, length) {
+                false -> {
+                    release_payload(move snapshot);
+                    PayloadOutcome::Failed
+                },
+                true -> PayloadOutcome::Ok { payload: move snapshot }
+            }
+        }
+    }
+}
+
+public machine mutable_bytes(
+    payload: @mutable Payload
+) -> @mutable [u8] {
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable payload.buffer)
+}
+
 public data Expectations [linear] {
     slots: |dynamic_buffer|::DynamicBuffer<Slot>;
-    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    bytes: Payload;
 }
 
 public data ExpectationsOutcome {
@@ -33,12 +95,12 @@ public machine allocate(
     transition |dynamic_buffer|::allocate::<Slot>(initial_slots) {
         |dynamic_buffer|::CreateOutcome::Failed -> ExpectationsOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_buf } ->
-            match |dynamic_buffer|::allocate::<u8>(initial_bytes) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
+            match reserve_payload(initial_bytes) {
+                PayloadOutcome::Failed -> {
                     |dynamic_buffer|::release::<Slot>(move slot_buf);
                     ExpectationsOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as byte_buf } ->
+                PayloadOutcome::Ok { payload as byte_buf } ->
                     ExpectationsOutcome::Ok {
                         expectations: Expectations { slots: move slot_buf, bytes: move byte_buf }
                     }
@@ -52,7 +114,7 @@ public machine release(
     reaches |vm|::OsPageMemory {
     let { slots, bytes } = move expectations;
     |dynamic_buffer|::release::<Slot>(move slots);
-    |dynamic_buffer|::release::<u8>(move bytes);
+    release_payload(move bytes);
 }
 
 public machine clear(
@@ -60,7 +122,7 @@ public machine clear(
 )
     reaches none {
     |dynamic_buffer|::clear::<Slot>(@mutable output.slots);
-    |dynamic_buffer|::clear::<u8>(@mutable output.bytes);
+    |dynamic_buffer|::clear::<u8>(@mutable output.bytes.buffer);
 }
 
 public machine slots_slice(
@@ -74,7 +136,7 @@ public machine bytes_slice(
     input: @Expectations
 ) -> @[u8]
     reaches none {
-    |dynamic_buffer|::as_slice::<u8>(@input.bytes)
+    |dynamic_buffer|::as_slice::<u8>(@input.bytes.buffer)
 }
 
 public machine copy_into(
@@ -83,12 +145,12 @@ public machine copy_into(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     let src_slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@source.slots);
-    let src_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@source.bytes);
+    let src_bytes: @[u8] = bytes_slice(source);
     clear(destination);
     transition |dynamic_buffer|::resize_zeroed_in_place::<Slot>(@mutable destination.slots, src_slots.length) {
         false -> false,
         true -> {
-            transition |dynamic_buffer|::extend_bytes_in_place(@mutable destination.bytes, src_bytes) {
+            transition |dynamic_buffer|::extend_bytes_in_place(@mutable destination.bytes.buffer, src_bytes) {
                 false -> {
                     clear(destination);
                     false
@@ -125,7 +187,7 @@ public machine valid_for(
 ) -> bool8
     reaches none {
     let slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@input.slots);
-    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@input.bytes);
+    let bytes: @[u8] = bytes_slice(input);
     transition {
         registrations > 9223372036854775807u64 -> false,
         slots.length > registrations * 2u64 -> false,
@@ -177,7 +239,7 @@ public machine lookup(
 ) -> View
     reaches none {
     let slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@input.slots);
-    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@input.bytes);
+    let bytes: @[u8] = bytes_slice(input);
     transition {
         registration >= 9223372036854775807u64 || (selector != STDOUT && selector != STDERR) -> View::Invalid,
         _ -> {
@@ -208,7 +270,7 @@ public machine matches(
         View::Invalid -> false,
         View::Omitted -> true,
         View::Present { start, length } -> {
-            let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@input.bytes);
+            let bytes: @[u8] = bytes_slice(input);
             |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: length }, actual)
         }
     }
@@ -226,14 +288,14 @@ public machine set(
         false -> {
             let index: u64 = registration * 2u64 + (selector - 1u64);
             let old_count: u64 = |dynamic_buffer|::len::<Slot>(@output.slots);
-            let old_used: u64 = |dynamic_buffer|::len::<u8>(@output.bytes);
+            let old_used: u64 = |dynamic_buffer|::len::<u8>(@output.bytes.buffer);
             transition index >= old_count {
                 true -> {
                     let target_count: u64 = index + 1u64;
                     transition |dynamic_buffer|::resize_zeroed_in_place::<Slot>(@mutable output.slots, target_count) {
                         false -> false,
                         true ->
-                            match |dynamic_buffer|::extend_bytes_in_place(@mutable output.bytes, bytes) {
+                            match |dynamic_buffer|::extend_bytes_in_place(@mutable output.bytes.buffer, bytes) {
                                 false -> {
                                     |dynamic_buffer|::truncate::<Slot>(@mutable output.slots, old_count);
                                     false
@@ -265,7 +327,7 @@ public machine set(
                                 false -> {
                                     let new_used: u64 = kept + bytes.length;
                                     let grown: bool8 = match new_used > old_used {
-                                        true -> |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable output.bytes, new_used),
+                                        true -> resize_payload(@mutable output.bytes, new_used),
                                         false -> true
                                     };
                                     transition grown {
@@ -293,14 +355,14 @@ public machine set(
     ) -> bool8
         requires start <= old_used, old_len <= old_used - start
         reaches none {
-        let destination: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable output.bytes);
+        let destination: @mutable [u8] = mutable_bytes(@mutable output.bytes);
         transition start <= destination.length && replace(@mutable destination[start..], old_len, tail_len, bytes) {
             false -> {
-                |dynamic_buffer|::truncate::<u8>(@mutable output.bytes, old_used);
+                |dynamic_buffer|::truncate::<u8>(@mutable output.bytes.buffer, old_used);
                 false
             },
             true -> {
-                |dynamic_buffer|::truncate::<u8>(@mutable output.bytes, new_used);
+                |dynamic_buffer|::truncate::<u8>(@mutable output.bytes.buffer, new_used);
                 let slots_mut: @mutable [Slot] = |dynamic_buffer|::as_mut_slice::<Slot>(@mutable output.slots);
                 match index < slots_mut.length {
                     false -> false,

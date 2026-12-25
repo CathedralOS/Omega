@@ -2,7 +2,6 @@
 // bytes. Tags and dependency names additionally require valid UTF-8.
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_interpreter}/memory/storage.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {omega_interpreter}/instructions/values.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -16,7 +15,7 @@ machine readable(
         view.access != |tags|::ACCESS_SHARED_BORROW || view.layout.writable -> false,
         view.kind == |storage|::PLACE_BYTES_SEMANTIC -> view.offset <= semantic.length && view.len <= semantic.length - view.offset,
         view.kind == |storage|::PLACE_BYTES_ARENA ->
-            vm.byte_arena_used <= |dyn|::len::<u8>(@vm.byte_arena) && view.offset <= vm.byte_arena_used && view.len <= vm.byte_arena_used - view.offset,
+            vm.byte_arena_used <= vm.byte_arena.length && view.offset <= vm.byte_arena_used && view.len <= vm.byte_arena_used - view.offset,
         _ ->
             view.kind == |storage|::PLACE_ELEM_VIEW && view.root_id != 0 && view.root_id <= vm.next_root_id && view.len <= 18446744073709551615u64 - view.offset
                 && (view.path.len as u64) < |storage|::MAX_PATH_DEPTH

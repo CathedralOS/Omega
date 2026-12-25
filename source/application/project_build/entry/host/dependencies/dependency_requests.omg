@@ -17,7 +17,6 @@ use host/dependencies/request_text.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_declaration_encoding}/tags.omg;
 use {wire}/record_views.omg as views;
@@ -139,24 +138,7 @@ machine empty_record(
     place: |storage|::PlaceBinding,
     access: u8
 ) -> bool8 {
-    let cells: @[|storage|::LeafCell] = |dyn|::as_slice::<|storage|::LeafCell>(@vm.cells);
-    place.kind == |storage|::PLACE_HOME && place.access == access && place.type_id != 0 && place.root_id != 0 && place.root_id <= vm.next_root_id
-        && (place.path.len as u64) <= |storage|::MAX_PATH_DEPTH && vm.cell_count <= cells.length && vacant(cells, vm.cell_count, place, 0)
-
-    machine vacant(
-        cells: @[|storage|::LeafCell],
-        count: u64,
-        place: |storage|::PlaceBinding,
-        index: u64
-    ) -> bool8
-        requires index <= count && count <= cells.length
-        terminates by count - index {
-        transition {
-            index == count -> true,
-            cells[index].root_id == place.root_id && |storage|::path_equal(cells[index].path, place.path) -> false,
-            _ -> vacant(cells, count, place, index + 1)
-        }
-    }
+    place.access == access && |storage|::vacant_home(vm, place)
 }
 
 public machine retain(

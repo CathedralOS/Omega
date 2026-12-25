@@ -62,7 +62,7 @@ machine prepare(
     members[0] = |ids|::ident_source_backed(1, span(4, 8));
     mutable items: [|imports|::Row; 1];
     items[0] = |imports|::declared(|imports|::local_root(), 0, 1, 1, |ids|::ident_source_backed(1, span(16, alias_end)), span(0, 17));
-    |adapter|::prepare(
+    |adapter|::prepare_in_scope(
         publication,
         3,
         sites,
@@ -76,6 +76,7 @@ machine prepare(
         @members[..],
         @files.page,
         product,
+        |symbols|::ROOT_SYMBOL,
         @files.rows[..],
         identities,
         pool,
