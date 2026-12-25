@@ -82,8 +82,8 @@ machine all_boundaries_discharged(
     let count: u64 = workspace.input.boundary_machine_count;
     let bodies: u64 = workspace.input.candidate_count;
     let native: u64 = workspace.published_native_binding_count;
-    count <= workspace.input.boundary_machines.length && bodies <= workspace.input.candidates.length && native <= workspace.published_native_bindings.length
-        && workspace.input.machine_count <= workspace.input.machines.length && walk(workspace, target, count, 0, 0, 0)
+    count <= workspace.input.boundary_machines.length && bodies <= count && native <= workspace.published_native_bindings.length && workspace.input.machine_count <= workspace.input.machines.length
+        && walk(workspace, target, count, 0, 0, 0)
 
     machine walk(
         workspace: @|publisher|::CanonicalPsiPublishWorkspace,
@@ -105,8 +105,8 @@ machine all_boundaries_discharged(
                     false -> false
                 }
             },
-            body < workspace.input.candidate_count && body < workspace.input.candidates.length && workspace.input.candidates[body].boundary == index + 1 -> {
-                let machine_id: u64 = workspace.input.candidates[body].candidate;
+            body < workspace.input.candidate_count && index < workspace.input.boundary_machines.length && workspace.input.boundary_machines[index].selected_provider.boundary == index + 1 -> {
+                let machine_id: u64 = workspace.input.boundary_machines[index].selected_provider.candidate;
                 transition machine_id != 0 && machine_id <= workspace.input.machine_count {
                     true -> walk(workspace, target, count, index + 1, body + 1, native),
                     false -> false

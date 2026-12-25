@@ -1212,7 +1212,7 @@ machine type_signatures(
                     true -> {
                         type_signature(roots, resolved, |machine_decl|::mach_items_get(@roots.signatures, slot), symbol, headers_only, typed);
                         let id: u64 = symbol as u64;
-                        match boundary && id > 0 && id <= typed.boundary_owner.length && id <= typed.boundary_crashes.length && id <= typed.callable_contracts.length {
+                        match boundary && id > 0 {
                             true -> {
                                 let allow_generics: bool8 = !|rside|::generic_binders_get(resolved, id - 1).bounded && (|rside|::generic_binders_get(
                                     resolved,
@@ -1228,26 +1228,34 @@ machine type_signatures(
                                 );
                                 match crash_mask != 255u8 {
                                     true -> {
-                                        |declared|::retain(
-                                            source,
-                                            roots,
-                                            |machine_decl|::mach_items_get(@roots.signatures, slot),
-                                            symbol,
-                                            @mutable typed.boundary_types
-                                        );
-                                        |tside|::boundary_owner_set(typed, id - 1, owner);
-                                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, id - 1);
-                                        |tside|::boundary_crashes_set(typed, id - 1, crash_mask);
-                                        match crash_mask != 0u8 {
-                                            true -> |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_CRASHES, id - 1),
-                                            false -> {}
-                                        };
-                                        mutable row_w_976: |tside|::CallableContract = |tside|::callable_contracts_get(typed, id - 1);
-                                        row_w_976.may_diverge = !|machine_decl|::mach_items_get(@roots.signatures, slot).terminates_guarantee;
-                                        |tside|::callable_contracts_set(typed, id - 1, row_w_976);
-                                        match !|machine_decl|::mach_items_get(@roots.signatures, slot).terminates_guarantee {
-                                            true -> |tside|::mark_symbol_dirty(typed, |tside|::COLD_CALLABLE_CONTRACTS, id - 1),
-                                            false -> {}
+                                        match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable typed.boundary_owner, id) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+                                                @mutable typed.boundary_crashes,
+                                                id
+                                            ) && |dyn|::ensure_len_zeroed_in_place::<|tside|::CallableContract>(@mutable typed.callable_contracts, id)
+                                                && |declared|::retain(
+                                                source,
+                                                roots,
+                                                |machine_decl|::mach_items_get(@roots.signatures, slot),
+                                                symbol,
+                                                @mutable typed.boundary_types
+                                            ) {
+                                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, owner, 0),
+                                            true -> {
+                                                |tside|::boundary_owner_set(typed, id - 1, owner);
+                                                |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, id - 1);
+                                                |tside|::boundary_crashes_set(typed, id - 1, crash_mask);
+                                                match crash_mask != 0u8 {
+                                                    true -> |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_CRASHES, id - 1),
+                                                    false -> {}
+                                                };
+                                                mutable row_w_976: |tside|::CallableContract = |tside|::callable_contracts_get(typed, id - 1);
+                                                row_w_976.may_diverge = !|machine_decl|::mach_items_get(@roots.signatures, slot).terminates_guarantee;
+                                                |tside|::callable_contracts_set(typed, id - 1, row_w_976);
+                                                match !|machine_decl|::mach_items_get(@roots.signatures, slot).terminates_guarantee {
+                                                    true -> |tside|::mark_symbol_dirty(typed, |tside|::COLD_CALLABLE_CONTRACTS, id - 1),
+                                                    false -> {}
+                                                };
+                                            }
                                         };
                                     },
                                     false -> {}

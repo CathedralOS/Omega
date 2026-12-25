@@ -1,3 +1,4 @@
+use publication/providers/provider_candidates.omg as candidates;
 use publication/sections/entries/program_interfaces.omg as interfaces;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_callable_encoding}/contracts.omg as contract;
@@ -14,6 +15,7 @@ use publication/providers/service_reach.omg;
 use publication/identities/structural_identities.omg;
 
 machine build_identities(
+    rows: @mutable [|candidates|::Row],
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch
 ) -> bool8 {
@@ -44,7 +46,7 @@ machine build_identities(
                         input,
                         scratch,
                         0
-                    ) && |provider_identities|::intern_providers(input, scratch, 0) && |provider_identities|::intern_candidates(input, scratch, 0),
+                    ) && |provider_identities|::intern_providers(input, scratch, 0) && |provider_identities|::intern_candidates(input, scratch, rows, 0),
                 false -> false
             },
         _ -> false

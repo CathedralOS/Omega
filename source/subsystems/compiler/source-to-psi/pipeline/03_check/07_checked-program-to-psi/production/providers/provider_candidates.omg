@@ -6,6 +6,7 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/providers/provider_candidates.omg as candidates;
+use production/publication/translation_arenas.omg as arenas;
 use production/storage_types.omg as storage;
 use production/machines/machine_order.omg as order;
 use production/providers/selected_providers.omg as selected;
@@ -23,44 +24,76 @@ public machine publish(
 ) -> bool8 {
     let count: u64 = program.boundary_provider_selection_count;
     let boundary_count: u64 = input.boundary_machine_count;
+    // Selections include uncalled methods. Size this map by selections,
+    // independently of how many boundary machines reach the artifact.
+    mutable local: [u32; 64];
     transition {
         input.candidate_count != 0 -> false,
         count == 0 -> true,
-        count > program.boundary_provider_selections.length || count > scratch.boundaries.length || boundary_count > applications.length || boundary_count > input.boundary_machines.length ->
-            false,
+        count > program.boundary_provider_selections.length || boundary_count > applications.length || boundary_count > input.boundary_machines.length -> false,
         _ -> {
-            clear_boundaries(@mutable scratch.boundaries[..], count, 0u64);
-            let bps_s: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
-            let selections: @[|ir|::BoundaryProviderSelection] = @bps_s[..count];
-            validate_selections(program, selections, 0u64) && emit(
-                program,
-                resolved,
-                typed,
-                numbering,
-                @applications[..boundary_count],
-                selections,
-                @mutable scratch.boundaries[..],
-                input,
-                0u64
-            ) && |selected|::publish(program, resolved, typed, @applications[..boundary_count], target, key, scratch, input)
+            let rows: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
+            let selections: @[|ir|::BoundaryProviderSelection] = @rows[..count];
+            let calls: @[u32] = @applications[..boundary_count];
+            transition {
+                !validate_selections(program, selections, 0u64) -> false,
+                count <= local.length ->
+                    publish_mapped(program, resolved, typed, numbering, calls, selections, @mutable local[..count], target, key, scratch, input),
+                _ ->
+                    match |arenas|::create_boundary_map(count) {
+                        |arenas|::BoundaryMapOutcome::Failed -> {
+                            input.exhausted = true;
+                            false
+                        },
+                        |arenas|::BoundaryMapOutcome::Ok { mapping as owned } -> {
+                            mutable mapping: |arenas|::BoundaryMap = move owned;
+                            let published: bool8 = publish_mapped(
+                                program,
+                                resolved,
+                                typed,
+                                numbering,
+                                calls,
+                                selections,
+                                |arenas|::boundary_ids(@mutable mapping),
+                                target,
+                                key,
+                                scratch,
+                                input
+                            );
+                            |arenas|::release_boundary_map(move mapping);
+                            published
+                        }
+                    }
+            }
         }
     }
 }
 
-machine clear_boundaries(
+machine publish_mapped(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    numbering: |order|::Numbering,
+    applications: @[u32],
+    selections: @[|ir|::BoundaryProviderSelection],
     boundaries: @mutable [u32],
-    count: u64,
-    index: u64
-)
-    requires index <= count && count <= boundaries.length
-    terminates by count - index {
-    transition index == count {
-        true -> {},
-        false -> {
-            boundaries[index] = 0u32;
-            clear_boundaries(boundaries, count, index + 1u64)
-        }
-    }
+    target: u32,
+    key: [u8; 32],
+    scratch: @mutable |selected|::Workspace,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool8 {
+    emit(program, resolved, typed, numbering, applications, selections, boundaries, input, 0u64) && |selected|::publish(
+        program,
+        selections,
+        resolved,
+        typed,
+        boundaries,
+        applications,
+        target,
+        key,
+        scratch,
+        input
+    )
 }
 
 machine has_duplicate_selection(
@@ -186,7 +219,7 @@ machine append(
         implementation == 0u32 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> false,
         member >= resolved.symbol_name.length || body >= resolved.symbol_name.length -> false,
         |types|::sym_type_at(typed, body) != app.signature || |symbols|::symbol_name_at(resolved, member) != |symbols|::symbol_name_at(resolved, body) -> false,
-        index >= input.candidates.length || candidate == 0u64 || candidate > input.machine_count -> false,
+        candidate == 0u64 || candidate > input.machine_count || index >= input.boundary_machine_count -> false,
         _ -> {
             let owner: u32 = |types|::boundary_owner_at(typed, member);
             let provider: u32 = |symbols|::symbol_parent_at(resolved, body);
@@ -218,7 +251,7 @@ machine append(
                                     let start: u64 = declaration.start +| prefix.length;
                                     let length: u64 = declaration.len - prefix.length;
                                     input.boundary_machines[boundary - 1u64].source.path = |candidates|::name(path.start, path.len +| leaf.len);
-                                    input.candidates[index] = |candidates|::Candidate {
+                                    input.boundary_machines[boundary - 1u64].selected_provider = |candidates|::Candidate {
                                         boundary: boundary,
                                         candidate: candidate,
                                         application: |candidates|::name(service.start, service.len),

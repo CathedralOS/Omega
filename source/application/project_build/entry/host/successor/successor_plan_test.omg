@@ -693,6 +693,92 @@ public machine test_returned_package_tests_are_separate_from_product_requests(
     check(buffers.packages.requires_admission);
 }
 
+public machine test_nested_rows_grow_across_live_issuers(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    |staged|::issue(@mutable buffers.host, @mutable buffers.host_bufs);
+    let child: |receiver|::Invocation = |staged|::named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
+    check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.host_bufs.issued, 1024));
+    check(|db|::ensure_len_zeroed_in_place::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies, 1024));
+    issue_more(@mutable buffers.host.registrations, |requests|::issued_mut_slice(@mutable buffers.host_bufs), 1022);
+    check(buffers.host.registrations.count == 1024);
+    check(|descent|::enter(
+        @buffers.host,
+        @buffers.host_bufs,
+        "/parent",
+        child,
+        "system",
+        @mutable buffers.work,
+        @mutable buffers.stack,
+        @mutable buffers.scope_buffers,
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs
+    ) in |descent|::Step::Entered);
+    check(buffers.stack.count == 1024);
+    buffers.host.registrations = |registrations|::Registrations { .. };
+    |staged|::issue_for(@mutable buffers.host, @mutable buffers.host_bufs, 8);
+    check(|children|::retain(
+        0,
+        |staged|::marker_at(@buffers.host_bufs, 0),
+        |staged|::named(|project|::PRODUCT_VARIANT_PACKAGE, 3),
+        0,
+        "lib",
+        @mutable buffers.work
+    ) in |children|::Result::Retained);
+    check(|descent|::enter(
+        @buffers.host,
+        @buffers.host_bufs,
+        "/child",
+        child,
+        "system",
+        @mutable buffers.work,
+        @mutable buffers.stack,
+        @mutable buffers.scope_buffers,
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs
+    ) in |descent|::Step::Entered);
+    check(buffers.stack.count == 1027 && buffers.stack.depth == 2);
+    check(|descent|::project(@buffers.stack, @buffers.scope_buffers, @mutable buffers.host, @mutable buffers.host_bufs));
+    check(buffers.host.registrations.owner.activation_id == 8 && buffers.host.registrations.count == 2);
+    |staged|::collect(buffers, "system");
+    mutable product: [u8; 16];
+    check(|descent|::leave(
+        @mutable buffers.stack,
+        @buffers.scope_buffers,
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs,
+        @mutable buffers.host,
+        @mutable buffers.host_bufs,
+        @mutable buffers.work,
+        @mutable product[..]
+    ) in |descent|::Return::Joined);
+    check(buffers.stack.count == 1024 && buffers.work.pending == 1);
+    check(|descent|::project(@buffers.stack, @buffers.scope_buffers, @mutable buffers.host, @mutable buffers.host_bufs));
+    check(buffers.host.registrations.owner.activation_id == 7 && buffers.host.registrations.count == 1024);
+    let restored: @[|registrations|::Registration] = |requests|::issued_slice(@buffers.host_bufs);
+    check(restored.length >= 1024 && restored[1023].dependency.request_ordinal == 1023);
+    |descent|::reset(@mutable buffers.stack, @mutable buffers.scope_buffers, @mutable buffers.packages, @mutable buffers.closure_bufs);
+    check(buffers.stack.count == 0 && buffers.scope_buffers.rows.length == 0);
+
+    machine issue_more(
+        registrations: @mutable |registrations|::Registrations,
+        issued: @mutable [|registrations|::Registration],
+        remaining: u64
+    )
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                _ = |registrations|::issue(registrations, issued, |registrations|::Purpose::Product, 8);
+                issue_more(registrations, issued, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine test_root_service_paths_survive_the_issuing_build(
     buffers: @mutable |staged|::Buffers
 )
@@ -703,6 +789,7 @@ public machine test_root_service_paths_survive_the_issuing_build(
     |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
     |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    check(|db|::ensure_len_zeroed_in_place::<u64>(@mutable buffers.activation_buffers.pending, 3));
     buffers.host.roots.issued = 3;
     buffers.host.roots.consumed = 3;
     buffers.host.roots.committed = 1;
@@ -754,6 +841,32 @@ public machine test_root_service_paths_survive_the_issuing_build(
             crash Trap;
         }
     };
+    // Start a new capture at both former limits without replaying thousands
+    // of unrelated issuers. Only the two original rows are already bound.
+    check(|db|::ensure_len_zeroed_in_place::<|ceilings|::Service>(@mutable buffers.closure_bufs.ceilings.services, 16384));
+    check(|db|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.closure_bufs.ceilings.names, 524288));
+    buffers.packages.ceilings.count = 16384;
+    buffers.packages.ceilings.used = 524288;
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Read|u|::Date"));
+    match |ceilings|::capture(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, @buffers.host, @buffers.host_bufs) {
+        |ceilings|::Capture::Saved { batch } -> {
+            check(batch.first == 16384 && batch.count == 2);
+            check(|ceilings|::bind(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, batch, dep0(@buffers.host_bufs), 1));
+        },
+        |ceilings|::Capture::Capacity -> {
+            crash Trap;
+        },
+        |ceilings|::Capture::Invalid -> {
+            crash Trap;
+        }
+    };
+    check(buffers.packages.ceilings.count == 16386 && buffers.packages.ceilings.bound == 4);
+    check(buffers.packages.ceilings.used == 524301);
+    let rows: @[|ceilings|::Service] = |ceilings|::services_slice(@buffers.closure_bufs.ceilings);
+    check(rows.length > 16385 && rows[1].alias_offset == 7 && rows[16385].alias_offset == 1);
+    let saved_names: @[u8] = |ceilings|::names_slice(@buffers.closure_bufs.ceilings);
+    check(|views|::view_bytes_equal(saved_names, rows[1].name, "|t|::Time"));
+    check(|views|::view_bytes_equal(saved_names, rows[16385].name, "|u|::Date"));
     buffers.host.roots.descriptions = 1;
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, @buffers.host_bufs, @buffers.activation_buffers, true);
     check(buffers.packages.requires_admission);

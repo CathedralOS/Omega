@@ -1108,6 +1108,10 @@ machine stage_selected_with_names(
                 },
                 !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) -> {
                     workspace.diagnostic_step = 4u8;
+                    // Provider publication has no current instruction.
+                    workspace.diagnostic_machine = 0u64;
+                    workspace.diagnostic_inst = 0u64;
+                    workspace.diagnostic_op = 0u8;
                     workspace.diagnostic_code = refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted);
                     failed_publish_result(workspace.diagnostic_code, 0, 0)
                 },
@@ -1265,10 +1269,11 @@ machine seal_publication(
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
     workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
-    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_source_psiart_v4(
+    let published: |canonical_publish|::CanonicalPublishResult = |translation_arenas|::encode_providers(
         @mutable workspace.input,
         @mutable workspace.scratch,
-        output
+        output,
+        true
     );
     transition !published.ok || published.written == 0u64 || published.written > output.length {
         true -> {
@@ -1475,7 +1480,7 @@ public machine encode_installed_source(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> NativePublicationResult {
-    let result: NativePublicationResult = |canonical_publish|::publish_source_psiart_v4(@mutable workspace.input, @mutable workspace.scratch, output);
+    let result: NativePublicationResult = |translation_arenas|::encode_providers(@mutable workspace.input, @mutable workspace.scratch, output, true);
     match result.ok {
         true -> {},
         false -> {
@@ -1490,7 +1495,7 @@ public machine encode_saved_targets(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> NativePublicationResult {
-    let result: NativePublicationResult = |canonical_publish|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, output);
+    let result: NativePublicationResult = |translation_arenas|::encode_providers(@mutable workspace.input, @mutable workspace.scratch, output, false);
     match result.ok {
         true -> {},
         false -> {

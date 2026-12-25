@@ -179,7 +179,7 @@ machine collect_boundary_requires(
 // callable contracts and descriptors follow them.
 machine write_provider_catalog(
     input: @|canon|::CanonicalPublishInput,
-    scratch: @mutable |canon|::CanonicalPublishScratch,
+    rows: @[|candidates|::Row],
     semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
@@ -188,7 +188,7 @@ machine write_provider_catalog(
     transition {
         |decl_wire|::write_len(@mutable writer, semantic_out, 0) != |decl_err|::CODEC_OK -> |codec_bytes|::WriteResult { .. },
         |decl_wire|::write_len(@mutable writer, semantic_out, input.candidate_count) != |decl_err|::CODEC_OK -> |codec_bytes|::WriteResult { .. },
-        !write_candidates(input, scratch, semantic_out, @mutable writer, 0) -> |codec_bytes|::WriteResult { .. },
+        !write_candidates(input, rows, semantic_out, @mutable writer, 0) -> |codec_bytes|::WriteResult { .. },
         _ -> |publication_lists|::write_zero_u32s(semantic_out, writer.offset, 3)
     }
 }
@@ -395,7 +395,7 @@ machine dispatch_candidate_write(
 
 machine write_candidates(
     input: @|canon|::CanonicalPublishInput,
-    scratch: @mutable |canon|::CanonicalPublishScratch,
+    rows: @[|candidates|::Row],
     semantic_out: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     index: u64
@@ -404,10 +404,10 @@ machine write_candidates(
     terminates by input.candidate_count - index {
     transition {
         index == input.candidate_count -> true,
-        index >= input.candidates.length || index >= scratch.candidate_keys.length -> false,
+        index >= rows.length -> false,
         _ -> {
-            let row: |candidates|::Candidate = input.candidates[index];
-            let keys: |candidates|::Keys = scratch.candidate_keys[index];
+            let row: |candidates|::Candidate = rows[index].selection;
+            let keys: |candidates|::Keys = rows[index].keys;
             transition {
                 row.boundary == 0 || row.boundary > input.boundary_machines.length || row.candidate == 0 || row.candidate > input.machines.length -> false,
                 _ -> {
@@ -443,7 +443,7 @@ machine write_candidates(
                                     key
                                 ) {
                                 false -> false,
-                                true -> write_candidates(input, scratch, semantic_out, writer, index + 1)
+                                true -> write_candidates(input, rows, semantic_out, writer, index + 1)
                             }
                         }
                     }

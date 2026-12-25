@@ -36,23 +36,25 @@ machine display_start(
 }
 
 machine collect_edges(
-    input: @|canon|::CanonicalPublishInput,
+    rows: @[|candidates|::Row],
     edges: @mutable [|provenance|::ProviderCandidateEdge],
     index: u64
 )
-    requires index <= input.candidate_count, input.candidate_count <= edges.length, input.candidate_count <= input.candidates.length
-    terminates by input.candidate_count - index {
-    transition index < input.candidate_count {
+    requires index <= rows.length, rows.length <= edges.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> {},
         true -> {
-            let row: |candidates|::Candidate = input.candidates[index];
+            let row: |candidates|::Candidate = rows[index].selection;
             edges[index] = |provenance|::ProviderCandidateEdge { boundary: row.boundary, candidate: row.candidate };
-            collect_edges(input, edges, index + 1)
+            collect_edges(rows, edges, index + 1)
         }
     }
 }
 
 machine publish_provenance(
+    rows: @[|candidates|::Row],
+    providers: @mutable [|provenance|::ProviderCandidateEdge],
     input: @|canon|::CanonicalPublishInput,
     graph: @|canon|::PublishedCalls,
     metadata: @mutable |pub_entry|::PublishedEntryMetadata,
@@ -60,13 +62,12 @@ machine publish_provenance(
 ) -> bool8
     requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES {
     transition {
-        input.candidate_count > |candidates|::CAPACITY -> false,
+        input.candidate_count != rows.length || rows.length > providers.length -> false,
         graph.count > graph.edges.length || !populate_provenance(input, metadata, 0) -> false,
         _ -> {
             transition input.entry {
                 |prefix|::CallableEntry::Machine { id } -> {
-                    mutable providers: [|provenance|::ProviderCandidateEdge; |candidates|::CAPACITY];
-                    collect_edges(input, @mutable providers[..], 0);
+                    collect_edges(rows, providers, 0);
                     mutable span: |source_text|::SourceSpan;
                     |provenance|::prov_for_root_in_place(
                         @graph.edges[..graph.count],

@@ -4,6 +4,8 @@
 // block counts and released before returning, keeping `CanonicalPsiPublishWorkspace`
 // free of fixed-capacity translation arrays and scaling cleanly past Stage 3 counts.
 use cleanup.omg;
+use {psi_artifact_codec}/publication/providers/provider_candidates.omg as candidates;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/machines/boolean_edges.omg;
 use production/machines/callbacks.omg;
 use production/machines/call_arguments.omg;
@@ -33,6 +35,120 @@ public data Stage07TranslationArenas [linear] {
 public data TranslationArenasCreateOutcome {
     case Ok(arenas: Stage07TranslationArenas);
     case Failed;
+}
+
+// One static provider can be selected per emitted boundary. The staged
+// boundary owns the selection across reseals. Only the active rows and their
+// provenance edges need writable storage during an encoding.
+public machine encode_providers(
+    input: @mutable |codec|::CanonicalPublishInput,
+    scratch: @mutable |codec|::CanonicalPublishScratch,
+    output: @mutable [u8],
+    source: bool8
+) -> |codec|::CanonicalPublishResult
+    reaches |vm|::OsPageMemory {
+    let count: u64 = input.candidate_count;
+    transition {
+        count > input.boundary_machine_count || input.boundary_machine_count > input.boundary_machines.length -> |codec|::CanonicalPublishResult { .. },
+        count == 0 ->
+            match source {
+                true -> |codec|::publish_source_psiart_v4(input, scratch, output),
+                false -> |codec|::publish_canonical_psiart_v4(input, scratch, output)
+            },
+        _ ->
+            match |dyn|::allocate_zeroed::<|candidates|::Row>(count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    input.exhausted = true;
+                    |codec|::CanonicalPublishResult { .. }
+                },
+                |dyn|::CreateOutcome::Ok { buffer as rows_owned } -> {
+                    transition |dyn|::allocate_zeroed::<|candidates|::Edge>(count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|candidates|::Row>(move rows_owned);
+                            input.exhausted = true;
+                            |codec|::CanonicalPublishResult { .. }
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as edges_owned } -> {
+                            mutable rows: |dyn|::DynamicBuffer<|candidates|::Row> = move rows_owned;
+                            mutable edges: |dyn|::DynamicBuffer<|candidates|::Edge> = move edges_owned;
+                            let selected: @mutable [|candidates|::Row] = |dyn|::as_mut_slice::<|candidates|::Row>(@mutable rows);
+                            let providers: @mutable [|candidates|::Edge] = |dyn|::as_mut_slice::<|candidates|::Edge>(@mutable edges);
+                            let encoded: |codec|::CanonicalPublishResult = match collect(input, selected, 0, 0) {
+                                false -> |codec|::CanonicalPublishResult { .. },
+                                true ->
+                                    match source {
+                                        true -> |codec|::publish_source_with_candidates(input, scratch, selected, providers, output),
+                                        false -> |codec|::publish_canonical_with_candidates(input, scratch, selected, providers, output)
+                                    }
+                            };
+                            |dyn|::release::<|candidates|::Edge>(move edges);
+                            |dyn|::release::<|candidates|::Row>(move rows);
+                            encoded
+                        }
+                    }
+                }
+            }
+    }
+
+    machine collect(
+        input: @|codec|::CanonicalPublishInput,
+        rows: @mutable [|candidates|::Row],
+        boundary: u64,
+        used: u64
+    ) -> bool8
+        requires boundary <= input.boundary_machine_count
+        terminates by input.boundary_machine_count - boundary {
+        transition {
+            boundary == input.boundary_machine_count -> used == rows.length,
+            boundary >= input.boundary_machines.length -> false,
+            _ -> {
+                let selection: |candidates|::Candidate = input.boundary_machines[boundary].selected_provider;
+                transition {
+                    selection.boundary == 0 && selection.candidate == 0 -> collect(input, rows, boundary + 1, used),
+                    selection.boundary != boundary + 1 || used >= rows.length -> false,
+                    _ -> {
+                        rows[used].selection = selection;
+                        collect(input, rows, boundary + 1, used + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The translation arenas have been released by the time provider publication
+// starts. Only large selection sets need a separate boundary map.
+public data BoundaryMap [linear] {
+    ids: |dyn|::DynamicBuffer<u32>;
+}
+
+public data BoundaryMapOutcome {
+    case Ok(mapping: BoundaryMap);
+    case Failed;
+}
+
+public machine create_boundary_map(
+    count: u64
+) -> BoundaryMapOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<u32>(count) {
+        |dyn|::CreateOutcome::<u32>::Failed -> BoundaryMapOutcome::Failed,
+        |dyn|::CreateOutcome::<u32>::Ok { buffer } -> BoundaryMapOutcome::Ok { mapping: BoundaryMap { ids: move buffer } }
+    }
+}
+
+public machine boundary_ids(
+    mapping: @mutable BoundaryMap
+) -> @mutable [u32] {
+    |dyn|::as_mut_slice::<u32>(@mutable mapping.ids)
+}
+
+public machine release_boundary_map(
+    mapping: BoundaryMap
+)
+    reaches |vm|::OsPageMemory {
+    let { ids } = move mapping;
+    |dyn|::release::<u32>(move ids);
 }
 
 machine clamp_min_one(

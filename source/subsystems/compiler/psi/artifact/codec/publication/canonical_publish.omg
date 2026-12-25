@@ -194,6 +194,9 @@ public data PublishedBoundarySource [copy] {
 }
 
 public data PublishedBoundaryMachineSpec [copy] {
+    // A staged source boundary retains its unique static selection until
+    // installed-target policy has been attached and the entry resealed.
+    selected_provider: |candidates|::Candidate;
     source: PublishedBoundarySource;
     id: u64;
     name_start: u64;
@@ -1425,7 +1428,6 @@ public data PublishedBlocks {
 
 public data CanonicalPublishInput {
     candidate_count: u64;
-    candidates: [|candidates|::Candidate; |candidates|::CAPACITY];
     recursion: |recursive_calls|::Scope;
     interfaces: |interfaces|::ProgramInterfaces;
     blocks: PublishedBlocks;
@@ -1603,7 +1605,6 @@ machine record_call(
 public data CanonicalPublishScratch {
     calls: PublishedCalls;
     schema_keys: |interfaces|::SchemaKeys;
-    candidate_keys: [|candidates|::Keys; |candidates|::CAPACITY];
     calling_keys: |policies|::IdentityKeys;
     identity_count: u64;
     identity_slots: [|prefix|::IdentitySlot; CANONICAL_MAX_IDENTITIES];
@@ -4624,7 +4625,19 @@ public machine publish_source_psiart_v4(
     scratch: @mutable CanonicalPublishScratch,
     out: @mutable [u8]
 ) -> CanonicalPublishResult {
-    let prepared: bool8 = |input_identities|::build_identities(input, scratch) && bind_fields(
+    mutable rows: [|candidates|::Row; 0];
+    mutable edges: [|provenance|::ProviderCandidateEdge; 0];
+    publish_source_with_candidates(input, scratch, @mutable rows[..], @mutable edges[..], out)
+}
+
+public machine publish_source_with_candidates(
+    input: @mutable CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    rows: @mutable [|candidates|::Row],
+    edges: @mutable [|provenance|::ProviderCandidateEdge],
+    out: @mutable [u8]
+) -> CanonicalPublishResult {
+    let prepared: bool8 = |input_identities|::build_identities(rows, input, scratch) && bind_fields(
         @mutable input.path_segs[..],
         input.path_seg_count,
         @input.structural_fields[..],
@@ -4633,7 +4646,7 @@ public machine publish_source_psiart_v4(
         scratch.identity_count,
         0
     );
-    encode_publication(input, scratch, out, prepared)
+    encode_publication(input, scratch, rows, edges, out, prepared)
 
     machine bind_fields(
         segments: @mutable [PublishedPathSeg],
@@ -4675,13 +4688,27 @@ public machine publish_canonical_psiart_v4(
     scratch: @mutable CanonicalPublishScratch,
     out: @mutable [u8]
 ) -> CanonicalPublishResult {
-    let prepared: bool8 = |input_identities|::build_identities(input, scratch);
-    encode_publication(input, scratch, out, prepared)
+    mutable rows: [|candidates|::Row; 0];
+    mutable edges: [|provenance|::ProviderCandidateEdge; 0];
+    publish_canonical_with_candidates(input, scratch, @mutable rows[..], @mutable edges[..], out)
+}
+
+public machine publish_canonical_with_candidates(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    rows: @mutable [|candidates|::Row],
+    edges: @mutable [|provenance|::ProviderCandidateEdge],
+    out: @mutable [u8]
+) -> CanonicalPublishResult {
+    let prepared: bool8 = |input_identities|::build_identities(rows, input, scratch);
+    encode_publication(input, scratch, rows, edges, out, prepared)
 }
 
 machine encode_publication(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch,
+    rows: @[|candidates|::Row],
+    edges: @mutable [|provenance|::ProviderCandidateEdge],
     out: @mutable [u8],
     prepared: bool8
 ) -> CanonicalPublishResult {
@@ -4693,7 +4720,7 @@ machine encode_publication(
         optimization_mask: 0
     };
     let header_len: u64 = |envelope|::ENVELOPE_HEADER_BYTES_NO_DEBUG;
-    transition !prepared || out.length < header_len {
+    transition !prepared || rows.length != input.candidate_count || edges.length < rows.length || out.length < header_len {
         true -> fail,
         false -> {
             scratch.calls.count = 0;
@@ -4702,7 +4729,7 @@ machine encode_publication(
                 false -> scratch.calls.seen.length
             };
             |publication_provenance|::clear_seen(@mutable scratch.calls.seen[..seen_limit], 0);
-            let sem_res: |codec_bytes|::WriteResult = |semantic_sections|::encode_semantic_module(input, scratch, @mutable out[header_len..]);
+            let sem_res: |codec_bytes|::WriteResult = |semantic_sections|::encode_semantic_module(input, scratch, rows, @mutable out[header_len..]);
             transition !sem_res.ok || sem_res.next_pos > out.length - header_len {
                 true -> fail,
                 false -> {
@@ -4721,6 +4748,8 @@ machine encode_publication(
                         false -> {
                             |pub_entry|::pub_init(@mutable scratch.metadata, false);
                             transition input.machine_count > CANONICAL_MAX_MACHINES || !|publication_provenance|::publish_provenance(
+                                    rows,
+                                    edges,
                                     input,
                                     @scratch.calls,
                                     @mutable scratch.metadata,
