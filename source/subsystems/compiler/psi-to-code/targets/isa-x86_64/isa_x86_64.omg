@@ -144,6 +144,76 @@ public machine x86_encode_materialize_i64(
     |sff|::encode_materialize_i64(destination, bits, self_clear_zero, out)
 }
 
+public machine x86_encode_bmi1_trailing_zeros(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |sff|::encode_bmi1_trailing_zeros(is_64, source, destination, out)
+}
+
+public machine x86_encode_bmi1_blsr_i64(
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |sff|::encode_bmi1_blsr_i64(source, destination, out)
+}
+
+public machine x86_encode_bmi1_andn_i64(
+    left: u8,
+    right: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |sff|::encode_bmi1_andn_i64(left, right, destination, out)
+}
+
+public machine x86_encode_bmi2_bzhi_u64(
+    source: u8,
+    index: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |sff|::encode_bmi2_bzhi_u64(source, index, destination, out)
+}
+
+public machine x86_encode_count_ones_swar(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |sff|::encode_count_ones_swar(is_64, source, destination, out)
+}
+
+public machine x86_encode_shift_cl_i64(
+    operation: u8,
+    source: u8,
+    count: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |sff|::encode_shift_cl_i64(operation, source, count, destination, out)
+}
+
+public machine x86_encode_bitwise_and_mask(
+    width: u8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |sff|::encode_bitwise_and_mask(width, source, destination, out)
+}
+
 public machine x86_gpr_register_code_of_view(
     view_id: u16
 ) -> |fp|::OptRegCode
@@ -162,6 +232,40 @@ public machine x86_encode_ordinary_memory(
     requires base < 16u8 && register < 16u8
     ensures result.next_len <= out.length {
     |mbl|::encode_ordinary_memory(kind, width, base, register, byte_offset, out)
+}
+
+public machine x86_encode_vector_zero_bytes(
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |mbl|::encode_vector_zero_bytes(destination, count, cursor, out)
+}
+
+public machine x86_encode_vector_copy_bytes(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |mbl|::encode_vector_copy_bytes(source, destination, count, cursor, scratch, out)
+}
+
+public machine x86_encode_streaming_copy(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    |mbl|::encode_streaming_copy(source, destination, count, cursor, scratch, out)
 }
 
 public machine x86_validate_return_home(

@@ -2681,6 +2681,208 @@ public machine test_unbounded_labeled_stream_into(
     let _unused: u64 = bufs.sel_buf.length;
 }
 
+machine contains_byte_loop(
+    data: @[u8],
+    needle: u8,
+    index: u64
+) -> bool8
+    requires index <= data.length
+    terminates by data.length - index {
+    transition index < data.length {
+        false -> false,
+        true ->
+            match data [index] == needle {
+                true -> true,
+                false -> contains_byte_loop(data, needle, index + 1u64)
+            }
+    }
+}
+
+public machine test_scalar_bmi_swar_shift_cl_and_mask(
+    bufs: @mutable IsaX86Bufs
+)
+    crashes? Trap {
+    // 1. BMI1 TZCNT (Bmi1TrailingZerosU64 / Bmi1TrailingZerosU32)
+    let tz64_exp: [u8; 5] = [0xf3u8, 0x4du8, 0x0fu8, 0xbcu8, 0xd4u8];
+    let tz64: |sfe|::AppendResult = |x86_entry|::x86_encode_bmi1_trailing_zeros(true, 12u8, 10u8, @mutable bufs.sel_buf[..]);
+    assert_true(tz64.ok && tz64.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @tz64_exp[..]));
+    let tz32_low_exp: [u8; 4] = [0xf3u8, 0x0fu8, 0xbcu8, 0xc6u8];
+    let tz32_low: |sfe|::AppendResult = |sff|::encode_bmi1_trailing_zeros(false, 6u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(tz32_low.ok && tz32_low.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @tz32_low_exp[..]));
+    let tz32_hi_exp: [u8; 5] = [0xf3u8, 0x45u8, 0x0fu8, 0xbcu8, 0xc9u8];
+    let tz32_hi: |sfe|::AppendResult = |sff|::encode_bmi1_trailing_zeros(false, 9u8, 9u8, @mutable bufs.sel_buf[..]);
+    assert_true(tz32_hi.ok && tz32_hi.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @tz32_hi_exp[..]));
+    assert_true(!|sff|::encode_bmi1_trailing_zeros(true, 16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bmi1_trailing_zeros(false, 0u8, 16u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bmi1_trailing_zeros(true, 0u8, 0u8, @mutable bufs.sel_buf[0u64..4u64]).ok);
+
+    // 2. BMI1 BLSR (Bmi1BlsrI64)
+    let blsr_hi_exp: [u8; 5] = [0xc4u8, 0xc2u8, 0x88u8, 0xf3u8, 0xceu8];
+    let blsr_hi: |sfe|::AppendResult = |x86_entry|::x86_encode_bmi1_blsr_i64(14u8, 14u8, @mutable bufs.sel_buf[..]);
+    assert_true(blsr_hi.ok && blsr_hi.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @blsr_hi_exp[..]));
+    let blsr_lo_exp: [u8; 5] = [0xc4u8, 0xe2u8, 0xf8u8, 0xf3u8, 0xc9u8];
+    let blsr_lo: |sfe|::AppendResult = |sff|::encode_bmi1_blsr_i64(1u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(blsr_lo.ok && blsr_lo.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @blsr_lo_exp[..]));
+    assert_true(!|sff|::encode_bmi1_blsr_i64(16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bmi1_blsr_i64(0u8, 16u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bmi1_blsr_i64(1u8, 0u8, @mutable bufs.sel_buf[0u64..4u64]).ok);
+
+    // 3. BMI1 ANDN (Bmi1AndnI64)
+    let andn_hi_exp: [u8; 5] = [0xc4u8, 0x42u8, 0xa8u8, 0xf2u8, 0xcbu8];
+    let andn_hi: |sfe|::AppendResult = |x86_entry|::x86_encode_bmi1_andn_i64(10u8, 11u8, 9u8, @mutable bufs.sel_buf[..]);
+    assert_true(andn_hi.ok && andn_hi.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @andn_hi_exp[..]));
+    let andn_lo_exp: [u8; 5] = [0xc4u8, 0xe2u8, 0xf8u8, 0xf2u8, 0xd1u8];
+    let andn_lo: |sfe|::AppendResult = |sff|::encode_bmi1_andn_i64(0u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(andn_lo.ok && andn_lo.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @andn_lo_exp[..]));
+    assert_true(!|sff|::encode_bmi1_andn_i64(16u8, 1u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bmi1_andn_i64(0u8, 16u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bmi1_andn_i64(0u8, 1u8, 16u8, @mutable bufs.sel_buf[..]).ok);
+
+    // 4. BMI2 BZHI (Bmi2BzhiU64)
+    let bzhi_hi_exp: [u8; 5] = [0xc4u8, 0x42u8, 0xa0u8, 0xf5u8, 0xcau8];
+    let bzhi_hi: |sfe|::AppendResult = |x86_entry|::x86_encode_bmi2_bzhi_u64(10u8, 11u8, 9u8, @mutable bufs.sel_buf[..]);
+    assert_true(bzhi_hi.ok && bzhi_hi.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @bzhi_hi_exp[..]));
+    let bzhi_lo_exp: [u8; 5] = [0xc4u8, 0xe2u8, 0xf0u8, 0xf5u8, 0xd0u8];
+    let bzhi_lo: |sfe|::AppendResult = |sff|::encode_bmi2_bzhi_u64(0u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(bzhi_lo.ok && bzhi_lo.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @bzhi_lo_exp[..]));
+    assert_true(!|sff|::encode_bmi2_bzhi_u64(16u8, 1u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bmi2_bzhi_u64(0u8, 16u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bmi2_bzhi_u64(0u8, 1u8, 16u8, @mutable bufs.sel_buf[..]).ok);
+
+    // 5. Baseline SWAR popcount (CountOnesU64 / CountOnesU32)
+    let swar64_rax: |sfe|::AppendResult = |x86_entry|::x86_encode_count_ones_swar(true, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(swar64_rax.ok && swar64_rax.next_len == 89u64);
+    assert_true(bufs.sel_buf[0u64] == 0x48u8 && bufs.sel_buf[1u64] == 0x89u8 && bufs.sel_buf[2u64] == 0xc1u8);
+    assert_true(bufs.sel_buf[85u64] == 0x48u8 && bufs.sel_buf[86u64] == 0xc1u8 && bufs.sel_buf[87u64] == 0xe8u8 && bufs.sel_buf[88u64] == 0x38u8);
+    let swar64_hi: |sfe|::AppendResult = |sff|::encode_count_ones_swar(true, 8u8, 15u8, @mutable bufs.sel_buf[..]);
+    assert_true(swar64_hi.ok && swar64_hi.next_len == 95u64);
+    assert_true(bufs.sel_buf[0u64] == 0x4cu8 && bufs.sel_buf[1u64] == 0x89u8 && bufs.sel_buf[2u64] == 0xc0u8);
+    assert_true(bufs.sel_buf[92u64] == 0x49u8 && bufs.sel_buf[93u64] == 0x89u8 && bufs.sel_buf[94u64] == 0xc7u8);
+    let swar32_rax: |sfe|::AppendResult = |sff|::encode_count_ones_swar(false, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(swar32_rax.ok && swar32_rax.next_len == 53u64);
+    assert_true(bufs.sel_buf[0u64] == 0x89u8 && bufs.sel_buf[1u64] == 0xc0u8 && bufs.sel_buf[50u64] == 0xc1u8 && bufs.sel_buf[52u64] == 0x18u8);
+    let swar32_hi: |sfe|::AppendResult = |sff|::encode_count_ones_swar(false, 8u8, 15u8, @mutable bufs.sel_buf[..]);
+    assert_true(swar32_hi.ok && swar32_hi.next_len == 57u64);
+    assert_true(bufs.sel_buf[0u64] == 0x44u8 && bufs.sel_buf[1u64] == 0x89u8 && bufs.sel_buf[2u64] == 0xc0u8);
+    assert_true(bufs.sel_buf[54u64] == 0x41u8 && bufs.sel_buf[55u64] == 0x89u8 && bufs.sel_buf[56u64] == 0xc7u8);
+    assert_true(!|sff|::encode_count_ones_swar(true, 16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_count_ones_swar(false, 0u8, 16u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_count_ones_swar(true, 0u8, 0u8, @mutable bufs.sel_buf[0u64..88u64]).ok);
+    assert_true(!|sff|::encode_count_ones_swar(false, 0u8, 0u8, @mutable bufs.sel_buf[0u64..52u64]).ok);
+
+    // 6. CL-count shifts (WrappingShift*/ExactShift*)
+    let sar_cl_exp: [u8; 6] = [0x4du8, 0x89u8, 0xfbu8, 0x49u8, 0xd3u8, 0xfbu8];
+    let sar_cl: |sfe|::AppendResult = |x86_entry|::x86_encode_shift_cl_i64(|sff|::SH_RIGHT_I, 15u8, 1u8, 11u8, @mutable bufs.sel_buf[..]);
+    assert_true(sar_cl.ok && sar_cl.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @sar_cl_exp[..]));
+    let shl_cl_exp: [u8; 6] = [0x48u8, 0x89u8, 0xc2u8, 0x48u8, 0xd3u8, 0xe2u8];
+    let shl_cl: |sfe|::AppendResult = |sff|::encode_shift_cl_i64(|sff|::SH_LEFT, 0u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(shl_cl.ok && shl_cl.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @shl_cl_exp[..]));
+    let shr_cl_exp: [u8; 6] = [0x49u8, 0x89u8, 0xf8u8, 0x49u8, 0xd3u8, 0xe8u8];
+    let shr_cl: |sfe|::AppendResult = |sff|::encode_shift_cl_i64(|sff|::SH_RIGHT_U, 7u8, 1u8, 8u8, @mutable bufs.sel_buf[..]);
+    assert_true(shr_cl.ok && shr_cl.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @shr_cl_exp[..]));
+    // Reject wrong count register, destination aliasing count or source, invalid op, invalid reg.
+    assert_true(!|sff|::encode_shift_cl_i64(|sff|::SH_LEFT, 0u8, 7u8, 9u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_shift_cl_i64(|sff|::SH_LEFT, 0u8, 1u8, 1u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_shift_cl_i64(|sff|::SH_LEFT, 0u8, 1u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_shift_cl_i64(|sff|::SH_ROR, 0u8, 1u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_shift_cl_i64(|sff|::SH_LEFT, 16u8, 1u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+
+    // 7. Width-mask AND (BitwiseAndI64Mask)
+    let m7_same_exp: [u8; 3] = [0x83u8, 0xe0u8, 0x7fu8];
+    let m7_same: |sfe|::AppendResult = |x86_entry|::x86_encode_bitwise_and_mask(7u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(m7_same.ok && m7_same.next_len == 3u64 && bytes_eq(@bufs.sel_buf[0u64..3u64], @m7_same_exp[..]));
+    let m7_diff_exp: [u8; 5] = [0x89u8, 0xc8u8, 0x83u8, 0xe0u8, 0x7fu8];
+    let m7_diff: |sfe|::AppendResult = |sff|::encode_bitwise_and_mask(7u8, 1u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(m7_diff.ok && m7_diff.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @m7_diff_exp[..]));
+    let m8_same_exp: [u8; 5] = [0x25u8, 0xffu8, 0x00u8, 0x00u8, 0x00u8];
+    let m8_same: |sfe|::AppendResult = |sff|::encode_bitwise_and_mask(8u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(m8_same.ok && m8_same.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @m8_same_exp[..]));
+    let m31_exp: [u8; 5] = [0x25u8, 0xffu8, 0xffu8, 0xffu8, 0x7fu8];
+    let m31: |sfe|::AppendResult = |sff|::encode_bitwise_and_mask(31u8, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(m31.ok && m31.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @m31_exp[..]));
+    assert_true(!|sff|::encode_bitwise_and_mask(0u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bitwise_and_mask(32u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bitwise_and_mask(7u8, 16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bitwise_and_mask(7u8, 0u8, 16u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_bitwise_and_mask(8u8, 0u8, 0u8, @mutable bufs.sel_buf[0u64..4u64]).ok);
+}
+
+public machine test_vector_and_streaming_byte_loops(
+    bufs: @mutable IsaX86Bufs
+)
+    crashes? Trap {
+    // 1. VectorZeroBytes (85B, exact match against Rust tests.rs)
+    let vz_exp: [u8; 85] = [
+        0xc5u8, 0xf9u8, 0xefu8, 0xc0u8, 0x40u8, 0xb8u8, 0x20u8, 0x00u8, 0x00u8, 0x00u8, 0x48u8, 0x39u8, 0xc8u8, 0x77u8, 0x12u8, 0xc4u8, 0xe1u8, 0x7eu8, 0x7fu8,
+        0x44u8, 0x07u8, 0xe0u8, 0x48u8, 0x83u8, 0xc0u8, 0x20u8, 0x72u8, 0x05u8, 0x48u8, 0x39u8, 0xc8u8, 0x76u8, 0xeeu8, 0x48u8, 0x83u8, 0xe8u8, 0x18u8, 0x48u8,
+        0x39u8, 0xc8u8, 0x77u8, 0x14u8, 0x48u8, 0xc7u8, 0x44u8, 0x07u8, 0xf8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x48u8, 0x83u8, 0xc0u8, 0x08u8, 0x72u8, 0x05u8,
+        0x48u8, 0x39u8, 0xc8u8, 0x76u8, 0xecu8, 0x48u8, 0x83u8, 0xe8u8, 0x08u8, 0x48u8, 0x39u8, 0xc8u8, 0x73u8, 0x0eu8, 0x40u8, 0xc6u8, 0x44u8, 0x07u8, 0x00u8,
+        0x00u8, 0x48u8, 0xffu8, 0xc0u8, 0x48u8, 0x39u8, 0xc8u8, 0x72u8, 0xf2u8
+    ];
+    let vz: |sfe|::AppendResult = |x86_entry|::x86_encode_vector_zero_bytes(7u8, 1u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(vz.ok && vz.next_len == 85u64 && bytes_eq(@bufs.sel_buf[0u64..85u64], @vz_exp[..]));
+    let vz_hi: |sfe|::AppendResult = |mbl|::encode_vector_zero_bytes(8u8, 9u8, 10u8, @mutable bufs.sel_buf[..]);
+    assert_true(vz_hi.ok && vz_hi.next_len == 85u64 && bufs.sel_buf[15u64] == 0xc4u8 && bufs.sel_buf[16u64] == 0x81u8);
+    assert_true(!|mbl|::encode_vector_zero_bytes(7u8, 1u8, 4u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_vector_zero_bytes(7u8, 1u8, 7u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_vector_zero_bytes(16u8, 1u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_vector_zero_bytes(7u8, 1u8, 0u8, @mutable bufs.sel_buf[0u64..84u64]).ok);
+
+    // 2. VectorCopyBytes (94B, exact match against Rust tests.rs)
+    let vc_exp: [u8; 94] = [
+        0x40u8, 0xb8u8, 0x20u8, 0x00u8, 0x00u8, 0x00u8, 0x48u8, 0x39u8, 0xc8u8, 0x77u8, 0x19u8, 0xc4u8, 0xe1u8, 0x7eu8, 0x6fu8, 0x44u8, 0x06u8, 0xe0u8, 0xc4u8,
+        0xe1u8, 0x7eu8, 0x7fu8, 0x44u8, 0x07u8, 0xe0u8, 0x48u8, 0x83u8, 0xc0u8, 0x20u8, 0x72u8, 0x05u8, 0x48u8, 0x39u8, 0xc8u8, 0x76u8, 0xe7u8, 0x48u8, 0x83u8,
+        0xe8u8, 0x18u8, 0x48u8, 0x39u8, 0xc8u8, 0x77u8, 0x15u8, 0x48u8, 0x8bu8, 0x54u8, 0x06u8, 0xf8u8, 0x48u8, 0x89u8, 0x54u8, 0x07u8, 0xf8u8, 0x48u8, 0x83u8,
+        0xc0u8, 0x08u8, 0x72u8, 0x05u8, 0x48u8, 0x39u8, 0xc8u8, 0x76u8, 0xebu8, 0x48u8, 0x83u8, 0xe8u8, 0x08u8, 0x48u8, 0x39u8, 0xc8u8, 0x73u8, 0x13u8, 0x48u8,
+        0x0fu8, 0xb6u8, 0x54u8, 0x06u8, 0x00u8, 0x40u8, 0x88u8, 0x54u8, 0x07u8, 0x00u8, 0x48u8, 0xffu8, 0xc0u8, 0x48u8, 0x39u8, 0xc8u8, 0x72u8, 0xedu8
+    ];
+    let vc: |sfe|::AppendResult = |x86_entry|::x86_encode_vector_copy_bytes(6u8, 7u8, 1u8, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(vc.ok && vc.next_len == 94u64 && bytes_eq(@bufs.sel_buf[0u64..94u64], @vc_exp[..]));
+    assert_true(!|mbl|::encode_vector_copy_bytes(6u8, 7u8, 1u8, 4u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_vector_copy_bytes(6u8, 7u8, 1u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_vector_copy_bytes(16u8, 7u8, 1u8, 0u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_vector_copy_bytes(6u8, 7u8, 1u8, 0u8, 2u8, @mutable bufs.sel_buf[0u64..93u64]).ok);
+
+    // 3. StreamingCopy (baseline SSE2, zero VEX bytes, exact rel32 patches, trailing scalar CopyBytes)
+    let sc: |sfe|::AppendResult = |x86_entry|::x86_encode_streaming_copy(0u8, 1u8, 2u8, 8u8, 9u8, @mutable bufs.sel_buf[..]);
+    assert_true(sc.ok && sc.next_len == 138u64);
+    assert_true(!contains_byte_loop(@bufs.sel_buf[0u64..138u64], 0xc4u8, 0u64));
+    assert_true(!contains_byte_loop(@bufs.sel_buf[0u64..138u64], 0xc5u8, 0u64));
+    // Verify exact jump displacements for [rax, rcx, rdx, r8, r9]:
+    // off_check32 = 36 (patch@6 -> rel32 = 36-10 = 26), off_fallback = 78 (patch@16 -> 58, patch@42 -> 32, patch@52 -> 22),
+    // off_end = 138 (jmp1@32 -> 102, jmp2@74 -> 60).
+    assert_true(bufs.sel_buf[6u64] == 26u8 && bufs.sel_buf[7u64] == 0u8);
+    assert_true(bufs.sel_buf[16u64] == 58u8 && bufs.sel_buf[17u64] == 0u8);
+    assert_true(bufs.sel_buf[31u64] == 0xe9u8 && bufs.sel_buf[32u64] == 102u8 && bufs.sel_buf[33u64] == 0u8);
+    assert_true(bufs.sel_buf[42u64] == 32u8 && bufs.sel_buf[52u64] == 22u8);
+    assert_true(bufs.sel_buf[73u64] == 0xe9u8 && bufs.sel_buf[74u64] == 60u8 && bufs.sel_buf[75u64] == 0u8);
+    // Verify sfence (0f ae f8) at end of 16B (28..31) and 32B (70..73) paths.
+    assert_true(bufs.sel_buf[28u64] == 0x0fu8 && bufs.sel_buf[29u64] == 0xaeu8 && bufs.sel_buf[30u64] == 0xf8u8);
+    assert_true(bufs.sel_buf[70u64] == 0x0fu8 && bufs.sel_buf[71u64] == 0xaeu8 && bufs.sel_buf[72u64] == 0xf8u8);
+    // Verify trailing 60 bytes match scalar encode_copy_bytes.
+    let scalar_tail: [u8; 60] = |mbl|::encode_copy_bytes(0u8, 1u8, 2u8, 8u8, 9u8);
+    assert_true(bytes_eq(@bufs.sel_buf[78u64..138u64], @scalar_tail[..]));
+
+    assert_true(!|mbl|::encode_streaming_copy(0u8, 1u8, 2u8, 4u8, 9u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_streaming_copy(0u8, 1u8, 2u8, 8u8, 8u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_streaming_copy(16u8, 1u8, 2u8, 8u8, 9u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|mbl|::encode_streaming_copy(0u8, 1u8, 2u8, 8u8, 9u8, @mutable bufs.sel_buf[0u64..137u64]).ok);
+
+    // High registers with SIB/disp8 (r12=12, r13=13) stay within 138..=150 and end with scalar CopyBytes.
+    let sc_hi: |sfe|::AppendResult = |mbl|::encode_streaming_copy(12u8, 13u8, 14u8, 10u8, 11u8, @mutable bufs.sel_buf[..]);
+    assert_true(sc_hi.ok && sc_hi.next_len >= 138u64 && sc_hi.next_len <= 150u64);
+    let scalar_hi: [u8; 60] = |mbl|::encode_copy_bytes(12u8, 13u8, 14u8, 10u8, 11u8);
+    transition sc_hi.next_len >= 60u64 && sc_hi.next_len <= 256u64 {
+        true -> {
+            let tail_start: u64 = sc_hi.next_len - 60u64;
+            assert_true(bytes_eq(@bufs.sel_buf[tail_start..sc_hi.next_len], @scalar_hi[..]));
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_isa_x86_cases(
     bufs: @mutable IsaX86Bufs
@@ -2713,4 +2915,6 @@ public machine test_isa_x86_cases(
     with_isa_x86_bufs::<test_x86_branch_forms_encoding>();
     with_isa_x86_bufs::<test_wired_all_isa_x86_64_entrypoints>();
     with_isa_x86_bufs::<test_unbounded_labeled_stream_into>();
+    with_isa_x86_bufs::<test_scalar_bmi_swar_shift_cl_and_mask>();
+    with_isa_x86_bufs::<test_vector_and_streaming_byte_loops>();
 }

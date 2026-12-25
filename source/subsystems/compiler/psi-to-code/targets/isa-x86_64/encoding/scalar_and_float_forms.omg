@@ -1123,6 +1123,27 @@ public machine encode_bitwise_not(
     }
 }
 
+machine append_input_copy_at(
+    out: @mutable [u8],
+    position: u64,
+    wide: bool8,
+    source: u8,
+    destination: u8
+) -> |sfe|::AppendResult
+    requires position <= out.length && source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length {
+    transition source == destination {
+        true -> |sfe|::AppendResult { ok: true, next_len: position },
+        false -> {
+            let prefix: u8 = |sfe|::rex(wide, source, 0u8, destination);
+            transition prefix == 64u8 {
+                true -> p2(out, position, 137u8, |sfe|::modrm(3u8, source, destination)),
+                false -> p3(out, position, prefix, 137u8, |sfe|::modrm(3u8, source, destination))
+            }
+        }
+    }
+}
+
 machine append_input_copy(
     out: @mutable [u8],
     wide: bool8,
@@ -1131,16 +1152,7 @@ machine append_input_copy(
 ) -> |sfe|::AppendResult
     requires source < 16u8 && destination < 16u8
     ensures result.next_len <= out.length {
-    transition source == destination {
-        true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
-        false -> {
-            let prefix: u8 = |sfe|::rex(wide, source, 0u8, destination);
-            transition prefix == 64u8 {
-                true -> p2(out, 0u64, 137u8, |sfe|::modrm(3u8, source, destination)),
-                false -> p3(out, 0u64, prefix, 137u8, |sfe|::modrm(3u8, source, destination))
-            }
-        }
-    }
+    append_input_copy_at(out, 0u64, wide, source, destination)
 }
 
 public machine encode_bitwise_imm(
@@ -1440,6 +1452,254 @@ public machine encode_count_ones_sse42(
                 true -> p5(out, 0u64, 0xf3u8, rb, 0x0fu8, 0xb8u8, |sfe|::modrm(3u8, destination, source)),
                 false -> p4(out, 0u64, 0xf3u8, 0x0fu8, 0xb8u8, |sfe|::modrm(3u8, destination, source))
             }
+        }
+    }
+}
+
+machine append_slice_loop(
+    out: @mutable [u8],
+    position: u64,
+    source: @[u8],
+    index: u64
+) -> |sfe|::AppendResult
+    requires position <= out.length && index <= source.length
+    ensures result.next_len <= out.length
+    terminates by source.length - index {
+    transition index < source.length {
+        false -> |sfe|::AppendResult { ok: true, next_len: position },
+        true -> {
+            transition position < out.length {
+                true -> {
+                    out[position] = source[index];
+                    append_slice_loop(out, position + 1u64, source, index + 1u64)
+                },
+                false -> |sfe|::AppendResult { ok: false, next_len: position }
+            }
+        }
+    }
+}
+
+machine append_slice(
+    out: @mutable [u8],
+    position: u64,
+    source: @[u8]
+) -> |sfe|::AppendResult
+    requires position <= out.length
+    ensures result.next_len <= out.length {
+    transition source.length <= out.length - position {
+        true -> append_slice_loop(out, position, source, 0u64),
+        false -> |sfe|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+public machine encode_bmi1_trailing_zeros(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    transition source >= 16u8 || destination >= 16u8 {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> {
+            match is_64 {
+                true -> p5(out, 0u64, 0xf3u8, |sfe|::rex64(destination, 0u8, source), 0x0fu8, 0xbcu8, |sfe|::modrm(3u8, destination, source)),
+                false -> {
+                    let rb: u8 = |sfe|::rex(false, destination, 0u8, source);
+                    match rb != 64u8 {
+                        true -> p5(out, 0u64, 0xf3u8, rb, 0x0fu8, 0xbcu8, |sfe|::modrm(3u8, destination, source)),
+                        false -> p4(out, 0u64, 0xf3u8, 0x0fu8, 0xbcu8, |sfe|::modrm(3u8, destination, source))
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_bmi1_blsr_i64(
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    transition source >= 16u8 || destination >= 16u8 {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> {
+            // BLSR dst, src: VEX.NDD.LZ.0F38.W1 F3 /1 (ModRM.reg = 1, rm = src, vvvv = ~dst).
+            let b_bar: u8 = match source < 8u8 {
+                true -> 32u8,
+                false -> 0u8
+            };
+            let vex1: u8 = 0xc2u8 | b_bar;
+            let vex2: u8 = 0x80u8 | ((15u8 - destination) << 3u8);
+            p5(out, 0u64, 0xc4u8, vex1, vex2, 0xf3u8, |sfe|::modrm(3u8, 1u8, source))
+        }
+    }
+}
+
+machine append_vex_0f38_w1_rr(
+    source: u8,
+    control: u8,
+    destination: u8,
+    opcode: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires source < 16u8 && control < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length {
+    let r_bar: u8 = match destination < 8u8 {
+        true -> 128u8,
+        false -> 0u8
+    };
+    let b_bar: u8 = match source < 8u8 {
+        true -> 32u8,
+        false -> 0u8
+    };
+    let extensions: u8 = r_bar | 64u8 | b_bar | 2u8;
+    let vex2: u8 = 0x80u8 | ((15u8 - control) << 3u8);
+    p5(out, 0u64, 0xc4u8, extensions, vex2, opcode, |sfe|::modrm(3u8, destination, source))
+}
+
+public machine encode_bmi1_andn_i64(
+    left: u8,
+    right: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    transition left >= 16u8 || right >= 16u8 || destination >= 16u8 {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> append_vex_0f38_w1_rr(right, left, destination, 0xf2u8, out)
+    }
+}
+
+public machine encode_bmi2_bzhi_u64(
+    source: u8,
+    index: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    transition source >= 16u8 || index >= 16u8 || destination >= 16u8 {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> append_vex_0f38_w1_rr(source, index, destination, 0xf5u8, out)
+    }
+}
+
+machine encode_count_ones_swar_u64(
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length {
+    let body: [u8; 89] = [
+        0x48u8, 0x89u8, 0xc1u8, 0x48u8, 0xd1u8, 0xe9u8, 0x48u8, 0xbau8, 0x55u8, 0x55u8, 0x55u8, 0x55u8, 0x55u8, 0x55u8, 0x55u8, 0x55u8, 0x48u8, 0x21u8, 0xd1u8,
+        0x48u8, 0x29u8, 0xc8u8, 0x48u8, 0xbau8, 0x33u8, 0x33u8, 0x33u8, 0x33u8, 0x33u8, 0x33u8, 0x33u8, 0x33u8, 0x48u8, 0x89u8, 0xc1u8, 0x48u8, 0xc1u8, 0xe9u8,
+        0x02u8, 0x48u8, 0x21u8, 0xd0u8, 0x48u8, 0x21u8, 0xd1u8, 0x48u8, 0x01u8, 0xc8u8, 0x48u8, 0x89u8, 0xc1u8, 0x48u8, 0xc1u8, 0xe9u8, 0x04u8, 0x48u8, 0x01u8,
+        0xc8u8, 0x48u8, 0xbau8, 0x0fu8, 0x0fu8, 0x0fu8, 0x0fu8, 0x0fu8, 0x0fu8, 0x0fu8, 0x0fu8, 0x48u8, 0x21u8, 0xd0u8, 0x48u8, 0xbau8, 0x01u8, 0x01u8, 0x01u8,
+        0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0x48u8, 0x0fu8, 0xafu8, 0xc2u8, 0x48u8, 0xc1u8, 0xe8u8, 0x38u8
+    ];
+    let head: |sfe|::AppendResult = append_input_copy_at(out, 0u64, true, source, 0u8);
+    transition !head.ok {
+        true -> head,
+        false -> {
+            let mid: |sfe|::AppendResult = append_slice(out, head.next_len, @body[..]);
+            transition !mid.ok {
+                true -> mid,
+                false -> append_input_copy_at(out, mid.next_len, true, 0u8, destination)
+            }
+        }
+    }
+}
+
+machine encode_count_ones_swar_u32(
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length {
+    let body: [u8; 51] = [
+        0x89u8, 0xc1u8, 0xd1u8, 0xe9u8, 0x81u8, 0xe1u8, 0x55u8, 0x55u8, 0x55u8, 0x55u8, 0x29u8, 0xc8u8, 0x89u8, 0xc1u8, 0xc1u8, 0xe9u8, 0x02u8, 0x25u8, 0x33u8,
+        0x33u8, 0x33u8, 0x33u8, 0x81u8, 0xe1u8, 0x33u8, 0x33u8, 0x33u8, 0x33u8, 0x01u8, 0xc8u8, 0x89u8, 0xc1u8, 0xc1u8, 0xe9u8, 0x04u8, 0x01u8, 0xc8u8, 0x25u8,
+        0x0fu8, 0x0fu8, 0x0fu8, 0x0fu8, 0x69u8, 0xc0u8, 0x01u8, 0x01u8, 0x01u8, 0x01u8, 0xc1u8, 0xe8u8, 0x18u8
+    ];
+    let prefix: u8 = |sfe|::rex(false, source, 0u8, 0u8);
+    let head: |sfe|::AppendResult = match source != 0u8 && prefix != 64u8 {
+        true -> p3(out, 0u64, prefix, 0x89u8, |sfe|::modrm(3u8, source, 0u8)),
+        false -> p2(out, 0u64, 0x89u8, |sfe|::modrm(3u8, source, 0u8))
+    };
+    transition !head.ok {
+        true -> head,
+        false -> {
+            let mid: |sfe|::AppendResult = append_slice(out, head.next_len, @body[..]);
+            transition !mid.ok {
+                true -> mid,
+                false -> append_input_copy_at(out, mid.next_len, false, 0u8, destination)
+            }
+        }
+    }
+}
+
+public machine encode_count_ones_swar(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    transition source >= 16u8 || destination >= 16u8 {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> {
+            match is_64 {
+                true -> encode_count_ones_swar_u64(source, destination, out),
+                false -> encode_count_ones_swar_u32(source, destination, out)
+            }
+        }
+    }
+}
+
+public machine encode_shift_cl_i64(
+    operation: u8,
+    source: u8,
+    count: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    transition operation > SH_RIGHT_I || source >= 16u8 || count >= 16u8 || destination >= 16u8 || count != 1u8 || destination == count || destination == source {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> {
+            let digit: u8 = match operation == SH_LEFT {
+                true -> 4u8,
+                false -> {
+                    match operation == SH_RIGHT_U {
+                        true -> 5u8,
+                        false -> 7u8
+                    }
+                }
+            };
+            let copied: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 0x89u8, source, destination);
+            transition !copied.ok {
+                true -> copied,
+                false -> p3(out, copied.next_len, |sfe|::rex64(0u8, 0u8, destination), 0xd3u8, |sfe|::modrm(3u8, digit, destination))
+            }
+        }
+    }
+}
+
+public machine encode_bitwise_and_mask(
+    width: u8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    transition width < 1u8 || width > 31u8 || source >= 16u8 || destination >= 16u8 {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> {
+            let mask: i32 = ((1u64 << (width as u64)) - 1u64) as i32;
+            encode_bitwise_imm(BIT_AND, source, destination, mask, out)
         }
     }
 }
