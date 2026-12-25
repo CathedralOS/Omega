@@ -246,131 +246,141 @@ public machine strict_proof_evidence_lift(
                         }
                 }
             },
+            _ -> finish_strict_lift(arena, byte_length, context, term, expected, out_context, budget, visits)
+        }
+    }
+
+    machine finish_strict_lift(
+        arena: @mutable [|tw|::TermNode],
+        byte_length: u32,
+        context: @[u32],
+        term: u32,
+        expected: u32,
+        out_context: @mutable [u32],
+        budget: |tw|::Budget,
+        visits: @mutable [ContextVisit]
+    ) -> StrictLiftResult
+        requires (byte_length as u64) <= arena.length && (byte_length as u64) <= visits.length
+        requires context.length <= out_context.length && context.length <= 4294967295u64 {
+        let count: u64 = byte_length as u64;
+        let ce: ContextIndepResult = check_extent(@arena[..count], expected, budget, @mutable visits[..count]);
+        transition {
+            ce.status != STRICT_OK ->
+                StrictLiftResult {
+                    status: ce.status,
+                    failed_premise: 0u64,
+                    next_len: byte_length,
+                    term: term,
+                    expected: expected,
+                    budget: ce.budget
+                },
+            !ce.independent ->
+                StrictLiftResult {
+                    status: STRICT_ERR_DEPENDENT_CONCLUSION,
+                    failed_premise: 0u64,
+                    next_len: byte_length,
+                    term: term,
+                    expected: expected,
+                    budget: ce.budget
+                },
             _ -> {
-                let ce: ContextIndepResult = check_extent(@arena[..count], expected, budget, @mutable visits[..count]);
-                match ce.status != STRICT_OK {
+                let sq_exp: |tw|::TermOpResult = |tw|::term_push(
+                    arena,
+                    byte_length,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_SQUASH,
+                        payload: 0u32,
+                        c0: expected,
+                        c1: 0u32,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match sq_exp.status != |tw|::KERNEL_OK || (sq_exp.next_len as u64) > arena.length {
                     true ->
                         StrictLiftResult {
-                            status: ce.status,
+                            status: STRICT_ERR_ARENA_FULL,
                             failed_premise: 0u64,
                             next_len: byte_length,
                             term: term,
                             expected: expected,
                             budget: ce.budget
                         },
-                    _ ->
-                        match !ce.independent {
-                            true ->
-                                StrictLiftResult {
-                                    status: STRICT_ERR_DEPENDENT_CONCLUSION,
-                                    failed_premise: 0u64,
-                                    next_len: byte_length,
-                                    term: term,
-                                    expected: expected,
-                                    budget: ce.budget
-                                },
-                            _ -> {
-                                let sq_exp: |tw|::TermOpResult = |tw|::term_push(
-                                    arena,
-                                    byte_length,
-                                    |tw|::TermNode {
-                                        tag: |tw|::TERM_SQUASH,
-                                        payload: 0u32,
-                                        c0: expected,
-                                        c1: 0u32,
-                                        c2: 0u32,
-                                        c3: 0u32
-                                    }
-                                );
-                                match sq_exp.status != |tw|::KERNEL_OK || (sq_exp.next_len as u64) > arena.length {
-                                    true ->
-                                        StrictLiftResult {
-                                            status: STRICT_ERR_ARENA_FULL,
-                                            failed_premise: 0u64,
-                                            next_len: byte_length,
-                                            term: term,
-                                            expected: expected,
-                                            budget: ce.budget
-                                        },
-                                    _ -> {
-                                        let sq_intro: |tw|::TermOpResult = |tw|::term_push(
-                                            arena,
-                                            sq_exp.next_len,
-                                            |tw|::TermNode {
-                                                tag: |tw|::TERM_SQUASH_INTRO,
-                                                payload: 0u32,
-                                                c0: expected,
-                                                c1: term,
-                                                c2: 0u32,
-                                                c3: 0u32
-                                            }
-                                        );
-                                        match sq_intro.status != |tw|::KERNEL_OK || (sq_intro.next_len as u64) > arena.length {
-                                            true ->
-                                                StrictLiftResult {
-                                                    status: STRICT_ERR_ARENA_FULL,
-                                                    failed_premise: 0u64,
-                                                    next_len: sq_exp.next_len,
-                                                    term: term,
-                                                    expected: sq_exp.handle,
-                                                    budget: ce.budget
-                                                },
-                                            _ ->
-                                                match context.length == 0u64 {
-                                                    true ->
-                                                        StrictLiftResult {
-                                                            status: STRICT_OK,
-                                                            failed_premise: 0u64,
-                                                            next_len: sq_intro.next_len,
-                                                            term: sq_intro.handle,
-                                                            expected: sq_exp.handle,
-                                                            budget: ce.budget
-                                                        },
-                                                    _ -> {
-                                                        // Hoist `Variable(count - 1)` once outside the premise loop.
-                                                        let scrut_var: u32 = (context.length - 1u64) as u32;
-                                                        let scrut: |tw|::TermOpResult = |tw|::term_push(
-                                                            arena,
-                                                            sq_intro.next_len,
-                                                            |tw|::TermNode {
-                                                                tag: |tw|::TERM_VARIABLE,
-                                                                payload: scrut_var,
-                                                                c0: 0u32,
-                                                                c1: 0u32,
-                                                                c2: 0u32,
-                                                                c3: 0u32
-                                                            }
-                                                        );
-                                                        match scrut.status != |tw|::KERNEL_OK || (scrut.next_len as u64) > arena.length {
-                                                            true ->
-                                                                StrictLiftResult {
-                                                                    status: STRICT_ERR_ARENA_FULL,
-                                                                    failed_premise: 0u64,
-                                                                    next_len: sq_intro.next_len,
-                                                                    term: sq_intro.handle,
-                                                                    expected: sq_exp.handle,
-                                                                    budget: ce.budget
-                                                                },
-                                                            _ ->
-                                                                wrap_elims(
-                                                                    arena,
-                                                                    scrut.next_len,
-                                                                    context,
-                                                                    sq_intro.handle,
-                                                                    sq_exp.handle,
-                                                                    scrut.handle,
-                                                                    out_context,
-                                                                    context.length,
-                                                                    ce.budget
-                                                                )
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    _ -> finish_strict_lift_intro(arena, sq_exp.next_len, context, term, expected, sq_exp.handle, out_context, ce.budget)
+                }
+            }
+        }
+    }
+
+    machine finish_strict_lift_intro(
+        arena: @mutable [|tw|::TermNode],
+        byte_length: u32,
+        context: @[u32],
+        term: u32,
+        expected: u32,
+        sq_expected: u32,
+        out_context: @mutable [u32],
+        budget: |tw|::Budget
+    ) -> StrictLiftResult
+        requires (byte_length as u64) <= arena.length
+        requires context.length <= out_context.length && context.length <= 4294967295u64 {
+        let sq_intro: |tw|::TermOpResult = |tw|::term_push(
+            arena,
+            byte_length,
+            |tw|::TermNode {
+                tag: |tw|::TERM_SQUASH_INTRO,
+                payload: 0u32,
+                c0: expected,
+                c1: term,
+                c2: 0u32,
+                c3: 0u32
+            }
+        );
+        transition {
+            sq_intro.status != |tw|::KERNEL_OK || (sq_intro.next_len as u64) > arena.length ->
+                StrictLiftResult {
+                    status: STRICT_ERR_ARENA_FULL,
+                    failed_premise: 0u64,
+                    next_len: byte_length,
+                    term: term,
+                    expected: sq_expected,
+                    budget: budget
+                },
+            context.length == 0u64 ->
+                StrictLiftResult {
+                    status: STRICT_OK,
+                    failed_premise: 0u64,
+                    next_len: sq_intro.next_len,
+                    term: sq_intro.handle,
+                    expected: sq_expected,
+                    budget: budget
+                },
+            _ -> {
+                // Hoist `Variable(count - 1)` once outside the premise loop.
+                let scrut_var: u32 = (context.length - 1u64) as u32;
+                let scrut: |tw|::TermOpResult = |tw|::term_push(
+                    arena,
+                    sq_intro.next_len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_VARIABLE,
+                        payload: scrut_var,
+                        c0: 0u32,
+                        c1: 0u32,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match scrut.status != |tw|::KERNEL_OK || (scrut.next_len as u64) > arena.length {
+                    true ->
+                        StrictLiftResult {
+                            status: STRICT_ERR_ARENA_FULL,
+                            failed_premise: 0u64,
+                            next_len: sq_intro.next_len,
+                            term: sq_intro.handle,
+                            expected: sq_expected,
+                            budget: budget
+                        },
+                    _ -> wrap_elims(arena, scrut.next_len, context, sq_intro.handle, sq_expected, scrut.handle, out_context, context.length, budget)
                 }
             }
         }

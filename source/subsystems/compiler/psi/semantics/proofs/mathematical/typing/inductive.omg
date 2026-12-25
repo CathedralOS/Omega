@@ -99,49 +99,35 @@ public machine contains_any_inductive_into(
     ) -> bool8
         requires eff_len <= arena.length && eff_len <= seen.length && sp <= pending.length
         terminates by remaining_steps {
-        transition remaining_steps == 0u64 {
-            true -> true,
+        transition {
+            remaining_steps == 0u64 -> true,
+            sp == 0u64 -> false,
             _ -> {
-                transition sp > 0u64 {
-                    true -> {
-                        let top: u64 = sp - 1u64;
-                        let handle: u64 = pending[top] as u64;
-                        match handle >= eff_len || handle >= arena.length {
-                            true -> true,
-                            _ ->
-                                match seen[handle] {
-                                    true -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64),
-                                    _ -> {
-                                        seen[handle] = true;
-                                        let node: |tw|::TermNode = arena[handle];
-                                        match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
-                                            true -> true,
-                                            _ ->
-                                                match node.tag == |tw|::TERM_CONSTANT {
-                                                    true -> {
-                                                        let decl_u64: u64 = node.payload as u64;
-                                                        match decl_u64 >= base_u64 && decl_u64 < end_u64 {
-                                                            true -> true,
-                                                            _ -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64)
-                                                        }
-                                                    },
-                                                    _ -> {
-                                                        let cc: u64 = |tw|::term_child_count(node.tag);
-                                                        match cc > 4u64 || pending.length < cc || top > pending.length - cc {
-                                                            true -> true,
-                                                            _ -> {
-                                                                let next_sp: u64 = push_node_children(node, cc, pending, top);
-                                                                scan(arena, eff_len, base_u64, end_u64, seen, pending, next_sp, remaining_steps - 1u64)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                    }
+                let top: u64 = sp - 1u64;
+                let handle: u64 = pending[top] as u64;
+                transition {
+                    handle >= eff_len || handle >= arena.length -> true,
+                    seen[handle] -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64),
+                    _ -> {
+                        seen[handle] = true;
+                        let node: |tw|::TermNode = arena[handle];
+                        let cc: u64 = |tw|::term_child_count(node.tag);
+                        transition {
+                            node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> true,
+                            node.tag == |tw|::TERM_CONSTANT -> {
+                                let decl_u64: u64 = node.payload as u64;
+                                match decl_u64 >= base_u64 && decl_u64 < end_u64 {
+                                    true -> true,
+                                    _ -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64)
                                 }
+                            },
+                            cc > 4u64 || pending.length < cc || top > pending.length - cc -> true,
+                            _ -> {
+                                let next_sp: u64 = push_node_children(node, cc, pending, top);
+                                scan(arena, eff_len, base_u64, end_u64, seen, pending, next_sp, remaining_steps - 1u64)
+                            }
                         }
-                    },
-                    _ -> false
+                    }
                 }
             }
         }
