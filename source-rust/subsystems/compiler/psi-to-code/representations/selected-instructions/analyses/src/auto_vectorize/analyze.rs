@@ -933,12 +933,12 @@ pub(super) fn analyze_loop_at_header(
                             iv_incremented_to = Some(destination);
                         } else if offset_iv.contains_key(&source) {
                             // Propagated above.
-                        } else if let Some((masked, source)) = masked_count
+                        } else if let Some((masked, original)) = masked_count
                             && source == masked
                         {
                             // A fixed count register (CL on x86) can require a copy.
                             // Preserve both the width and the original invariant.
-                            masked_count = Some((destination, source));
+                            masked_count = Some((destination, original));
                         } else if let Some((result, node, shift)) = shifted_word
                             && source == result
                         {
