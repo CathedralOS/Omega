@@ -258,9 +258,13 @@ pub(super) fn matching_length(
     observed_length(instruction, elements)
 }
 
-/// The only extra identities here are immutable length words that were
-/// actually hoisted. Use the first legal observation of each word as its
-/// name in the audit. The entry load itself dominates every use.
+/// Immutable borrowed-view parameter descriptors keep one fixed length across
+/// the entire function, whether their length loads stay in loop blocks, get
+/// hoisted into an entry or `EdgeTransfer` preheader, or are pruned by
+/// inlining. Forward every legal whole-view length observation of each such
+/// parameter to one canonical observation (preferring an entry-block read so
+/// this agrees with `collect_parameter_lengths`), and map any verified
+/// entry-block scratch length loads to that same canonical identity.
 pub(super) fn collect_hoisted(
     module: &TerminalModule,
     function: &LegalizedScalarFunction,
@@ -270,25 +274,38 @@ pub(super) fn collect_hoisted(
     let Some(contract) = &function.structural else {
         return;
     };
-    let Some(selected) = plan.function(function.machine) else {
-        // Pruned inlined callees still have immutable borrowed slice parameters
-        // whose repeated legal length observations share one canonical identity.
-        for parameter in &contract.parameters {
-            let place = parameter.semantic.place;
-            let Some(shape) = fixed_shape(module, contract, place) else {
-                continue;
-            };
-            let mut names = function.instructions().filter_map(|row| {
+    let mut canonical_by_place: Vec<(PlaceId, ValueId)> = Vec::new();
+    let entry_block = function.block(function.entry_block);
+    for parameter in &contract.parameters {
+        let place = parameter.semantic.place;
+        let Some(shape) = fixed_shape(module, contract, place) else {
+            continue;
+        };
+        let names: Vec<ValueId> = function
+            .instructions()
+            .filter_map(|row| {
                 let (source, value) = matching_length(shape, row)?;
                 (source == place).then_some(value)
-            });
-            let Some(first) = names.next() else {
-                continue;
-            };
-            definitions
-                .forwarded
-                .extend(names.map(|value| (function.machine, value, first)));
-        }
+            })
+            .collect();
+        let entry_first = entry_block.and_then(|block| {
+            block.instructions.iter().find_map(|row| {
+                let (source, value) = matching_length(shape, row)?;
+                (source == place).then_some(value)
+            })
+        });
+        let Some(canonical) = entry_first.or_else(|| names.first().copied()) else {
+            continue;
+        };
+        canonical_by_place.push((place, canonical));
+        definitions.forwarded.extend(
+            names
+                .into_iter()
+                .filter(|&value| value != canonical)
+                .map(|value| (function.machine, value, canonical)),
+        );
+    }
+    let Some(selected) = plan.function(function.machine) else {
         return;
     };
     let Some(entry) = selected.block(selected.entry_block) else {
@@ -303,20 +320,15 @@ pub(super) fn collect_hoisted(
         else {
             continue;
         };
-        let Some(shape) = fixed_shape(module, contract, place) else {
+        let Some(&(_, canonical)) = canonical_by_place
+            .iter()
+            .find(|&&(candidate, _)| candidate == place)
+        else {
             continue;
         };
-        let mut names = function.instructions().filter_map(|row| {
-            let (source, value) = matching_length(shape, row)?;
-            (source == place).then_some(value)
-        });
-        let Some(first) = names.next() else { continue };
         definitions
             .hoisted
-            .push((function.machine, register, first));
-        definitions
-            .forwarded
-            .extend(names.map(|value| (function.machine, value, first)));
+            .push((function.machine, register, canonical));
     }
 }
 
@@ -408,5 +420,355 @@ mod tests {
         );
         assert_eq!(observe(vec![], shared, 0, 64), None);
         assert_eq!(observe(vec![], shared, 8, 32), None);
+    }
+
+    #[test]
+    fn immutable_view_parameter_lengths_forward_to_canonical_and_map_entry_scratch() {
+        use calling_conventions::{
+            CallSignature, CallingPolicy, MachineRegister, ValueLocation, ValuePlacement,
+            ValueShape, evaluate_call_plan,
+        };
+        use legalized_operations::{
+            LegalizedCallUnitParameter, LegalizedScalarBlock, LegalizedScalarReturn,
+            LegalizedScalarReturnValue, LegalizedScalarTerminator,
+        };
+        use selected_instructions::{
+            SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts,
+            SelectedInstruction, SelectedInstructionId, SelectedInstructionPlan,
+            SelectedInstructionProvenance, SelectedMemoryAccess, SelectedOperand,
+            SelectedProgramContracts, SelectedTerminator, VirtualRegister,
+        };
+        use semantic_vocabulary::{EdgeId, IntegerType, MachineId, StructuralTypeId};
+        use target_operations::{TargetStructuralParameter, TerminalPsiProvenance};
+        use terminal_psi::{
+            StructuralMultiplicity, StructuralParameterDeclaration, StructuralPlaceDeclaration,
+            StructuralTypeDeclaration, TerminalIdentityIndex,
+        };
+
+        let placeholder = selected_instructions::test_support::placeholder_plan(1);
+        let target = placeholder.target;
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.add_i64).unwrap().operands[0].class;
+
+        let (mut module, machine, _, _, _) =
+            super::super::tests::sample_terminal_module_with_contract();
+        let u64_closed =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let ptr_scalar = ScalarType::Integer(IntegerType::address(64).unwrap());
+        let place = PlaceId::new(1).unwrap();
+        let slice_type = StructuralTypeId::new(1).unwrap();
+        let elem_type = StructuralTypeId::new(2).unwrap();
+        let view_decl = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: slice_type,
+            identity: TerminalIdentityIndex(0),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            requires: vec![],
+            scalar_restriction: None,
+            shape: StructuralTypeShape::ElementView {
+                element: elem_type,
+                access: None,
+            },
+        };
+        module.types.structural_types.push(view_decl.clone());
+
+        let semantic_param = StructuralParameterDeclaration {
+            place,
+            position: 0,
+            structural_type: slice_type,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+        };
+        let ptr_shape = ValueShape::integer(8, 8);
+        let target_param = TargetStructuralParameter {
+            place,
+            structural_type: slice_type,
+            access: StructuralAccess::SharedBorrow,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            projected_qualifications: vec![],
+            shape: ptr_shape,
+            placement: ValuePlacement {
+                shape: ptr_shape,
+                locations: vec![ValueLocation::Register {
+                    register: MachineRegister::X86Rdi,
+                    value_byte_offset: 0,
+                    byte_size: 8,
+                }],
+            },
+        };
+        let structural_contract = LegalizedStructuralContract {
+            result: None,
+            structural_types: vec![view_decl].into(),
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            parameters: vec![LegalizedCallUnitParameter {
+                semantic: semantic_param,
+                target: target_param,
+            }],
+            entry_claims: vec![],
+            block_entry_claims: vec![],
+            published_service_ceiling: vec![],
+        };
+
+        let entry_id = BlockId::new(1).unwrap();
+        let header_id = BlockId::new(2).unwrap();
+        let body_id = BlockId::new(3).unwrap();
+        let first_len = ValueId::new(5).unwrap();
+        let second_len = ValueId::new(8).unwrap();
+        let make_len_inst = |block, op, value| LegalizedScalarInstruction {
+            operation: OperationId::new(op).unwrap(),
+            result: Some(LegalizedValueDefinition {
+                value,
+                scalar_type: u64_closed,
+                definition_site: ValueDefinitionSite::Node { block, node: 0 },
+            }),
+            kind: LegalizedScalarInstructionKind::ElementViewLength {
+                source: StructuralArgument::whole(place, StructuralAccess::SharedBorrow),
+                indices: vec![],
+                length_byte_offset: 8,
+            },
+            work: vec![],
+            effect: EffectLink {
+                input: op,
+                output: op + 1,
+            },
+            ownership: vec![],
+        };
+        let make_block = |id, instructions| LegalizedScalarBlock {
+            id,
+            parameters: vec![],
+            structural_parameters: Default::default(),
+            instructions,
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(1).unwrap(),
+                effect: EffectLink {
+                    input: 0,
+                    output: 0,
+                },
+                value: LegalizedScalarReturnValue::Unit,
+                ownership: vec![],
+                work: vec![],
+            }),
+        };
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::SystemVAMD64,
+            &CallSignature {
+                parameters: vec![ptr_shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let function = LegalizedScalarFunction {
+            machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            call_plan,
+            parameters: vec![],
+            structural: Some(structural_contract),
+            entry_block: entry_id,
+            blocks: vec![
+                make_block(entry_id, vec![]),
+                make_block(header_id, vec![make_len_inst(header_id, 1, first_len)]),
+                make_block(body_id, vec![make_len_inst(body_id, 2, second_len)]),
+            ],
+        };
+
+        let base_vreg = VirtualRegisterId(0);
+        let len_vreg = VirtualRegisterId(1);
+        let load_id = SelectedInstructionId(1);
+        let ret_id = SelectedInstructionId(2);
+        let make_plan = |load_kind, len_origin| {
+            let entry_block = SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(entry_id),
+                instructions: vec![SelectedInstruction {
+                    id: load_id,
+                    kind: load_kind,
+                    constraint: keys.load64.expect("load64 constraint"),
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: base_vreg,
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: len_vreg,
+                            access: RegisterOperandAccess::Def,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ]
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
+                    provenance: SelectedInstructionProvenance::default(),
+                }],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: ret_id,
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            };
+            let selected_fn = SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine,
+                    attachment: None,
+                    provenance: TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    memory_accesses: vec![SelectedMemoryAccess {
+                        instruction: load_id,
+                        origin: SelectedMemoryAccessOrigin::Block(entry_id),
+                        place,
+                        byte_offset: 8,
+                        byte_count: 8,
+                        role: SelectedMemoryAccessRole::ReadPlace,
+                    }],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: base_vreg,
+                            scalar_type: ptr_scalar,
+                            class: gpr,
+                            origin: VirtualRegisterOrigin::StructuralParameter {
+                                place,
+                                parameter_index: 0,
+                            },
+                            entry_fixed_view: None,
+                            definition_site: None,
+                        },
+                        VirtualRegister {
+                            id: len_vreg,
+                            scalar_type: u64_scalar,
+                            class: gpr,
+                            origin: len_origin,
+                            entry_fixed_view: None,
+                            definition_site: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![entry_block]),
+            };
+            SelectedInstructionPlan {
+                contracts: std::sync::Arc::new(SelectedProgramContracts::default()),
+                psi: placeholder.psi,
+                work_schedule: placeholder.work_schedule,
+                target,
+                entry: machine,
+                functions: vec![selected_fn].into(),
+            }
+        };
+
+        let run = |plan: &SelectedInstructionPlan, func: &LegalizedScalarFunction| {
+            let mut defs = super::super::OperandDefinitions::default();
+            collect_hoisted(&module, func, plan, &mut defs);
+            defs
+        };
+
+        // Repeated whole-view length observations of an immutable parameter forward
+        // to their canonical observation even when the selected load is hoisted into
+        // a non-entry preheader (not an entry-block InstructionScratch load).
+        let preheader_hoisted_plan = make_plan(
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: load_id,
+                source_value: first_len,
+            },
+        );
+        let defs = run(&preheader_hoisted_plan, &function);
+        assert!(defs.hoisted.is_empty());
+        assert_eq!(defs.forwarded, vec![(machine, second_len, first_len)]);
+
+        // A verified entry-block InstructionScratch length load maps to the same canonical value.
+        let entry_scratch_plan = make_plan(
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: load_id,
+                operand: 1,
+            },
+        );
+        let defs = run(&entry_scratch_plan, &function);
+        assert_eq!(defs.hoisted, vec![(machine, len_vreg, first_len)]);
+        assert_eq!(defs.forwarded, vec![(machine, second_len, first_len)]);
+
+        // A pointer-word load (byte_offset 0) is never registered as a hoisted length register.
+        let ptr_word = make_plan(
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: load_id,
+                operand: 1,
+            },
+        );
+        let defs = run(&ptr_word, &function);
+        assert!(defs.hoisted.is_empty());
+        assert_eq!(defs.forwarded, vec![(machine, second_len, first_len)]);
+
+        // When the entry block itself observes the parameter length, that entry read is canonical
+        // (matching `collect_parameter_lengths`), even if another block appears earlier.
+        let entry_len = ValueId::new(3).unwrap();
+        let mut with_entry_read = function.clone();
+        with_entry_read.blocks = vec![
+            make_block(header_id, vec![make_len_inst(header_id, 1, first_len)]),
+            make_block(entry_id, vec![make_len_inst(entry_id, 3, entry_len)]),
+            make_block(body_id, vec![make_len_inst(body_id, 2, second_len)]),
+        ];
+        let defs = run(&entry_scratch_plan, &with_entry_read);
+        assert_eq!(defs.hoisted, vec![(machine, len_vreg, entry_len)]);
+        assert_eq!(
+            defs.forwarded,
+            vec![
+                (machine, first_len, entry_len),
+                (machine, second_len, entry_len),
+            ]
+        );
+
+        // Non-parameter places or mismatched TerminalModule types are never forwarded.
+        let mut mismatched_module = module.clone();
+        mismatched_module.types.structural_types.clear();
+        let mut defs = super::super::OperandDefinitions::default();
+        collect_hoisted(
+            &mismatched_module,
+            &function,
+            &entry_scratch_plan,
+            &mut defs,
+        );
+        assert!(defs.hoisted.is_empty());
+        assert!(defs.forwarded.is_empty());
+
+        assert_ne!(machine, MachineId::new(2).unwrap());
     }
 }
