@@ -4,9 +4,10 @@
 use super::{AlphaRuntimeHelper, Instruction, Label, Register};
 use semantic_vocabulary::{BlockId, MachineId};
 
-// @Volatile: must match the seed loader's maximum raw tape size in
-// `bootstrap/alpha/SEMANTICS.md`.
-const MAX_TAPE_BYTES: usize = 16_777_212;
+// Streaming AlphaBootstrapV6 seeds load raw tapes directly into `[0 .. sp)`
+// (`sp = 0x1000_0000` = 256 MiB); reserve the upper 128 MiB for the descending
+// return stack, matching Gamma's Alpha code budget.
+const MAX_TAPE_BYTES: usize = 134_217_728;
 const FIRST_CONSTANT_POOL: u8 = 32; // Dynamic constant pool uses any unused register in R32..=R255.
 
 #[derive(Default)]
@@ -745,11 +746,22 @@ fn try_forward_dead_scratch_alu(
     }
     match first {
         Instruction::Mov(init_dst, left) if init_dst == scratch => {
-            let rhs = if op_src == scratch { target } else { op_src };
-            if target == left {
-                Some((rebuild(target, rhs), None))
-            } else if target != rhs {
-                Some((Instruction::Mov(target, left), Some(rebuild(target, rhs))))
+            if op_src == scratch {
+                if target == left {
+                    Some((rebuild(target, target), None))
+                } else {
+                    Some((
+                        Instruction::Mov(target, left),
+                        Some(rebuild(target, target)),
+                    ))
+                }
+            } else if target == left {
+                Some((rebuild(target, op_src), None))
+            } else if target != op_src {
+                Some((
+                    Instruction::Mov(target, left),
+                    Some(rebuild(target, op_src)),
+                ))
             } else if commutative {
                 Some((rebuild(target, left), None))
             } else {

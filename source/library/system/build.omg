@@ -14,6 +14,7 @@ use arguments/arguments.omg;
 use console/console.omg;
 use process_exit/process_exit.omg;
 use console/platforms/alpha_bootstrap/console.omg as alpha_console_impl;
+use virtual_memory/platforms/alpha_bootstrap/virtual_memory.omg as alpha_virtual_memory_impl;
 use virtual_memory/virtual_memory.omg;
 use arguments/platforms/darwin/bindings.omg as darwin_arguments;
 use console/platforms/darwin/bindings.omg as darwin_console;
@@ -167,4 +168,5 @@ machine configure_bootstrap(
         builder,
         alpha_bootstrap
     );
+    Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |alpha_virtual_memory_impl|::AlphaBootstrapVirtualMemory>(builder, alpha_bootstrap);
 }

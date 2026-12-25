@@ -713,13 +713,24 @@ impl Selector<'_> {
             } => {
                 self.borrow_at(result.place, *address, *element_count)?;
             }
-            Operation::CoreResidentStore { .. }
-            | Operation::CoreResidentLoad { .. }
-            | Operation::CoreResidentProject { .. } => {
-                return Err(
-                    "Alpha bootstrap ISA does not yet select core::memory::resident operations"
-                        .to_string(),
-                );
+            Operation::CoreResidentStore { address, value, .. } => {
+                self.core_resident_store(*address, value)?;
+            }
+            Operation::CoreResidentLoad {
+                result,
+                address,
+                value_offset,
+                value_byte_size,
+                ..
+            } => {
+                self.core_resident_load(result.place, *address, *value_offset, *value_byte_size)?;
+            }
+            Operation::CoreResidentProject {
+                result,
+                address_source,
+                scalar_codec,
+            } => {
+                self.core_resident_project(result.place, address_source, *scalar_codec)?;
             }
             Operation::EstablishActivationClaim {
                 result,

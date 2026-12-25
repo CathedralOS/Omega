@@ -710,3 +710,41 @@ fn compact_code_folds_identities_imm_stride_load_alu_and_halt() {
         ]
     );
 }
+
+#[test]
+fn compact_code_preserves_copy_when_forwarding_self_alu_to_distinct_target() {
+    let machine_id = MachineId::new(7).expect("valid machine id");
+    let function = Label::Function(machine_id);
+    let code = vec![
+        Instruction::Label(function),
+        // `target != left` with `op_src == scratch`: `R17 = R16 + R16` must initialize `R17`
+        // from `R16` before doubling, never emitting a bare `Add(R17, R16)`.
+        Instruction::Mov(Fixed(3), Fixed(16)),
+        Instruction::Add(Fixed(3), Fixed(3)),
+        Instruction::Mov(Fixed(17), Fixed(3)),
+        // Same for commutative self-multiply: `R18 = R16 * R16`.
+        Instruction::Mov(Fixed(3), Fixed(16)),
+        Instruction::Mul(Fixed(3), Fixed(3)),
+        Instruction::Mov(Fixed(18), Fixed(3)),
+        // And non-commutative self-subtract: `R19 = R16 - R16`.
+        Instruction::Mov(Fixed(3), Fixed(16)),
+        Instruction::Sub(Fixed(3), Fixed(3)),
+        Instruction::Mov(Fixed(19), Fixed(3)),
+        Instruction::Return,
+    ];
+
+    let (_startup, compacted) = Tape::compact_code(code);
+    assert_eq!(
+        compacted,
+        vec![
+            Instruction::Label(function),
+            Instruction::Mov(Fixed(17), Fixed(16)),
+            Instruction::Add(Fixed(17), Fixed(17)),
+            Instruction::Mov(Fixed(18), Fixed(16)),
+            Instruction::Mul(Fixed(18), Fixed(18)),
+            Instruction::Mov(Fixed(19), Fixed(16)),
+            Instruction::Sub(Fixed(19), Fixed(19)),
+            Instruction::Return,
+        ]
+    );
+}
