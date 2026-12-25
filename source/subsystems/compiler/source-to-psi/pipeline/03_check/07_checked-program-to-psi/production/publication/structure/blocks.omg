@@ -83,7 +83,7 @@ machine translate_machine_blocks(
                         true -> lowered_block.term_val_a,
                         false -> 0
                     };
-                    let ops_state: |block_state|::MachineBlockState = match inst_base <= |lowered_ir|::MAX_LOWERED_INSTS && inst_count <= |lowered_ir|::MAX_LOWERED_INSTS - inst_base {
+                    match inst_base <= |lowered_ir|::MAX_LOWERED_INSTS && inst_count <= |lowered_ir|::MAX_LOWERED_INSTS - inst_base {
                         true ->
                             |instructions|::emit_block_ops(
                                 resolved,
@@ -95,11 +95,14 @@ machine translate_machine_blocks(
                                 inst_count,
                                 local_start,
                                 local_count,
-                                start,
+                                @mutable start,
                                 workspace
                             ),
-                        false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)
+                        false -> {
+                            start.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
+                        }
                     };
+                    let ops_state: |block_state|::MachineBlockState = start;
                     let output_block_slot: u64 = workspace.input.blocks.count;
                     match inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && program.insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM {
                         true -> {

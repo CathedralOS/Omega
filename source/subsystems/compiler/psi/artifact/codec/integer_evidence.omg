@@ -21,6 +21,9 @@ public data OperandFact [copy] {
     at_most_value: u64;
     // This operand plus the named Psi value fits the unsigned carrier.
     fits_with: u64;
+    // Stage 06 proved the operand is nonzero via a branch or entry guard even
+    // when its signed interval still spans zero.
+    nonzero: bool8;
 }
 
 data Witness [copy] {
@@ -640,7 +643,39 @@ public machine encode(
         math != 0 -> arithmetic(writer, identity, math, meta, left_side, right_side),
         _ -> {
             let goal_question: |goal|::DivisionGoal = division(meta, operation);
-            attempt(writer, identity, left_side, right_side, goal_question, 0)
+            transition attempt(writer, identity, left_side, right_side, goal_question, 0) {
+                true -> true,
+                false -> emit_nonzero_assumption(writer, identity, right_side, goal_question)
+            }
+        }
+    }
+
+    // When Stage 06 proved `right != 0` via an entry guard or branch on a
+    // signed wrapping/saturating division or remainder, discharge the two-way
+    // nonzero disjunction directly from that checked hypothesis.
+    machine emit_nonzero_assumption(
+        writer: @mutable Payload,
+        identity: u64,
+        divisor: OperandFact,
+        goal_question: |goal|::DivisionGoal
+    ) -> bool8 {
+        let known_zero: bool8 = (divisor.is_const || divisor.has_bounds) && divisor.lo_neg == 0u8 && divisor.lo_mag == 0u64 && divisor.hi_neg == 0u8
+            && divisor.hi_mag == 0u64;
+        transition goal_question.alternatives == 2u32 && divisor.nonzero && !divisor.is_const && !known_zero {
+            false -> false,
+            true -> {
+                writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+                question(writer, goal_question);
+                count(writer, 1u32);
+                question(writer, goal_question);
+                count(writer, 0u32);
+                begin_proof(writer, identity);
+                count(writer, 1u32);
+                tag(writer, 4u8); // ProofRule::Assumption
+                word(writer, 0u64);
+                question(writer, goal_question);
+                writer.cursor.ok
+            }
         }
     }
 

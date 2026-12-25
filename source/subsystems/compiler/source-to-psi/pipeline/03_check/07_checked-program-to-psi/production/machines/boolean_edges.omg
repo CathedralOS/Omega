@@ -32,34 +32,53 @@ public machine plan(
     count: u64,
     layout: @mutable Layout
 ) -> u64 {
-    mutable incoming: [u64; |scalar|::MAX_BLOCKS];
     transition {
-        count > layout.order.length || first > program.blocks.length || count > program.blocks.length - first -> 0,
+        count > layout.order.length || count > layout.starts.length || first > program.blocks.length || count > program.blocks.length - first -> 0,
         _ -> {
+            // `layout.starts[0..count]` is written only by `plan_blocks` below;
+            // reuse it as the incoming-edge counter so planning allocates zero
+            // stack array and touches only O(count) words per machine.
+            clear_incoming(@mutable layout.starts[..], 0u64, count);
             // Short-circuit lowering can allocate continuations before
             // their predecessors. Emit acyclic bodies in stable dependency
             // order so all incoming ownership facts precede their uses.
-            let forward: bool8 = dependencies(program, first, count, count, @mutable incoming[..], layout, true);
-            match !forward && !schedule(program, first, count, 0, @mutable incoming[..], layout) {
+            let forward: bool8 = dependencies(program, first, count, count, @mutable layout.starts[..], @mutable layout.order[..], true);
+            match !forward && !schedule(program, first, count, 0, @mutable layout.starts[..], @mutable layout.order[..]) {
                 // Cycles use the original order and checked backedges.
-                true -> original(layout, count),
+                true -> original(@mutable layout.order[..], count),
                 false -> {}
             };
             plan_blocks(program, first, count, 0, 0, layout)
         }
     }
 
-    machine original(
-        layout: @mutable Layout,
+    machine clear_incoming(
+        incoming: @mutable [u64],
+        slot_index: u64,
         count: u64
     )
-        requires count <= layout.order.length
+        requires slot_index <= count && count <= incoming.length
+        terminates by count - slot_index {
+        transition slot_index < count {
+            true -> {
+                incoming[slot_index] = 0u64;
+                clear_incoming(incoming, slot_index + 1u64, count)
+            },
+            false -> {}
+        }
+    }
+
+    machine original(
+        order: @mutable [u64],
+        count: u64
+    )
+        requires count <= order.length
         terminates by count {
         transition count == 0 {
             true -> {},
             false -> {
-                layout.order[count - 1] = count - 1;
-                original(layout, count - 1)
+                order[count - 1] = count - 1;
+                original(order, count - 1)
             }
         }
     }
@@ -70,10 +89,10 @@ public machine plan(
         count: u64,
         left: u64,
         incoming: @mutable [u64],
-        layout: @mutable Layout,
+        order: @mutable [u64],
         forward: bool8
     ) -> bool8
-        requires left <= layout.order.length, first <= program.
+        requires left <= order.length, first <= program.
         blocks.length, left <= program.
         blocks.length - first
         terminates by left {
@@ -81,10 +100,10 @@ public machine plan(
             true -> forward,
             false -> {
                 let source: u64 = first + left - 1;
-                layout.order[left - 1] = left - 1;
+                order[left - 1] = left - 1;
                 let block: |ir|::LoweredBlock = program.blocks[source];
                 let ordered: bool8 = successors(block, first, count, source, incoming, true);
-                dependencies(program, first, count, left - 1, incoming, layout, forward && ordered)
+                dependencies(program, first, count, left - 1, incoming, order, forward && ordered)
             }
         }
     }
@@ -95,23 +114,23 @@ public machine plan(
         count: u64,
         offset: u64,
         incoming: @mutable [u64],
-        layout: @mutable Layout
+        order: @mutable [u64]
     ) -> bool8
         requires offset <= count
         terminates by count - offset {
         transition {
             offset == count -> true,
-            offset >= layout.order.length -> false,
+            offset >= order.length -> false,
             _ -> {
                 let next: u64 = ready(@incoming[..], count, 0);
                 transition {
                     next >= count || next >= incoming.length || first >= program.blocks.length || next >= program.blocks.length - first -> false,
                     _ -> {
-                        layout.order[offset] = next;
+                        order[offset] = next;
                         incoming[next] = |scalar|::MAX_BLOCKS + 1;
                         let block: |ir|::LoweredBlock = program.blocks[first + next];
                         let _ordered: bool8 = successors(block, first, count, first + next, incoming, false);
-                        schedule(program, first, count, offset + 1, incoming, layout)
+                        schedule(program, first, count, offset + 1, incoming, order)
                     }
                 }
             }
