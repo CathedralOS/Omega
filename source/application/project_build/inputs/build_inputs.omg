@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use arguments/build_inputs.omg as capture;
 use project_build/planning/staged_entry.omg as staged;
 use {source_acquisition_selection}/selection.omg;
@@ -304,11 +305,15 @@ public machine implicit_member(
     )
         requires index <= limit && limit <= source.length && limit <= destination.length
         terminates by limit - index {
-        transition index < limit {
-            false -> {},
-            true -> {
+        transition {
+            limit >= 8u64 && index <= limit - 8u64 -> {
+                |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+                copy_prefix(source, destination, index + 8u64, limit)
+            },
+            index == limit -> {},
+            _ -> {
                 destination[index] = source[index];
-                copy_prefix(source, destination, index + 1, limit)
+                copy_prefix(source, destination, index + 1u64, limit)
             }
         }
     }

@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_facade}/publication/build_publication.omg;
 // Pure bundled-query evaluation shared by standalone Alpha builds and hosted builds.
@@ -379,12 +380,16 @@ machine copy_retained_path(
 )
     requires dst.length >= src_bytes.length && index <= src_bytes.length
     terminates by src_bytes.length - index {
-    transition index < src_bytes.length {
-        true -> {
+    transition {
+        src_bytes.length >= 8u64 && index <= src_bytes.length - 8u64 -> {
+            |byte_obs|::store_u64_le(dst, index, |byte_obs|::load_u64_le(src_bytes, index));
+            copy_retained_path(dst, src_bytes, index + 8u64)
+        },
+        index == src_bytes.length -> {},
+        _ -> {
             dst[index] = src_bytes[index];
             copy_retained_path(dst, src_bytes, index + 1u64)
-        },
-        false -> {}
+        }
     }
 }
 

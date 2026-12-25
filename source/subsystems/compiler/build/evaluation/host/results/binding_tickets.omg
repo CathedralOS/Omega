@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // build/evaluation/host/bindings/bindings.rs. Each execution of prepare
 // creates a fresh pending request. All operations share that ticket space.
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
@@ -795,12 +796,16 @@ public machine install_product_service(
     )
         requires index <= source.length && output.length == source.length
         terminates by source.length - index {
-        transition index < source.length {
-            true -> {
-                output[index] = source[index];
-                copy(output, source, index + 1)
+        transition {
+            source.length >= 8u64 && index <= source.length - 8u64 -> {
+                |byte_obs|::store_u64_le(output, index, |byte_obs|::load_u64_le(source, index));
+                copy(output, source, index + 8u64)
             },
-            false -> {}
+            index == source.length -> {},
+            _ -> {
+                output[index] = source[index];
+                copy(output, source, index + 1u64)
+            }
         }
     }
 }
@@ -832,12 +837,16 @@ machine copy_service_path(
 )
     requires index <= source.length && output.length == source.length
     terminates by source.length - index {
-    transition index < source.length {
-        true -> {
-            output[index] = source[index];
-            copy_service_path(output, source, index + 1)
+    transition {
+        source.length >= 8u64 && index <= source.length - 8u64 -> {
+            |byte_obs|::store_u64_le(output, index, |byte_obs|::load_u64_le(source, index));
+            copy_service_path(output, source, index + 8u64)
         },
-        false -> {}
+        index == source.length -> {},
+        _ -> {
+            output[index] = source[index];
+            copy_service_path(output, source, index + 1u64)
+        }
     }
 }
 

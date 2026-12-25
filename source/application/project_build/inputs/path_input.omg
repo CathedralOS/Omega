@@ -200,11 +200,15 @@ machine collapse_directory(
     )
         requires index <= limit && limit <= source.length && limit <= destination.length
         terminates by limit - index {
-        transition index < limit {
-            false -> {},
-            true -> {
+        transition {
+            limit >= 8u64 && index <= limit - 8u64 -> {
+                |bytes|::store_u64_le(destination, index, |bytes|::load_u64_le(source, index));
+                copy_prefix(source, destination, index + 8u64, limit)
+            },
+            index == limit -> {},
+            _ -> {
                 destination[index] = source[index];
-                copy_prefix(source, destination, index + 1, limit)
+                copy_prefix(source, destination, index + 1u64, limit)
             }
         }
     }

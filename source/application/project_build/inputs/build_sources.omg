@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {compiler_facade}/source/build_edit.omg as literals;
 use {compiler_facade}/source/source_imports.omg as import_paths;
 use {compiler_facade_build_entry}/build_entry.omg as admission;
@@ -92,12 +93,23 @@ machine copy_into(
     requires source.length <= destination.length
     requires index <= source.length
     terminates by source.length - index {
-    transition index < source.length {
-        true -> {
-            destination[index] = source[index];
-            copy_into(destination, source, index + 1)
+    transition {
+        source.length >= 32u64 && index <= source.length - 32u64 -> {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+            |byte_obs|::store_u64_le(destination, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
+            |byte_obs|::store_u64_le(destination, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+            copy_into(destination, source, index + 32u64)
         },
-        false -> {}
+        source.length >= 8u64 && index <= source.length - 8u64 -> {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            copy_into(destination, source, index + 8u64)
+        },
+        index == source.length -> {},
+        _ -> {
+            destination[index] = source[index];
+            copy_into(destination, source, index + 1u64)
+        }
     }
 }
 
