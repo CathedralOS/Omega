@@ -40,6 +40,25 @@ public machine request(
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
+    request_with_loaded_author(entry, publication, execution, vm, roots, inputs, additional, typed_pages, product_pool, false, 0u64, 0u32, restored, output)
+}
+
+public machine request_with_loaded_author(
+    entry: u64,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    execution: @|activation|::InterpreterWorkspace,
+    vm: @|storage|::InterpreterState,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    additional: @|packed|::Block,
+    typed_pages: @[|typing|::TypedPage],
+    product_pool: @[u8],
+    author_loaded: bool8,
+    loaded_author_id: u64,
+    loaded_author_generation: u32,
+    restored: @mutable |syntax|::ParsedText,
+    output: @mutable |authored|::EntryImports
+) -> Request {
     |authored|::reset(output);
     let count: u64 = execution.dependencies.call_count;
     transition {
@@ -51,7 +70,20 @@ public machine request(
                 @execution.dependencies.calls[..count],
                 @vm.waiting
             );
-            locate(call, publication, roots, inputs, additional, typed_pages, product_pool, restored, output)
+            locate(
+                call,
+                publication,
+                roots,
+                inputs,
+                additional,
+                typed_pages,
+                product_pool,
+                author_loaded,
+                loaded_author_id,
+                loaded_author_generation,
+                restored,
+                output
+            )
         }
     }
 }
@@ -64,11 +96,27 @@ machine locate(
     page_additional: @|packed|::Block,
     page_typed_pages: @[|typing|::TypedPage],
     product_pool: @[u8],
+    author_loaded: bool8,
+    loaded_author_id: u64,
+    loaded_author_generation: u32,
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
     let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
-    locate_in_slabs(call, publication, roots, inputs, @product_pool[..], page_additional, typed_pages, restored, output)
+    locate_in_slabs(
+        call,
+        publication,
+        roots,
+        inputs,
+        @product_pool[..],
+        page_additional,
+        typed_pages,
+        author_loaded,
+        loaded_author_id,
+        loaded_author_generation,
+        restored,
+        output
+    )
 }
 
 machine locate_in_slabs(
@@ -79,6 +127,9 @@ machine locate_in_slabs(
     inputs_pool: @[u8],
     additional: @|packed|::Block,
     typed_pages: @[|typing|::TypedPage],
+    author_loaded: bool8,
+    loaded_author_id: u64,
+    loaded_author_generation: u32,
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
@@ -87,6 +138,7 @@ machine locate_in_slabs(
         |lookup|::Author::Page { serial, source_id as id } -> {
             let count: u64 = inputs.prepared.file_count;
             let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
+            let keep_loaded: bool8 = author_loaded && id != 0u64 && id == loaded_author_id && owner.generation != 0u32 && owner.generation == loaded_author_generation;
             transition {
                 id >= count || count > inputs.files.length || !owner.present || |batch|::block_count(count) > typed_pages.length -> Request::Refused,
                 inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != count -> Request::Refused,
@@ -94,7 +146,7 @@ machine locate_in_slabs(
                 owner.source_id != id -> Request::Refused,
                 owner.module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
                 id == 0 -> from_page(call, serial, id, publication, roots, @inputs.files[id], inputs_pool, inputs.prepared.byte_count, owner.generation, output),
-                !|packed|::read(|packed|::view(additional), id - 1, restored) -> Request::Refused,
+                !keep_loaded && !|packed|::read(|packed|::view(additional), id - 1, restored) -> Request::Refused,
                 _ ->
                     from_page(
                         call,
