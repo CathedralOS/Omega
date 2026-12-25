@@ -8,6 +8,7 @@ machine AlphaTapeBuffer::initialize(@mutable self) {
     self.failure_offset = 0;
     self.failure_requested = 0;
     self.finalized = 0;
+    self.const_pool_enabled = 0;
 }
 
 machine AlphaTapeBuffer::payload_length(@mutable self) -> i32 {
@@ -439,10 +440,140 @@ machine AlphaTapeBuffer::emit_write_byte(@mutable self, register: i32) -> i32 {
 machine AlphaTapeBuffer::emit_rr(@mutable self, opcode: i32, left: i32, right: i32) -> i32 {
     return self.append_instruction(opcode, 3, left, right, 0, 0);
 }
+// Preloaded read-only constant registers for dynamic-frame Alpha tapes:
+//   r16..r22  : 1..7
+//   r23..r182 : 8, 16, ..., 1280 (160 fine 8-byte offsets)
+//   r183..r195: 2560, 3840, ..., 17920 (coarse pages 2..14, step 1280)
+//   r226..r254: 19200, 20480, ..., 55040 (coarse pages 15..43, step 1280)
+// Runtime registers r0..r9 and r197..r225 remain disjoint and untouched.
+machine AlphaTapeBuffer::const_pool_coarse_register(@mutable self, page: i32) -> i32 {
+    transition page == 1 {
+        true -> 182
+        _ -> upper()
+    }
+    machine upper() {
+        transition (page >= 2) && (page <= 14) {
+            true -> 181 + page
+            _ -> high()
+        }
+    }
+    machine high() {
+        transition (page >= 15) && (page <= 43) {
+            true -> 211 + page
+            _ -> -1
+        }
+    }
+}
+
+machine AlphaTapeBuffer::const_pool_register(@mutable self, value: i32) -> i32 {
+    transition (value >= 1) && (value <= 7) {
+        true -> 15 + value
+        _ -> aligned()
+    }
+    machine aligned() {
+        transition (value >= 8) && (value % 8 == 0) {
+            true -> fine_or_coarse()
+            _ -> -1
+        }
+    }
+    machine fine_or_coarse() {
+        transition value <= 1280 {
+            true -> 22 + (value / 8)
+            _ -> coarse()
+        }
+    }
+    machine coarse() {
+        transition (value <= 55040) && (value % 1280 == 0) {
+            true -> self.const_pool_coarse_register(value / 1280)
+            _ -> -1
+        }
+    }
+}
+
+machine AlphaTapeBuffer::emit_const_pool_init(@mutable self) -> i32 {
+    self.const_pool_enabled = 0;
+    transition self.append_instruction(1, 10, 16, 0, 1, 0) {
+        1 -> init_small(17)
+        _ -> 0
+    }
+    machine init_small(reg: i32) {
+        transition reg <= 22 {
+            true -> step_small(reg)
+            _ -> init_eight()
+        }
+    }
+    machine step_small(reg: i32) {
+        transition (self.emit_rr(2, reg, reg - 1) == 1) && (self.emit_rr(3, reg, 16) == 1) {
+            true -> init_small(reg + 1)
+            _ -> 0
+        }
+    }
+    machine init_eight() {
+        transition (self.emit_rr(2, 23, 22) == 1) && (self.emit_rr(3, 23, 16) == 1) {
+            true -> init_fine(24)
+            _ -> 0
+        }
+    }
+    machine init_fine(reg: i32) {
+        transition reg <= 182 {
+            true -> step_fine(reg)
+            _ -> init_coarse(2)
+        }
+    }
+    machine step_fine(reg: i32) {
+        transition (self.emit_rr(2, reg, reg - 1) == 1) && (self.emit_rr(3, reg, 23) == 1) {
+            true -> init_fine(reg + 1)
+            _ -> 0
+        }
+    }
+    machine init_coarse(page: i32) {
+        transition page <= 43 {
+            true -> step_coarse(page, self.const_pool_coarse_register(page),
+                self.const_pool_coarse_register(page - 1))
+            _ -> enable()
+        }
+    }
+    machine step_coarse(page: i32, dst: i32, prev: i32) {
+        transition (self.emit_rr(2, dst, prev) == 1) && (self.emit_rr(3, dst, 182) == 1) {
+            true -> init_coarse(page + 1)
+            _ -> 0
+        }
+    }
+    machine enable() {
+        self.const_pool_enabled = 1;
+        return 1;
+    }
+}
+
 machine AlphaTapeBuffer::emit_imm(@mutable self, register: i32, low: i32, high: i32) -> i32 {
     transition (low == 0) && (high == 0) {
         true -> self.append_instruction(4, 3, register, register, 0, 0)
-        _ -> self.append_instruction(1, 10, register, 0, low, high)
+        _ -> check_pool()
+    }
+    machine check_pool() {
+        transition (self.const_pool_enabled == 1) && (high == 0) && (low > 0) {
+            true -> try_single(self.const_pool_register(low))
+            _ -> raw_imm()
+        }
+    }
+    machine try_single(pool_reg: i32) {
+        transition pool_reg >= 0 {
+            true -> self.emit_rr(2, register, pool_reg)
+            _ -> try_pair()
+        }
+    }
+    machine try_pair() {
+        transition (low > 1280) && (low <= 56312) && (low % 8 == 0) {
+            true -> emit_pair(self.const_pool_coarse_register(low / 1280), 22 + ((low % 1280) / 8))
+            _ -> raw_imm()
+        }
+    }
+    machine emit_pair(coarse_reg: i32, fine_reg: i32) {
+        return (self.emit_rr(2, register, coarse_reg) == 1) &&
+            (self.emit_rr(3, register, fine_reg) == 1);
+    }
+    machine raw_imm() {
+        return self.append_instruction(1, 10, register, 0, low, high);
     }
 }
 machine AlphaTapeBuffer::emit_jump(@mutable self, opcode: i32, target: i32) -> i32 {

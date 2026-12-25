@@ -31,6 +31,7 @@ data AlphaTapeBuffer {
     failure_offset: i32;
     failure_requested: i32;
     finalized: i32;
+    const_pool_enabled: i32;
 }
 
 data OmegaUtf8Validation {
