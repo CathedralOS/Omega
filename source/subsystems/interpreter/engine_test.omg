@@ -91,9 +91,9 @@ public machine vm_scalar(
     index: u64
 ) -> |vals|::ScalarVal
     crashes? Trap {
-    let slice: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.scalar_vals);
+    let slice: @[|st|::ScalarSlot] = |dyn|::as_slice::<|st|::ScalarSlot>(@vm.scalars);
     transition index < slice.length {
-        true -> slice[index],
+        true -> slice[index].val,
         false -> {
             crash Trap;
         }
@@ -105,9 +105,9 @@ public machine vm_place(
     index: u64
 ) -> |st|::PlaceBinding
     crashes? Trap {
-    let slice: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.place_bindings);
+    let slice: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
     transition index < slice.length {
-        true -> slice[index],
+        true -> slice[index].binding,
         false -> {
             crash Trap;
         }

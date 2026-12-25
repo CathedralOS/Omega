@@ -8,7 +8,6 @@ use {interpreter_byte_sequences}/predicates/predicate.omg as bs_pred;
 use {interpreter_element_views}/element_views.omg as elem_views;
 use {interpreter_element_views}/representation_views.omg as representation;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
-use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -334,7 +333,7 @@ machine read_byte_field(
             };
             transition {
                 leaf.status != |codec|::CODEC_OK -> invalid,
-                leaf.value == 0 && view_store && parent.path.len == 0 && home.binding.path.len == 0 && readable_byte_home(stypes, semantic, home.binding.type_id) ->
+                leaf.value == 0 && view_store && parent.path.len == 0 && home.binding.path.len == 0 && readable_byte_home(stypes, vm, home.binding.type_id) ->
                     parent,
                 leaf.value == 0 || (home.binding.path.len as u64) + (parent.path.len as u64) >= |st|::MAX_PATH_DEPTH -> invalid,
                 _ -> {
@@ -348,19 +347,12 @@ machine read_byte_field(
 
 machine readable_byte_home(
     stypes: @[|structural|::StructuralRow],
-    semantic: @[u8],
+    vm: @|st|::InterpreterState,
     ty: u64
 ) -> bool8 {
     let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, ty, 0);
-    transition {
-        !row.found || row.index >= stypes.length -> false,
-        stypes[row.index].header.shape.shape_tag != |stype|::TAG_BYTE_SEQUENCE -> false,
-        _ -> {
-            let view: |sfield|::DecodeCarrier = |sfield|::decode_byte_sequence_carrier(semantic, stypes[row.index].header.shape.offset);
-            view.code == |sfield|::OK && view.offset == stypes[row.index].payload_end && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW
-                && (view.value.access == |sfield|::TAG_ACCESS_NONE || view.value.access == |sfield|::TAG_ACCESS_SHARED_BORROW)
-        }
-    }
+    let shapes: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    row.found && row.index < shapes.length && shapes[row.index].readable_byte_home
 }
 
 machine exec_struct_byte_field_store(
@@ -537,29 +529,56 @@ machine exec_struct_byte_view_field_store(
     unit_result: bool8
 ) -> |eng|::OpOutcome {
     let dest_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
-    let field: |paths|::PathRead = read_byte_field(reader, semantic, stypes, vm, @dest_id, @dest_lookup, true);
-    let src_id: |wire|::ReadU64Result = match field.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, semantic),
-        false -> |wire|::ReadU64Result { status: field.status, value: 0u64 }
-    };
-    let src_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, src_id.value);
-    transition unit_result && src_id.status == |codec|::CODEC_OK && src_id.value != dest_id.value && src_lookup.found && src_lookup.binding.path.len == 0 {
-        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 192u8 }),
-        true ->
-            match field.path.len == 0u8 {
-                true ->
-                    match |st|::frame_set_place(vm, dest_id.value, src_lookup.binding) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 193u8 })
-                    },
-                false -> {
-                    match |st|::byte_field_set(vm, dest_lookup.binding.root_id, field.path, src_lookup.binding) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 194u8 })
+    let dest_slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, dest_id.value);
+    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+    let dest_ok: bool8 = dest_id.status == |codec|::CODEC_OK && dest_slot.found && dest_slot.index < places.length;
+    transition !dest_ok || !unit_result {
+        true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 192u8 }),
+        false -> {
+            let dest_root: u64 = places[dest_slot.index].binding.root_id;
+            let dest_type: u64 = places[dest_slot.index].binding.type_id;
+            let dest_path_len: u8 = places[dest_slot.index].binding.path.len;
+            let parent: |paths|::PathRead = |paths|::eval_structural_path(reader, semantic, stypes, vm, dest_type);
+            let leaf: |wire|::ReadU64Result = match parent.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, semantic),
+                false -> |wire|::ReadU64Result { status: parent.status, .. }
+            };
+            let field: |paths|::PathRead = match {
+                leaf.status != |codec|::CODEC_OK -> |paths|::PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                leaf.value == 0u64 && parent.path.len == 0u8 && dest_path_len == 0u8 && readable_byte_home(stypes, vm, dest_type) -> parent,
+                leaf.value == 0u64 || (dest_path_len as u64) + (parent.path.len as u64) >= |st|::MAX_PATH_DEPTH ->
+                    |paths|::PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                dest_path_len == 0u8 -> |paths|::byte_leaf(stypes, vm, parent.type_id, parent.path, leaf.value, true),
+                _ -> {
+                    let prefix: |st|::PathKey = |st|::path_concat_loop(places[dest_slot.index].binding.path, parent.path, 0u64);
+                    |paths|::byte_leaf(stypes, vm, parent.type_id, prefix, leaf.value, true)
+                }
+            };
+            let src_id: |wire|::ReadU64Result = match field.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: field.status, value: 0u64 }
+            };
+            let src_slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, src_id.value);
+            transition src_id.status == |codec|::CODEC_OK && src_id.value != dest_id.value && src_slot.found && src_slot.index < places.length
+                    && places[src_slot.index].binding.path.len == 0u8 {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 192u8 }),
+                true -> {
+                    let src_binding: |st|::PlaceBinding = places[src_slot.index].binding;
+                    match field.path.len == 0u8 {
+                        true ->
+                            match |st|::frame_set_place_ref(vm, dest_id.value, @src_binding) {
+                                true -> |eng|::cont_op(),
+                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 193u8 })
+                            },
+                        false ->
+                            match |st|::byte_field_set_ref(vm, dest_root, @field.path, @src_binding) {
+                                true -> |eng|::cont_op(),
+                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 194u8 })
+                            }
                     }
                 }
             }
+        }
     }
 }
 
@@ -813,8 +832,10 @@ machine exec_collection_length(
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome {
-    let source_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
-    transition source_arg.status == |codec|::CODEC_OK && has_sres && unsigned_result_type(sres_ty, 64u16) {
+    mutable src_pid: u64 = 0u64;
+    mutable binding: |st|::PlaceBinding = |st|::empty_place();
+    let status: u8 = |paths|::eval_structural_argument_into(reader, semantic, stypes, vm, @mutable src_pid, @mutable binding);
+    transition status == |codec|::CODEC_OK && has_sres && unsigned_result_type(sres_ty, 64u16) {
         false ->
             match fixed_array {
                 true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 205u8 }),
@@ -823,8 +844,8 @@ machine exec_collection_length(
         true -> {
             // A view measures its live window even when the backing array is larger.
             let length: u64 = match fixed_array {
-                false -> source_arg.binding.len,
-                true -> |paths|::fixed_array_length(stypes, vm, source_arg.binding)
+                false -> binding.len,
+                true -> |paths|::fixed_array_length(stypes, vm, binding)
             };
             match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(length)) {
                 true -> |eng|::cont_op(),
