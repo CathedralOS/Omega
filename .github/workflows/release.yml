@@ -39,8 +39,8 @@ jobs:
           fi
           VERSION="${TAG#v}"
           gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --silent
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "Omega $TAG" --latest --generate-notes
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Omega $TAG" --latest --generate-notes
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -86,6 +86,10 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
           rustup show active-toolchain
           cargo build --locked --release -p omega < /dev/null
           OMEGA_LIBRARY_ROOT="$PWD/source/library" ./target/release/omega build \
@@ -98,7 +102,7 @@ jobs:
           test -n "$archive"
           test -f "$archive"
           test -f "${archive}.sha256"
-          gh release upload "$TAG" "$archive" "${archive}.sha256" --clobber
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$archive" "${archive}.sha256" --clobber
 
       - name: Build, verify, and upload release bundle (Windows)
         if: matrix.os == 'windows'
@@ -109,6 +113,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
+          if (Test-Path "$env:USERPROFILE\.cargo\bin") {
+            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+          }
           rustup show active-toolchain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --locked --release -p omega
@@ -126,5 +133,5 @@ jobs:
           $archive = $verified.Substring('Verified '.Length).Trim()
           if (-not (Test-Path -LiteralPath $archive)) { throw "Missing archive: $archive" }
           if (-not (Test-Path -LiteralPath "$archive.sha256")) { throw "Missing checksum: $archive.sha256" }
-          gh release upload $env:TAG $archive "$archive.sha256" --clobber
+          gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY $archive "$archive.sha256" --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
