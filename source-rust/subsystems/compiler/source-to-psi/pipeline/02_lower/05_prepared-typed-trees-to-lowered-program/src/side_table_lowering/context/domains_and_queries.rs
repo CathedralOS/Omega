@@ -2315,16 +2315,7 @@ impl<'a> SideTableContext<'a> {
     ) -> Option<usize> {
         let find_trailing =
             |span: arena::HandleSpan<syntax_trees::item::TypeParameter>| -> Option<usize> {
-                let params = self.syntax.items.type_parameters(span);
-                if params.is_empty() || spec_type_args_len < params.len() {
-                    return None;
-                }
-                let own_pos = params.iter().position(|param| {
-                    self.resolved
-                        .parameter_symbol(param.name.source_span())
-                        .is_some_and(|sym| sym.raw() == row.data_first)
-                })?;
-                Some(spec_type_args_len - params.len() + own_pos)
+                self.spec_index_in_params(span, row.data_first, spec_type_args_len)
             };
         if let Some(span) = self.active_type_parameters
             && let Some(index) = find_trailing(span)

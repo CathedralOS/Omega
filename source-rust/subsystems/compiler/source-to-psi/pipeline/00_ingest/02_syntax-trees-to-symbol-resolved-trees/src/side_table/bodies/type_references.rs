@@ -925,6 +925,30 @@ pub(super) fn resolve_static_machine_argument(
                 NS_TYPE | NS_VALUE | NS_CONFORMANCE,
             );
         }
+        let mut next_member = application.member;
+        let mut member_depth = 0usize;
+        while next_member.is_valid() && member_depth < 16 {
+            member_depth += 1;
+            let Some(member) = ast.expressions.static_member(next_member) else {
+                break;
+            };
+            if let Some(member_app) = &member.application {
+                for sub_arg in &member_app.arguments {
+                    resolve_static_machine_argument(
+                        ast,
+                        sink,
+                        symbols,
+                        scope,
+                        source_id,
+                        sub_arg,
+                        NS_TYPE | NS_VALUE | NS_CONFORMANCE,
+                    );
+                }
+                next_member = member_app.member;
+            } else {
+                break;
+            }
+        }
     }
     if argument.path.is_empty() {
         return None;
