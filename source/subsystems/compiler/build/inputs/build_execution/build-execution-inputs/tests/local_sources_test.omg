@@ -489,3 +489,16 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
         )
     }
 }
+
+public machine test_source_name_rejects_u32_overflow()
+    satisfies LocalSourceTests::run
+    crashes? Trap {
+    let valid_loc: |ids|::Location = |ids|::locate(8, 0, 1, |ids|::source_name(1, 0, 1, 5));
+    check(!valid_loc.missing && valid_loc.valid && valid_loc.start == 1 && valid_loc.end == 5);
+    let overflow_source: |ids|::Location = |ids|::locate(8, 4294967296, 1, |ids|::source_name(1, 4294967296, 1, 5));
+    check(overflow_source.missing && !overflow_source.valid);
+    let overflow_start: |ids|::Location = |ids|::locate(8, 0, 1, |ids|::source_name(1, 0, 4294967296, 5));
+    check(overflow_start.missing && !overflow_start.valid);
+    let overflow_end: |ids|::Location = |ids|::locate(8, 0, 1, |ids|::source_name(1, 0, 1, 4294967296));
+    check(overflow_end.missing && !overflow_end.valid);
+}
