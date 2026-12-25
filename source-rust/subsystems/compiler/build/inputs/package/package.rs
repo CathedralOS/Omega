@@ -339,7 +339,7 @@ pub struct PackageCompilationSourceInputs {
     packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)>, // Sorted by `PackageKeyIdentity`; unique keys.
     source_root_index: SourceRootIndex, // Derived lookup accelerator; excluded from equality and serialization.
     has_uncaptured_packages: bool, // Derived from `packages`; true iff any record lacks `captured_source`.
-    sorted_acquired_roots: Vec<PathBuf>, // Derived sorted acquired roots for O(depth * log P) disjointness checks.
+    sorted_acquired_roots: Vec<Box<Path>>, // Derived sorted acquired roots for O(depth * log P) disjointness checks.
     // Reachability is fixed before any target, grant, or handoff is selected.
     // Like the root index, it is derived again after decoding.
     dependency_instances: std::sync::OnceLock<Vec<(PackageKeyIdentity, DependencyPurpose)>>,
@@ -374,9 +374,9 @@ impl PackageCompilationSourceInputs {
         let has_uncaptured_packages = packages
             .iter()
             .any(|(_, record)| record.captured_source.is_none());
-        let mut sorted_acquired_roots: Vec<PathBuf> = packages
+        let mut sorted_acquired_roots: Vec<Box<Path>> = packages
             .iter()
-            .map(|(_, record)| record.acquired_root().to_path_buf())
+            .map(|(_, record)| Box::from(record.acquired_root()))
             .collect();
         sorted_acquired_roots.sort_unstable();
         sorted_acquired_roots.dedup();
@@ -478,15 +478,15 @@ impl std::borrow::Borrow<PackageKeyIdentity> for PackageUse {
 pub(crate) struct PackageCompilationSourceRecord {
     pub(crate) build_entries: PackageBuildEntries,
     resolution: Option<[u8; 32]>, // Immutable acquisition digest when resolved from an external source.
-    pub(crate) source_root: PathBuf, // Canonical root directory for this package's source tree.
+    pub(crate) source_root: Box<Path>, // Canonical root directory for this package's source tree.
     pub(crate) local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>,
     preparing_source: Option<crate::CapturedLocalSource>,
-    canonical_name: String,
+    canonical_name: Box<str>,
     canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>,
     captured_source: Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>,
-    dependencies: Vec<(String, PackageUse)>, // Product-scope edges sorted by requester-local alias.
-    build_dependencies: Vec<(String, PackageUse)>, // Build-scope edges sorted by alias; only the compilation root may hold these.
+    dependencies: Vec<(Box<str>, PackageUse)>, // Product-scope edges sorted by requester-local alias.
+    build_dependencies: Vec<(Box<str>, PackageUse)>, // Build-scope edges sorted by alias; only the compilation root may hold these.
 }
 
 impl PartialEq for PackageCompilationSourceRecord {
@@ -519,7 +519,7 @@ impl PackageCompilationSourceRecord {
             .map_or(&self.source_root, |source| source.canonical_live_root())
     }
 
-    fn edges(&self, purpose: DependencyPurpose) -> &[(String, PackageUse)] {
+    fn edges(&self, purpose: DependencyPurpose) -> &[(Box<str>, PackageUse)] {
         match purpose {
             DependencyPurpose::Build => &self.build_dependencies,
             DependencyPurpose::Product => &self.dependencies,
@@ -528,13 +528,13 @@ impl PackageCompilationSourceRecord {
 
     fn dependency(&self, purpose: DependencyPurpose, alias: &str) -> Option<&PackageUse> {
         let edges = self.edges(purpose);
-        lookup_sorted_by(edges, |(existing, _)| existing.as_str().cmp(alias))
+        lookup_sorted_by(edges, |(existing, _)| existing.as_ref().cmp(alias))
             .map(|index| &edges[index].1)
     }
 }
 
 fn write_sorted_edges(
-    edges: &[(String, PackageUse)],
+    edges: &[(Box<str>, PackageUse)],
     output: &mut RecordWriter,
 ) -> Result<(), RecordError> {
     output.sequence(edges.len())?;
@@ -547,11 +547,11 @@ fn write_sorted_edges(
 
 fn read_sorted_edges<Context>(
     input: &mut RecordReader<'_, Context>,
-) -> Result<Vec<(String, PackageUse)>, RecordError> {
-    let length = input.sequence::<(String, PackageUse)>()?;
-    let mut edges: Vec<(String, PackageUse)> = Vec::with_capacity(length);
+) -> Result<Vec<(Box<str>, PackageUse)>, RecordError> {
+    let length = input.sequence::<(Box<str>, PackageUse)>()?;
+    let mut edges: Vec<(Box<str>, PackageUse)> = Vec::with_capacity(length);
     for _ in 0..length {
-        let alias = String::read(input)?;
+        let alias = Box::<str>::read(input)?;
         let edge = PackageUse::read(input)?;
         if edges.last().is_none_or(|(last, _)| *last < alias) {
             edges.push((alias, edge));
@@ -570,7 +570,7 @@ impl Record for PackageCompilationSourceRecord {
         output.record(|output| {
             self.build_entries.write(output)?;
             self.resolution.write(output)?;
-            self.source_root.write(output)?;
+            self.source_root.to_path_buf().write(output)?;
             self.local_lineage.write(output)?;
             self.preparing_source.write(output)?;
             self.canonical_name.write(output)?;
@@ -586,11 +586,11 @@ impl Record for PackageCompilationSourceRecord {
         input.record(|input| {
             let build_entries = PackageBuildEntries::read(input)?;
             let resolution = Option::<[u8; 32]>::read(input)?;
-            let source_root = PathBuf::read(input)?;
+            let source_root = PathBuf::read(input)?.into_boxed_path();
             let local_lineage =
                 Option::<build_consent::source_acquisition::ExternalLocalLineage>::read(input)?;
             let preparing_source = Option::<crate::CapturedLocalSource>::read(input)?;
-            let canonical_name = String::read(input)?;
+            let canonical_name = Box::<str>::read(input)?;
             let canonical_source_metadata =
                 Option::<CanonicalFilesystemMetadataIndex>::read(input)?;
             let captured_source = Option::<
@@ -669,7 +669,7 @@ impl PackageCompilationInputs {
                     .packages
                     .iter()
                     .map(|(other_identity, other_record)| {
-                        (other_record.source_root.as_path(), *other_identity)
+                        (other_record.source_root.as_ref(), *other_identity)
                     })
                     .collect();
                 if !rows.is_sorted() {
@@ -692,7 +692,7 @@ impl PackageCompilationInputs {
                 return Err("Product query graphs disagree about a shared package source".into());
             }
             let conflicting_owner = if let Some(indexed) = &other_by_root {
-                let root = record.source_root.as_path();
+                let root = record.source_root.as_ref();
                 let start = indexed.partition_point(|&(other_root, _)| other_root < root);
                 indexed[start..]
                     .iter()
@@ -721,7 +721,7 @@ impl PackageCompilationInputs {
         let invalid = |reason: &str| {
             vec![PackageCompilationInputError::InvalidDependencyAcquisition {
                 root: self.root(),
-                reason: reason.to_owned(),
+                reason: Box::from(reason),
             }]
         };
         let mut counts = [0usize; 2];
@@ -814,7 +814,8 @@ impl PackageCompilationInputs {
             .source
             .package(self.source.root)
             .ok_or("joined package inputs lost their root")?;
-        if record.source_root != root || record.captured_source.as_deref() != Some(capture) {
+        if record.source_root.as_ref() != root || record.captured_source.as_deref() != Some(capture)
+        {
             return Err("joined package source differs from the original Build capture".into());
         }
         Ok(())
@@ -846,7 +847,7 @@ impl PackageCompilationInputs {
     pub fn package_root(&self, identity: PackageKeyIdentity) -> Option<&Path> {
         self.source
             .package(identity)
-            .map(|record| record.source_root.as_path())
+            .map(|record| record.source_root.as_ref())
     }
 
     pub(crate) fn resolution(&self, identity: PackageKeyIdentity) -> Option<[u8; 32]> {
@@ -856,7 +857,7 @@ impl PackageCompilationInputs {
     pub fn package_name(&self, identity: PackageKeyIdentity) -> Option<&str> {
         self.source
             .package(identity)
-            .map(|record| record.canonical_name.as_str())
+            .map(|record| record.canonical_name.as_ref())
     }
 
     pub fn canonical_source_metadata(
@@ -873,7 +874,7 @@ impl PackageCompilationInputs {
         self.source
             .packages
             .iter()
-            .map(|(identity, record)| (*identity, record.source_root.as_path()))
+            .map(|(identity, record)| (*identity, record.source_root.as_ref()))
     }
 
     #[doc(hidden)]

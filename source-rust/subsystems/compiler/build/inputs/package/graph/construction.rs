@@ -36,7 +36,7 @@ impl PackageCompilationInputs {
                     path: package.source_root,
                     reason:
                         "only the current root package may retain canonical build Source metadata"
-                            .to_owned(),
+                            .into(),
                 });
                 continue;
             }
@@ -58,14 +58,14 @@ impl PackageCompilationInputs {
                     Err("captured source root must be absolute".to_owned())
                 }
             } else {
-                canonical_source_root(&package.source_root)
+                canonical_source_root(&package.source_root).map(PathBuf::into_boxed_path)
             } {
                 Ok(root) => root,
                 Err(reason) => {
                     errors.push(PackageCompilationInputError::InvalidSourceRoot {
                         identity: package.identity,
                         path: package.source_root,
-                        reason,
+                        reason: reason.into_boxed_str(),
                     });
                     continue;
                 }
@@ -88,7 +88,7 @@ impl PackageCompilationInputs {
             }
             let record = PackageCompilationSourceRecord {
                 build_entries: package.build_entries,
-                source_root: canonical_root.clone(),
+                source_root: canonical_root,
                 local_lineage: package.local_lineage,
                 preparing_source: package.preparing_source,
                 canonical_name: package.canonical_name,
@@ -184,7 +184,7 @@ impl PackageCompilationInputs {
                             errors.push(PackageCompilationInputError::DuplicateSourceRoot {
                                 first,
                                 duplicate: identity,
-                                path: acquired.to_owned(),
+                                path: Box::from(acquired),
                             });
                         }
                         Err(index) => {
@@ -331,7 +331,7 @@ impl PackageCompilationInputs {
                 record
                     .captured_source
                     .as_ref()
-                    .map(|tree| (record.source_root.clone(), Arc::clone(tree)))
+                    .map(|tree| (record.source_root.to_path_buf(), Arc::clone(tree)))
             })
             .collect();
         let filesystem =
@@ -346,13 +346,13 @@ impl PackageCompilationInputs {
                         build_consent::source_acquisition::capture::SourceFileSystem::default();
                     for (identity, record) in &canonical_packages {
                         if let Some(tree) = &record.captured_source
-                            && let Err(error) =
-                                filesystem.add_capture(record.source_root.clone(), Arc::clone(tree))
+                            && let Err(error) = filesystem
+                                .add_capture(record.source_root.to_path_buf(), Arc::clone(tree))
                         {
                             errors.push(PackageCompilationInputError::InvalidSourceRoot {
                                 identity: *identity,
                                 path: record.source_root.clone(),
-                                reason: error.to_string(),
+                                reason: error.to_string().into_boxed_str(),
                             });
                         }
                     }
@@ -443,7 +443,7 @@ impl PackageCompilationInputs {
                 }
                 let expected_root = &record.source_root;
                 match canonical_source_root(expected_root) {
-                    Ok(actual_root) if actual_root == *expected_root => {}
+                    Ok(actual_root) if actual_root.as_path() == expected_root.as_ref() => {}
                     Ok(actual_root) => diagnostics.push(
                         Diagnostic::error(format!(
                             "package source root {} changed identity before compilation (now {})",
@@ -503,7 +503,7 @@ impl PackageCompilationInputs {
         }
         // Any package root that is an ancestor of `target` equals one of `target.ancestors()`.
         for ancestor in target.ancestors() {
-            if crate::package::lookup_sorted_by(roots, |existing| existing.as_path().cmp(ancestor))
+            if crate::package::lookup_sorted_by(roots, |existing| existing.as_ref().cmp(ancestor))
                 .is_some()
             {
                 return true;
@@ -511,7 +511,7 @@ impl PackageCompilationInputs {
         }
         // Any package root that is a descendant of `target` starts contiguously at the
         // first sorted root `>= target`.
-        let start = roots.partition_point(|existing| existing.as_path() < target);
+        let start = roots.partition_point(|existing| existing.as_ref() < target);
         roots
             .get(start)
             .is_some_and(|candidate| candidate.starts_with(target))
@@ -563,9 +563,9 @@ fn append_overlapping_source_root_refs(
             }
             errors.push(PackageCompilationInputError::OverlappingSourceRoots {
                 first: *ancestor_identity,
-                first_root: ancestor_root.as_ref().to_path_buf(),
+                first_root: Box::from(ancestor_root.as_ref()),
                 second: *identity,
-                second_root: root.as_ref().to_path_buf(),
+                second_root: Box::from(root.as_ref()),
             });
         }
     }
@@ -604,7 +604,7 @@ struct CompatibleNestedEntry {
     child_ptr: usize,
     parent: std::sync::Weak<build_consent::source_acquisition::capture::CapturedSourceTree>,
     child: std::sync::Weak<build_consent::source_acquisition::capture::CapturedSourceTree>,
-    relative: PathBuf,
+    relative: Box<Path>,
     compatible: bool,
 }
 
@@ -634,7 +634,7 @@ fn compatible_nested_capture_cached(
             }
             if entry.parent.strong_count() > 0
                 && entry.child.strong_count() > 0
-                && entry.relative == relative
+                && entry.relative.as_ref() == relative
             {
                 return entry.compatible;
             }
@@ -656,7 +656,7 @@ fn compatible_nested_capture_cached(
         .any(|entry| {
             entry.parent.strong_count() > 0
                 && entry.child.strong_count() > 0
-                && entry.relative == relative
+                && entry.relative.as_ref() == relative
         });
     if !already_present {
         guard.insert(
@@ -666,7 +666,7 @@ fn compatible_nested_capture_cached(
                 child_ptr,
                 parent: Arc::downgrade(parent),
                 child: Arc::downgrade(child),
-                relative: relative.to_path_buf(),
+                relative: Box::from(relative),
                 compatible,
             },
         );
@@ -797,7 +797,7 @@ mod tests {
                 else {
                     panic!("unexpected error {error:?}")
                 };
-                (first_root.as_path(), second_root.as_path())
+                (first_root.as_ref(), second_root.as_ref())
             })
             .collect();
         assert_eq!(

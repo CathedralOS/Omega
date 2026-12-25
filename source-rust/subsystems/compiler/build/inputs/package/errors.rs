@@ -7,25 +7,25 @@ use crate::build_declarations::DependencyPurpose;
 use crate::{AcceptedSemanticBindingRole, BuildDeclarationKind};
 use semantic_vocabulary::PackageKeyIdentity;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageCompilationInputError {
     InvalidDependencyAcquisition {
         root: PackageKeyIdentity,
-        reason: String,
+        reason: Box<str>,
     },
     InvalidRootRole {
         role: BuildDeclarationKind,
     },
     InvalidPackageName {
         identity: PackageKeyIdentity,
-        name: String,
+        name: Box<str>,
     },
     InvalidSourceRoot {
         identity: PackageKeyIdentity,
-        path: PathBuf,
-        reason: String,
+        path: Box<Path>,
+        reason: Box<str>,
     },
     DuplicatePackageIdentity {
         identity: PackageKeyIdentity,
@@ -33,36 +33,36 @@ pub enum PackageCompilationInputError {
     DuplicateSourceRoot {
         first: PackageKeyIdentity,
         duplicate: PackageKeyIdentity,
-        path: PathBuf,
+        path: Box<Path>,
     },
     OverlappingSourceRoots {
         first: PackageKeyIdentity,
-        first_root: PathBuf,
+        first_root: Box<Path>,
         second: PackageKeyIdentity,
-        second_root: PathBuf,
+        second_root: Box<Path>,
     },
     MissingRootPackage {
         root: PackageKeyIdentity,
     },
     InvalidAlias {
         requester: PackageKeyIdentity,
-        alias: String,
+        alias: Box<str>,
     },
     MissingRequester {
         requester: PackageKeyIdentity,
     },
     MissingTarget {
         requester: PackageKeyIdentity,
-        alias: String,
+        alias: Box<str>,
         target: PackageKeyIdentity,
     },
     DuplicateAlias {
         requester: PackageKeyIdentity,
-        alias: String,
+        alias: Box<str>,
     },
     NonRootBuildDependency {
         requester: PackageKeyIdentity,
-        alias: String,
+        alias: Box<str>,
     },
     UnreachablePackage {
         identity: PackageKeyIdentity,

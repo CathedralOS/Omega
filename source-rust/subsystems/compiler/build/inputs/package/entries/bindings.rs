@@ -15,9 +15,9 @@ use terminal_psi::TerminalPsiIdentity;
 pub struct PackageSourceBinding {
     pub(in crate::package) build_entries: crate::package::PackageBuildEntries, // Entered Build files verified against `captured_source`.
     pub(in crate::package) identity: PackageKeyIdentity,
-    pub(in crate::package) canonical_name: String, // Must be lowercase `snake_case`; validated during graph construction.
+    pub(in crate::package) canonical_name: Box<str>, // Must be lowercase `snake_case`; validated during graph construction.
     pub(in crate::package) resolution: Option<[u8; 32]>, // Optional `ImmutableSourceResolution` digest from the resolver.
-    pub(in crate::package) source_root: PathBuf, // Physical root (or logical root when `captured_source` is set).
+    pub(in crate::package) source_root: Box<Path>, // Physical root (or logical root when `captured_source` is set).
     pub(in crate::package) local_lineage:
         Option<build_consent::source_acquisition::ExternalLocalLineage>, // Authored directory preserved across immutable snapshots for overlap checks.
     pub(in crate::package) preparing_source: Option<crate::CapturedLocalSource>, // Original acquisition before a Build returned a successor directory.
@@ -59,9 +59,9 @@ impl PackageSourceBinding {
         Self {
             build_entries: Default::default(),
             identity,
-            canonical_name: canonical_name.into(),
+            canonical_name: canonical_name.into().into_boxed_str(),
             resolution: None,
-            source_root,
+            source_root: source_root.into_boxed_path(),
             local_lineage: None,
             preparing_source: None,
             canonical_source_metadata: None,
@@ -181,7 +181,7 @@ impl PackageSourceBinding {
 pub struct PackageDependencyBinding {
     pub(in crate::package) max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
     pub(in crate::package) requester: PackageKeyIdentity,
-    pub(in crate::package) alias: String,
+    pub(in crate::package) alias: Box<str>,
     pub(in crate::package) target: PackageKeyIdentity,
     pub(in crate::package) purpose: DependencyPurpose,
 }
@@ -203,7 +203,7 @@ impl PackageDependencyBinding {
     ) -> Self {
         Self {
             requester,
-            alias: alias.into(),
+            alias: alias.into().into_boxed_str(),
             max_reach: Default::default(),
             target,
             purpose,

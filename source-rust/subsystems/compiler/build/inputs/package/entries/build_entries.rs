@@ -9,7 +9,7 @@ use std::path::Path;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PackageBuildEntries {
     // Package-relative source, byte commitment, and declaration name span (sorted by name).
-    files: Vec<(String, ([u8; 32], Span))>,
+    files: Vec<(Box<str>, ([u8; 32], Span))>,
 }
 
 impl Record for PackageBuildEntries {
@@ -26,10 +26,10 @@ impl Record for PackageBuildEntries {
 
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         input.record(|input| {
-            let length = input.sequence::<(String, ([u8; 32], Span))>()?;
-            let mut files: Vec<(String, ([u8; 32], Span))> = Vec::with_capacity(length);
+            let length = input.sequence::<(Box<str>, ([u8; 32], Span))>()?;
+            let mut files: Vec<(Box<str>, ([u8; 32], Span))> = Vec::with_capacity(length);
             for _ in 0..length {
-                let name = String::read(input)?;
+                let name = Box::<str>::read(input)?;
                 let entry = <([u8; 32], Span)>::read(input)?;
                 if files.last().is_none_or(|(last, _)| *last < name) {
                     files.push((name, entry));
@@ -53,7 +53,7 @@ impl PackageBuildEntries {
         tree: &CapturedSourceTree,
         declarations: impl IntoIterator<Item = &'a RetainedDeclaration>,
     ) -> Result<Self, String> {
-        let mut files: Vec<(String, ([u8; 32], Span))> = Vec::new();
+        let mut files: Vec<(Box<str>, ([u8; 32], Span))> = Vec::new();
         for declaration in declarations {
             let source = declaration.source();
             // The compiler's synthetic default Build entry lives in toolchain
@@ -72,7 +72,7 @@ impl PackageBuildEntries {
                     "selected Build entry is outside its original source acquisition".into(),
                 );
             }
-            let file = source.logical_filename()?;
+            let file = source.logical_filename()?.into_boxed_str();
             let entry = (
                 crate::digest_encoder::content_identity(source.source.as_bytes()),
                 declaration.span(),
@@ -99,7 +99,7 @@ impl PackageBuildEntries {
 
     pub(crate) fn require_capture(&self, tree: &CapturedSourceTree) -> Result<(), String> {
         for (name, (digest, span)) in &self.files {
-            let path = Path::new(name);
+            let path = Path::new(name.as_ref());
             let bytes = tree.file_bytes(path).map_err(|error| error.to_string())?;
             let source = std::str::from_utf8(bytes)
                 .map_err(|_| "stream did not contain valid UTF-8".to_owned())?;
@@ -130,7 +130,7 @@ impl PackageBuildEntries {
     }
 
     pub(crate) fn filenames(&self) -> impl Iterator<Item = &Path> {
-        self.files.iter().map(|(name, _)| Path::new(name))
+        self.files.iter().map(|(name, _)| Path::new(name.as_ref()))
     }
 
     pub(in crate::package) fn contains(&self, path: &Path) -> bool {
@@ -139,13 +139,13 @@ impl PackageBuildEntries {
             // separators on Windows before binary-searching.
             if std::path::MAIN_SEPARATOR == '/' {
                 crate::package::lookup_sorted_by(&self.files, |(existing, _)| {
-                    existing.as_str().cmp(name)
+                    existing.as_ref().cmp(name)
                 })
                 .is_some()
             } else {
                 let normalized = name.replace(std::path::MAIN_SEPARATOR, "/");
                 crate::package::lookup_sorted_by(&self.files, |(existing, _)| {
-                    existing.as_str().cmp(normalized.as_str())
+                    existing.as_ref().cmp(normalized.as_str())
                 })
                 .is_some()
             }

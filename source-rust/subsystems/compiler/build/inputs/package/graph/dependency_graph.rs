@@ -73,7 +73,7 @@ impl PackageDependencyClosure {
             if dependency.purpose != DependencyPurpose::Product {
                 return Err("package dependency closure retains only product-scope edges");
             }
-            let coordinate = (dependency.requester, dependency.alias.as_str());
+            let coordinate = (dependency.requester, dependency.alias.as_ref());
             if prior_coordinate.is_some_and(|prior| prior >= coordinate) {
                 return Err(
                     "internal compiler error: package dependency edges are not in sorted order",
@@ -159,8 +159,13 @@ impl PackageCompilationInputs {
             .flat_map(move |(requester, record)| {
                 let requester = *requester;
                 record.edges(purpose).iter().map(move |(alias, edge)| {
-                    PackageDependencyBinding::for_purpose(requester, alias, edge.target, purpose)
-                        .with_max_reach(edge.max_reach.clone())
+                    PackageDependencyBinding::for_purpose(
+                        requester,
+                        alias.as_ref(),
+                        edge.target,
+                        purpose,
+                    )
+                    .with_max_reach(edge.max_reach.clone())
                 })
             })
     }
@@ -191,7 +196,7 @@ impl PackageCompilationInputs {
                     semantic_vocabulary::dependency_reach::DependencyServiceEdge {
                         requester: Some(requester),
                         package: dependency.target,
-                        alias: std::sync::Arc::from(alias.as_str()),
+                        alias: std::sync::Arc::from(alias.as_ref()),
                         max_reach: dependency.max_reach.clone(),
                     },
                 );
@@ -246,7 +251,7 @@ impl PackageCompilationInputs {
             .with_package_names(
                 packages
                     .iter()
-                    .map(|(id, record)| (*id, record.canonical_name.clone())),
+                    .map(|(id, record)| (*id, record.canonical_name.as_ref().to_owned())),
             )
     }
     pub fn direct_dependencies(
@@ -259,7 +264,7 @@ impl PackageCompilationInputs {
             .flat_map(move |root| {
                 root.edges(purpose)
                     .iter()
-                    .map(|(alias, target)| (alias.as_str(), target.target))
+                    .map(|(alias, target)| (alias.as_ref(), target.target))
             })
     }
 
@@ -270,7 +275,7 @@ impl PackageCompilationInputs {
             record
                 .dependencies
                 .iter()
-                .map(|(alias, target)| (*requester, alias.as_str(), target.target))
+                .map(|(alias, target)| (*requester, alias.as_ref(), target.target))
         })
     }
 
@@ -281,7 +286,7 @@ impl PackageCompilationInputs {
             record
                 .build_dependencies
                 .iter()
-                .map(|(alias, target)| (*requester, alias.as_str(), target.target))
+                .map(|(alias, target)| (*requester, alias.as_ref(), target.target))
         })
     }
 
@@ -403,7 +408,7 @@ impl PackageCompilationInputs {
                     dependencies.push(
                         PackageDependencyBinding::for_purpose(
                             requester,
-                            alias,
+                            alias.as_ref(),
                             edge.target,
                             DependencyPurpose::Product,
                         )

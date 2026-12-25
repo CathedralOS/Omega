@@ -368,7 +368,7 @@ impl PackageCompilationInputs {
                 .map(|(package, record)| {
                     (
                         *package,
-                        std::sync::Arc::from(record.canonical_name.as_str()),
+                        std::sync::Arc::from(record.canonical_name.as_ref()),
                     )
                 })
                 .collect(),

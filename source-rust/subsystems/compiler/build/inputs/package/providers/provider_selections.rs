@@ -96,10 +96,10 @@ struct VerifiedSourceEntry {
     header: AdmittedSourceKeyHeader,
     header_hash: u64,
     // Retain separate lookup paths only when admission re-rooted them onto the receiving package root.
-    original_path: Option<PathBuf>,
-    original_package_root: Option<PathBuf>,
-    admitted_path: PathBuf,
-    admitted_package_root: PathBuf,
+    original_path: Option<Box<Path>>,
+    original_package_root: Option<Box<Path>>,
+    admitted_path: Box<Path>,
+    admitted_package_root: Box<Path>,
     admitted_stratum: SourceResolutionStratum,
 }
 
@@ -205,11 +205,11 @@ impl VerifiedSourceTable {
         self.entries.push(VerifiedSourceEntry {
             header: key.header,
             header_hash,
-            original_path: (key.path != admitted_path).then(|| key.path.to_path_buf()),
+            original_path: (key.path != admitted_path).then(|| Box::from(key.path)),
             original_package_root: (key.package_root != admitted_package_root)
-                .then(|| key.package_root.to_path_buf()),
-            admitted_path,
-            admitted_package_root,
+                .then(|| Box::from(key.package_root)),
+            admitted_path: admitted_path.into_boxed_path(),
+            admitted_package_root: admitted_package_root.into_boxed_path(),
             admitted_stratum,
         });
         entry_index
@@ -225,7 +225,7 @@ impl VerifiedSourceTable {
         }
         indices
             .into_iter()
-            .map(|entry_index| self.entries[entry_index].admitted_path.clone())
+            .map(|entry_index| self.entries[entry_index].admitted_path.to_path_buf())
             .collect()
     }
 
@@ -282,7 +282,7 @@ impl VerifiedSourceTable {
     }
 
     pub(in crate::package) fn admitted_path(&self, entry_index: usize) -> &Path {
-        self.entries[entry_index].admitted_path.as_path()
+        &self.entries[entry_index].admitted_path
     }
 
     pub(in crate::package) fn admitted_stratum(
@@ -300,8 +300,8 @@ impl VerifiedSourceTable {
         let entry = &self.entries[entry_index];
         source_admission::SourceFile {
             source_id: original.source_id,
-            path: entry.admitted_path.clone(),
-            package_root: entry.admitted_package_root.clone(),
+            path: entry.admitted_path.to_path_buf(),
+            package_root: entry.admitted_package_root.to_path_buf(),
             package_identity: original.package_identity,
             dependency_scope: original.dependency_scope,
             origin: original.origin,
