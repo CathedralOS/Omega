@@ -505,18 +505,18 @@ impl BuildProviderScope {
             .peekable();
         // Only compute per-import call paths when the Build actually contains
         // live datagram requests that need a call-path diagnostic on refusal.
-        let (demand, import_paths) = if network_calls.peek().is_some() {
-            terminal_program.execution_requirements_with_import_paths(Some(&supplies))
-        } else {
-            terminal_program
-                .execution_requirements(Some(&supplies))
-                .map(|demand| (demand, terminal_interpreter::TerminalImportPaths::default()))
-        }
-        .map_err(|reason| {
-            failure(format!(
-                "Build selected provider execution closure: {reason:?}"
-            ))
-        })?;
+        let mut import_paths = terminal_interpreter::TerminalImportPaths::default();
+        let demand = terminal_program
+            .execution_requirements(terminal_interpreter::TerminalExecutionRequirementsRequest {
+                installation: Some(&supplies),
+                import_paths: network_calls.peek().is_some().then_some(&mut import_paths),
+                ..Default::default()
+            })
+            .map_err(|reason| {
+                failure(format!(
+                    "Build selected provider execution closure: {reason:?}"
+                ))
+            })?;
         let mut live_calls = Vec::new();
         for (call, access) in
             network_calls.filter(|(call, _)| demand.imports.contains(&call.site.boundary))

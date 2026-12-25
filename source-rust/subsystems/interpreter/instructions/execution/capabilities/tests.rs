@@ -8,6 +8,17 @@ use terminal_psi::{
     StructuralMultiplicity, StructuralReferenceResultSource, StructuralResultDeclaration,
     TerminalAffineCleanupAction, TerminalMachine, TerminalMachineResult, TerminalModule,
 };
+
+fn check(
+    program: &AdmittedTerminalProgram,
+    installation: Option<&TerminalRuntimeSupplies>,
+) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
+    super::check(
+        program,
+        TerminalExecutionRequirementsRequest::for_installation(installation),
+    )
+}
+
 fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalMachine {
     let result = if selected_origins == 0 {
         TerminalMachineResult::Unit
@@ -776,7 +787,10 @@ fn raw_start_requires_a_bound_import_and_rejects_synchronous_reentry() {
     );
     let program = publish_fixture(fixture);
     assert_eq!(
-        program.execution_requirements(None).unwrap().imports,
+        program
+            .execution_requirements(Default::default())
+            .unwrap()
+            .imports,
         vec![slot]
     );
     assert!(matches!(
@@ -1639,7 +1653,7 @@ fn selected_external_exit_still_demands_process_domain_admission() {
     set_machine(&mut source, sibling, machine(0, Vec::new()));
     let program = crate::TerminalProgram::from_admitted(source);
     assert_eq!(
-        program.execution_requirements(None),
+        program.execution_requirements(Default::default()),
         Err(TerminalInterpretError::ProviderInstallationMissing(
             boundary
         ))
@@ -1673,7 +1687,9 @@ fn selected_external_exit_still_demands_process_domain_admission() {
             .is_err()
     );
     let supplies = program.admit_runtime_supplies(request).unwrap();
-    let requirements = program.execution_requirements(Some(&supplies)).unwrap();
+    let requirements = program
+        .execution_requirements(TerminalExecutionRequirementsRequest::installed(&supplies))
+        .unwrap();
     assert!(requirements.imports.is_empty());
     assert_eq!(
         requirements.external_completions,
@@ -1683,7 +1699,7 @@ fn selected_external_exit_still_demands_process_domain_admission() {
     let mut other = program.supplies_for_entry(&supplies, sibling).unwrap();
     assert!(
         program
-            .execution_requirements(Some(&other))
+            .execution_requirements(TerminalExecutionRequirementsRequest::installed(&other))
             .unwrap()
             .external_completions
             .is_empty()
@@ -1691,7 +1707,7 @@ fn selected_external_exit_still_demands_process_domain_admission() {
     other.require_all_exit_sites();
     assert_eq!(
         program
-            .execution_requirements(Some(&other))
+            .execution_requirements(TerminalExecutionRequirementsRequest::installed(&other))
             .unwrap()
             .external_completions,
         requirements.external_completions
@@ -1705,7 +1721,7 @@ fn selected_external_exit_still_demands_process_domain_admission() {
         .unwrap();
     missing.require_all_exit_sites();
     assert_eq!(
-        program.execution_requirements(Some(&missing)),
+        program.execution_requirements(TerminalExecutionRequirementsRequest::installed(&missing)),
         Err(TerminalInterpretError::ProviderInstallationMissing(
             boundary
         ))
@@ -1836,8 +1852,14 @@ fn import_witnesses_from_recursive_helpers_remain_rooted_and_deterministic() {
 
     let witness = || {
         let mut paths = TerminalImportPaths::default();
-        let requirements =
-            check_with_import_paths(&program, None, &[], None, None, Some(&mut paths)).unwrap();
+        let requirements = super::check(
+            &program,
+            TerminalExecutionRequirementsRequest {
+                import_paths: Some(&mut paths),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(requirements.imports, vec![boundary]);
         assert_eq!(paths.machines.len(), 4);
         assert_eq!(paths.machines[0], (entry, NO_IMPORT_PARENT));
@@ -1877,8 +1899,14 @@ fn capability_graph_demands_successor_cleanup_import() {
         cleanup_actions: vec![action],
     };
     let mut paths = TerminalImportPaths::default();
-    let requirements =
-        check_with_import_paths(&program, None, &[], None, None, Some(&mut paths)).unwrap();
+    let requirements = super::check(
+        &program,
+        TerminalExecutionRequirementsRequest {
+            import_paths: Some(&mut paths),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let imported = BoundaryMachineId::new(1).unwrap();
     assert_eq!(requirements.imports, vec![imported]);
     assert_eq!(
@@ -2032,7 +2060,14 @@ fn capability_check_over_a_prepared_callable_analysis_answers_as_a_fresh_one() {
     let reused = |terminal: &crate::TerminalProgram<'_>,
                   analysis: &TerminalCallableAnalysis<'_, '_>,
                   installation: Option<&TerminalRuntimeSupplies>| {
-        check_with_private_entry_ram(&terminal.program, installation, &[], None, Some(analysis))
+        super::check(
+            &terminal.program,
+            TerminalExecutionRequirementsRequest {
+                installation,
+                callable_analysis: Some(analysis),
+                ..Default::default()
+            },
+        )
     };
     let agrees = |terminal: &crate::TerminalProgram<'_>,
                   installation: Option<&TerminalRuntimeSupplies>| {

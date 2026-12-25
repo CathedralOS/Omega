@@ -71,36 +71,17 @@ impl<'artifact> TerminalProgram<'artifact> {
 
     pub fn execution_requirements(
         &self,
-        installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,
+        request: crate::engine::capabilities::TerminalExecutionRequirementsRequest<'_, '_, '_>,
     ) -> Result<crate::engine::capabilities::TerminalExecutionRequirements, TerminalInterpretError>
     {
-        self.program.validate_layout_selection(installation)?;
-        crate::engine::capabilities::check(&self.program, installation)
-    }
-
-    /// Reports checked call paths to each import alongside the entry's
-    /// execution requirements.
-    pub fn execution_requirements_with_import_paths(
-        &self,
-        installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,
-    ) -> Result<
-        (
-            crate::engine::capabilities::TerminalExecutionRequirements,
-            crate::engine::capabilities::TerminalImportPaths,
-        ),
-        TerminalInterpretError,
-    > {
-        self.program.validate_layout_selection(installation)?;
-        let mut paths = crate::engine::capabilities::TerminalImportPaths::default();
-        let requirements = crate::engine::capabilities::check_with_import_paths(
-            &self.program,
-            installation,
-            &[],
-            None,
-            None,
-            Some(&mut paths),
-        )?;
-        Ok((requirements, paths))
+        self.program
+            .validate_layout_selection(request.installation)?;
+        if request.private_entry_ram.is_empty() && request.scalars.is_none() {
+            crate::engine::capabilities::check(&self.program, request)
+        } else {
+            let bound = self.execution_program(request.installation, request.scalars);
+            crate::engine::capabilities::check(&bound, request)
+        }
     }
 
     /// Builds this program's callable projection once for `providers` so
@@ -151,62 +132,6 @@ impl<'artifact> TerminalProgram<'artifact> {
         Self {
             program: self.execution_program(installation, scalars),
         }
-    }
-
-    /// Runs [`Self::execution_requirements`] using a projection from
-    /// [`Self::callable_analysis`].
-    pub fn execution_requirements_with_callable_analysis(
-        &self,
-        installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,
-        analysis: &crate::engine::capabilities::TerminalCallableAnalysis<'_, '_>,
-    ) -> Result<crate::engine::capabilities::TerminalExecutionRequirements, TerminalInterpretError>
-    {
-        self.program.validate_layout_selection(installation)?;
-        crate::engine::capabilities::check_with_private_entry_ram(
-            &self.program,
-            installation,
-            &[],
-            None,
-            Some(analysis),
-        )
-    }
-
-    /// Runs [`Self::execution_requirements_with_private_entry_ram`] while
-    /// reusing a shared [`TerminalCallableAnalysis`] and `self`'s bound
-    /// execution context when its target layouts and scalar geometry match.
-    pub fn execution_requirements_with_private_entry_ram_and_callable_analysis(
-        &self,
-        installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,
-        recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
-        scalars: Option<&psi_scalar_applications::AdmittedScalarApplications>,
-        analysis: &crate::engine::capabilities::TerminalCallableAnalysis<'_, '_>,
-    ) -> Result<crate::engine::capabilities::TerminalExecutionRequirements, TerminalInterpretError>
-    {
-        self.program.validate_layout_selection(installation)?;
-        crate::engine::capabilities::check_with_private_entry_ram(
-            &self.execution_program(installation, scalars),
-            installation,
-            recipes,
-            scalars.map(|admission| admission.primary()),
-            Some(analysis),
-        )
-    }
-
-    #[cfg(test)]
-    pub fn execution_requirements_with_private_entry_ram(
-        &self,
-        installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,
-        recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
-    ) -> Result<crate::engine::capabilities::TerminalExecutionRequirements, TerminalInterpretError>
-    {
-        self.program.validate_layout_selection(installation)?;
-        crate::engine::capabilities::check_with_private_entry_ram(
-            &self.execution_program(installation, None),
-            installation,
-            recipes,
-            None,
-            None,
-        )
     }
 
     /// Admits an artifact authorized by the host. The authorization binds host
@@ -964,12 +889,15 @@ impl<'artifact> TerminalProgram<'artifact> {
             .validate_layout_selection(installation)
             .map_err(TerminalArtifactInterpretError::Execution)?;
         let program = self.execution_program(installation, scalar_admission);
-        let requirements = crate::engine::capabilities::check_with_private_entry_ram(
+        let requirements = crate::engine::capabilities::check(
             &program,
-            installation,
-            structural_inputs.private_entry_ram,
-            scalar_admission.map(|admission| admission.primary()),
-            analysis,
+            crate::engine::capabilities::TerminalExecutionRequirementsRequest {
+                installation,
+                private_entry_ram: structural_inputs.private_entry_ram,
+                scalars: scalar_admission,
+                callable_analysis: analysis,
+                import_paths: None,
+            },
         )
         .map_err(TerminalArtifactInterpretError::Execution)?;
         for application in &requirements.scalar_applications {

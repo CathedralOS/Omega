@@ -410,7 +410,9 @@ fn port_writes_retain_their_operands_and_require_an_x86_environment() {
                 x86_flags: None,
             })
             .unwrap();
-        let requirements = program.execution_requirements(Some(&supplies));
+        let requirements = program.execution_requirements(
+            terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&supplies),
+        );
         if compatible {
             requirements.unwrap();
         } else {
@@ -888,7 +890,9 @@ public machine exercise() reaches MachineControl crashes? Trap {
         .unwrap();
 
     // Without a supplied processor model, preflight must reject explicitly.
-    let missing = program.execution_requirements(Some(&base_supplies));
+    let missing = program.execution_requirements(
+        terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&base_supplies),
+    );
     assert!(
         matches!(
             missing,
@@ -925,7 +929,11 @@ public machine exercise() reaches MachineControl crashes? Trap {
         })
         .unwrap();
     let supplied = base_supplies.with_processor_state(model).unwrap();
-    program.execution_requirements(Some(&supplied)).unwrap();
+    program
+        .execution_requirements(
+            terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&supplied),
+        )
+        .unwrap();
     let mut instance = program
         .instantiate(TerminalInstantiation {
             installation: Some(&supplied),
@@ -1010,7 +1018,9 @@ public machine exercise() reaches MachineControl crashes? Trap {
         })
         .unwrap();
     assert!(matches!(
-        arm_program.execution_requirements(Some(&arm_base)),
+        arm_program.execution_requirements(
+            terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&arm_base),
+        ),
         Err(TerminalInterpretError::UnsupportedCapability(
             terminal_interpreter::TerminalUnsupportedCapability::RegisterAccess {
                 operation: RegisterOperation::SystemRead(SystemRegister::SctlrEl1)
@@ -1024,7 +1034,9 @@ public machine exercise() reaches MachineControl crashes? Trap {
         .unwrap();
     let arm_supplied = arm_base.with_processor_state(arm_model).unwrap();
     arm_program
-        .execution_requirements(Some(&arm_supplied))
+        .execution_requirements(
+            terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&arm_supplied),
+        )
         .unwrap();
     let mut arm_instance = arm_program
         .instantiate(TerminalInstantiation {

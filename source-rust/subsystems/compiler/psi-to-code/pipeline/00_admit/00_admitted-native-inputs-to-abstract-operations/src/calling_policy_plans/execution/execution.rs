@@ -67,7 +67,11 @@ pub(super) fn prepare_terminal_calling_policy<'input>(
         })
         .map_err(|error| format!("calling policy selection: {error:?}"))?;
     let requirements = program
-        .execution_requirements_with_callable_analysis(Some(&installation), analysis)
+        .execution_requirements(terminal_interpreter::TerminalExecutionRequirementsRequest {
+            installation: Some(&installation),
+            callable_analysis: Some(analysis),
+            ..Default::default()
+        })
         .map_err(|error| format!("calling policy demands: {error:?}"))?;
     let missing_boundary = requirements.missing_providers.first().copied().or_else(|| {
         requirements.imports.iter().copied().find(|boundary| {

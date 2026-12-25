@@ -130,8 +130,8 @@ pub use embedding::program::{
     TerminalInstantiation, TerminalProgram, TerminalProgramEntry, TerminalScalarApplicationRequest,
 };
 pub use engine::capabilities::{
-    TerminalCallableAnalysis, TerminalExecutionRequirements, TerminalExternalCompletionDemand,
-    TerminalImportPaths, TerminalUnsupportedCapability,
+    TerminalCallableAnalysis, TerminalExecutionRequirements, TerminalExecutionRequirementsRequest,
+    TerminalExternalCompletionDemand, TerminalImportPaths, TerminalUnsupportedCapability,
 };
 pub use engine::scalar_operations::float_result_policy;
 pub use psi_provider_selections::{

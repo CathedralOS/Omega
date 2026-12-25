@@ -69,7 +69,9 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
             .check_synchronization_rows(selected.candidate())
             .map_err(|error| format!("component synchronization admission: {error:?}"))?;
         let requirements = program
-            .execution_requirements(Some(&supplies))
+            .execution_requirements(crate::TerminalExecutionRequirementsRequest::installed(
+                &supplies,
+            ))
             .map_err(|error| format!("component closure admission: {error:?}"))?;
         if let Some(admission) = scalar_admission.as_deref() {
             program

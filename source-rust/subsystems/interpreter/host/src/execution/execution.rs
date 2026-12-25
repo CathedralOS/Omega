@@ -425,15 +425,16 @@ fn execute_installed_with_analysis_mode<'program>(
         .provisions
         .and_then(|provisions| provisions.scalar_applications());
     let requirements = program
-        .execution_requirements_with_private_entry_ram_and_callable_analysis(
-            Some(&installation),
-            request
+        .execution_requirements(terminal_interpreter::TerminalExecutionRequirementsRequest {
+            installation: Some(&installation),
+            private_entry_ram: request
                 .provisions
                 .map(|provisions| provisions.private_entry_ram())
                 .unwrap_or_default(),
-            scalar_admission,
-            callable_analysis,
-        )
+            scalars: scalar_admission,
+            callable_analysis: Some(callable_analysis),
+            import_paths: None,
+        })
         .map_err(TerminalRuntimeError::Requirements)?;
     if !requirements.missing_providers.is_empty() {
         return Err(TerminalRuntimeError::missing(
