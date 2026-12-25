@@ -73,10 +73,10 @@ impl DomainDigestEncoder {
         self.bytes(value.as_bytes());
     }
 
-    pub fn strings(&mut self, strings: &[String]) {
+    pub fn strings<S: AsRef<str>>(&mut self, strings: &[S]) {
         self.len(strings.len());
         for string in strings {
-            self.string(string);
+            self.string(string.as_ref());
         }
     }
 

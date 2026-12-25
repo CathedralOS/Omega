@@ -1406,7 +1406,7 @@ impl SelectedProviderPlanFacts {
             if !upper
                 .iter()
                 .copied()
-                .eq(row.upper_bound.iter().map(String::as_str))
+                .eq(row.upper_bound.iter().map(std::sync::Arc::as_ref))
             {
                 return Err(format!(
                     "root installation reach bound differs from selected row for {requirement}"
@@ -1414,7 +1414,7 @@ impl SelectedProviderPlanFacts {
             }
             for name in &row.resolved_row {
                 let position =
-                    lookup_sorted_by(&services, |(identity, _)| (*identity).cmp(name.as_str()))
+                    lookup_sorted_by(&services, |(identity, _)| (*identity).cmp(name.as_ref()))
                         .ok_or_else(|| {
                             format!("root installation reach has no declared service `{name}`")
                         })?;
@@ -1498,8 +1498,8 @@ impl SelectedProviderPlanCandidate {
 pub struct InstallationReachResolution {
     pub requirement_identity: terminal_psi::TerminalIdentityIndex,
     pub provider_plan_report_identity: u64,
-    pub upper_bound: Vec<String>,
-    pub resolved_row: Vec<String>,
+    pub upper_bound: Vec<std::sync::Arc<str>>,
+    pub resolved_row: Vec<std::sync::Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

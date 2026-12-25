@@ -135,16 +135,8 @@ fn completed_row(
     InstallationReachResolution {
         requirement_identity: identities.intern(&row.requirement_identity),
         provider_plan_report_identity: row.provider_plan_report_identity,
-        upper_bound: row
-            .upper_bound
-            .into_iter()
-            .map(|item| item.as_ref().to_owned())
-            .collect(),
-        resolved_row: row
-            .concrete_reach
-            .into_iter()
-            .map(|item| item.as_ref().to_owned())
-            .collect(),
+        upper_bound: row.upper_bound,
+        resolved_row: row.concrete_reach,
     }
 }
 
@@ -177,7 +169,7 @@ mod tests {
             row("B", 2, &["Y"], &[]),
         ])
         .unwrap();
-        assert_eq!(resolved[0].resolved_row, ["X"]);
+        assert_eq!(resolved[0].resolved_row, [Arc::from("X")]);
     }
 
     #[test]
@@ -189,7 +181,7 @@ mod tests {
         rows[0] = row("64", 1, &[], &["01"]);
         rows[63] = row("01", 2, &["X"], &[]);
         let (resolved, _) = resolve_installation_reach(rows).unwrap();
-        assert_eq!(resolved[0].resolved_row, ["X"]);
+        assert_eq!(resolved[0].resolved_row, [Arc::from("X")]);
     }
 
     #[test]
@@ -201,8 +193,8 @@ mod tests {
             row("C", 3, &[], &["B"]),
         ])
         .unwrap();
-        assert_eq!(resolved[1].resolved_row, ["X"]);
-        assert_eq!(resolved[3].resolved_row, ["X"]);
+        assert_eq!(resolved[1].resolved_row, [Arc::from("X")]);
+        assert_eq!(resolved[3].resolved_row, [Arc::from("X")]);
     }
 
     #[test]
@@ -213,7 +205,7 @@ mod tests {
             row("A", 3, &[], &["B"]),
         ])
         .unwrap();
-        assert_eq!(resolved[2].resolved_row, ["X"]);
+        assert_eq!(resolved[2].resolved_row, [Arc::from("X")]);
         assert!(
             resolve_installation_reach(vec![
                 row("B", 3, &["X"], &[]),
@@ -229,7 +221,7 @@ mod tests {
         let (resolved, _) =
             resolve_installation_reach(vec![row("A", 1, &[], &["B"]), row("B", 2, &["X"], &[])])
                 .unwrap();
-        assert_eq!(resolved[0].resolved_row, ["X"]);
+        assert_eq!(resolved[0].resolved_row, [Arc::from("X")]);
         // The competing plan is still waiting: readiness cannot grant
         // authority to the first publisher that happened to finish.
         let result = resolve_installation_reach(vec![
