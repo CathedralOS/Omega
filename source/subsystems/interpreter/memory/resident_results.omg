@@ -152,7 +152,6 @@ machine supply(
                     match result.kind != 0 {
                         true -> {
                             let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                            let places_mut: @mutable [|st|::PlaceSlot] = |dyn|::as_mut_slice::<|st|::PlaceSlot>(@mutable vm.places);
                             match depth - 1u64 < frames_mut.length {
                                 true -> {
                                     frames_mut[depth - 1u64].place_count = frame.place_count;
@@ -160,12 +159,7 @@ machine supply(
                                 false -> {}
                             };
                             vm.place_top = prior;
-                            match prior < places_mut.length {
-                                true -> {
-                                    places_mut[prior] = |st|::PlaceSlot { id: 0u64, binding: |st|::empty_place() };
-                                },
-                                false -> {}
-                            };
+                            _ = |st|::opt_set_at::<|st|::PlaceSlot>(@mutable vm.places, prior, |st|::PlaceSlot { id: 0u64, binding: |st|::empty_place() });
                             vm.next_root_id = root;
                             vm.cell_count = cells;
                             vm.case_count = cases;

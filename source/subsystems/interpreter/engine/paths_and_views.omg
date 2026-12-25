@@ -227,7 +227,7 @@ machine eval_canonical_path(
                     let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, place.type_id, 8u64);
                     let field: u64 = declared_field_slot(vm, owner, 0u64, leaf.value);
                     let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-                    let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+                    let idents_ro: @[u32] = |st|::opt_as_slice::<u32>(@vm.field_identities);
                     match field < vm.field_map_count && field < meta_ro.length && field < idents_ro.length && same_scalar_type(meta_ro[field].zero, expected) {
                         true ->
                             PathRead {
@@ -275,7 +275,7 @@ machine eval_canonical_path_general(
     transition leaf.status == |codec|::CODEC_OK && seg_ok && count_res.value <= segments.length {
         true -> {
             let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-            let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+            let idents_ro: @[u32] = |st|::opt_as_slice::<u32>(@vm.field_identities);
             project(stypes, vm, meta_ro, idents_ro, place, @segments[..count_res.value], 0, |st|::empty_path(), place.type_id, 0, false, leaf.value, expected)
         },
         false -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. }
@@ -404,7 +404,7 @@ machine is_shared_byte_view_type(
     type_id: u64
 ) -> bool8 {
     let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, type_id, 0u64);
-    let shapes: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    let shapes: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     row.found && row.index < shapes.length && shapes[row.index].shared_bytes
 }
 
@@ -580,7 +580,7 @@ machine eval_structural_argument_into(
         false -> {
             $out_pid = pid.value;
             let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, pid.value);
-            let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+            let places: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
             transition slot.found && slot.index < places.length && permits_argument(places[slot.index].binding.access, accumulator.value) {
                 false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 true -> {
@@ -887,7 +887,7 @@ machine byte_leaf(
     let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, ty, 8);
     let slot: u64 = declared_field_slot(vm, owner, 0, leaf);
     let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-    let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+    let idents_ro: @[u32] = |st|::opt_as_slice::<u32>(@vm.field_identities);
     transition {
         owner == 0 || slot >= vm.field_map_count || slot >= meta_ro.length || slot >= idents_ro.length || (prefix.len as u64) >= |st|::MAX_PATH_DEPTH -> invalid,
         view_store && meta_ro[slot].shared_byte_type == 0 -> invalid,

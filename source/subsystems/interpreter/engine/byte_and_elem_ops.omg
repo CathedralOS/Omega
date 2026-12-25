@@ -1,5 +1,4 @@
 // Byte-sequence operations, structural byte-field accesses, and element-view reads/writes.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/paths_and_views.omg as paths;
@@ -57,7 +56,7 @@ machine exec_subslice_op(
                             }
                     };
                     let res_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, pres_ty, 0u64);
-                    let shapes: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+                    let shapes: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
                     let res_type_ok: bool8 = res_row.found && res_row.index < stypes.length && res_row.index < shapes.length && stypes[res_row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE
                         && shapes[res_row.index].is_byte_view && shapes[res_row.index].byte_carrier_access == requested_access;
                     transition requested_access != 0u8 && res_type_ok {
@@ -194,7 +193,7 @@ machine exec_byte_sequence_concat(
     let left_len: u64 = left_op.binding.len;
     let right_len: u64 = right_op.binding.len;
     let readable_inputs: bool8 = left_op.binding.access != |tags|::ACCESS_WRITE_ONLY_BORROW && right_op.binding.access != |tags|::ACCESS_WRITE_ONLY_BORROW;
-    let shapes: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    let shapes: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     transition obl_status == |codec|::CODEC_OK && has_pres && readable_inputs && res_row.found && res_row.index < stypes.length && res_row.index < shapes.length
             && left_len <= 18446744073709551615u64 - right_len {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 175u8 }),
@@ -269,10 +268,10 @@ machine exec_byte_sequence_store(
         || src_lookup.binding.kind == |st|::PLACE_BYTES_ARENA);
     transition unit_result && obl_id.status == |codec|::CODEC_OK && dest_id.value != src_id.value && dest_lookup.found && src_lookup.found && len_lookup.found
             && dest_writable && src_readable && len_lookup.val.lo == src_lookup.binding.len && dest_row.found && dest_row.index < stypes.length
-            && dest_row.index < |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) {
+            && dest_row.index < |st|::opt_len::<|st|::ZeroShape>(@vm.zero_shapes) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 178u8 }),
         true -> {
-            let dest_shapes: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+            let dest_shapes: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
             let dest_is_bounded_owned: bool8 = dest_row.index < dest_shapes.length && stypes[dest_row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE
                 && dest_shapes[dest_row.index].is_bounded_owned_bytes;
             let dest_cap: u64 = match dest_row.index < dest_shapes.length {
@@ -351,7 +350,7 @@ machine readable_byte_home(
     ty: u64
 ) -> bool8 {
     let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, ty, 0);
-    let shapes: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    let shapes: @[|st|::ZeroShape] = |st|::opt_as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
     row.found && row.index < shapes.length && shapes[row.index].readable_byte_home
 }
 
@@ -530,7 +529,7 @@ machine exec_struct_byte_view_field_store(
 ) -> |eng|::OpOutcome {
     let dest_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let dest_slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, dest_id.value);
-    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+    let places: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
     let dest_ok: bool8 = dest_id.status == |codec|::CODEC_OK && dest_slot.found && dest_slot.index < places.length;
     transition !dest_ok || !unit_result {
         true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 192u8 }),
