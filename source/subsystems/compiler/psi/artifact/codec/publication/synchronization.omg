@@ -2149,6 +2149,176 @@ public machine review_closed_callable_crossing(
     }
 }
 
+// Mirrors `transfers.rs::fixed_applications` (`transfers.rs:378-434`):
+// one row per `task_activation_demands` entry and one row per
+// `OwnedActivation(_)` boundary machine.
+public data FixedActivationDemandRow [copy] {
+    origin_selected_id: u64;
+    boundary_id: u64;
+    storage_is_fixed: bool8;
+    has_activation_op: bool8;
+    may_block: bool8;
+    may_suspend: bool8;
+    cancellation_required: bool8;
+    crossings_len: u64;
+    any_frame_may_suspend_or_unresolved: bool8;
+    caller_demand_matches: bool8;
+}
+
+public data OwnedActivationBoundaryRow [copy] {
+    boundary_id: u64;
+    has_activation_op: bool8;
+    is_prepare_shape: bool8;
+    selected_origin_id: u64;
+    storage_is_fixed: bool8;
+    step_preparation_ok: bool8;
+}
+
+machine sync_descriptor_machines_valid(
+    machines: @[SyncMachineRow],
+    descriptor_machines: @[u64],
+    index: u64
+) -> bool8
+    requires index <= descriptor_machines.length
+    terminates by descriptor_machines.length - index {
+    transition index >= descriptor_machines.length {
+        true -> true,
+        false ->
+            match find_machine_index(machines, 0u64, machines.length, descriptor_machines[index]) < machines.length {
+                false -> false,
+                true -> sync_descriptor_machines_valid(machines, descriptor_machines, index + 1u64)
+            }
+    }
+}
+
+machine sync_provider_candidates_valid(
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    candidates: @[ProviderCandidateEdge],
+    waits_empty: bool8,
+    index: u64
+) -> bool8
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    transition index >= candidates.length {
+        true -> true,
+        false -> {
+            let candidate: ProviderCandidateEdge = candidates[index];
+            let machine_ok: bool8 = find_machine_index(machines, 0u64, machines.length, candidate.candidate_machine_id) < machines.length;
+            let boundary_ok: bool8 = find_transfer_boundary_index(transfer_boundaries, 0u64, candidate.boundary_id) < transfer_boundaries.length;
+            match waits_empty && machine_ok && boundary_ok {
+                false -> false,
+                true -> sync_provider_candidates_valid(machines, transfer_boundaries, candidates, waits_empty, index + 1u64)
+            }
+        }
+    }
+}
+
+machine is_owned_activation_op_boundary(
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    boundary_id: u64,
+    index: u64
+) -> bool8
+    requires index <= activation_boundaries.length
+    terminates by activation_boundaries.length - index {
+    transition index >= activation_boundaries.length {
+        true -> false,
+        false -> {
+            let row: OwnedActivationBoundaryRow = activation_boundaries[index];
+            match row.boundary_id == boundary_id && row.has_activation_op {
+                true -> true,
+                false -> is_owned_activation_op_boundary(activation_boundaries, boundary_id, index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_activation_demand_index(
+    demands: @[FixedActivationDemandRow],
+    origin_selected_id: u64,
+    boundary_id: u64,
+    index: u64
+) -> u64
+    requires index <= demands.length
+    ensures result <= demands.length
+    terminates by demands.length - index {
+    transition index >= demands.length {
+        true -> demands.length,
+        false -> {
+            let row: FixedActivationDemandRow = demands[index];
+            match row.origin_selected_id == origin_selected_id && row.boundary_id == boundary_id {
+                true -> index,
+                false -> find_activation_demand_index(demands, origin_selected_id, boundary_id, index + 1u64)
+            }
+        }
+    }
+}
+
+machine check_fixed_activation_boundaries(
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    demands: @[FixedActivationDemandRow],
+    covered: @mutable [bool8],
+    index: u64
+) -> bool8
+    requires index <= activation_boundaries.length && demands.length <= covered.length
+    terminates by activation_boundaries.length - index {
+    transition index >= activation_boundaries.length {
+        true -> true,
+        false -> {
+            let boundary: OwnedActivationBoundaryRow = activation_boundaries[index];
+            match !boundary.has_activation_op {
+                true -> false,
+                false ->
+                    match boundary.is_prepare_shape {
+                        false ->
+                            match boundary.step_preparation_ok && boundary.storage_is_fixed {
+                                false -> false,
+                                true -> check_fixed_activation_boundaries(activation_boundaries, demands, covered, index + 1u64)
+                            },
+                        true -> check_prepared_activation_boundary(activation_boundaries, boundary, demands, covered, index)
+                    }
+            }
+        }
+    }
+}
+
+machine check_prepared_activation_boundary(
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    boundary: OwnedActivationBoundaryRow,
+    demands: @[FixedActivationDemandRow],
+    covered: @mutable [bool8],
+    index: u64
+) -> bool8
+    requires index < activation_boundaries.length && demands.length <= covered.length {
+    let demand_idx: u64 = find_activation_demand_index(demands, boundary.selected_origin_id, boundary.boundary_id, 0u64);
+    match demand_idx >= demands.length {
+        true -> false,
+        false -> {
+            let demand: FixedActivationDemandRow = demands[demand_idx];
+            let valid_demand: bool8 = !covered[demand_idx] && boundary.storage_is_fixed && demand.storage_is_fixed && demand.has_activation_op
+                && !demand.may_block && !demand.may_suspend && !demand.cancellation_required && demand.crossings_len == 0u64 && !demand.any_frame_may_suspend_or_unresolved
+                && demand.caller_demand_matches;
+            match valid_demand {
+                false -> false,
+                true -> {
+                    covered[demand_idx] = true;
+                    check_fixed_activation_boundaries(activation_boundaries, demands, covered, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine fixed_applications_valid(
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    demands: @[FixedActivationDemandRow],
+    covered: @mutable [bool8]
+) -> bool8
+    requires demands.length <= covered.length {
+    clear_seen_flags(covered, demands.length, 0u64);
+    check_fixed_activation_boundaries(activation_boundaries, demands, covered, 0u64) && all_flags_true(@covered[..], demands.length, 0u64)
+}
+
 // Mirrors `synchronization/transfers.rs::direct` (`#19068`).
 // Verifies that every suspension crossing in the direct-call graph (and any
 // emitted Build dependency wait sites) matches `plans` and `sites` 1-to-1.
@@ -2164,8 +2334,53 @@ public machine direct_suspension_graph_valid(
     covered_scratch: @mutable [bool8]
 ) -> bool8
     requires plans.length <= covered_scratch.length {
-    let tables_ok: bool8 = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callable_descriptors
-        && !tables.has_provider_candidates && !tables.has_callback_applications && !tables.has_installed_interrupts;
+    let empty_descriptors: [u64; 0] = [];
+    let empty_candidates: [ProviderCandidateEdge; 0] = [];
+    direct_suspension_graph_valid_with_tables(
+        tables,
+        machines,
+        transfer_boundaries,
+        blocks,
+        ops,
+        waits,
+        plans,
+        sites,
+        @empty_descriptors[..],
+        @empty_candidates[..],
+        false,
+        covered_scratch
+    )
+}
+
+// Mirrors `synchronization/transfers.rs::review_crossings` (`portable = false`)
+// with explicit descriptor and provider-candidate tables. Task activation demands
+// remain disallowed in direct mode; callback applications and installed
+// interrupt registrations remain disallowed in all modes.
+public machine direct_suspension_graph_valid_with_tables(
+    tables: @TransferModuleTables,
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    blocks: @[SyncBlockRow],
+    ops: @[TransferOperationRow],
+    waits: @[BuildCallSite],
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    descriptor_machines: @[u64],
+    candidates: @[ProviderCandidateEdge],
+    frontier_checks_ok: bool8,
+    covered_scratch: @mutable [bool8]
+) -> bool8
+    requires plans.length <= covered_scratch.length {
+    let flags_ok: bool8 = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callback_applications
+        && !tables.has_installed_interrupts && tables.has_callable_descriptors == (descriptor_machines.length > 0u64) && tables.has_provider_candidates == (candidates.length > 0u64);
+    let frontier_required: bool8 = descriptor_machines.length > 0u64 || candidates.length > 0u64;
+    let tables_ok: bool8 = flags_ok && sync_descriptor_machines_valid(machines, descriptor_machines, 0u64) && sync_provider_candidates_valid(
+        machines,
+        transfer_boundaries,
+        candidates,
+        waits.length == 0u64,
+        0u64
+    ) && (!frontier_required || plans.length == 0u64 || frontier_checks_ok);
     match !tables_ok {
         true -> false,
         false -> {
@@ -2197,9 +2412,285 @@ public data PortableTransferOpCheck [copy] {
     frontier_site_matches: bool8;
 }
 
+machine scan_portable_boundary_op(
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    has_activation_demands: bool8,
+    ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    op_end: u64,
+    op_index: u64,
+    machine_may_suspend: bool8,
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered: @mutable [bool8],
+    has_provider_crossing_out: @mutable bool8,
+    ok_out: @mutable bool8
+)
+    requires ops.length == op_checks.length
+    requires op_end <= ops.length && op_index < op_end
+    requires plans.length == sites.length && plans.length <= covered.length {
+    let operation: TransferOperationRow = ops[op_index];
+    let chk: PortableTransferOpCheck = op_checks[op_index];
+    let b_idx: u64 = find_transfer_boundary_index(transfer_boundaries, 0u64, operation.row.boundary_id);
+    let skip_activation: bool8 = has_activation_demands && is_owned_activation_op_boundary(activation_boundaries, operation.row.boundary_id, 0u64);
+    match b_idx >= transfer_boundaries.length {
+        true -> {
+            $ok_out = false;
+        },
+        false ->
+            match skip_activation {
+                true ->
+                    match operation.has_suspension_crossing {
+                        true -> {
+                            $ok_out = false;
+                        },
+                        false ->
+                            scan_portable_ops(
+                                machines,
+                                transfer_boundaries,
+                                activation_boundaries,
+                                has_activation_demands,
+                                ops,
+                                op_checks,
+                                op_end,
+                                op_index + 1u64,
+                                machine_may_suspend,
+                                plans,
+                                sites,
+                                covered,
+                                has_provider_crossing_out,
+                                ok_out
+                            )
+                    },
+                false -> {
+                    let provider_ok: bool8 = transfer_boundaries[b_idx].is_provider_execution;
+                    match !provider_ok || !chk.may_suspend_known {
+                        true -> {
+                            $ok_out = false;
+                        },
+                        false ->
+                            check_portable_provider_crossing(
+                                machines,
+                                transfer_boundaries,
+                                activation_boundaries,
+                                has_activation_demands,
+                                ops,
+                                op_checks,
+                                op_end,
+                                op_index,
+                                machine_may_suspend,
+                                plans,
+                                sites,
+                                covered,
+                                has_provider_crossing_out,
+                                ok_out
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine check_portable_provider_crossing(
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    has_activation_demands: bool8,
+    ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    op_end: u64,
+    op_index: u64,
+    machine_may_suspend: bool8,
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered: @mutable [bool8],
+    has_provider_crossing_out: @mutable bool8,
+    ok_out: @mutable bool8
+)
+    requires ops.length == op_checks.length
+    requires op_end <= ops.length && op_index < op_end
+    requires plans.length == sites.length && plans.length <= covered.length {
+    let operation: TransferOperationRow = ops[op_index];
+    let chk: PortableTransferOpCheck = op_checks[op_index];
+    match chk.call_may_suspend {
+        false ->
+            match operation.has_suspension_crossing {
+                true -> {
+                    $ok_out = false;
+                },
+                false ->
+                    scan_portable_ops(
+                        machines,
+                        transfer_boundaries,
+                        activation_boundaries,
+                        has_activation_demands,
+                        ops,
+                        op_checks,
+                        op_end,
+                        op_index + 1u64,
+                        machine_may_suspend,
+                        plans,
+                        sites,
+                        covered,
+                        has_provider_crossing_out,
+                        ok_out
+                    )
+            },
+        true -> {
+            $has_provider_crossing_out = true;
+            let p_idx: u64 = find_suspension_plan_index(plans, 0u64, plans.length, operation.operation_id, operation.crossing_id);
+            let crossing_ok: bool8 = operation.has_suspension_crossing && machine_may_suspend && chk.frontier_plan_matches && chk.frontier_site_matches
+                && p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == operation.operation_id && sites[p_idx].crossing_id == operation.crossing_id
+                && sites[p_idx].target_kind == SUSP_TARGET_BOUNDARY && sites[p_idx].target_id == operation.row.boundary_id && plans[p_idx].target_kind == SUSP_TARGET_BOUNDARY
+                && plans[p_idx].target_id == operation.row.boundary_id;
+            match !crossing_ok {
+                true -> {
+                    $ok_out = false;
+                },
+                false -> {
+                    covered[p_idx] = true;
+                    scan_portable_ops(
+                        machines,
+                        transfer_boundaries,
+                        activation_boundaries,
+                        has_activation_demands,
+                        ops,
+                        op_checks,
+                        op_end,
+                        op_index + 1u64,
+                        machine_may_suspend,
+                        plans,
+                        sites,
+                        covered,
+                        has_provider_crossing_out,
+                        ok_out
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine check_portable_direct_op(
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    has_activation_demands: bool8,
+    ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    op_end: u64,
+    op_index: u64,
+    machine_may_suspend: bool8,
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered: @mutable [bool8],
+    has_provider_crossing_out: @mutable bool8,
+    ok_out: @mutable bool8
+)
+    requires ops.length == op_checks.length
+    requires op_end <= ops.length && op_index < op_end
+    requires plans.length == sites.length && plans.length <= covered.length {
+    let operation: TransferOperationRow = ops[op_index];
+    let chk: PortableTransferOpCheck = op_checks[op_index];
+    match !operation.has_direct_callee {
+        true ->
+            match operation.has_suspension_crossing {
+                true -> {
+                    $ok_out = false;
+                },
+                false ->
+                    scan_portable_ops(
+                        machines,
+                        transfer_boundaries,
+                        activation_boundaries,
+                        has_activation_demands,
+                        ops,
+                        op_checks,
+                        op_end,
+                        op_index + 1u64,
+                        machine_may_suspend,
+                        plans,
+                        sites,
+                        covered,
+                        has_provider_crossing_out,
+                        ok_out
+                    )
+            },
+        false -> {
+            let c_idx: u64 = find_machine_index(machines, 0u64, machines.length, operation.direct_callee_id);
+            match c_idx >= machines.length {
+                true -> {
+                    $ok_out = false;
+                },
+                false ->
+                    match machines[c_idx].published_may_suspend {
+                        false ->
+                            match operation.has_suspension_crossing {
+                                true -> {
+                                    $ok_out = false;
+                                },
+                                false ->
+                                    scan_portable_ops(
+                                        machines,
+                                        transfer_boundaries,
+                                        activation_boundaries,
+                                        has_activation_demands,
+                                        ops,
+                                        op_checks,
+                                        op_end,
+                                        op_index + 1u64,
+                                        machine_may_suspend,
+                                        plans,
+                                        sites,
+                                        covered,
+                                        has_provider_crossing_out,
+                                        ok_out
+                                    )
+                            },
+                        true -> {
+                            let p_idx: u64 = find_suspension_plan_index(plans, 0u64, plans.length, operation.operation_id, operation.crossing_id);
+                            let plan_ok: bool8 = operation.has_suspension_crossing && machine_may_suspend && chk.frontier_plan_matches && chk.frontier_site_matches
+                                && p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == operation.operation_id && sites[p_idx].crossing_id == operation.crossing_id
+                                && sites[p_idx].target_kind == SUSP_TARGET_MACHINE && sites[p_idx].target_id == operation.direct_callee_id && plans[p_idx].target_kind == SUSP_TARGET_MACHINE
+                                && plans[p_idx].target_id == operation.direct_callee_id;
+                            match !plan_ok {
+                                true -> {
+                                    $ok_out = false;
+                                },
+                                false -> {
+                                    covered[p_idx] = true;
+                                    scan_portable_ops(
+                                        machines,
+                                        transfer_boundaries,
+                                        activation_boundaries,
+                                        has_activation_demands,
+                                        ops,
+                                        op_checks,
+                                        op_end,
+                                        op_index + 1u64,
+                                        machine_may_suspend,
+                                        plans,
+                                        sites,
+                                        covered,
+                                        has_provider_crossing_out,
+                                        ok_out
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine scan_portable_ops(
     machines: @[SyncMachineRow],
     transfer_boundaries: @[TransferBoundaryRow],
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    has_activation_demands: bool8,
     ops: @[TransferOperationRow],
     op_checks: @[PortableTransferOpCheck],
     op_end: u64,
@@ -2219,190 +2710,49 @@ machine scan_portable_ops(
         false -> {},
         true -> {
             let operation: TransferOperationRow = ops[op_index];
-            let chk: PortableTransferOpCheck = op_checks[op_index];
             let is_boundary_call: bool8 = operation.row.kind == SYNC_ROW_BOUNDARY_CALL;
             let is_local_or_atomic: bool8 = operation.row.kind == SYNC_ROW_ATOMIC || (operation.row.kind == SYNC_ROW_OTHER && (operation.row.tag == TAG_ORDINARY
                 || operation.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE || operation.row.tag == TAG_CLAIM_RELEASE));
             match is_boundary_call {
-                true -> {
-                    let b_idx: u64 = find_transfer_boundary_index(transfer_boundaries, 0u64, operation.row.boundary_id);
-                    let provider_ok: bool8 = b_idx < transfer_boundaries.length && transfer_boundaries[b_idx].is_provider_execution;
-                    match !provider_ok || !chk.may_suspend_known {
-                        true -> {
-                            $ok_out = false;
-                        },
-                        false ->
-                            match chk.call_may_suspend {
-                                true -> {
-                                    $has_provider_crossing_out = true;
-                                    match !operation.has_suspension_crossing || !machine_may_suspend || !chk.frontier_plan_matches || !chk.frontier_site_matches {
-                                        true -> {
-                                            $ok_out = false;
-                                        },
-                                        false -> {
-                                            let p_idx: u64 = find_suspension_plan_index(
-                                                plans,
-                                                0u64,
-                                                plans.length,
-                                                operation.operation_id,
-                                                operation.crossing_id
-                                            );
-                                            let plan_ok: bool8 = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == operation.operation_id
-                                                && sites[p_idx].crossing_id == operation.crossing_id && sites[p_idx].target_kind == SUSP_TARGET_BOUNDARY
-                                                && sites[p_idx].target_id == operation.row.boundary_id && plans[p_idx].target_kind == SUSP_TARGET_BOUNDARY
-                                                && plans[p_idx].target_id == operation.row.boundary_id;
-                                            match !plan_ok {
-                                                true -> {
-                                                    $ok_out = false;
-                                                },
-                                                false -> {
-                                                    covered[p_idx] = true;
-                                                    scan_portable_ops(
-                                                        machines,
-                                                        transfer_boundaries,
-                                                        ops,
-                                                        op_checks,
-                                                        op_end,
-                                                        op_index + 1u64,
-                                                        machine_may_suspend,
-                                                        plans,
-                                                        sites,
-                                                        covered,
-                                                        has_provider_crossing_out,
-                                                        ok_out
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false ->
-                                    match operation.has_suspension_crossing {
-                                        true -> {
-                                            $ok_out = false;
-                                        },
-                                        false ->
-                                            scan_portable_ops(
-                                                machines,
-                                                transfer_boundaries,
-                                                ops,
-                                                op_checks,
-                                                op_end,
-                                                op_index + 1u64,
-                                                machine_may_suspend,
-                                                plans,
-                                                sites,
-                                                covered,
-                                                has_provider_crossing_out,
-                                                ok_out
-                                            )
-                                    }
-                            }
-                    }
-                },
+                true ->
+                    scan_portable_boundary_op(
+                        machines,
+                        transfer_boundaries,
+                        activation_boundaries,
+                        has_activation_demands,
+                        ops,
+                        op_checks,
+                        op_end,
+                        op_index,
+                        machine_may_suspend,
+                        plans,
+                        sites,
+                        covered,
+                        has_provider_crossing_out,
+                        ok_out
+                    ),
                 false ->
                     match !is_local_or_atomic {
                         true -> {
                             $ok_out = false;
                         },
                         false ->
-                            match operation.has_direct_callee {
-                                true -> {
-                                    let c_idx: u64 = find_machine_index(machines, 0u64, machines.length, operation.direct_callee_id);
-                                    match c_idx < machines.length {
-                                        false -> {
-                                            $ok_out = false;
-                                        },
-                                        true ->
-                                            match machines[c_idx].published_may_suspend {
-                                                true ->
-                                                    match !operation.has_suspension_crossing || !machine_may_suspend || !chk.frontier_plan_matches
-                                                            || !chk.frontier_site_matches {
-                                                        true -> {
-                                                            $ok_out = false;
-                                                        },
-                                                        false -> {
-                                                            let p_idx: u64 = find_suspension_plan_index(
-                                                                plans,
-                                                                0u64,
-                                                                plans.length,
-                                                                operation.operation_id,
-                                                                operation.crossing_id
-                                                            );
-                                                            let plan_ok: bool8 = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == operation.operation_id
-                                                                && sites[p_idx].crossing_id == operation.crossing_id && sites[p_idx].target_kind == SUSP_TARGET_MACHINE
-                                                                && sites[p_idx].target_id == operation.direct_callee_id && plans[p_idx].target_kind == SUSP_TARGET_MACHINE
-                                                                && plans[p_idx].target_id == operation.direct_callee_id;
-                                                            match !plan_ok {
-                                                                true -> {
-                                                                    $ok_out = false;
-                                                                },
-                                                                false -> {
-                                                                    covered[p_idx] = true;
-                                                                    scan_portable_ops(
-                                                                        machines,
-                                                                        transfer_boundaries,
-                                                                        ops,
-                                                                        op_checks,
-                                                                        op_end,
-                                                                        op_index + 1u64,
-                                                                        machine_may_suspend,
-                                                                        plans,
-                                                                        sites,
-                                                                        covered,
-                                                                        has_provider_crossing_out,
-                                                                        ok_out
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                false ->
-                                                    match operation.has_suspension_crossing {
-                                                        true -> {
-                                                            $ok_out = false;
-                                                        },
-                                                        false ->
-                                                            scan_portable_ops(
-                                                                machines,
-                                                                transfer_boundaries,
-                                                                ops,
-                                                                op_checks,
-                                                                op_end,
-                                                                op_index + 1u64,
-                                                                machine_may_suspend,
-                                                                plans,
-                                                                sites,
-                                                                covered,
-                                                                has_provider_crossing_out,
-                                                                ok_out
-                                                            )
-                                                    }
-                                            }
-                                    }
-                                },
-                                false ->
-                                    match operation.has_suspension_crossing {
-                                        true -> {
-                                            $ok_out = false;
-                                        },
-                                        false ->
-                                            scan_portable_ops(
-                                                machines,
-                                                transfer_boundaries,
-                                                ops,
-                                                op_checks,
-                                                op_end,
-                                                op_index + 1u64,
-                                                machine_may_suspend,
-                                                plans,
-                                                sites,
-                                                covered,
-                                                has_provider_crossing_out,
-                                                ok_out
-                                            )
-                                    }
-                            }
+                            check_portable_direct_op(
+                                machines,
+                                transfer_boundaries,
+                                activation_boundaries,
+                                has_activation_demands,
+                                ops,
+                                op_checks,
+                                op_end,
+                                op_index,
+                                machine_may_suspend,
+                                plans,
+                                sites,
+                                covered,
+                                has_provider_crossing_out,
+                                ok_out
+                            )
                     }
             }
         }
@@ -2412,6 +2762,8 @@ machine scan_portable_ops(
 machine scan_portable_blocks(
     machines: @[SyncMachineRow],
     transfer_boundaries: @[TransferBoundaryRow],
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    has_activation_demands: bool8,
     blocks: @[SyncBlockRow],
     ops: @[TransferOperationRow],
     op_checks: @[PortableTransferOpCheck],
@@ -2441,6 +2793,8 @@ machine scan_portable_blocks(
                     scan_portable_ops(
                         machines,
                         transfer_boundaries,
+                        activation_boundaries,
+                        has_activation_demands,
                         ops,
                         op_checks,
                         block.op_start + block.op_count,
@@ -2458,6 +2812,8 @@ machine scan_portable_blocks(
                             scan_portable_blocks(
                                 machines,
                                 transfer_boundaries,
+                                activation_boundaries,
+                                has_activation_demands,
                                 blocks,
                                 ops,
                                 op_checks,
@@ -2480,6 +2836,8 @@ machine scan_portable_blocks(
 machine scan_portable_machines(
     machines: @[SyncMachineRow],
     transfer_boundaries: @[TransferBoundaryRow],
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    has_activation_demands: bool8,
     blocks: @[SyncBlockRow],
     ops: @[TransferOperationRow],
     op_checks: @[PortableTransferOpCheck],
@@ -2506,6 +2864,8 @@ machine scan_portable_machines(
                     scan_portable_blocks(
                         machines,
                         transfer_boundaries,
+                        activation_boundaries,
+                        has_activation_demands,
                         blocks,
                         ops,
                         op_checks,
@@ -2524,6 +2884,8 @@ machine scan_portable_machines(
                             scan_portable_machines(
                                 machines,
                                 transfer_boundaries,
+                                activation_boundaries,
+                                has_activation_demands,
                                 blocks,
                                 ops,
                                 op_checks,
@@ -2557,28 +2919,93 @@ public machine portable_provider_calls_valid(
     covered_scratch: @mutable [bool8]
 ) -> bool8
     requires ops.length == op_checks.length && plans.length <= covered_scratch.length {
-    let tables_ok: bool8 = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callable_descriptors
-        && !tables.has_provider_candidates && !tables.has_callback_applications && !tables.has_installed_interrupts;
+    let empty_descriptors: [u64; 0] = [];
+    let empty_candidates: [ProviderCandidateEdge; 0] = [];
+    let empty_activation_boundaries: [OwnedActivationBoundaryRow; 0] = [];
+    let empty_demands: [FixedActivationDemandRow; 0] = [];
+    mutable empty_demand_covered: [bool8; 0] = [];
+    portable_provider_calls_valid_with_tables(
+        tables,
+        machines,
+        transfer_boundaries,
+        blocks,
+        ops,
+        op_checks,
+        plans,
+        sites,
+        @empty_descriptors[..],
+        @empty_candidates[..],
+        @empty_activation_boundaries[..],
+        @empty_demands[..],
+        @mutable empty_demand_covered[..],
+        covered_scratch
+    )
+}
+
+// Mirrors `synchronization/transfers.rs::review_crossings` (`portable = true`)
+// with explicit descriptor, provider-candidate, and fixed activation-demand
+// tables. Callback applications and installed interrupt registrations remain
+// disallowed.
+public machine portable_provider_calls_valid_with_tables(
+    tables: @TransferModuleTables,
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    blocks: @[SyncBlockRow],
+    ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    descriptor_machines: @[u64],
+    candidates: @[ProviderCandidateEdge],
+    activation_boundaries: @[OwnedActivationBoundaryRow],
+    demands: @[FixedActivationDemandRow],
+    demand_covered_scratch: @mutable [bool8],
+    covered_scratch: @mutable [bool8]
+) -> bool8
+    requires ops.length == op_checks.length
+    requires plans.length <= covered_scratch.length
+    requires demands.length <= demand_covered_scratch.length {
+    let flags_ok: bool8 = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_callback_applications && !tables.has_installed_interrupts
+        && tables.has_task_activation_demands == (demands.length > 0u64) && tables.has_callable_descriptors == (descriptor_machines.length > 0u64)
+        && tables.has_provider_candidates == (candidates.length > 0u64);
+    let tables_ok: bool8 = flags_ok && sync_descriptor_machines_valid(machines, descriptor_machines, 0u64) && sync_provider_candidates_valid(
+        machines,
+        transfer_boundaries,
+        candidates,
+        true,
+        0u64
+    );
     match !tables_ok {
         true -> false,
         false -> {
-            clear_seen_flags(covered_scratch, plans.length, 0u64);
-            mutable has_provider_crossing: bool8 = false;
-            mutable ok: bool8 = true;
-            scan_portable_machines(
-                machines,
-                transfer_boundaries,
-                blocks,
-                ops,
-                op_checks,
-                0u64,
-                plans,
-                sites,
-                covered_scratch,
-                @mutable has_provider_crossing,
-                @mutable ok
-            );
-            ok && has_provider_crossing && all_flags_true(@covered_scratch[..], plans.length, 0u64)
+            let activations_ok: bool8 = match demands.length > 0u64 {
+                true -> fixed_applications_valid(activation_boundaries, demands, demand_covered_scratch),
+                false -> true
+            };
+            match !activations_ok {
+                true -> false,
+                false -> {
+                    clear_seen_flags(covered_scratch, plans.length, 0u64);
+                    mutable has_provider_crossing: bool8 = false;
+                    mutable ok: bool8 = true;
+                    scan_portable_machines(
+                        machines,
+                        transfer_boundaries,
+                        activation_boundaries,
+                        demands.length > 0u64,
+                        blocks,
+                        ops,
+                        op_checks,
+                        0u64,
+                        plans,
+                        sites,
+                        covered_scratch,
+                        @mutable has_provider_crossing,
+                        @mutable ok
+                    );
+                    ok && has_provider_crossing && all_flags_true(@covered_scratch[..], plans.length, 0u64)
+                }
+            }
         }
     }
 }

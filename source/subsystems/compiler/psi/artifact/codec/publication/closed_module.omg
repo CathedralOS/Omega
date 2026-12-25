@@ -591,6 +591,68 @@ machine all_bool_prefix_true(
     }
 }
 
+public data DirectGraphProviderCandidateRow [copy] {
+    boundary_id: u64;
+    candidate_machine_id: u64;
+}
+
+machine direct_descriptor_machines_valid(
+    machines: @[DirectGraphMachineRow],
+    descriptor_machines: @[u64],
+    index: u64
+) -> bool8
+    requires index <= descriptor_machines.length
+    terminates by descriptor_machines.length - index {
+    transition index >= descriptor_machines.length {
+        true -> true,
+        false ->
+            match bsearch_direct_machine(machines, descriptor_machines[index], 0u64, machines.length) < machines.length {
+                false -> false,
+                true -> direct_descriptor_machines_valid(machines, descriptor_machines, index + 1u64)
+            }
+    }
+}
+
+machine direct_boundary_exists(
+    boundary_ids: @[u64],
+    target_id: u64,
+    index: u64
+) -> bool8
+    requires index <= boundary_ids.length
+    terminates by boundary_ids.length - index {
+    transition index >= boundary_ids.length {
+        true -> false,
+        false ->
+            match boundary_ids[index] == target_id {
+                true -> true,
+                false -> direct_boundary_exists(boundary_ids, target_id, index + 1u64)
+            }
+    }
+}
+
+machine direct_provider_candidates_valid(
+    machines: @[DirectGraphMachineRow],
+    boundary_ids: @[u64],
+    candidates: @[DirectGraphProviderCandidateRow],
+    waits_empty: bool8,
+    index: u64
+) -> bool8
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    transition index >= candidates.length {
+        true -> true,
+        false -> {
+            let candidate: DirectGraphProviderCandidateRow = candidates[index];
+            let valid_row: bool8 = waits_empty && bsearch_direct_machine(machines, candidate.candidate_machine_id, 0u64, machines.length) < machines.length
+                && direct_boundary_exists(boundary_ids, candidate.boundary_id, 0u64);
+            match valid_row {
+                false -> false,
+                true -> direct_provider_candidates_valid(machines, boundary_ids, candidates, waits_empty, index + 1u64)
+            }
+        }
+    }
+}
+
 // Mirrors `synchronization/transfers.rs::direct` (`#18944`, `#19068`):
 // checks every machine, operation, suspension crossing, site, and plan across
 // the direct call graph, even when `plans` is empty.
@@ -603,12 +665,51 @@ public machine direct_suspension_graph_admits_waits(
     waits: @[BuildCallSite],
     covered: @mutable [bool8]
 ) -> bool8 {
-    let tables_ok: bool8 = plans.length == globals.suspension_call_plan_count && plans.length == sites.length && plans.length <= covered.length
-        && globals.task_activation_demand_count == 0u64 && globals.callable_descriptor_count == 0u64 && globals.provider_candidate_count == 0u64
-        && globals.callback_application_count == 0u64 && globals.installed_interrupt_count == 0u64 && direct_machines_sorted(machines, 0u64) && plans_strictly_sorted(
+    let empty_descriptors: [u64; 0] = [];
+    let empty_candidates: [DirectGraphProviderCandidateRow; 0] = [];
+    let empty_boundaries: [u64; 0] = [];
+    direct_suspension_graph_admits_waits_with_tables(
+        globals,
+        machines,
+        ops,
         plans,
+        sites,
+        waits,
+        @empty_descriptors[..],
+        @empty_candidates[..],
+        @empty_boundaries[..],
+        false,
+        covered
+    )
+}
+
+// Mirrors `synchronization/transfers.rs::review_crossings` (`portable = false`)
+// with explicit descriptor and provider-candidate tables. Task activation demands
+// remain disallowed in direct mode; callback applications and installed
+// interrupt registrations remain disallowed in all modes.
+public machine direct_suspension_graph_admits_waits_with_tables(
+    globals: DirectGraphGlobals,
+    machines: @[DirectGraphMachineRow],
+    ops: @[DirectGraphOpRow],
+    plans: @[SuspensionPlanRow],
+    sites: @[SuspensionPlanRow],
+    waits: @[BuildCallSite],
+    descriptor_machines: @[u64],
+    candidates: @[DirectGraphProviderCandidateRow],
+    boundary_ids: @[u64],
+    frontier_checks_ok: bool8,
+    covered: @mutable [bool8]
+) -> bool8 {
+    let counts_ok: bool8 = plans.length == globals.suspension_call_plan_count && plans.length == sites.length && plans.length <= covered.length
+        && descriptor_machines.length == globals.callable_descriptor_count && candidates.length == globals.provider_candidate_count && globals.task_activation_demand_count == 0u64
+        && globals.callback_application_count == 0u64 && globals.installed_interrupt_count == 0u64;
+    let frontier_required: bool8 = descriptor_machines.length > 0u64 || candidates.length > 0u64;
+    let tables_ok: bool8 = counts_ok && direct_machines_sorted(machines, 0u64) && plans_strictly_sorted(plans, 0u64) && direct_descriptor_machines_valid(
+        machines,
+        descriptor_machines,
         0u64
-    );
+    ) && direct_provider_candidates_valid(machines, boundary_ids, candidates, waits.length == 0u64, 0u64) && (!frontier_required || plans.length == 0u64
+        || frontier_checks_ok);
     transition !tables_ok {
         true -> false,
         false -> {

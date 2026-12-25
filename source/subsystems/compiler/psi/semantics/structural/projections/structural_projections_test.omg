@@ -902,3 +902,97 @@ public machine test_observed_contract_field_and_erased_scalar_read_type()
     expect(!|spe|::proj_canonical_primitive_read_type_from_fields(true, @fields[..], 4u64, false, 0u32).found);
     expect(!|spe|::proj_canonical_primitive_read_type_from_fields(true, @fields[..], 99u64, false, 0u32).found);
 }
+
+public machine borrowed_storage_field_type_resolves_atomic_leaves_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap {
+    let owned_bytes: |place|::BorrowedStorageFieldResult = |spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE,
+        scalar_tag: 0u32,
+        carrier_kind: |place|::BYTE_CARRIER_BOUNDED_OWNED,
+        capacity: 32u64,
+        atomic_supported: false
+    });
+    expect(owned_bytes.found && owned_bytes.field_kind == |place|::BORROWED_FIELD_BYTE_SEQUENCE && owned_bytes.capacity == 32u64);
+
+    let atomic_ok: |place|::BorrowedStorageFieldResult = |spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_ATOMIC,
+        scalar_tag: 64u32,
+        carrier_kind: |place|::BYTE_CARRIER_NONE,
+        capacity: 0u64,
+        atomic_supported: true
+    });
+    expect(atomic_ok.found && atomic_ok.field_kind == |place|::BORROWED_FIELD_ATOMIC && atomic_ok.scalar_tag == 64u32);
+
+    let atomic_bounded_ok: |place|::BorrowedStorageFieldResult = |spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_ATOMIC_BOUNDED_INT,
+        scalar_tag: 32u32,
+        carrier_kind: |place|::BYTE_CARRIER_NONE,
+        capacity: 0u64,
+        atomic_supported: true
+    });
+    expect(atomic_bounded_ok.found && atomic_bounded_ok.field_kind == |place|::BORROWED_FIELD_ATOMIC_BOUNDED_INT && atomic_bounded_ok.scalar_tag == 32u32);
+
+    let float_leaf: |place|::BorrowedStorageFieldResult = |spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_IEEE_FLOAT,
+        scalar_tag: 64u32,
+        carrier_kind: |place|::BYTE_CARRIER_NONE,
+        capacity: 0u64,
+        atomic_supported: false
+    });
+    expect(float_leaf.found && float_leaf.field_kind == |place|::BORROWED_FIELD_SCALAR && float_leaf.scalar_tag == 64u32);
+
+    let bounded_int: |place|::BorrowedStorageFieldResult = |spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_BOUNDED_INT,
+        scalar_tag: 16u32,
+        carrier_kind: |place|::BYTE_CARRIER_NONE,
+        capacity: 0u64,
+        atomic_supported: false
+    });
+    expect(bounded_int.found && bounded_int.field_kind == |place|::BORROWED_FIELD_BOUNDED_INT && bounded_int.scalar_tag == 16u32);
+
+    // Negative twins: unsupported atomic, borrowed byte views, predicate byte sequence
+    // without owned carrier, structural, erased, and unknown tags fail closed.
+    expect(!|spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_ATOMIC,
+        scalar_tag: 64u32,
+        carrier_kind: |place|::BYTE_CARRIER_NONE,
+        capacity: 0u64,
+        atomic_supported: false
+    }).found);
+    expect(!|spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_BYTE_SEQUENCE,
+        scalar_tag: 0u32,
+        carrier_kind: |place|::BYTE_CARRIER_BORROWED_VIEW,
+        capacity: 0u64,
+        atomic_supported: false
+    }).found);
+    expect(!|spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE,
+        scalar_tag: 0u32,
+        carrier_kind: |place|::BYTE_CARRIER_BOUNDED_VIEW,
+        capacity: 16u64,
+        atomic_supported: false
+    }).found);
+    expect(!|spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_STRUCTURAL,
+        scalar_tag: 0u32,
+        carrier_kind: |place|::BYTE_CARRIER_NONE,
+        capacity: 0u64,
+        atomic_supported: false
+    }).found);
+    expect(!|spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: |place|::BORROWED_FIELD_ERASED,
+        scalar_tag: 32u32,
+        carrier_kind: |place|::BYTE_CARRIER_NONE,
+        capacity: 0u64,
+        atomic_supported: false
+    }).found);
+    expect(!|spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: 99u8,
+        scalar_tag: 0u32,
+        carrier_kind: |place|::BYTE_CARRIER_NONE,
+        capacity: 0u64,
+        atomic_supported: false
+    }).found);
+}

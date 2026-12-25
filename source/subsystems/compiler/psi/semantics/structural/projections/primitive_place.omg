@@ -215,3 +215,93 @@ public machine canonical_primitive_read_type_from_fields(
         true -> canonical_primitive_field_read_type(lookup.field, child_is_primitive_scalar, child_scalar_type_id)
     }
 }
+
+// Field and byte-carrier tags matching `psi/types/structural/queries/fields.omg`.
+public const BORROWED_FIELD_SCALAR: u8 = 0u8;
+public const BORROWED_FIELD_ATOMIC: u8 = 1u8;
+public const BORROWED_FIELD_ATOMIC_BOUNDED_INT: u8 = 2u8;
+public const BORROWED_FIELD_BOUNDED_INT: u8 = 3u8;
+public const BORROWED_FIELD_REFINED_SCALAR: u8 = 4u8;
+public const BORROWED_FIELD_IEEE_FLOAT: u8 = 5u8;
+public const BORROWED_FIELD_BYTE_SEQUENCE: u8 = 6u8;
+public const BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE: u8 = 7u8;
+public const BORROWED_FIELD_STRUCTURAL: u8 = 8u8;
+public const BORROWED_FIELD_ERASED: u8 = 9u8;
+
+public const BYTE_CARRIER_NONE: u8 = 0u8;
+public const BYTE_CARRIER_BORROWED_VIEW: u8 = 1u8;
+public const BYTE_CARRIER_BOUNDED_VIEW: u8 = 2u8;
+public const BYTE_CARRIER_BOUNDED_OWNED: u8 = 3u8;
+
+public data BorrowedStorageField [copy] {
+    kind: u8;
+    scalar_tag: u32;
+    carrier_kind: u8;
+    capacity: u64;
+    atomic_supported: bool8;
+}
+
+public data BorrowedStorageFieldResult [copy] {
+    found: bool8;
+    field_kind: u8;
+    scalar_tag: u32;
+    carrier_kind: u8;
+    capacity: u64;
+}
+
+machine no_borrowed_storage_field(
+) -> BorrowedStorageFieldResult {
+    BorrowedStorageFieldResult {
+        found: false,
+        field_kind: 0u8,
+        scalar_tag: 0u32,
+        carrier_kind: BYTE_CARRIER_NONE,
+        capacity: 0u64
+    }
+}
+
+// Mirrors `primitive_place::borrowed_storage_field_type` (`primitive_place.rs:609-617`):
+// owned byte fields retain their `BoundedOwned` carrier, supported atomic cells
+// retain their atomic field type, and remaining fields delegate to
+// `canonical_leaf_type` (with `IeeeFloat` mapped to `Scalar`).
+public machine borrowed_storage_field_type(
+    field: BorrowedStorageField
+) -> BorrowedStorageFieldResult
+    reaches none {
+    let is_owned_byte_field: bool8 = (field.kind == BORROWED_FIELD_BYTE_SEQUENCE || field.kind == BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE) && field.carrier_kind == BYTE_CARRIER_BOUNDED_OWNED;
+    match {
+        is_owned_byte_field ->
+            BorrowedStorageFieldResult {
+                found: true,
+                field_kind: BORROWED_FIELD_BYTE_SEQUENCE,
+                scalar_tag: 0u32,
+                carrier_kind: BYTE_CARRIER_BOUNDED_OWNED,
+                capacity: field.capacity
+            },
+        (field.kind == BORROWED_FIELD_ATOMIC || field.kind == BORROWED_FIELD_ATOMIC_BOUNDED_INT) && field.atomic_supported ->
+            BorrowedStorageFieldResult {
+                found: true,
+                field_kind: field.kind,
+                scalar_tag: field.scalar_tag,
+                carrier_kind: BYTE_CARRIER_NONE,
+                capacity: 0u64
+            },
+        field.kind == BORROWED_FIELD_BOUNDED_INT || field.kind == BORROWED_FIELD_REFINED_SCALAR || field.kind == BORROWED_FIELD_SCALAR ->
+            BorrowedStorageFieldResult {
+                found: true,
+                field_kind: field.kind,
+                scalar_tag: field.scalar_tag,
+                carrier_kind: BYTE_CARRIER_NONE,
+                capacity: 0u64
+            },
+        field.kind == BORROWED_FIELD_IEEE_FLOAT ->
+            BorrowedStorageFieldResult {
+                found: true,
+                field_kind: BORROWED_FIELD_SCALAR,
+                scalar_tag: field.scalar_tag,
+                carrier_kind: BYTE_CARRIER_NONE,
+                capacity: 0u64
+            },
+        _ -> no_borrowed_storage_field()
+    }
+}

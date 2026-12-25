@@ -1,0 +1,2906 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/linear/flow.rs`.
+// Drives caller-owned CFG linear-token flow analysis, block-entry state joins,
+// scope derivation, and summary verification against `token_wait.omg`.
+
+use {sync_model}/token_wait.omg as tw;
+use verdict.omg as vd;
+use flow_classification.omg as fc;
+use flow_state.omg as fs;
+use flow_body.omg as fb;
+
+// Computes per-machine symbolic place-ID offsets and returns `task_offset`
+// (`flow.rs:1355-1376`). Fails closed (returns 0 and sets `ok = false`) if
+// `offsets_out` is too small.
+public machine compute_machine_offsets(
+    machines: @[|fs|::FlowMachineRow],
+    places: @[|fs|::FlowPlaceRow],
+    offsets_out: @mutable [u64],
+    ok_out: @mutable bool8
+) -> u64 {
+    match offsets_out.length < machines.length {
+        true -> {
+            $ok_out = false;
+            0u64
+        },
+        false -> {
+            let max_params: u64 = find_max_params(machines, 0u64, 0u64);
+            $ok_out = true;
+            assign_offsets(machines, places, offsets_out, 0u64, max_params)
+        }
+    }
+
+    machine find_max_params(
+        machines: @[|fs|::FlowMachineRow],
+        cursor: u64,
+        best: u64
+    ) -> u64
+        requires cursor <= machines.length
+        terminates by machines.length - cursor {
+        transition cursor >= machines.length {
+            true -> best,
+            false -> {
+                let next_best: u64 = match machines[cursor].param_len > best {
+                    true -> machines[cursor].param_len,
+                    false -> best
+                };
+                find_max_params(machines, cursor + 1u64, next_best)
+            }
+        }
+    }
+
+    machine max_place_id(
+        places: @[|fs|::FlowPlaceRow],
+        cursor: u64,
+        limit: u64,
+        best: u64
+    ) -> u64
+        requires cursor <= limit && limit <= places.length
+        terminates by limit - cursor {
+        transition cursor >= limit {
+            true -> best,
+            false -> {
+                let next_best: u64 = match places[cursor].place_id > best {
+                    true -> places[cursor].place_id,
+                    false -> best
+                };
+                max_place_id(places, cursor + 1u64, limit, next_best)
+            }
+        }
+    }
+
+    machine assign_offsets(
+        machines: @[|fs|::FlowMachineRow],
+        places: @[|fs|::FlowPlaceRow],
+        offsets_out: @mutable [u64],
+        cursor: u64,
+        running_offset: u64
+    ) -> u64
+        requires cursor <= machines.length && machines.length <= offsets_out.length
+        terminates by machines.length - cursor {
+        transition cursor >= machines.length {
+            true -> running_offset,
+            false -> {
+                offsets_out[cursor] = running_offset;
+                let mach: |fs|::FlowMachineRow = machines[cursor];
+                let place_max: u64 = match mach.place_start <= places.length && mach.place_len <= places.length - mach.place_start {
+                    true -> max_place_id(places, mach.place_start, mach.place_start + mach.place_len, 0u64),
+                    false -> 0u64
+                };
+                match place_max < 18446744073709551615u64 && running_offset <= 18446744073709551615u64 - (place_max + 1u64) {
+                    true -> assign_offsets(machines, places, offsets_out, cursor + 1u64, running_offset + (place_max + 1u64)),
+                    false -> running_offset
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TokenSummary::invocation_scope` (`linear.rs` / `flow.rs`).
+public machine flow_invocation_scope(
+    sites: @[|fs|::FlowSite],
+    site_start: u64,
+    site_len: u64
+) -> u8 {
+    scan(sites, site_start, site_len, 0u64)
+
+    machine scan(
+        sites: @[|fs|::FlowSite],
+        start: u64,
+        len: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= len
+        terminates by len - offset {
+        transition offset >= len {
+            true -> |vd|::SCOPE_EXECUTABLE,
+            false ->
+                match start <= sites.length && offset < sites.length - start {
+                    false -> |vd|::SCOPE_OPEN_INTERFACE,
+                    true -> {
+                        let act: u8 = sites[start + offset].action;
+                        match act == |fs|::ACTION_WAIT || act == |fs|::ACTION_CALLBACK {
+                            true -> |vd|::SCOPE_OPEN_INTERFACE,
+                            false -> scan(sites, start, len, offset + 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `token_wait_failure` + `TokenSummary::verify` over emitted flow sites.
+// Fails closed on unknown action tags, overflow, unresolved callbacks, missing
+// imports, foreign token leaks, and token-wait invariant violations.
+public machine verify_flow_summary(
+    summary: |fs|::FlowSummaryMeta,
+    sites: @[|fs|::FlowSite],
+    live_pool: @[|fs|::FlowLiveToken],
+    projections: @[|tw|::Projection],
+    scope: u8,
+    installed_handlers: @[|tw|::PlacePath],
+    tokens_scratch: @mutable [|tw|::LiveToken],
+    edges_scratch: @mutable [|tw|::WaitEdge]
+) -> |vd|::PrivateWaitFailure {
+    match summary.status != |fs|::FLOW_STATUS_OK {
+        true -> |vd|::wait_failure(0u64, 0u64, |vd|::FAIL_CAPACITY_EXHAUSTED),
+        false ->
+            match summary.site_start <= sites.length && summary.site_len <= sites.length - summary.site_start {
+                false -> |vd|::wait_failure(0u64, 0u64, |vd|::FAIL_UNPROVED),
+                true -> check_sites(summary, sites, live_pool, projections, scope, installed_handlers, tokens_scratch, edges_scratch, 0u64)
+            }
+    }
+
+    machine mask_root(
+        path: |tw|::PlacePath,
+        scope: u8,
+        input_count: u64
+    ) -> |tw|::PlacePath {
+        match scope == |vd|::SCOPE_EXECUTABLE && path.root < input_count {
+            true -> |fs|::unknown_path(),
+            false -> path
+        }
+    }
+
+    machine check_single_live_action(
+        site: |fs|::FlowSite,
+        tok: |fs|::FlowLiveToken,
+        scope: u8,
+        input_count: u64,
+        installed_handlers: @[|tw|::PlacePath],
+        projections: @[|tw|::Projection]
+    ) -> |tw|::LiveToken {
+        let paired: bool8 = (site.action == |fs|::ACTION_WAIT || site.action == |fs|::ACTION_CALLBACK) && |fs|::record_paired_channel_slots_flag(
+            tok.kind,
+            tok.resource,
+            site.wait_role,
+            site.wait_target
+        );
+        let held_path: |tw|::PlacePath = mask_root(tok.resource, scope, input_count);
+        let wait_path: |tw|::PlacePath = mask_root(site.wait_target, scope, input_count);
+        |tw|::LiveToken {
+            point: site.operation_id,
+            kind: tok.kind,
+            held: held_path,
+            recoverable_crash: site.action == |fs|::ACTION_CRASH,
+            unranked_back_edge: site.action == |fs|::ACTION_BACK_EDGE,
+            stored_shared: site.action == |fs|::ACTION_STORE,
+            passed_foreign: site.action == |fs|::ACTION_FOREIGN,
+            may_block: site.action == |fs|::ACTION_BLOCK,
+            may_suspend: site.action == |fs|::ACTION_SUSPEND,
+            internal_suspend: site.action == |fs|::ACTION_INTERNAL_PARK,
+            internal_wait_wake: site.action == |fs|::ACTION_INTERNAL_WAIT_WAKE,
+            internal_wait: site.action == |fs|::ACTION_WAIT || site.action == |fs|::ACTION_CALLBACK,
+            target: wait_path,
+            target_role: site.wait_role,
+            paired_channel_endpoint: paired
+        }
+    }
+
+    machine check_site_immediate_failure(
+        site: |fs|::FlowSite,
+        live_len: u64
+    ) -> |vd|::PrivateWaitFailure {
+        match {
+            site.action == |fs|::ACTION_MISSING_IMPORT -> |vd|::wait_failure(site.machine_id, site.operation_id, |vd|::FAIL_UNPROVED_IMPORT),
+            site.action == |fs|::ACTION_UNKNOWN -> |vd|::wait_failure(site.machine_id, site.operation_id, |vd|::FAIL_UNKNOWN_CALLBACK),
+            site.action == |fs|::ACTION_LOCAL || site.action == |fs|::ACTION_ABORT || site.action == |fs|::ACTION_RANKED -> |vd|::ok_wait_result(),
+            site.action == |fs|::ACTION_WAIT || site.action == |fs|::ACTION_CALLBACK || site.action == |fs|::ACTION_STORE || site.action == |fs|::ACTION_BLOCK || site.action == |fs|::ACTION_SUSPEND || site.action == |fs|::ACTION_INTERNAL_PARK || site.action == |fs|::ACTION_INTERNAL_WAIT_WAKE || site.action == |fs|::ACTION_CRASH || site.action == |fs|::ACTION_BACK_EDGE || site.action == |fs|::ACTION_FOREIGN ->
+                |vd|::ok_wait_result(),
+            _ -> |vd|::wait_failure(site.machine_id, site.operation_id, |vd|::FAIL_UNPROVED)
+        }
+    }
+
+    machine fill_site_tokens(
+        site: |fs|::FlowSite,
+        live_pool: @[|fs|::FlowLiveToken],
+        projections: @[|tw|::Projection],
+        scope: u8,
+        input_count: u64,
+        installed_handlers: @[|tw|::PlacePath],
+        tokens_scratch: @mutable [|tw|::LiveToken],
+        offset: u64
+    ) -> bool8
+        requires offset <= site.live_len
+        terminates by site.live_len - offset {
+        transition offset >= site.live_len {
+            true -> true,
+            false ->
+                match site.live_start <= live_pool.length && offset < live_pool.length - site.live_start && offset < tokens_scratch.length {
+                    false -> false,
+                    true -> {
+                        tokens_scratch[offset] = check_single_live_action(
+                            site,
+                            live_pool[site.live_start + offset],
+                            scope,
+                            input_count,
+                            installed_handlers,
+                            projections
+                        );
+                        fill_site_tokens(site, live_pool, projections, scope, input_count, installed_handlers, tokens_scratch, offset + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine check_single_site(
+        site: |fs|::FlowSite,
+        live_pool: @[|fs|::FlowLiveToken],
+        projections: @[|tw|::Projection],
+        scope: u8,
+        input_count: u64,
+        installed_handlers: @[|tw|::PlacePath],
+        tokens_scratch: @mutable [|tw|::LiveToken],
+        edges_scratch: @mutable [|tw|::WaitEdge]
+    ) -> |vd|::PrivateWaitFailure {
+        let immediate: |vd|::PrivateWaitFailure = check_site_immediate_failure(site, site.live_len);
+        match immediate.failed {
+            true -> immediate,
+            false -> {
+                let skip_wait: bool8 = site.live_len == 0u64 || site.action == |fs|::ACTION_LOCAL || site.action == |fs|::ACTION_ABORT || site.action == |fs|::ACTION_RANKED;
+                match skip_wait {
+                    true -> |vd|::ok_wait_result(),
+                    false ->
+                        match site.live_len > tokens_scratch.length {
+                            true -> |vd|::wait_failure(site.machine_id, site.operation_id, |vd|::FAIL_CAPACITY_EXHAUSTED),
+                            false -> {
+                                let filled: bool8 = fill_site_tokens(site, live_pool, projections, scope, input_count, installed_handlers, tokens_scratch, 0u64);
+                                match filled {
+                                    false -> |vd|::wait_failure(site.machine_id, site.operation_id, |vd|::FAIL_CAPACITY_EXHAUSTED),
+                                    true -> {
+                                        let status: u32 = |tw|::verify_linear_tokens(
+                                            @tokens_scratch[..site.live_len],
+                                            projections,
+                                            installed_handlers,
+                                            edges_scratch
+                                        );
+                                        match status == |tw|::PROVED {
+                                            true -> |vd|::ok_wait_result(),
+                                            false -> |vd|::wait_failure(site.machine_id, site.operation_id, |vd|::map_token_wait_status(status, false))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_sites(
+        summary: |fs|::FlowSummaryMeta,
+        sites: @[|fs|::FlowSite],
+        live_pool: @[|fs|::FlowLiveToken],
+        projections: @[|tw|::Projection],
+        scope: u8,
+        installed_handlers: @[|tw|::PlacePath],
+        tokens_scratch: @mutable [|tw|::LiveToken],
+        edges_scratch: @mutable [|tw|::WaitEdge],
+        offset: u64
+    ) -> |vd|::PrivateWaitFailure
+        requires summary.site_start <= sites.length && summary.site_len <= sites.length - summary.site_start
+        requires offset <= summary.site_len
+        terminates by summary.site_len - offset {
+        transition offset >= summary.site_len {
+            true -> |vd|::ok_wait_result(),
+            false -> {
+                let site_result: |vd|::PrivateWaitFailure = check_single_site(
+                    sites[summary.site_start + offset],
+                    live_pool,
+                    projections,
+                    scope,
+                    summary.input_count,
+                    installed_handlers,
+                    tokens_scratch,
+                    edges_scratch
+                );
+                match site_result.failed {
+                    true -> site_result,
+                    false -> check_sites(summary, sites, live_pool, projections, scope, installed_handlers, tokens_scratch, edges_scratch, offset + 1u64)
+                }
+            }
+        }
+    }
+}
+
+data CheckedOffset [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+machine checked_mul_within(
+    factor: u64,
+    stride: u64,
+    limit: u64
+) -> CheckedOffset {
+    shift_add(factor, stride, limit, 0u64)
+
+    machine shift_add(
+        remaining: u64,
+        doubled: u64,
+        limit: u64,
+        acc: u64
+    ) -> CheckedOffset
+        requires acc <= limit
+        ensures !result.ok || result.value <= limit
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> CheckedOffset { ok: true, value: acc },
+            false -> {
+                let next_rem: u64 = remaining / 2u64;
+                let need_add: bool8 = (remaining % 2u64) != 0u64;
+                match need_add && doubled > limit - acc {
+                    true -> CheckedOffset { ok: false, value: 0u64 },
+                    false -> {
+                        let next_acc: u64 = match need_add {
+                            true -> acc + doubled,
+                            false -> acc
+                        };
+                        match next_rem == 0u64 {
+                            true -> CheckedOffset { ok: true, value: next_acc },
+                            false ->
+                                match doubled <= limit && doubled <= limit - doubled && next_rem < remaining {
+                                    false -> CheckedOffset { ok: false, value: 0u64 },
+                                    true -> shift_add(next_rem, doubled + doubled, limit, next_acc)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Joins working state into a target block's entry slice window (`flow.rs:351-608`).
+// Returns `true` if the target block is newly visited or widened.
+public machine join_block_entry(
+    target_meta: @mutable |fs|::FlowBlockEntryMeta,
+    entry_live: @mutable [|fs|::FlowLiveToken],
+    entry_origins: @mutable [|fs|::FlowOriginEntry],
+    entry_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+    live_base: u64,
+    live_cap: u64,
+    origin_base: u64,
+    origin_cap: u64,
+    occ_base: u64,
+    occ_cap: u64,
+    out_live: @[|fs|::FlowLiveToken],
+    out_live_len: u64,
+    out_origins: @[|fs|::FlowOriginEntry],
+    out_origin_len: u64,
+    out_occupancy: @[|fs|::FlowOccupancyEntry],
+    out_occ_len: u64,
+    projections: @[|tw|::Projection],
+    status: @mutable u8
+) -> bool8
+    requires live_base <= entry_live.length && live_cap <= entry_live.length - live_base
+    requires origin_base <= entry_origins.length && origin_cap <= entry_origins.length - origin_base
+    requires occ_base <= entry_occupancy.length && occ_cap <= entry_occupancy.length - occ_base
+    requires out_live_len <= out_live.length && out_origin_len <= out_origins.length && out_occ_len <= out_occupancy.length {
+    let prev_meta: |fs|::FlowBlockEntryMeta = $target_meta;
+    match !prev_meta.visited {
+        true ->
+            match out_live_len <= live_cap && out_origin_len <= origin_cap && out_occ_len <= occ_cap && out_live_len <= entry_live.length - live_base
+                    && out_origin_len <= entry_origins.length - origin_base && out_occ_len <= entry_occupancy.length - occ_base {
+                false -> {
+                    $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                    false
+                },
+                true -> {
+                    copy_live_to(entry_live, live_base, out_live, out_live_len, 0u64);
+                    copy_origins_to(entry_origins, origin_base, out_origins, out_origin_len, 0u64);
+                    copy_occ_to(entry_occupancy, occ_base, out_occupancy, out_occ_len, 0u64);
+                    $target_meta = |fs|::FlowBlockEntryMeta {
+                        visited: true,
+                        live: |fs|::FlowRange { start: live_base, len: out_live_len },
+                        origins: |fs|::FlowRange { start: origin_base, len: out_origin_len },
+                        fields: |fs|::FlowRange { start: 0u64, len: 0u64 },
+                        task_pools: |fs|::FlowRange { start: 0u64, len: 0u64 },
+                        occupancy: |fs|::FlowRange { start: occ_base, len: out_occ_len }
+                    };
+                    true
+                }
+            },
+        false -> {
+            mutable changed: bool8 = false;
+            mutable cur_live_len: u64 = prev_meta.live.len;
+            mutable cur_origin_len: u64 = prev_meta.origins.len;
+            mutable cur_occ_len: u64 = prev_meta.occupancy.len;
+            match cur_live_len <= live_cap && cur_origin_len <= origin_cap && cur_occ_len <= occ_cap {
+                false -> {
+                    $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                    false
+                },
+                true -> {
+                    merge_live(entry_live, live_base, @mutable cur_live_len, live_cap, out_live, out_live_len, projections, @mutable changed, status, 0u64);
+                    merge_origins(
+                        entry_origins,
+                        origin_base,
+                        @mutable cur_origin_len,
+                        origin_cap,
+                        out_origins,
+                        out_origin_len,
+                        projections,
+                        @mutable changed,
+                        status,
+                        0u64
+                    );
+                    merge_occupancy(
+                        entry_occupancy,
+                        occ_base,
+                        @mutable cur_occ_len,
+                        occ_cap,
+                        out_occupancy,
+                        out_occ_len,
+                        projections,
+                        @mutable changed,
+                        status,
+                        0u64
+                    );
+                    $target_meta = |fs|::FlowBlockEntryMeta {
+                        visited: true,
+                        live: |fs|::FlowRange { start: live_base, len: cur_live_len },
+                        origins: |fs|::FlowRange { start: origin_base, len: cur_origin_len },
+                        fields: prev_meta.fields,
+                        task_pools: prev_meta.task_pools,
+                        occupancy: |fs|::FlowRange { start: occ_base, len: cur_occ_len }
+                    };
+                    changed
+                }
+            }
+        }
+    }
+
+    machine copy_live_to(
+        dst: @mutable [|fs|::FlowLiveToken],
+        dst_base: u64,
+        src: @[|fs|::FlowLiveToken],
+        len: u64,
+        offset: u64
+    )
+        requires dst_base <= dst.length && len <= dst.length - dst_base && len <= src.length && offset <= len
+        terminates by len - offset {
+        transition offset >= len {
+            true -> {},
+            false -> {
+                dst[dst_base + offset] = src[offset];
+                copy_live_to(dst, dst_base, src, len, offset + 1u64)
+            }
+        }
+    }
+
+    machine copy_origins_to(
+        dst: @mutable [|fs|::FlowOriginEntry],
+        dst_base: u64,
+        src: @[|fs|::FlowOriginEntry],
+        len: u64,
+        offset: u64
+    )
+        requires dst_base <= dst.length && len <= dst.length - dst_base && len <= src.length && offset <= len
+        terminates by len - offset {
+        transition offset >= len {
+            true -> {},
+            false -> {
+                dst[dst_base + offset] = src[offset];
+                copy_origins_to(dst, dst_base, src, len, offset + 1u64)
+            }
+        }
+    }
+
+    machine copy_occ_to(
+        dst: @mutable [|fs|::FlowOccupancyEntry],
+        dst_base: u64,
+        src: @[|fs|::FlowOccupancyEntry],
+        len: u64,
+        offset: u64
+    )
+        requires dst_base <= dst.length && len <= dst.length - dst_base && len <= src.length && offset <= len
+        terminates by len - offset {
+        transition offset >= len {
+            true -> {},
+            false -> {
+                dst[dst_base + offset] = src[offset];
+                copy_occ_to(dst, dst_base, src, len, offset + 1u64)
+            }
+        }
+    }
+
+    machine merge_live(
+        dst: @mutable [|fs|::FlowLiveToken],
+        base: u64,
+        dst_len: @mutable u64,
+        cap: u64,
+        src: @[|fs|::FlowLiveToken],
+        src_len: u64,
+        projections: @[|tw|::Projection],
+        changed: @mutable bool8,
+        status: @mutable u8,
+        offset: u64
+    )
+        requires src_len <= src.length && offset <= src_len
+        terminates by src_len - offset {
+        transition offset >= src_len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false -> {
+                let prev_len: u64 = $dst_len;
+                |fs|::append_live_unique(dst, base, dst_len, cap, src[offset], projections, status);
+                match $dst_len > prev_len {
+                    true -> {
+                        $changed = true;
+                    },
+                    false -> {}
+                };
+                merge_live(dst, base, dst_len, cap, src, src_len, projections, changed, status, offset + 1u64)
+            }
+        }
+    }
+
+    machine merge_origins(
+        dst: @mutable [|fs|::FlowOriginEntry],
+        base: u64,
+        dst_len: @mutable u64,
+        cap: u64,
+        src: @[|fs|::FlowOriginEntry],
+        src_len: u64,
+        projections: @[|tw|::Projection],
+        changed: @mutable bool8,
+        status: @mutable u8,
+        offset: u64
+    )
+        requires src_len <= src.length && offset <= src_len
+        terminates by src_len - offset {
+        transition offset >= src_len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false -> {
+                let cur_len: u64 = $dst_len;
+                match base <= dst.length && cap <= dst.length - base && cur_len <= cap && cur_len <= dst.length - base {
+                    false -> {
+                        $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                    },
+                    true -> {
+                        let entry: |fs|::FlowOriginEntry = src[offset];
+                        let idx: u64 = |fs|::find_origin_index(@dst[..], base, cur_len, entry.place_id, 0u64);
+                        match idx < cur_len {
+                            true -> {
+                                let cur: |tw|::PlacePath = dst[base + idx].origin;
+                                match cur.root != |tw|::UNKNOWN_ROOT && !|fs|::path_exact_equal(cur, entry.origin, projections) {
+                                    true -> {
+                                        dst[base + idx].origin = |fs|::unknown_path();
+                                        $changed = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false ->
+                                match cur_len < cap {
+                                    false -> {
+                                        $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                                    },
+                                    true -> {
+                                        dst[base + cur_len] = entry;
+                                        $dst_len = cur_len + 1u64;
+                                        $changed = true;
+                                    }
+                                }
+                        };
+                        merge_origins(dst, base, dst_len, cap, src, src_len, projections, changed, status, offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine merge_occupancy(
+        dst: @mutable [|fs|::FlowOccupancyEntry],
+        base: u64,
+        dst_len: @mutable u64,
+        cap: u64,
+        src: @[|fs|::FlowOccupancyEntry],
+        src_len: u64,
+        projections: @[|tw|::Projection],
+        changed: @mutable bool8,
+        status: @mutable u8,
+        offset: u64
+    )
+        requires src_len <= src.length && offset <= src_len
+        terminates by src_len - offset {
+        transition offset >= src_len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false -> {
+                let cur_len: u64 = $dst_len;
+                match base <= dst.length && cap <= dst.length - base && cur_len <= cap && cur_len <= dst.length - base {
+                    false -> {
+                        $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                    },
+                    true -> {
+                        let entry: |fs|::FlowOccupancyEntry = src[offset];
+                        let idx: u64 = |fs|::find_occupancy_index(@dst[..], base, cur_len, entry.path, projections, 0u64);
+                        match idx < cur_len {
+                            true -> {
+                                let cur_state: u8 = dst[base + idx].state;
+                                match cur_state != |fs|::OCC_UNKNOWN && cur_state != entry.state {
+                                    true -> {
+                                        dst[base + idx].state = |fs|::OCC_UNKNOWN;
+                                        $changed = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false ->
+                                match entry.state != |fs|::OCC_UNKNOWN {
+                                    true ->
+                                        match cur_len < cap {
+                                            false -> {
+                                                $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                                            },
+                                            true -> {
+                                                dst[base + cur_len] = |fs|::FlowOccupancyEntry { path: entry.path, state: |fs|::OCC_UNKNOWN };
+                                                $dst_len = cur_len + 1u64;
+                                                $changed = true;
+                                            }
+                                        },
+                                    false -> {}
+                                }
+                        };
+                        merge_occupancy(dst, base, dst_len, cap, src, src_len, projections, changed, status, offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-machine CFG linear-token flow collector mirroring `Analysis::body`
+// (`flow_body.rs:16-899`). All working tables live in caller-owned slices with
+// dynamic per-block stride (`slice.length / mach.block_len`) and fail closed
+// with `FLOW_STATUS_CAPACITY_EXHAUSTED` on overflow.
+public machine analyze_machine_flow(
+    mach_idx: u64,
+    machines: @[|fs|::FlowMachineRow],
+    places: @[|fs|::FlowPlaceRow],
+    type_rows: @[|fc|::FlowTypeRow],
+    carries_table: @[bool8],
+    blocks: @[|fs|::FlowBlockRow],
+    ops: @[|fs|::FlowOpRow],
+    args: @[|fs|::FlowStructuralArg],
+    edges: @[|fs|::FlowEdgeRow],
+    cleanups: @[|fs|::FlowCleanupRow],
+    callbacks: @[u64],
+    boundaries: @[|fs|::FlowBoundaryRow],
+    boundary_params: @[u64],
+    pending_bodies: @[u64],
+    imported_summaries: @[|fs|::FlowSummaryMeta],
+    summaries: @[|fs|::FlowSummaryMeta],
+    has_summary: @[bool8],
+    machine_offsets: @[u64],
+    task_offset: u64,
+    proj_pool: @mutable [|tw|::Projection],
+    proj_used: @mutable u64,
+    entry_metas: @mutable [|fs|::FlowBlockEntryMeta],
+    entry_live: @mutable [|fs|::FlowLiveToken],
+    entry_origins: @mutable [|fs|::FlowOriginEntry],
+    entry_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+    work_live: @mutable [|fs|::FlowLiveToken],
+    work_origins: @mutable [|fs|::FlowOriginEntry],
+    work_fields: @mutable [|fs|::FlowFieldEntry],
+    work_pools: @mutable [|fs|::FlowTaskPoolEntry],
+    work_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+    temp_live: @mutable [|fs|::FlowLiveToken],
+    actuals_scratch: @mutable [|tw|::PlacePath],
+    pending_queue: @mutable [u64],
+    out_live: @mutable [|fs|::FlowLiveToken],
+    out_live_used: @mutable u64,
+    out_sites: @mutable [|fs|::FlowSite],
+    out_site_used: @mutable u64
+) -> |fs|::FlowSummaryMeta
+    requires mach_idx < machines.length && mach_idx < machine_offsets.length {
+    let mach: |fs|::FlowMachineRow = machines[mach_idx];
+    mutable status: u8 = |fs|::FLOW_STATUS_OK;
+    match mach.core_op != |fc|::CORE_OP_NONE {
+        true -> |fb|::build_core_op_summary(mach, places, type_rows, carries_table, blocks, ops, out_sites, out_site_used, @mutable status),
+        false ->
+            match mach.block_len == 0u64 || mach.block_len > entry_metas.length || mach.block_len > pending_queue.length || mach.block_start > blocks.length
+                    || mach.block_len > blocks.length - mach.block_start || mach.entry_block_idx >= mach.block_len {
+                true ->
+                    |fs|::FlowSummaryMeta {
+                        status: |fs|::FLOW_STATUS_INVALID_CFG,
+                        input_count: mach.param_len,
+                        site_start: 0u64,
+                        site_len: 0u64,
+                        has_handlers: false,
+                        has_returned_origin: false,
+                        returned_origin: |fs|::unknown_path(),
+                        has_returned_task_pool: false,
+                        returned_task_pool: |fs|::unknown_path()
+                    },
+                false -> {
+                    let live_cap: u64 = entry_live.length / mach.block_len;
+                    let origin_cap: u64 = entry_origins.length / mach.block_len;
+                    let occ_cap: u64 = entry_occupancy.length / mach.block_len;
+                    let site_start: u64 = $out_site_used;
+                    mutable site_len: u64 = 0u64;
+                    mutable has_handlers: bool8 = false;
+                    mutable has_ret_origin: bool8 = false;
+                    mutable ret_origin: |tw|::PlacePath = |fs|::unknown_path();
+                    mutable has_ret_pool: bool8 = false;
+                    mutable ret_pool: |tw|::PlacePath = |fs|::unknown_path();
+                    mutable next_field_seq: u64 = 0u64;
+                    reset_entry_metas(entry_metas, mach.block_len, 0u64);
+                    mutable init_live_len: u64 = 0u64;
+                    mutable init_origin_len: u64 = 0u64;
+                    seed_params(
+                        mach,
+                        places,
+                        type_rows,
+                        work_live,
+                        @mutable init_live_len,
+                        work_origins,
+                        @mutable init_origin_len,
+                        @proj_pool[..],
+                        @mutable status
+                    );
+                    match init_live_len > 0u64 && site_start <= out_sites.length {
+                        true ->
+                            |fb|::emit_snapshot_site(
+                                mach.machine_id,
+                                |fs|::first_operation_id(mach, blocks, ops),
+                                |fs|::ACTION_LOCAL,
+                                |tw|::TARGET_ROLE_ANY,
+                                |fs|::unknown_path(),
+                                @work_live[..],
+                                init_live_len,
+                                false,
+                                out_live,
+                                out_live_used,
+                                out_sites,
+                                site_start,
+                                @mutable site_len,
+                                @proj_pool[..],
+                                @mutable status
+                            ),
+                        false -> {}
+                    };
+                    let entry_slot: u64 = mach.entry_block_idx;
+                    mutable entry_meta: |fs|::FlowBlockEntryMeta = entry_metas[entry_slot];
+                    let empty_occ: [|fs|::FlowOccupancyEntry; 0] = [];
+                    let live_mul: CheckedOffset = checked_mul_within(entry_slot, live_cap, entry_live.length);
+                    let origin_mul: CheckedOffset = checked_mul_within(entry_slot, origin_cap, entry_origins.length);
+                    let occ_mul: CheckedOffset = checked_mul_within(entry_slot, occ_cap, entry_occupancy.length);
+                    let live_base: u64 = live_mul.value;
+                    let origin_base: u64 = origin_mul.value;
+                    let occ_base: u64 = occ_mul.value;
+                    let live_mul_ok: bool8 = live_mul.ok && live_base <= entry_live.length && live_cap <= entry_live.length - live_base;
+                    let origin_mul_ok: bool8 = origin_mul.ok && origin_base <= entry_origins.length && origin_cap <= entry_origins.length - origin_base;
+                    let occ_mul_ok: bool8 = occ_mul.ok && occ_base <= entry_occupancy.length && occ_cap <= entry_occupancy.length - occ_base;
+                    match live_mul_ok && origin_mul_ok && occ_mul_ok && mach.block_len <= 1000000u64 && init_live_len <= work_live.length && init_origin_len <= work_origins.length {
+                        false -> {
+                            status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        },
+                        true -> {
+                            match live_base <= entry_live.length && live_cap <= entry_live.length - live_base && origin_base <= entry_origins.length
+                                    && origin_cap <= entry_origins.length - origin_base && occ_base <= entry_occupancy.length && occ_cap <= entry_occupancy.length - occ_base {
+                                false -> {
+                                    status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                                },
+                                true -> {
+                                    _ = join_block_entry(
+                                        @mutable entry_meta,
+                                        entry_live,
+                                        entry_origins,
+                                        entry_occupancy,
+                                        live_base,
+                                        live_cap,
+                                        origin_base,
+                                        origin_cap,
+                                        occ_base,
+                                        occ_cap,
+                                        @work_live[..],
+                                        init_live_len,
+                                        @work_origins[..],
+                                        init_origin_len,
+                                        @empty_occ[..],
+                                        0u64,
+                                        @proj_pool[..],
+                                        @mutable status
+                                    );
+                                    entry_metas[entry_slot] = entry_meta;
+                                    pending_queue[0u64] = entry_slot;
+                                    mutable q_len: u64 = 1u64;
+                                    let max_steps: u64 = (mach.block_len + 1u64) * 64u64;
+                                    run_worklist(
+                                        mach_idx,
+                                        machines,
+                                        places,
+                                        type_rows,
+                                        carries_table,
+                                        blocks,
+                                        ops,
+                                        args,
+                                        edges,
+                                        cleanups,
+                                        callbacks,
+                                        boundaries,
+                                        boundary_params,
+                                        pending_bodies,
+                                        imported_summaries,
+                                        summaries,
+                                        has_summary,
+                                        machine_offsets,
+                                        task_offset,
+                                        proj_pool,
+                                        proj_used,
+                                        entry_metas,
+                                        entry_live,
+                                        entry_origins,
+                                        entry_occupancy,
+                                        live_cap,
+                                        origin_cap,
+                                        occ_cap,
+                                        work_live,
+                                        work_origins,
+                                        work_fields,
+                                        work_pools,
+                                        work_occupancy,
+                                        temp_live,
+                                        actuals_scratch,
+                                        pending_queue,
+                                        @mutable q_len,
+                                        out_live,
+                                        out_live_used,
+                                        out_sites,
+                                        site_start,
+                                        @mutable site_len,
+                                        @mutable has_handlers,
+                                        @mutable has_ret_origin,
+                                        @mutable ret_origin,
+                                        @mutable has_ret_pool,
+                                        @mutable ret_pool,
+                                        @mutable next_field_seq,
+                                        @mutable status,
+                                        max_steps
+                                    );
+                                }
+                            };
+                        }
+                    };
+                    match site_start <= out_sites.length && site_len <= out_sites.length - site_start {
+                        true -> {
+                            $out_site_used = site_start + site_len;
+                        },
+                        false -> {
+                            status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        }
+                    };
+                    |fs|::FlowSummaryMeta {
+                        status: status,
+                        input_count: mach.param_len,
+                        site_start: site_start,
+                        site_len: site_len,
+                        has_handlers: has_handlers,
+                        has_returned_origin: has_ret_origin,
+                        returned_origin: ret_origin,
+                        has_returned_task_pool: has_ret_pool,
+                        returned_task_pool: ret_pool
+                    }
+                }
+            }
+    }
+
+    machine reset_entry_metas(
+        entry_metas: @mutable [|fs|::FlowBlockEntryMeta],
+        count: u64,
+        cursor: u64
+    )
+        requires count <= entry_metas.length && cursor <= count
+        terminates by count - cursor {
+        transition cursor >= count {
+            true -> {},
+            false -> {
+                entry_metas[cursor] = |fs|::FlowBlockEntryMeta {
+                    visited: false,
+                    live: |fs|::FlowRange { start: 0u64, len: 0u64 },
+                    origins: |fs|::FlowRange { start: 0u64, len: 0u64 },
+                    fields: |fs|::FlowRange { start: 0u64, len: 0u64 },
+                    task_pools: |fs|::FlowRange { start: 0u64, len: 0u64 },
+                    occupancy: |fs|::FlowRange { start: 0u64, len: 0u64 }
+                };
+                reset_entry_metas(entry_metas, count, cursor + 1u64)
+            }
+        }
+    }
+
+    machine seed_params(
+        mach: |fs|::FlowMachineRow,
+        places: @[|fs|::FlowPlaceRow],
+        type_rows: @[|fc|::FlowTypeRow],
+        work_live: @mutable [|fs|::FlowLiveToken],
+        live_len: @mutable u64,
+        work_origins: @mutable [|fs|::FlowOriginEntry],
+        origin_len: @mutable u64,
+        projections: @[|tw|::Projection],
+        status: @mutable u8
+    ) {
+        match mach.param_start <= places.length && mach.param_len <= places.length - mach.param_start {
+            false -> {
+                match mach.param_len > 0u64 {
+                    true -> {
+                        $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                    },
+                    false -> {}
+                };
+            },
+            true -> seed_loop(places, type_rows, mach.param_start, mach.param_len, work_live, live_len, work_origins, origin_len, projections, status, 0u64)
+        }
+    }
+
+    machine seed_loop(
+        places: @[|fs|::FlowPlaceRow],
+        type_rows: @[|fc|::FlowTypeRow],
+        start: u64,
+        len: u64,
+        work_live: @mutable [|fs|::FlowLiveToken],
+        live_len: @mutable u64,
+        work_origins: @mutable [|fs|::FlowOriginEntry],
+        origin_len: @mutable u64,
+        projections: @[|tw|::Projection],
+        status: @mutable u8,
+        offset: u64
+    )
+        requires start <= places.length && len <= places.length - start && offset <= len
+        terminates by len - offset {
+        transition offset >= len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false -> {
+                let param: |fs|::FlowPlaceRow = places[start + offset];
+                let param_root: |tw|::PlacePath = |fs|::root_path(offset);
+                |fs|::bind_origin(work_origins, origin_len, param.place_id, param_root, status);
+                |fs|::push_tokens_for_owner(work_live, live_len, type_rows, param.type_id, param.place_id, param_root, projections, status);
+                seed_loop(places, type_rows, start, len, work_live, live_len, work_origins, origin_len, projections, status, offset + 1u64)
+            }
+        }
+    }
+
+    machine load_block_state(
+        meta: |fs|::FlowBlockEntryMeta,
+        entry_live: @[|fs|::FlowLiveToken],
+        entry_origins: @[|fs|::FlowOriginEntry],
+        entry_occupancy: @[|fs|::FlowOccupancyEntry],
+        work_live: @mutable [|fs|::FlowLiveToken],
+        live_len: @mutable u64,
+        work_origins: @mutable [|fs|::FlowOriginEntry],
+        origin_len: @mutable u64,
+        work_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+        occ_len: @mutable u64,
+        status: @mutable u8
+    ) {
+        let ok_bounds: bool8 = meta.live.start <= entry_live.length && meta.live.len <= entry_live.length - meta.live.start && meta.live.len <= work_live.length
+            && meta.origins.start <= entry_origins.length && meta.origins.len <= entry_origins.length - meta.origins.start && meta.origins.len <= work_origins.length
+            && meta.occupancy.start <= entry_occupancy.length && meta.occupancy.len <= entry_occupancy.length - meta.occupancy.start && meta.occupancy.len <= work_occupancy.length;
+        match ok_bounds {
+            false -> {
+                $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+            },
+            true -> {
+                load_live(entry_live, meta.live.start, work_live, meta.live.len, 0u64);
+                load_origins(entry_origins, meta.origins.start, work_origins, meta.origins.len, 0u64);
+                load_occ(entry_occupancy, meta.occupancy.start, work_occupancy, meta.occupancy.len, 0u64);
+                $live_len = meta.live.len;
+                $origin_len = meta.origins.len;
+                $occ_len = meta.occupancy.len;
+            }
+        }
+    }
+
+    machine load_live(
+        src: @[|fs|::FlowLiveToken],
+        src_base: u64,
+        dst: @mutable [|fs|::FlowLiveToken],
+        len: u64,
+        offset: u64
+    )
+        requires src_base <= src.length && len <= src.length - src_base && len <= dst.length && offset <= len
+        terminates by len - offset {
+        transition offset >= len {
+            true -> {},
+            false -> {
+                dst[offset] = src[src_base + offset];
+                load_live(src, src_base, dst, len, offset + 1u64)
+            }
+        }
+    }
+
+    machine load_origins(
+        src: @[|fs|::FlowOriginEntry],
+        src_base: u64,
+        dst: @mutable [|fs|::FlowOriginEntry],
+        len: u64,
+        offset: u64
+    )
+        requires src_base <= src.length && len <= src.length - src_base && len <= dst.length && offset <= len
+        terminates by len - offset {
+        transition offset >= len {
+            true -> {},
+            false -> {
+                dst[offset] = src[src_base + offset];
+                load_origins(src, src_base, dst, len, offset + 1u64)
+            }
+        }
+    }
+
+    machine load_occ(
+        src: @[|fs|::FlowOccupancyEntry],
+        src_base: u64,
+        dst: @mutable [|fs|::FlowOccupancyEntry],
+        len: u64,
+        offset: u64
+    )
+        requires src_base <= src.length && len <= src.length - src_base && len <= dst.length && offset <= len
+        terminates by len - offset {
+        transition offset >= len {
+            true -> {},
+            false -> {
+                dst[offset] = src[src_base + offset];
+                load_occ(src, src_base, dst, len, offset + 1u64)
+            }
+        }
+    }
+
+    machine place_type_id(
+        mach: |fs|::FlowMachineRow,
+        places: @[|fs|::FlowPlaceRow],
+        place_id: u64
+    ) -> u64 {
+        match mach.place_start <= places.length && mach.place_len <= places.length - mach.place_start {
+            false -> 0u64,
+            true -> {
+                let end_idx: u64 = mach.place_start + mach.place_len;
+                let slot: u64 = |fs|::find_place_row(places, mach.place_start, end_idx, place_id);
+                match slot < end_idx && slot < places.length {
+                    true -> places[slot].type_id,
+                    false -> 0u64
+                }
+            }
+        }
+    }
+
+    machine place_is_parameter(
+        mach: |fs|::FlowMachineRow,
+        places: @[|fs|::FlowPlaceRow],
+        place_id: u64
+    ) -> bool8 {
+        match mach.place_start <= places.length && mach.place_len <= places.length - mach.place_start {
+            false -> false,
+            true -> {
+                let end_idx: u64 = mach.place_start + mach.place_len;
+                let slot: u64 = |fs|::find_place_row(places, mach.place_start, end_idx, place_id);
+                slot < end_idx && slot < places.length && places[slot].is_parameter
+            }
+        }
+    }
+
+    machine build_actuals(
+        arg_start: u64,
+        arg_len: u64,
+        args: @[|fs|::FlowStructuralArg],
+        origins: @[|fs|::FlowOriginEntry],
+        origin_len: u64,
+        fields: @[|fs|::FlowFieldEntry],
+        field_len: u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        machine_offset: u64,
+        actuals_scratch: @mutable [|tw|::PlacePath],
+        status: @mutable u8,
+        offset: u64
+    )
+        requires offset <= arg_len
+        terminates by arg_len - offset {
+        transition offset >= arg_len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false ->
+                match arg_start <= args.length && offset < args.length - arg_start && offset < actuals_scratch.length {
+                    false -> {
+                        $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                    },
+                    true -> {
+                        actuals_scratch[offset] = |fb|::project_arg_origin(
+                            origins,
+                            origin_len,
+                            fields,
+                            field_len,
+                            proj_pool,
+                            proj_used,
+                            machine_offset,
+                            args[arg_start + offset],
+                            status
+                        );
+                        build_actuals(
+                            arg_start,
+                            arg_len,
+                            args,
+                            origins,
+                            origin_len,
+                            fields,
+                            field_len,
+                            proj_pool,
+                            proj_used,
+                            machine_offset,
+                            actuals_scratch,
+                            status,
+                            offset + 1u64
+                        )
+                    }
+                }
+        }
+    }
+
+    machine degrade_actuals_occupancy(
+        actuals: @[|tw|::PlacePath],
+        len: u64,
+        occupancy: @mutable [|fs|::FlowOccupancyEntry],
+        occ_len: u64,
+        offset: u64
+    )
+        requires len <= actuals.length && offset <= len
+        terminates by len - offset {
+        transition offset >= len {
+            true -> {},
+            false -> {
+                |fs|::degrade_occupancy_for(occupancy, occ_len, actuals[offset]);
+                degrade_actuals_occupancy(actuals, len, occupancy, occ_len, offset + 1u64)
+            }
+        }
+    }
+
+    machine consume_args_range(
+        live: @mutable [|fs|::FlowLiveToken],
+        live_len: @mutable u64,
+        args: @[|fs|::FlowStructuralArg],
+        arg_start: u64,
+        arg_len: u64,
+        type_rows: @[|fc|::FlowTypeRow],
+        offset: u64
+    )
+        requires offset <= arg_len
+        terminates by arg_len - offset {
+        transition offset >= arg_len {
+            true -> {},
+            false ->
+                match arg_start <= args.length && offset < args.length - arg_start {
+                    false -> {},
+                    true -> {
+                        |fb|::consume_arg_tokens(live, live_len, args[arg_start + offset], type_rows);
+                        consume_args_range(live, live_len, args, arg_start, arg_len, type_rows, offset + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine tail_args_carry_token(
+        mach: |fs|::FlowMachineRow,
+        places: @[|fs|::FlowPlaceRow],
+        args: @[|fs|::FlowStructuralArg],
+        arg_start: u64,
+        arg_len: u64,
+        type_rows: @[|fc|::FlowTypeRow],
+        carries_table: @[bool8],
+        offset: u64
+    ) -> bool8
+        requires offset <= arg_len
+        terminates by arg_len - offset {
+        transition offset >= arg_len {
+            true -> false,
+            false ->
+                match arg_start <= args.length && offset < args.length - arg_start {
+                    false -> true,
+                    true -> {
+                        let type_id: u64 = place_type_id(mach, places, args[arg_start + offset].place_id);
+                        match |fc|::carries_token_lookup(type_rows, carries_table, type_id) {
+                            true -> true,
+                            false -> tail_args_carry_token(mach, places, args, arg_start, arg_len, type_rows, carries_table, offset + 1u64)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine step_callbacks(
+        callbacks: @[u64],
+        cb_start: u64,
+        cb_len: u64,
+        machines: @[|fs|::FlowMachineRow],
+        summaries: @[|fs|::FlowSummaryMeta],
+        has_summary: @[bool8],
+        caller_machine_id: u64,
+        caller_op_id: u64,
+        caller_inputs: u64,
+        task_offset: u64,
+        actuals: @[|tw|::PlacePath],
+        caller_live: @[|fs|::FlowLiveToken],
+        caller_live_len: u64,
+        task_pools: @[|fs|::FlowTaskPoolEntry],
+        pool_len: u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        out_live: @mutable [|fs|::FlowLiveToken],
+        out_live_used: @mutable u64,
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        out_sites: @mutable [|fs|::FlowSite],
+        site_start: u64,
+        site_len: @mutable u64,
+        has_handlers: @mutable bool8,
+        status: @mutable u8,
+        offset: u64
+    )
+        requires offset <= cb_len
+        terminates by cb_len - offset {
+        transition offset >= cb_len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false ->
+                match cb_start <= callbacks.length && offset < callbacks.length - cb_start {
+                    false -> {
+                        $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                    },
+                    true -> {
+                        let first_offset: u64 = $site_len;
+                        |fb|::emit_machine_call(
+                            callbacks[cb_start + offset],
+                            machines,
+                            summaries,
+                            has_summary,
+                            false,
+                            caller_machine_id,
+                            caller_op_id,
+                            caller_inputs,
+                            task_offset,
+                            actuals,
+                            caller_live,
+                            caller_live_len,
+                            task_pools,
+                            pool_len,
+                            proj_pool,
+                            proj_used,
+                            out_live,
+                            out_live_used,
+                            temp_live,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            has_handlers,
+                            status
+                        );
+                        let end_offset: u64 = $site_len;
+                        match site_start <= out_sites.length && first_offset <= out_sites.length - site_start && end_offset <= out_sites.length - site_start {
+                            true -> |fb|::promote_waits_to_callbacks(out_sites, site_start + first_offset, site_start + end_offset),
+                            false -> {
+                                $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                            }
+                        };
+                        step_callbacks(
+                            callbacks,
+                            cb_start,
+                            cb_len,
+                            machines,
+                            summaries,
+                            has_summary,
+                            caller_machine_id,
+                            caller_op_id,
+                            caller_inputs,
+                            task_offset,
+                            actuals,
+                            caller_live,
+                            caller_live_len,
+                            task_pools,
+                            pool_len,
+                            proj_pool,
+                            proj_used,
+                            out_live,
+                            out_live_used,
+                            temp_live,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            has_handlers,
+                            status,
+                            offset + 1u64
+                        )
+                    }
+                }
+        }
+    }
+
+    machine run_cleanups(
+        cleanups: @[|fs|::FlowCleanupRow],
+        cl_start: u64,
+        cl_len: u64,
+        machines: @[|fs|::FlowMachineRow],
+        summaries: @[|fs|::FlowSummaryMeta],
+        has_summary: @[bool8],
+        caller_machine_id: u64,
+        caller_op_id: u64,
+        caller_inputs: u64,
+        machine_offset: u64,
+        task_offset: u64,
+        work_origins: @[|fs|::FlowOriginEntry],
+        origin_len: u64,
+        work_live: @[|fs|::FlowLiveToken],
+        live_len: u64,
+        work_pools: @[|fs|::FlowTaskPoolEntry],
+        pool_len: u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        actuals_scratch: @mutable [|tw|::PlacePath],
+        out_live: @mutable [|fs|::FlowLiveToken],
+        out_live_used: @mutable u64,
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        out_sites: @mutable [|fs|::FlowSite],
+        site_start: u64,
+        site_len: @mutable u64,
+        has_handlers: @mutable bool8,
+        status: @mutable u8,
+        offset: u64
+    )
+        requires offset <= cl_len
+        terminates by cl_len - offset {
+        transition offset >= cl_len || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false ->
+                match cl_start <= cleanups.length && offset < cleanups.length - cl_start && actuals_scratch.length >= 1u64 {
+                    false -> {
+                        $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                    },
+                    true -> {
+                        let cl: |fs|::FlowCleanupRow = cleanups[cl_start + offset];
+                        actuals_scratch[0u64] = |fb|::resolve_place_origin(work_origins, origin_len, machine_offset, cl.subject_place_id);
+                        |fb|::emit_machine_call(
+                            cl.cleanup_machine_id,
+                            machines,
+                            summaries,
+                            has_summary,
+                            false,
+                            caller_machine_id,
+                            caller_op_id,
+                            caller_inputs,
+                            task_offset,
+                            @actuals_scratch[..1u64],
+                            work_live,
+                            live_len,
+                            work_pools,
+                            pool_len,
+                            proj_pool,
+                            proj_used,
+                            out_live,
+                            out_live_used,
+                            temp_live,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            has_handlers,
+                            status
+                        );
+                        run_cleanups(
+                            cleanups,
+                            cl_start,
+                            cl_len,
+                            machines,
+                            summaries,
+                            has_summary,
+                            caller_machine_id,
+                            caller_op_id,
+                            caller_inputs,
+                            machine_offset,
+                            task_offset,
+                            work_origins,
+                            origin_len,
+                            work_live,
+                            live_len,
+                            work_pools,
+                            pool_len,
+                            proj_pool,
+                            proj_used,
+                            actuals_scratch,
+                            out_live,
+                            out_live_used,
+                            temp_live,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            has_handlers,
+                            status,
+                            offset + 1u64
+                        )
+                    }
+                }
+        }
+    }
+
+    machine apply_returned_origin_and_pool(
+        cal_sum: |fs|::FlowSummaryMeta,
+        actuals: @[|tw|::PlacePath],
+        work_pools: @mutable [|fs|::FlowTaskPoolEntry],
+        pool_len: @mutable u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        status: @mutable u8
+    ) -> |tw|::PlacePath {
+        let mapped_ret: |tw|::PlacePath = |fs|::substitute_flow_path(proj_pool, proj_used, cal_sum.input_count, actuals, false, cal_sum.returned_origin, status);
+        match cal_sum.has_returned_task_pool {
+            true -> {
+                let mapped_pool: |tw|::PlacePath = |fs|::substitute_flow_path(
+                    proj_pool,
+                    proj_used,
+                    cal_sum.input_count,
+                    actuals,
+                    false,
+                    cal_sum.returned_task_pool,
+                    status
+                );
+                |fs|::bind_task_pool_entry(work_pools, pool_len, mapped_ret, mapped_pool, @proj_pool[..], status);
+            },
+            false -> {}
+        };
+        mapped_ret
+    }
+
+    machine step_operations(
+        mach_idx: u64,
+        machines: @[|fs|::FlowMachineRow],
+        places: @[|fs|::FlowPlaceRow],
+        type_rows: @[|fc|::FlowTypeRow],
+        carries_table: @[bool8],
+        ops: @[|fs|::FlowOpRow],
+        op_cursor: u64,
+        op_limit: u64,
+        args: @[|fs|::FlowStructuralArg],
+        callbacks: @[u64],
+        boundaries: @[|fs|::FlowBoundaryRow],
+        boundary_params: @[u64],
+        pending_bodies: @[u64],
+        imported_summaries: @[|fs|::FlowSummaryMeta],
+        summaries: @[|fs|::FlowSummaryMeta],
+        has_summary: @[bool8],
+        machine_offsets: @[u64],
+        task_offset: u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        work_live: @mutable [|fs|::FlowLiveToken],
+        live_len: @mutable u64,
+        work_origins: @mutable [|fs|::FlowOriginEntry],
+        origin_len: @mutable u64,
+        work_fields: @mutable [|fs|::FlowFieldEntry],
+        field_len: @mutable u64,
+        work_pools: @mutable [|fs|::FlowTaskPoolEntry],
+        pool_len: @mutable u64,
+        work_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+        occ_len: @mutable u64,
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        actuals_scratch: @mutable [|tw|::PlacePath],
+        out_live: @mutable [|fs|::FlowLiveToken],
+        out_live_used: @mutable u64,
+        out_sites: @mutable [|fs|::FlowSite],
+        site_start: u64,
+        site_len: @mutable u64,
+        has_handlers: @mutable bool8,
+        next_field_seq: @mutable u64,
+        status: @mutable u8,
+        last_op_id: @mutable u64
+    )
+        requires mach_idx < machines.length && mach_idx < machine_offsets.length
+        requires op_cursor <= op_limit && op_limit <= ops.length
+        terminates by op_limit - op_cursor {
+        transition op_cursor >= op_limit || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false -> {
+                let mach: |fs|::FlowMachineRow = machines[mach_idx];
+                let mach_off: u64 = machine_offsets[mach_idx];
+                let op: |fs|::FlowOpRow = ops[op_cursor];
+                $last_op_id = op.operation_id;
+                mutable has_origin: bool8 = false;
+                mutable origin_val: |tw|::PlacePath = |fs|::unknown_path();
+                match {
+                    op.op_kind == |fs|::FLOW_OP_CALL_MACHINE -> {
+                        build_actuals(
+                            op.arg_start,
+                            op.arg_len,
+                            args,
+                            @work_origins[..],
+                            $origin_len,
+                            @work_fields[..],
+                            $field_len,
+                            proj_pool,
+                            proj_used,
+                            mach_off,
+                            actuals_scratch,
+                            status,
+                            0u64
+                        );
+                        let first_act: |tw|::PlacePath = match op.arg_len > 0u64 && actuals_scratch.length > 0u64 {
+                            true -> actuals_scratch[0u64],
+                            false -> |fs|::unknown_path()
+                        };
+                        let callee_slot: u64 = |fs|::find_machine_slot(machines, op.target_id, 0u64);
+                        let callee_core: u8 = match callee_slot < machines.length {
+                            true -> machines[callee_slot].core_op,
+                            false -> |fc|::CORE_OP_NONE
+                        };
+                        let payload_carries: bool8 = match op.arg_len > 1u64 && op.arg_start < args.length && op.arg_len <= args.length - op.arg_start {
+                            true -> tail_args_carry_token(mach, places, args, op.arg_start + 1u64, op.arg_len - 1u64, type_rows, carries_table, 0u64),
+                            false -> false
+                        };
+                        match callee_core != |fc|::CORE_OP_NONE {
+                            true ->
+                                |fb|::apply_core_op_call(
+                                    callee_core,
+                                    payload_carries,
+                                    first_act,
+                                    mach.machine_id,
+                                    op.operation_id,
+                                    @work_live[..],
+                                    $live_len,
+                                    work_occupancy,
+                                    occ_len,
+                                    @proj_pool[..],
+                                    out_live,
+                                    out_live_used,
+                                    out_sites,
+                                    site_start,
+                                    site_len,
+                                    status
+                                ),
+                            false -> {
+                                let act_len: u64 = match op.arg_len <= actuals_scratch.length {
+                                    true -> op.arg_len,
+                                    false -> actuals_scratch.length
+                                };
+                                |fb|::emit_machine_call(
+                                    op.target_id,
+                                    machines,
+                                    summaries,
+                                    has_summary,
+                                    false,
+                                    mach.machine_id,
+                                    op.operation_id,
+                                    mach.param_len,
+                                    task_offset,
+                                    @actuals_scratch[..act_len],
+                                    @work_live[..],
+                                    $live_len,
+                                    @work_pools[..],
+                                    $pool_len,
+                                    proj_pool,
+                                    proj_used,
+                                    out_live,
+                                    out_live_used,
+                                    temp_live,
+                                    out_sites,
+                                    site_start,
+                                    site_len,
+                                    has_handlers,
+                                    status
+                                );
+                                match callee_slot < summaries.length && callee_slot < has_summary.length && has_summary[callee_slot] && summaries[callee_slot].has_returned_origin {
+                                    true -> {
+                                        let cal_sum: |fs|::FlowSummaryMeta = summaries[callee_slot];
+                                        has_origin = true;
+                                        origin_val = apply_returned_origin_and_pool(
+                                            cal_sum,
+                                            @actuals_scratch[..act_len],
+                                            work_pools,
+                                            pool_len,
+                                            proj_pool,
+                                            proj_used,
+                                            status
+                                        );
+                                    },
+                                    false -> {}
+                                };
+                                degrade_actuals_occupancy(@actuals_scratch[..], act_len, work_occupancy, $occ_len, 0u64);
+                            }
+                        };
+                        consume_args_range(work_live, live_len, args, op.arg_start, op.arg_len, type_rows, 0u64);
+                        match !has_origin && op.result_place_id != 0u64 {
+                            true -> {
+                                let res_kinds: |fc|::TokenKindList = |fc|::token_kinds_for_type(type_rows, op.result_type_id);
+                                match res_kinds.count > 0u8 || |fc|::is_task_type(type_rows, op.result_type_id) || |fc|::is_reference_type(
+                                        type_rows,
+                                        op.result_type_id
+                                    ) {
+                                    true -> {
+                                        let first_owner: u8 = match op.arg_len > 0u64 && op.arg_start < args.length {
+                                            true -> args[op.arg_start].tip_owner_tag,
+                                            false -> |fc|::OWNER_NONE
+                                        };
+                                        let is_acq: bool8 = (first_owner == |fc|::OWNER_LOCK && res_kinds.first == |tw|::GUARD) || (first_owner == |fc|::OWNER_PERMIT_POOL
+                                            && res_kinds.first == |tw|::PERMIT) || first_owner == |fc|::OWNER_SLOT;
+                                        has_origin = true;
+                                        origin_val = match is_acq {
+                                            true -> first_act,
+                                            false -> |fs|::unknown_path()
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    op.op_kind == |fs|::FLOW_OP_CALL_BOUNDARY -> {
+                        build_actuals(
+                            op.arg_start,
+                            op.arg_len,
+                            args,
+                            @work_origins[..],
+                            $origin_len,
+                            @work_fields[..],
+                            $field_len,
+                            proj_pool,
+                            proj_used,
+                            mach_off,
+                            actuals_scratch,
+                            status,
+                            0u64
+                        );
+                        let act_len: u64 = match op.arg_len <= actuals_scratch.length {
+                            true -> op.arg_len,
+                            false -> actuals_scratch.length
+                        };
+                        let first_act: |tw|::PlacePath = match act_len > 0u64 {
+                            true -> actuals_scratch[0u64],
+                            false -> |fs|::unknown_path()
+                        };
+                        let b_slot: u64 = |fs|::find_boundary_slot(boundaries, op.target_id, 0u64);
+                        let task_kind: u8 = match b_slot < boundaries.length {
+                            true -> boundaries[b_slot].task_boundary_kind,
+                            false -> |fc|::TASK_BOUNDARY_NONE
+                        };
+                        match {
+                            task_kind == |fc|::TASK_BOUNDARY_START || task_kind == |fc|::TASK_BOUNDARY_TRY_START -> {
+                                let worker_id: u64 = boundaries[b_slot].worker_machine_id;
+                                let w_slot: u64 = |fs|::find_machine_slot(machines, worker_id, 0u64);
+                                match w_slot < machines.length && w_slot <= 18446744073709551615u64 - task_offset {
+                                    true -> {
+                                        let comp_root: |tw|::PlacePath = |fs|::root_path(task_offset + w_slot);
+                                        let w_act_start: u64 = match act_len > 1u64 {
+                                            true -> 1u64,
+                                            false -> act_len
+                                        };
+                                        |fb|::emit_spawn_task(
+                                            worker_id,
+                                            machines,
+                                            summaries,
+                                            has_summary,
+                                            mach.machine_id,
+                                            op.operation_id,
+                                            mach.param_len,
+                                            task_offset,
+                                            @actuals_scratch[w_act_start..act_len],
+                                            comp_root,
+                                            first_act,
+                                            @work_live[..],
+                                            $live_len,
+                                            @work_pools[..],
+                                            $pool_len,
+                                            proj_pool,
+                                            proj_used,
+                                            out_live,
+                                            out_live_used,
+                                            temp_live,
+                                            out_sites,
+                                            site_start,
+                                            site_len,
+                                            has_handlers,
+                                            status
+                                        );
+                                        |fs|::bind_task_pool_entry(work_pools, pool_len, comp_root, first_act, @proj_pool[..], status);
+                                        match task_kind == |fc|::TASK_BOUNDARY_START {
+                                            true -> {
+                                                has_origin = true;
+                                                origin_val = comp_root;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false ->
+                                        |fb|::emit_snapshot_site(
+                                            mach.machine_id,
+                                            op.operation_id,
+                                            |fs|::ACTION_UNKNOWN,
+                                            |tw|::TARGET_ROLE_ANY,
+                                            |fs|::unknown_path(),
+                                            @work_live[..],
+                                            $live_len,
+                                            false,
+                                            out_live,
+                                            out_live_used,
+                                            out_sites,
+                                            site_start,
+                                            site_len,
+                                            @proj_pool[..],
+                                            status
+                                        )
+                                };
+                            },
+                            task_kind == |fc|::TASK_BOUNDARY_FINISH -> {
+                                let pool_orig: |tw|::PlacePath = |fb|::lookup_task_pool(@work_pools[..], $pool_len, first_act, @proj_pool[..]);
+                                let resolved_pool: |tw|::PlacePath = match pool_orig.root != |tw|::UNKNOWN_ROOT {
+                                    true -> pool_orig,
+                                    false ->
+                                        match first_act.root < mach.param_len {
+                                            true -> first_act,
+                                            false -> |fs|::unknown_path()
+                                        }
+                                };
+                                |fb|::emit_snapshot_site(
+                                    mach.machine_id,
+                                    op.operation_id,
+                                    |fs|::ACTION_WAIT,
+                                    |tw|::TARGET_ROLE_TASK_COMPLETION,
+                                    first_act,
+                                    @work_live[..],
+                                    $live_len,
+                                    false,
+                                    out_live,
+                                    out_live_used,
+                                    out_sites,
+                                    site_start,
+                                    site_len,
+                                    @proj_pool[..],
+                                    status
+                                );
+                                |fb|::emit_snapshot_site(
+                                    mach.machine_id,
+                                    op.operation_id,
+                                    |fs|::ACTION_WAIT,
+                                    |tw|::TARGET_ROLE_WORKER_CAPACITY,
+                                    resolved_pool,
+                                    @work_live[..],
+                                    $live_len,
+                                    false,
+                                    out_live,
+                                    out_live_used,
+                                    out_sites,
+                                    site_start,
+                                    site_len,
+                                    @proj_pool[..],
+                                    status
+                                );
+                            },
+                            task_kind == |fc|::TASK_BOUNDARY_NONE || task_kind == |fc|::TASK_BOUNDARY_REQUEST_CANCEL -> {},
+                            _ -> {
+                                $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                            }
+                        };
+                        |fb|::emit_boundary_call(
+                            op.target_id,
+                            boundaries,
+                            boundary_params,
+                            pending_bodies,
+                            imported_summaries,
+                            type_rows,
+                            carries_table,
+                            machines,
+                            summaries,
+                            has_summary,
+                            mach.machine_id,
+                            op.operation_id,
+                            mach.param_len,
+                            task_offset,
+                            @actuals_scratch[..act_len],
+                            @work_live[..],
+                            $live_len,
+                            @work_pools[..],
+                            $pool_len,
+                            proj_pool,
+                            proj_used,
+                            out_live,
+                            out_live_used,
+                            temp_live,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            has_handlers,
+                            status
+                        );
+                        degrade_actuals_occupancy(@actuals_scratch[..], act_len, work_occupancy, $occ_len, 0u64);
+                        consume_args_range(work_live, live_len, args, op.arg_start, op.arg_len, type_rows, 0u64);
+                    },
+                    op.op_kind == |fs|::FLOW_OP_CALLBACK_CALL -> {
+                        build_actuals(
+                            op.arg_start,
+                            op.arg_len,
+                            args,
+                            @work_origins[..],
+                            $origin_len,
+                            @work_fields[..],
+                            $field_len,
+                            proj_pool,
+                            proj_used,
+                            mach_off,
+                            actuals_scratch,
+                            status,
+                            0u64
+                        );
+                        let act_len: u64 = match op.arg_len <= actuals_scratch.length {
+                            true -> op.arg_len,
+                            false -> actuals_scratch.length
+                        };
+                        match op.callback_len > 0u64 {
+                            true ->
+                                step_callbacks(
+                                    callbacks,
+                                    op.callback_start,
+                                    op.callback_len,
+                                    machines,
+                                    summaries,
+                                    has_summary,
+                                    mach.machine_id,
+                                    op.operation_id,
+                                    mach.param_len,
+                                    task_offset,
+                                    @actuals_scratch[..act_len],
+                                    @work_live[..],
+                                    $live_len,
+                                    @work_pools[..],
+                                    $pool_len,
+                                    proj_pool,
+                                    proj_used,
+                                    out_live,
+                                    out_live_used,
+                                    temp_live,
+                                    out_sites,
+                                    site_start,
+                                    site_len,
+                                    has_handlers,
+                                    status,
+                                    0u64
+                                ),
+                            false -> {
+                                let pure_ok: bool8 = op.pure_callback_ok && ($live_len == 0u64 || op.pure_callback_holds_tokens_ok) && !tail_args_carry_token(
+                                    mach,
+                                    places,
+                                    args,
+                                    op.arg_start,
+                                    op.arg_len,
+                                    type_rows,
+                                    carries_table,
+                                    0u64
+                                );
+                                match pure_ok {
+                                    true -> {},
+                                    false ->
+                                        |fb|::emit_snapshot_site(
+                                            mach.machine_id,
+                                            op.operation_id,
+                                            |fs|::ACTION_UNKNOWN,
+                                            |tw|::TARGET_ROLE_ANY,
+                                            |fs|::unknown_path(),
+                                            @work_live[..],
+                                            $live_len,
+                                            false,
+                                            out_live,
+                                            out_live_used,
+                                            out_sites,
+                                            site_start,
+                                            site_len,
+                                            @proj_pool[..],
+                                            status
+                                        )
+                                };
+                            }
+                        };
+                        degrade_actuals_occupancy(@actuals_scratch[..], act_len, work_occupancy, $occ_len, 0u64);
+                        consume_args_range(work_live, live_len, args, op.arg_start, op.arg_len, type_rows, 0u64);
+                    },
+                    op.op_kind == |fs|::FLOW_OP_MOVE_OR_BORROW && op.arg_len > 0u64 && op.arg_start < args.length -> {
+                        let src_arg: |fs|::FlowStructuralArg = args[op.arg_start];
+                        has_origin = true;
+                        origin_val = |fb|::project_arg_origin(
+                            @work_origins[..],
+                            $origin_len,
+                            @work_fields[..],
+                            $field_len,
+                            proj_pool,
+                            proj_used,
+                            mach_off,
+                            src_arg,
+                            status
+                        );
+                        |fb|::consume_arg_tokens(work_live, live_len, src_arg, type_rows);
+                    },
+                    op.op_kind == |fs|::FLOW_OP_LEAF_COPY && op.arg_len > 0u64 && op.arg_start < args.length -> {
+                        has_origin = true;
+                        origin_val = |fb|::project_arg_origin(
+                            @work_origins[..],
+                            $origin_len,
+                            @work_fields[..],
+                            $field_len,
+                            proj_pool,
+                            proj_used,
+                            mach_off,
+                            args[op.arg_start],
+                            status
+                        );
+                    },
+                    op.op_kind == |fs|::FLOW_OP_MOVE_FIELD && op.arg_len > 0u64 && op.arg_start < args.length -> {
+                        let src_arg: |fs|::FlowStructuralArg = args[op.arg_start];
+                        has_origin = true;
+                        origin_val = |fb|::project_arg_origin(
+                            @work_origins[..],
+                            $origin_len,
+                            @work_fields[..],
+                            $field_len,
+                            proj_pool,
+                            proj_used,
+                            mach_off,
+                            src_arg,
+                            status
+                        );
+                        let moved: |fc|::TokenKindList = |fc|::token_kinds_for_type(type_rows, op.result_type_id);
+                        match moved.count > 0u8 {
+                            true -> |fs|::retain_live_drop_place(work_live, live_len, src_arg.place_id, false, moved),
+                            false -> {}
+                        };
+                    },
+                    op.op_kind == |fs|::FLOW_OP_DECOMPOSE && op.arg_len > 0u64 && op.arg_start < args.length ->
+                        |fb|::consume_arg_tokens(work_live, live_len, args[op.arg_start], type_rows),
+                    op.op_kind == |fs|::FLOW_OP_STORE_FIELD && op.arg_len > 0u64 && op.arg_start < args.length -> {
+                        let val_arg: |fs|::FlowStructuralArg = args[op.arg_start];
+                        let val_type: u64 = place_type_id(mach, places, val_arg.place_id);
+                        let val_carries: bool8 = place_has_live_token(@work_live[..], $live_len, val_arg.place_id, 0u64) || |fc|::carries_token_lookup(
+                            type_rows,
+                            carries_table,
+                            val_type
+                        );
+                        let val_orig: |tw|::PlacePath = |fb|::project_arg_origin(
+                            @work_origins[..],
+                            $origin_len,
+                            @work_fields[..],
+                            $field_len,
+                            proj_pool,
+                            proj_used,
+                            mach_off,
+                            val_arg,
+                            status
+                        );
+                        match val_carries && (place_is_parameter(mach, places, op.dest_place_id) || op.dest_has_referent) {
+                            true -> {
+                                |fs|::degrade_occupancy_for(work_occupancy, $occ_len, val_orig);
+                                |fb|::emit_snapshot_site(
+                                    mach.machine_id,
+                                    op.operation_id,
+                                    |fs|::ACTION_STORE,
+                                    |tw|::TARGET_ROLE_ANY,
+                                    |fs|::unknown_path(),
+                                    @work_live[..],
+                                    $live_len,
+                                    false,
+                                    out_live,
+                                    out_live_used,
+                                    out_sites,
+                                    site_start,
+                                    site_len,
+                                    @proj_pool[..],
+                                    status
+                                );
+                            },
+                            false ->
+                                match op.dest_path_empty && !op.has_field && val_arg.access_kind == |fs|::ACCESS_OWNED {
+                                    true -> {
+                                        |fb|::consume_arg_tokens(work_live, live_len, val_arg, type_rows);
+                                        |fs|::bind_origin(work_origins, origin_len, op.dest_place_id, val_orig, status);
+                                        let dest_type: u64 = place_type_id(mach, places, op.dest_place_id);
+                                        |fs|::retain_live_drop_place(work_live, live_len, op.dest_place_id, true, |fc|::empty_token_kinds());
+                                        |fs|::push_tokens_for_owner(
+                                            work_live,
+                                            live_len,
+                                            type_rows,
+                                            dest_type,
+                                            op.dest_place_id,
+                                            val_orig,
+                                            @proj_pool[..],
+                                            status
+                                        );
+                                    },
+                                    false -> |fs|::degrade_occupancy_for(work_occupancy, $occ_len, val_orig)
+                                }
+                        };
+                    },
+                    op.op_kind == |fs|::FLOW_OP_TRAPPING_INT ->
+                        |fb|::emit_snapshot_site(
+                            mach.machine_id,
+                            op.operation_id,
+                            |fs|::ACTION_CRASH,
+                            |tw|::TARGET_ROLE_ANY,
+                            |fs|::unknown_path(),
+                            @work_live[..],
+                            $live_len,
+                            false,
+                            out_live,
+                            out_live_used,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            @proj_pool[..],
+                            status
+                        ),
+                    op.op_kind == |fs|::FLOW_OP_OTHER || op.op_kind == |fs|::FLOW_OP_ESTABLISH_RECORD || op.op_kind == |fs|::FLOW_OP_ESTABLISH_LOCAL || op.op_kind == |fs|::FLOW_OP_MOVE_OR_BORROW || op.op_kind == |fs|::FLOW_OP_LEAF_COPY || op.op_kind == |fs|::FLOW_OP_MOVE_FIELD || op.op_kind == |fs|::FLOW_OP_DECOMPOSE || op.op_kind == |fs|::FLOW_OP_STORE_FIELD -> {},
+                    _ -> {
+                        $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                    }
+                };
+                match op.suspension_crossing {
+                    true ->
+                        |fb|::emit_snapshot_site(
+                            mach.machine_id,
+                            op.operation_id,
+                            |fs|::ACTION_SUSPEND,
+                            |tw|::TARGET_ROLE_ANY,
+                            |fs|::unknown_path(),
+                            @work_live[..],
+                            $live_len,
+                            false,
+                            out_live,
+                            out_live_used,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            @proj_pool[..],
+                            status
+                        ),
+                    false -> {}
+                };
+                match op.result_place_id != 0u64 {
+                    true -> {
+                        match op.op_kind != |fs|::FLOW_OP_ESTABLISH_LOCAL {
+                            true -> {
+                                let res_kinds: |fc|::TokenKindList = |fc|::token_kinds_for_type(type_rows, op.result_type_id);
+                                match res_kinds.count > 0u8 {
+                                    true -> {
+                                        let tok_res: |tw|::PlacePath = match has_origin {
+                                            true -> origin_val,
+                                            false -> |fs|::unknown_path()
+                                        };
+                                        |fs|::push_tokens_for_owner(
+                                            work_live,
+                                            live_len,
+                                            type_rows,
+                                            op.result_type_id,
+                                            op.result_place_id,
+                                            tok_res,
+                                            @proj_pool[..],
+                                            status
+                                        );
+                                        |fb|::emit_snapshot_site(
+                                            mach.machine_id,
+                                            op.operation_id,
+                                            |fs|::ACTION_LOCAL,
+                                            |tw|::TARGET_ROLE_ANY,
+                                            |fs|::unknown_path(),
+                                            @work_live[..],
+                                            $live_len,
+                                            false,
+                                            out_live,
+                                            out_live_used,
+                                            out_sites,
+                                            site_start,
+                                            site_len,
+                                            @proj_pool[..],
+                                            status
+                                        );
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        match has_origin {
+                            true -> |fs|::bind_origin(work_origins, origin_len, op.result_place_id, origin_val, status),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                step_operations(
+                    mach_idx,
+                    machines,
+                    places,
+                    type_rows,
+                    carries_table,
+                    ops,
+                    op_cursor + 1u64,
+                    op_limit,
+                    args,
+                    callbacks,
+                    boundaries,
+                    boundary_params,
+                    pending_bodies,
+                    imported_summaries,
+                    summaries,
+                    has_summary,
+                    machine_offsets,
+                    task_offset,
+                    proj_pool,
+                    proj_used,
+                    work_live,
+                    live_len,
+                    work_origins,
+                    origin_len,
+                    work_fields,
+                    field_len,
+                    work_pools,
+                    pool_len,
+                    work_occupancy,
+                    occ_len,
+                    temp_live,
+                    actuals_scratch,
+                    out_live,
+                    out_live_used,
+                    out_sites,
+                    site_start,
+                    site_len,
+                    has_handlers,
+                    next_field_seq,
+                    status,
+                    last_op_id
+                )
+            }
+        }
+    }
+
+    machine place_has_live_token(
+        live: @[|fs|::FlowLiveToken],
+        len: u64,
+        place_id: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= len
+        terminates by len - offset {
+        transition offset >= len || len > live.length {
+            true -> false,
+            false ->
+                match live[offset].place_id == place_id {
+                    true -> true,
+                    false -> place_has_live_token(live, len, place_id, offset + 1u64)
+                }
+        }
+    }
+
+    machine step_edges(
+        mach_idx: u64,
+        machines: @[|fs|::FlowMachineRow],
+        places: @[|fs|::FlowPlaceRow],
+        type_rows: @[|fc|::FlowTypeRow],
+        edges: @[|fs|::FlowEdgeRow],
+        edge_cursor: u64,
+        edge_limit: u64,
+        cleanups: @[|fs|::FlowCleanupRow],
+        summaries: @[|fs|::FlowSummaryMeta],
+        has_summary: @[bool8],
+        machine_offsets: @[u64],
+        task_offset: u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        entry_metas: @mutable [|fs|::FlowBlockEntryMeta],
+        entry_live: @mutable [|fs|::FlowLiveToken],
+        entry_origins: @mutable [|fs|::FlowOriginEntry],
+        entry_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+        live_cap: u64,
+        origin_cap: u64,
+        occ_cap: u64,
+        work_live: @[|fs|::FlowLiveToken],
+        live_len: u64,
+        work_origins: @[|fs|::FlowOriginEntry],
+        origin_len: u64,
+        work_pools: @[|fs|::FlowTaskPoolEntry],
+        pool_len: u64,
+        work_occupancy: @[|fs|::FlowOccupancyEntry],
+        occ_len: u64,
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        actuals_scratch: @mutable [|tw|::PlacePath],
+        pending_queue: @mutable [u64],
+        q_len: @mutable u64,
+        out_live: @mutable [|fs|::FlowLiveToken],
+        out_live_used: @mutable u64,
+        out_sites: @mutable [|fs|::FlowSite],
+        site_start: u64,
+        site_len: @mutable u64,
+        has_handlers: @mutable bool8,
+        last_op_id: u64,
+        status: @mutable u8
+    )
+        requires mach_idx < machines.length && mach_idx < machine_offsets.length
+        requires edge_cursor <= edge_limit && edge_limit <= edges.length
+        terminates by edge_limit - edge_cursor {
+        transition edge_cursor >= edge_limit || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false -> {
+                let mach: |fs|::FlowMachineRow = machines[mach_idx];
+                let edge: |fs|::FlowEdgeRow = edges[edge_cursor];
+                run_cleanups(
+                    cleanups,
+                    edge.cleanup_start,
+                    edge.cleanup_len,
+                    machines,
+                    summaries,
+                    has_summary,
+                    mach.machine_id,
+                    last_op_id,
+                    mach.param_len,
+                    machine_offsets[mach_idx],
+                    task_offset,
+                    work_origins,
+                    origin_len,
+                    work_live,
+                    live_len,
+                    work_pools,
+                    pool_len,
+                    proj_pool,
+                    proj_used,
+                    actuals_scratch,
+                    out_live,
+                    out_live_used,
+                    temp_live,
+                    out_sites,
+                    site_start,
+                    site_len,
+                    has_handlers,
+                    status,
+                    0u64
+                );
+                match edge.is_back_edge && !mach.termination_guaranteed && !mach.has_ranked_scc {
+                    true ->
+                        |fb|::emit_snapshot_site(
+                            mach.machine_id,
+                            last_op_id,
+                            |fs|::ACTION_BACK_EDGE,
+                            |tw|::TARGET_ROLE_ANY,
+                            |fs|::unknown_path(),
+                            work_live,
+                            live_len,
+                            false,
+                            out_live,
+                            out_live_used,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            @proj_pool[..],
+                            status
+                        ),
+                    false -> {}
+                };
+                match edge.target_block_idx < mach.block_len && edge.target_block_idx < entry_metas.length {
+                    false -> {
+                        $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                    },
+                    true -> {
+                        let dst: u64 = edge.target_block_idx;
+                        let live_mul: CheckedOffset = checked_mul_within(dst, live_cap, entry_live.length);
+                        let origin_mul: CheckedOffset = checked_mul_within(dst, origin_cap, entry_origins.length);
+                        let occ_mul: CheckedOffset = checked_mul_within(dst, occ_cap, entry_occupancy.length);
+                        let live_base: u64 = live_mul.value;
+                        let origin_base: u64 = origin_mul.value;
+                        let occ_base: u64 = occ_mul.value;
+                        let join_bounds_ok: bool8 = live_mul.ok && origin_mul.ok && occ_mul.ok && live_base <= entry_live.length && live_cap <= entry_live.length - live_base
+                            && origin_base <= entry_origins.length && origin_cap <= entry_origins.length - origin_base && occ_base <= entry_occupancy.length
+                            && occ_cap <= entry_occupancy.length - occ_base && live_len <= work_live.length && origin_len <= work_origins.length
+                            && occ_len <= work_occupancy.length;
+                        match join_bounds_ok {
+                            false -> {
+                                $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                            },
+                            true -> {
+                                mutable target_meta: |fs|::FlowBlockEntryMeta = entry_metas[dst];
+                                let changed: bool8 = join_block_entry(
+                                    @mutable target_meta,
+                                    entry_live,
+                                    entry_origins,
+                                    entry_occupancy,
+                                    live_base,
+                                    live_cap,
+                                    origin_base,
+                                    origin_cap,
+                                    occ_base,
+                                    occ_cap,
+                                    work_live,
+                                    live_len,
+                                    work_origins,
+                                    origin_len,
+                                    work_occupancy,
+                                    occ_len,
+                                    @proj_pool[..],
+                                    status
+                                );
+                                entry_metas[dst] = target_meta;
+                                match changed {
+                                    true ->
+                                        match $q_len < pending_queue.length {
+                                            false -> {
+                                                $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                                            },
+                                            true -> {
+                                                pending_queue[$q_len] = dst;
+                                                $q_len = $q_len + 1u64;
+                                            }
+                                        },
+                                    false -> {}
+                                };
+                            }
+                        };
+                    }
+                };
+                step_edges(
+                    mach_idx,
+                    machines,
+                    places,
+                    type_rows,
+                    edges,
+                    edge_cursor + 1u64,
+                    edge_limit,
+                    cleanups,
+                    summaries,
+                    has_summary,
+                    machine_offsets,
+                    task_offset,
+                    proj_pool,
+                    proj_used,
+                    entry_metas,
+                    entry_live,
+                    entry_origins,
+                    entry_occupancy,
+                    live_cap,
+                    origin_cap,
+                    occ_cap,
+                    work_live,
+                    live_len,
+                    work_origins,
+                    origin_len,
+                    work_pools,
+                    pool_len,
+                    work_occupancy,
+                    occ_len,
+                    temp_live,
+                    actuals_scratch,
+                    pending_queue,
+                    q_len,
+                    out_live,
+                    out_live_used,
+                    out_sites,
+                    site_start,
+                    site_len,
+                    has_handlers,
+                    last_op_id,
+                    status
+                )
+            }
+        }
+    }
+
+    machine run_worklist(
+        mach_idx: u64,
+        machines: @[|fs|::FlowMachineRow],
+        places: @[|fs|::FlowPlaceRow],
+        type_rows: @[|fc|::FlowTypeRow],
+        carries_table: @[bool8],
+        blocks: @[|fs|::FlowBlockRow],
+        ops: @[|fs|::FlowOpRow],
+        args: @[|fs|::FlowStructuralArg],
+        edges: @[|fs|::FlowEdgeRow],
+        cleanups: @[|fs|::FlowCleanupRow],
+        callbacks: @[u64],
+        boundaries: @[|fs|::FlowBoundaryRow],
+        boundary_params: @[u64],
+        pending_bodies: @[u64],
+        imported_summaries: @[|fs|::FlowSummaryMeta],
+        summaries: @[|fs|::FlowSummaryMeta],
+        has_summary: @[bool8],
+        machine_offsets: @[u64],
+        task_offset: u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        entry_metas: @mutable [|fs|::FlowBlockEntryMeta],
+        entry_live: @mutable [|fs|::FlowLiveToken],
+        entry_origins: @mutable [|fs|::FlowOriginEntry],
+        entry_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+        live_cap: u64,
+        origin_cap: u64,
+        occ_cap: u64,
+        work_live: @mutable [|fs|::FlowLiveToken],
+        work_origins: @mutable [|fs|::FlowOriginEntry],
+        work_fields: @mutable [|fs|::FlowFieldEntry],
+        work_pools: @mutable [|fs|::FlowTaskPoolEntry],
+        work_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        actuals_scratch: @mutable [|tw|::PlacePath],
+        pending_queue: @mutable [u64],
+        q_len: @mutable u64,
+        out_live: @mutable [|fs|::FlowLiveToken],
+        out_live_used: @mutable u64,
+        out_sites: @mutable [|fs|::FlowSite],
+        site_start: u64,
+        site_len: @mutable u64,
+        has_handlers: @mutable bool8,
+        has_ret_origin: @mutable bool8,
+        ret_origin: @mutable |tw|::PlacePath,
+        has_ret_pool: @mutable bool8,
+        ret_pool: @mutable |tw|::PlacePath,
+        next_field_seq: @mutable u64,
+        status: @mutable u8,
+        remaining_steps: u64
+    )
+        requires mach_idx < machines.length && mach_idx < machine_offsets.length
+        terminates by remaining_steps {
+        transition $q_len == 0u64 || $status != |fs|::FLOW_STATUS_OK {
+            true -> {},
+            false ->
+                match remaining_steps == 0u64 || $q_len > pending_queue.length {
+                    true -> {
+                        $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                    },
+                    false -> {
+                        $q_len = $q_len - 1u64;
+                        let blk_idx: u64 = pending_queue[$q_len];
+                        let mach: |fs|::FlowMachineRow = machines[mach_idx];
+                        match blk_idx < mach.block_len && blk_idx < entry_metas.length && mach.block_start <= blocks.length && blk_idx < blocks.length - mach.block_start {
+                            false -> {
+                                $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                            },
+                            true -> {
+                                process_worklist_block(
+                                    mach_idx,
+                                    blk_idx,
+                                    machines,
+                                    places,
+                                    type_rows,
+                                    carries_table,
+                                    blocks,
+                                    ops,
+                                    args,
+                                    edges,
+                                    cleanups,
+                                    callbacks,
+                                    boundaries,
+                                    boundary_params,
+                                    pending_bodies,
+                                    imported_summaries,
+                                    summaries,
+                                    has_summary,
+                                    machine_offsets,
+                                    task_offset,
+                                    proj_pool,
+                                    proj_used,
+                                    entry_metas,
+                                    entry_live,
+                                    entry_origins,
+                                    entry_occupancy,
+                                    live_cap,
+                                    origin_cap,
+                                    occ_cap,
+                                    work_live,
+                                    work_origins,
+                                    work_fields,
+                                    work_pools,
+                                    work_occupancy,
+                                    temp_live,
+                                    actuals_scratch,
+                                    pending_queue,
+                                    q_len,
+                                    out_live,
+                                    out_live_used,
+                                    out_sites,
+                                    site_start,
+                                    site_len,
+                                    has_handlers,
+                                    has_ret_origin,
+                                    ret_origin,
+                                    has_ret_pool,
+                                    ret_pool,
+                                    next_field_seq,
+                                    status
+                                );
+                                run_worklist(
+                                    mach_idx,
+                                    machines,
+                                    places,
+                                    type_rows,
+                                    carries_table,
+                                    blocks,
+                                    ops,
+                                    args,
+                                    edges,
+                                    cleanups,
+                                    callbacks,
+                                    boundaries,
+                                    boundary_params,
+                                    pending_bodies,
+                                    imported_summaries,
+                                    summaries,
+                                    has_summary,
+                                    machine_offsets,
+                                    task_offset,
+                                    proj_pool,
+                                    proj_used,
+                                    entry_metas,
+                                    entry_live,
+                                    entry_origins,
+                                    entry_occupancy,
+                                    live_cap,
+                                    origin_cap,
+                                    occ_cap,
+                                    work_live,
+                                    work_origins,
+                                    work_fields,
+                                    work_pools,
+                                    work_occupancy,
+                                    temp_live,
+                                    actuals_scratch,
+                                    pending_queue,
+                                    q_len,
+                                    out_live,
+                                    out_live_used,
+                                    out_sites,
+                                    site_start,
+                                    site_len,
+                                    has_handlers,
+                                    has_ret_origin,
+                                    ret_origin,
+                                    has_ret_pool,
+                                    ret_pool,
+                                    next_field_seq,
+                                    status,
+                                    remaining_steps - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine merge_return_origin_pool(
+        returned: |tw|::PlacePath,
+        r_pool: |tw|::PlacePath,
+        task_offset: u64,
+        projections: @[|tw|::Projection],
+        has_ret_origin: @mutable bool8,
+        ret_origin: @mutable |tw|::PlacePath,
+        has_ret_pool: @mutable bool8,
+        ret_pool: @mutable |tw|::PlacePath
+    ) {
+        match returned.root >= task_offset || r_pool.root != |tw|::UNKNOWN_ROOT {
+            false -> {},
+            true -> {
+                match $has_ret_origin {
+                    false -> {
+                        $has_ret_origin = true;
+                        $ret_origin = returned;
+                    },
+                    true ->
+                        match !|fs|::path_exact_equal($ret_origin, returned, projections) {
+                            true -> {
+                                $ret_origin = |fs|::unknown_path();
+                            },
+                            false -> {}
+                        }
+                };
+                match r_pool.root != |tw|::UNKNOWN_ROOT {
+                    false ->
+                        match $has_ret_pool {
+                            true -> {
+                                $ret_pool = |fs|::unknown_path();
+                            },
+                            false -> {}
+                        },
+                    true ->
+                        match $has_ret_pool {
+                            false -> {
+                                $has_ret_pool = true;
+                                $ret_pool = r_pool;
+                            },
+                            true ->
+                                match !|fs|::path_exact_equal($ret_pool, r_pool, projections) {
+                                    true -> {
+                                        $ret_pool = |fs|::unknown_path();
+                                    },
+                                    false -> {}
+                                }
+                        }
+                };
+            }
+        }
+    }
+
+    machine process_worklist_block(
+        mach_idx: u64,
+        blk_idx: u64,
+        machines: @[|fs|::FlowMachineRow],
+        places: @[|fs|::FlowPlaceRow],
+        type_rows: @[|fc|::FlowTypeRow],
+        carries_table: @[bool8],
+        blocks: @[|fs|::FlowBlockRow],
+        ops: @[|fs|::FlowOpRow],
+        args: @[|fs|::FlowStructuralArg],
+        edges: @[|fs|::FlowEdgeRow],
+        cleanups: @[|fs|::FlowCleanupRow],
+        callbacks: @[u64],
+        boundaries: @[|fs|::FlowBoundaryRow],
+        boundary_params: @[u64],
+        pending_bodies: @[u64],
+        imported_summaries: @[|fs|::FlowSummaryMeta],
+        summaries: @[|fs|::FlowSummaryMeta],
+        has_summary: @[bool8],
+        machine_offsets: @[u64],
+        task_offset: u64,
+        proj_pool: @mutable [|tw|::Projection],
+        proj_used: @mutable u64,
+        entry_metas: @mutable [|fs|::FlowBlockEntryMeta],
+        entry_live: @mutable [|fs|::FlowLiveToken],
+        entry_origins: @mutable [|fs|::FlowOriginEntry],
+        entry_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+        live_cap: u64,
+        origin_cap: u64,
+        occ_cap: u64,
+        work_live: @mutable [|fs|::FlowLiveToken],
+        work_origins: @mutable [|fs|::FlowOriginEntry],
+        work_fields: @mutable [|fs|::FlowFieldEntry],
+        work_pools: @mutable [|fs|::FlowTaskPoolEntry],
+        work_occupancy: @mutable [|fs|::FlowOccupancyEntry],
+        temp_live: @mutable [|fs|::FlowLiveToken],
+        actuals_scratch: @mutable [|tw|::PlacePath],
+        pending_queue: @mutable [u64],
+        q_len: @mutable u64,
+        out_live: @mutable [|fs|::FlowLiveToken],
+        out_live_used: @mutable u64,
+        out_sites: @mutable [|fs|::FlowSite],
+        site_start: u64,
+        site_len: @mutable u64,
+        has_handlers: @mutable bool8,
+        has_ret_origin: @mutable bool8,
+        ret_origin: @mutable |tw|::PlacePath,
+        has_ret_pool: @mutable bool8,
+        ret_pool: @mutable |tw|::PlacePath,
+        next_field_seq: @mutable u64,
+        status: @mutable u8
+    )
+        requires mach_idx < machines.length && mach_idx < machine_offsets.length
+        requires blk_idx < entry_metas.length && machines[mach_idx].block_start <=
+        blocks.length
+        requires blk_idx <
+        blocks.length - machines[mach_idx].block_start {
+        let mach: |fs|::FlowMachineRow = machines[mach_idx];
+        let blk: |fs|::FlowBlockRow = blocks[mach.block_start + blk_idx];
+        mutable live_len: u64 = 0u64;
+        mutable origin_len: u64 = 0u64;
+        mutable field_len: u64 = 0u64;
+        mutable pool_len: u64 = 0u64;
+        mutable occ_len: u64 = 0u64;
+        load_block_state(
+            entry_metas[blk_idx],
+            @entry_live[..],
+            @entry_origins[..],
+            @entry_occupancy[..],
+            work_live,
+            @mutable live_len,
+            work_origins,
+            @mutable origin_len,
+            work_occupancy,
+            @mutable occ_len,
+            status
+        );
+        mutable last_op_id: u64 = |fs|::first_operation_id(mach, blocks, ops);
+        let op_start: u64 = blk.op_start;
+        let op_len: u64 = blk.op_len;
+        let edge_start: u64 = blk.edge_start;
+        let edge_len: u64 = blk.edge_len;
+        match $status == |fs|::FLOW_STATUS_OK && op_start <= ops.length && op_len <= ops.length - op_start {
+            false -> {
+                match $status == |fs|::FLOW_STATUS_OK {
+                    true -> {
+                        $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                    },
+                    false -> {}
+                };
+            },
+            true -> {
+                let op_limit: u64 = op_start + op_len;
+                step_operations(
+                    mach_idx,
+                    machines,
+                    places,
+                    type_rows,
+                    carries_table,
+                    ops,
+                    op_start,
+                    op_limit,
+                    args,
+                    callbacks,
+                    boundaries,
+                    boundary_params,
+                    pending_bodies,
+                    imported_summaries,
+                    summaries,
+                    has_summary,
+                    machine_offsets,
+                    task_offset,
+                    proj_pool,
+                    proj_used,
+                    work_live,
+                    @mutable live_len,
+                    work_origins,
+                    @mutable origin_len,
+                    work_fields,
+                    @mutable field_len,
+                    work_pools,
+                    @mutable pool_len,
+                    work_occupancy,
+                    @mutable occ_len,
+                    temp_live,
+                    actuals_scratch,
+                    out_live,
+                    out_live_used,
+                    out_sites,
+                    site_start,
+                    site_len,
+                    has_handlers,
+                    next_field_seq,
+                    status,
+                    @mutable last_op_id
+                );
+                match {
+                    blk.term_kind == |fs|::FLOW_TERM_CRASH_TRAP ->
+                        |fb|::emit_snapshot_site(
+                            mach.machine_id,
+                            last_op_id,
+                            |fs|::ACTION_CRASH,
+                            |tw|::TARGET_ROLE_ANY,
+                            |fs|::unknown_path(),
+                            @work_live[..],
+                            live_len,
+                            false,
+                            out_live,
+                            out_live_used,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            @proj_pool[..],
+                            status
+                        ),
+                    blk.term_kind == |fs|::FLOW_TERM_CRASH_ABORT ->
+                        |fb|::emit_snapshot_site(
+                            mach.machine_id,
+                            last_op_id,
+                            |fs|::ACTION_ABORT,
+                            |tw|::TARGET_ROLE_ANY,
+                            |fs|::unknown_path(),
+                            @work_live[..],
+                            live_len,
+                            false,
+                            out_live,
+                            out_live_used,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            @proj_pool[..],
+                            status
+                        ),
+                    blk.term_kind == |fs|::FLOW_TERM_RETURN_STRUCTURAL -> {
+                        let returned: |tw|::PlacePath = |fb|::resolve_place_origin(
+                            @work_origins[..],
+                            origin_len,
+                            machine_offsets[mach_idx],
+                            blk.term_return_place
+                        );
+                        let r_pool: |tw|::PlacePath = |fb|::lookup_task_pool(@work_pools[..], pool_len, returned, @proj_pool[..]);
+                        merge_return_origin_pool(returned, r_pool, task_offset, @proj_pool[..], has_ret_origin, ret_origin, has_ret_pool, ret_pool);
+                    },
+                    blk.term_kind == |fs|::FLOW_TERM_NONE || blk.term_kind == |fs|::FLOW_TERM_JUMP || blk.term_kind == |fs|::FLOW_TERM_RETURN || blk.term_kind == |fs|::FLOW_TERM_INVOKE_MACHINE || blk.term_kind == |fs|::FLOW_TERM_INVOKE_BOUNDARY -> {},
+                    _ -> {
+                        $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                    }
+                };
+                match blk.term_kind == |fs|::FLOW_TERM_RETURN || blk.term_kind == |fs|::FLOW_TERM_RETURN_STRUCTURAL {
+                    true ->
+                        run_cleanups(
+                            cleanups,
+                            blk.cleanup_start,
+                            blk.cleanup_len,
+                            machines,
+                            summaries,
+                            has_summary,
+                            mach.machine_id,
+                            last_op_id,
+                            mach.param_len,
+                            machine_offsets[mach_idx],
+                            task_offset,
+                            @work_origins[..],
+                            origin_len,
+                            @work_live[..],
+                            live_len,
+                            @work_pools[..],
+                            pool_len,
+                            proj_pool,
+                            proj_used,
+                            actuals_scratch,
+                            out_live,
+                            out_live_used,
+                            temp_live,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            has_handlers,
+                            status,
+                            0u64
+                        ),
+                    false -> {}
+                };
+                match edge_start <= edges.length && edge_len <= edges.length - edge_start {
+                    false -> {
+                        $status = |fs|::FLOW_STATUS_INVALID_CFG;
+                    },
+                    true ->
+                        step_edges(
+                            mach_idx,
+                            machines,
+                            places,
+                            type_rows,
+                            edges,
+                            edge_start,
+                            edge_start + edge_len,
+                            cleanups,
+                            summaries,
+                            has_summary,
+                            machine_offsets,
+                            task_offset,
+                            proj_pool,
+                            proj_used,
+                            entry_metas,
+                            entry_live,
+                            entry_origins,
+                            entry_occupancy,
+                            live_cap,
+                            origin_cap,
+                            occ_cap,
+                            @work_live[..],
+                            live_len,
+                            @work_origins[..],
+                            origin_len,
+                            @work_pools[..],
+                            pool_len,
+                            @work_occupancy[..],
+                            occ_len,
+                            temp_live,
+                            actuals_scratch,
+                            pending_queue,
+                            q_len,
+                            out_live,
+                            out_live_used,
+                            out_sites,
+                            site_start,
+                            site_len,
+                            has_handlers,
+                            last_op_id,
+                            status
+                        )
+                };
+            }
+        }
+    }
+}

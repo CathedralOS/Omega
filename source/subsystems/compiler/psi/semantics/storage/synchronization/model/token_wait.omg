@@ -202,7 +202,7 @@ machine local_rule(
                                 true -> TOKEN_ESCAPE,
                                 false ->
                                     match token.kind == INTERRUPT_MASK_GUARD && (token.may_block || token.may_suspend || token.internal_suspend
-                                            || token.internal_wait_wake) {
+                                            || token.internal_wait_wake || token.internal_wait) {
                                         true -> MASKED_BLOCKING,
                                         false ->
                                             match token.internal_wait_wake && !is_task_obligation(token.kind) {

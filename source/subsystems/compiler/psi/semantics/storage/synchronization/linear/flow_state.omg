@@ -1,0 +1,1154 @@
+// Shared data records, caller-owned dynamic slab state, and sorted set/map
+// operations for PSI-05 linear-token CFG flow analysis (`flow.rs` / `flow_body.rs`).
+// Zero `[T; MAX_*]` fixed-capacity arrays; every slab overflow fails closed with
+// `FLOW_STATUS_CAPACITY_EXHAUSTED`.
+
+use {sync_model}/token_wait.omg as tw;
+use flow_classification.omg as fc;
+
+// Flow analyzer status codes.
+public const FLOW_STATUS_OK: u8 = 0u8;
+public const FLOW_STATUS_CAPACITY_EXHAUSTED: u8 = 1u8;
+public const FLOW_STATUS_INVALID_CFG: u8 = 2u8;
+
+// Flow site action tags mirroring `model::Action`.
+public const ACTION_LOCAL: u8 = 0u8;
+public const ACTION_WAIT: u8 = 1u8;
+public const ACTION_CALLBACK: u8 = 2u8;
+public const ACTION_STORE: u8 = 3u8;
+public const ACTION_BLOCK: u8 = 4u8;
+public const ACTION_SUSPEND: u8 = 5u8;
+public const ACTION_INTERNAL_PARK: u8 = 6u8;
+public const ACTION_INTERNAL_WAIT_WAKE: u8 = 7u8;
+public const ACTION_CRASH: u8 = 8u8;
+public const ACTION_ABORT: u8 = 9u8;
+public const ACTION_BACK_EDGE: u8 = 10u8;
+public const ACTION_RANKED: u8 = 11u8;
+public const ACTION_FOREIGN: u8 = 12u8;
+public const ACTION_MISSING_IMPORT: u8 = 13u8;
+public const ACTION_UNKNOWN: u8 = 14u8;
+
+// Flow operation tags covering `flow_body.rs` operation dispatch.
+public const FLOW_OP_OTHER: u8 = 0u8;
+public const FLOW_OP_CALL_MACHINE: u8 = 1u8;
+public const FLOW_OP_CALL_BOUNDARY: u8 = 2u8;
+public const FLOW_OP_CALLBACK_CALL: u8 = 3u8;
+public const FLOW_OP_MOVE_OR_BORROW: u8 = 4u8;
+public const FLOW_OP_LEAF_COPY: u8 = 5u8;
+public const FLOW_OP_MOVE_FIELD: u8 = 6u8;
+public const FLOW_OP_DECOMPOSE: u8 = 7u8;
+public const FLOW_OP_STORE_FIELD: u8 = 8u8;
+public const FLOW_OP_ESTABLISH_RECORD: u8 = 9u8;
+public const FLOW_OP_TRAPPING_INT: u8 = 10u8;
+public const FLOW_OP_ESTABLISH_LOCAL: u8 = 11u8;
+
+// Flow terminator tags covering `flow_body.rs` terminator dispatch.
+public const FLOW_TERM_NONE: u8 = 0u8;
+public const FLOW_TERM_JUMP: u8 = 1u8;
+public const FLOW_TERM_RETURN: u8 = 2u8;
+public const FLOW_TERM_RETURN_STRUCTURAL: u8 = 3u8;
+public const FLOW_TERM_CRASH_TRAP: u8 = 4u8;
+public const FLOW_TERM_CRASH_ABORT: u8 = 5u8;
+public const FLOW_TERM_INVOKE_MACHINE: u8 = 6u8;
+public const FLOW_TERM_INVOKE_BOUNDARY: u8 = 7u8;
+
+// Structural access kinds matching `StructuralAccess`.
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+// Channel slot occupancy lattice (`flow.rs:150-155`).
+public const OCC_UNKNOWN: u8 = 0u8;
+public const OCC_KNOWN_EMPTY: u8 = 1u8;
+public const OCC_KNOWN_FULL: u8 = 2u8;
+
+// Boundary resolution outcomes matching `TokenCall` (`linear.omg:9-12`).
+public const RESOLVE_LOCAL: u8 = 0u8;
+public const RESOLVE_PENDING_PROVIDER: u8 = 1u8;
+public const RESOLVE_IMPORTED: u8 = 2u8;
+public const RESOLVE_UNRESOLVED_IMPORT: u8 = 3u8;
+public const RESOLVE_NONE: u8 = 4u8;
+
+public data FlowPlaceRow [copy] {
+    place_id: u64;
+    type_id: u64;
+    is_parameter: bool8;
+}
+
+public data FlowStructuralArg [copy] {
+    place_id: u64;
+    access_kind: u8;
+    path_start: u64;
+    path_len: u64;
+    tip_owner_tag: u8;
+    tip_type_id: u64;
+    has_referent: bool8;
+}
+
+public data FlowRecordFieldRow [copy] {
+    field_id: u64;
+    place_id: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data FlowCleanupRow [copy] {
+    cleanup_machine_id: u64;
+    subject_place_id: u64;
+}
+
+public data FlowOpRow [copy] {
+    operation_id: u64;
+    op_kind: u8;
+    target_id: u64;
+    result_place_id: u64;
+    result_type_id: u64;
+    arg_start: u64;
+    arg_len: u64;
+    dest_place_id: u64;
+    dest_path_empty: bool8;
+    dest_has_referent: bool8;
+    has_field: bool8;
+    suspension_crossing: bool8;
+    field_start: u64;
+    field_len: u64;
+    callback_start: u64;
+    callback_len: u64;
+    pure_callback_ok: bool8;
+    pure_callback_holds_tokens_ok: bool8;
+}
+
+public data FlowEdgeRow [copy] {
+    target_block_idx: u64;
+    is_back_edge: bool8;
+    arg_start: u64;
+    arg_len: u64;
+    param_start: u64;
+    param_len: u64;
+    cleanup_start: u64;
+    cleanup_len: u64;
+}
+
+public data FlowBlockRow [copy] {
+    block_id: u64;
+    op_start: u64;
+    op_len: u64;
+    term_kind: u8;
+    term_target_id: u64;
+    term_arg_start: u64;
+    term_arg_len: u64;
+    term_return_place: u64;
+    edge_start: u64;
+    edge_len: u64;
+    cleanup_start: u64;
+    cleanup_len: u64;
+}
+
+public data FlowMachineRow [copy] {
+    machine_id: u64;
+    core_op: u8;
+    termination_guaranteed: bool8;
+    has_ranked_scc: bool8;
+    param_start: u64;
+    param_len: u64;
+    place_start: u64;
+    place_len: u64;
+    block_start: u64;
+    block_len: u64;
+    entry_block_idx: u64;
+}
+
+public data FlowBoundaryRow [copy] {
+    boundary_id: u64;
+    task_boundary_kind: u8;
+    worker_machine_id: u64;
+    resolve_kind: u8;
+    resolved_machine_id: u64;
+    imported_summary_idx: u64;
+    may_block: bool8;
+    reaches_wait_wake: bool8;
+    may_suspend: bool8;
+    is_internal_park: bool8;
+    is_step_worker: bool8;
+    is_provider: bool8;
+    is_prepare_activation: bool8;
+    prepare_ready_case: u64;
+    prepare_owner_field: u64;
+    has_trap_crash: bool8;
+    has_sync_entries: bool8;
+    param_start: u64;
+    param_len: u64;
+    pending_body_start: u64;
+    pending_body_len: u64;
+}
+
+public data FlowLiveToken [copy] {
+    place_id: u64;
+    kind: u64;
+    resource: |tw|::PlacePath;
+}
+
+public data FlowOriginEntry [copy] {
+    place_id: u64;
+    origin: |tw|::PlacePath;
+}
+
+public data FlowFieldEntry [copy] {
+    key: |tw|::PlacePath;
+    target: |tw|::PlacePath;
+    sequence: u64;
+}
+
+public data FlowTaskPoolEntry [copy] {
+    task_path: |tw|::PlacePath;
+    pool_path: |tw|::PlacePath;
+}
+
+public data FlowOccupancyEntry [copy] {
+    path: |tw|::PlacePath;
+    state: u8;
+}
+
+public data FlowSite [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    action: u8;
+    wait_role: u64;
+    wait_target: |tw|::PlacePath;
+    live_start: u64;
+    live_len: u64;
+    spawned: bool8;
+}
+
+public data FlowSummaryMeta [copy] {
+    status: u8;
+    input_count: u64;
+    site_start: u64;
+    site_len: u64;
+    has_handlers: bool8;
+    has_returned_origin: bool8;
+    returned_origin: |tw|::PlacePath;
+    has_returned_task_pool: bool8;
+    returned_task_pool: |tw|::PlacePath;
+}
+
+// Describes the caller-owned working slice window for one CFG block state.
+public data FlowRange [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data FlowBlockEntryMeta [copy] {
+    visited: bool8;
+    live: FlowRange;
+    origins: FlowRange;
+    fields: FlowRange;
+    task_pools: FlowRange;
+    occupancy: FlowRange;
+}
+
+public machine unknown_path(
+) -> |tw|::PlacePath {
+    |tw|::PlacePath { root: |tw|::UNKNOWN_ROOT, start: 0u64, length: 0u64 }
+}
+
+public machine root_path(
+    root_index: u64
+) -> |tw|::PlacePath {
+    |tw|::PlacePath { root: root_index, start: 0u64, length: 0u64 }
+}
+
+public machine path_eq(
+    left: |tw|::PlacePath,
+    right: |tw|::PlacePath,
+    projections: @[|tw|::Projection]
+) -> bool8 {
+    match left.root != right.root || left.length != right.length {
+        true -> false,
+        false ->
+            match left.length == 0u64 {
+                true -> true,
+                false -> |tw|::must_equal(left, right, projections)
+            }
+    }
+}
+
+public machine projections_equal_slice(
+    projections: @[|tw|::Projection],
+    left_start: u64,
+    right_start: u64,
+    length: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= length
+    terminates by length - cursor {
+    transition cursor >= length {
+        true -> true,
+        false ->
+            match left_start <= projections.length && cursor < projections.length - left_start && right_start <= projections.length && cursor < projections.length - right_start {
+                false -> false,
+                true -> {
+                    let left_seg: |tw|::Projection = projections[left_start + cursor];
+                    let right_seg: |tw|::Projection = projections[right_start + cursor];
+                    match left_seg.kind == right_seg.kind && left_seg.lower == right_seg.lower && left_seg.upper == right_seg.upper {
+                        false -> false,
+                        true -> projections_equal_slice(projections, left_start, right_start, length, cursor + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine projections_start_with(
+    projections: @[|tw|::Projection],
+    full: |tw|::PlacePath,
+    prefix: |tw|::PlacePath
+) -> bool8 {
+    match full.root != prefix.root || prefix.length > full.length {
+        true -> false,
+        false -> projections_equal_slice(projections, full.start, prefix.start, prefix.length, 0u64)
+    }
+}
+
+public machine path_is_portable_fixed_indices(
+    projections: @[|tw|::Projection],
+    path: |tw|::PlacePath,
+    cursor: u64
+) -> bool8
+    requires cursor <= path.length
+    terminates by path.length - cursor {
+    transition cursor >= path.length {
+        true -> true,
+        false ->
+            match path.start <= projections.length && cursor < projections.length - path.start {
+                false -> false,
+                true -> {
+                    let seg: |tw|::Projection = projections[path.start + cursor];
+                    match seg.kind == |tw|::INDEX && seg.lower == seg.upper {
+                        false -> false,
+                        true -> path_is_portable_fixed_indices(projections, path, cursor + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine path_exact_equal(
+    left: |tw|::PlacePath,
+    right: |tw|::PlacePath,
+    projections: @[|tw|::Projection]
+) -> bool8 {
+    left.root == right.root && left.length == right.length && projections_equal_slice(projections, left.start, right.start, left.length, 0u64)
+}
+
+public machine find_machine_slot(
+    machines: @[FlowMachineRow],
+    machine_id: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= machines.length
+    ensures result <= machines.length
+    terminates by machines.length - cursor {
+    transition cursor >= machines.length {
+        true -> machines.length,
+        false ->
+            match machines[cursor].machine_id == machine_id {
+                true -> cursor,
+                false -> find_machine_slot(machines, machine_id, cursor + 1u64)
+            }
+    }
+}
+
+public machine find_boundary_slot(
+    boundaries: @[FlowBoundaryRow],
+    boundary_id: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= boundaries.length
+    ensures result <= boundaries.length
+    terminates by boundaries.length - cursor {
+    transition cursor >= boundaries.length {
+        true -> boundaries.length,
+        false ->
+            match boundaries[cursor].boundary_id == boundary_id {
+                true -> cursor,
+                false -> find_boundary_slot(boundaries, boundary_id, cursor + 1u64)
+            }
+    }
+}
+
+public machine find_place_row(
+    places: @[FlowPlaceRow],
+    place_start: u64,
+    place_end: u64,
+    place_id: u64
+) -> u64
+    requires place_start <= place_end && place_end <= places.length
+    ensures result <= place_end
+    terminates by place_end - place_start {
+    transition place_start >= place_end {
+        true -> place_end,
+        false ->
+            match places[place_start].place_id == place_id {
+                true -> place_start,
+                false -> find_place_row(places, place_start + 1u64, place_end, place_id)
+            }
+    }
+}
+
+public machine first_operation_id(
+    mach: FlowMachineRow,
+    blocks: @[FlowBlockRow],
+    ops: @[FlowOpRow]
+) -> u64 {
+    match mach.block_start <= blocks.length && mach.block_len <= blocks.length - mach.block_start {
+        true -> scan_blocks(blocks, ops, mach.block_start, mach.block_start + mach.block_len),
+        false -> 1u64
+    }
+
+    machine scan_blocks(
+        blocks: @[FlowBlockRow],
+        ops: @[FlowOpRow],
+        cursor: u64,
+        limit: u64
+    ) -> u64
+        requires cursor <= limit && limit <=
+        blocks.length
+        terminates by limit - cursor {
+        transition cursor >= limit {
+            true -> 1u64,
+            false -> {
+                let blk: FlowBlockRow = blocks[cursor];
+                match blk.op_len > 0u64 && blk.op_start < ops.length {
+                    true -> ops[blk.op_start].operation_id,
+                    false -> scan_blocks(blocks, ops, cursor + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine live_token_eq(
+    left: FlowLiveToken,
+    right: FlowLiveToken,
+    projections: @[|tw|::Projection]
+) -> bool8 {
+    left.place_id == right.place_id && left.kind == right.kind && path_exact_equal(left.resource, right.resource, projections)
+}
+
+public machine contains_live_token(
+    live: @[FlowLiveToken],
+    start: u64,
+    len: u64,
+    needle: FlowLiveToken,
+    projections: @[|tw|::Projection],
+    offset: u64
+) -> bool8
+    requires start <= live.length && len <= live.length - start && offset <= len
+    terminates by len - offset {
+    transition offset >= len {
+        true -> false,
+        false ->
+            match live_token_eq(live[start + offset], needle, projections) {
+                true -> true,
+                false -> contains_live_token(live, start, len, needle, projections, offset + 1u64)
+            }
+    }
+}
+
+public machine find_origin_index(
+    origins: @[FlowOriginEntry],
+    start: u64,
+    len: u64,
+    place_id: u64,
+    offset: u64
+) -> u64
+    requires start <= origins.length && len <= origins.length - start && offset <= len
+    ensures result <= len
+    terminates by len - offset {
+    transition offset >= len {
+        true -> len,
+        false ->
+            match origins[start + offset].place_id == place_id {
+                true -> offset,
+                false -> find_origin_index(origins, start, len, place_id, offset + 1u64)
+            }
+    }
+}
+
+public machine find_occupancy_index(
+    occupancy: @[FlowOccupancyEntry],
+    start: u64,
+    len: u64,
+    target: |tw|::PlacePath,
+    projections: @[|tw|::Projection],
+    offset: u64
+) -> u64
+    requires start <= occupancy.length && len <= occupancy.length - start && offset <= len
+    ensures result <= len
+    terminates by len - offset {
+    transition offset >= len {
+        true -> len,
+        false ->
+            match path_exact_equal(occupancy[start + offset].path, target, projections) {
+                true -> offset,
+                false -> find_occupancy_index(occupancy, start, len, target, projections, offset + 1u64)
+            }
+    }
+}
+
+public machine find_task_pool_index(
+    task_pools: @[FlowTaskPoolEntry],
+    start: u64,
+    len: u64,
+    task_path: |tw|::PlacePath,
+    projections: @[|tw|::Projection],
+    offset: u64
+) -> u64
+    requires start <= task_pools.length && len <= task_pools.length - start && offset <= len
+    ensures result <= len
+    terminates by len - offset {
+    transition offset >= len {
+        true -> len,
+        false ->
+            match path_exact_equal(task_pools[start + offset].task_path, task_path, projections) {
+                true -> offset,
+                false -> find_task_pool_index(task_pools, start, len, task_path, projections, offset + 1u64)
+            }
+    }
+}
+
+// Appends a segment slice onto `proj_pool` and returns the extended `PlacePath`.
+// Sets `status` to `FLOW_STATUS_CAPACITY_EXHAUSTED` on overflow.
+public machine append_path_segments(
+    proj_pool: @mutable [|tw|::Projection],
+    proj_used: @mutable u64,
+    base: |tw|::PlacePath,
+    extra_start: u64,
+    extra_len: u64,
+    status: @mutable u8
+) -> |tw|::PlacePath {
+    match base.root == |tw|::UNKNOWN_ROOT || extra_len == 0u64 {
+        true -> base,
+        false ->
+            match $proj_used <= proj_pool.length {
+                false -> {
+                    $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                    unknown_path()
+                },
+                true -> {
+                    let out_start: u64 = $proj_used;
+                    let avail: u64 = proj_pool.length - out_start;
+                    let base_len: u64 = base.length;
+                    match base_len <= avail && extra_len <= avail - base_len && base.start <= proj_pool.length && base_len <= proj_pool.length - base.start
+                            && extra_start <= proj_pool.length && extra_len <= proj_pool.length - extra_start && extra_len <= 18446744073709551615u64 - base_len {
+                        false -> {
+                            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                            unknown_path()
+                        },
+                        true -> {
+                            let final_len: u64 = base_len + extra_len;
+                            let mid_end: u64 = out_start + base_len;
+                            match extra_len <= proj_pool.length - mid_end && final_len <= proj_pool.length - out_start && final_len <= 18446744073709551615u64 - out_start {
+                                false -> {
+                                    $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                                    unknown_path()
+                                },
+                                true -> {
+                                    let final_end: u64 = out_start + final_len;
+                                    copy_slice(proj_pool, base.start, out_start, base_len, 0u64);
+                                    copy_slice(proj_pool, extra_start, mid_end, extra_len, 0u64);
+                                    $proj_used = final_end;
+                                    |tw|::PlacePath { root: base.root, start: out_start, length: final_len }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine copy_slice(
+        proj_pool: @mutable [|tw|::Projection],
+        src_start: u64,
+        dst_start: u64,
+        count: u64,
+        offset: u64
+    )
+        requires src_start <= proj_pool.length && count <= proj_pool.length - src_start
+        requires dst_start <= proj_pool.length && count <= proj_pool.length - dst_start
+        requires offset <= count
+        terminates by count - offset {
+        transition offset >= count {
+            true -> {},
+            false -> {
+                proj_pool[dst_start + offset] = proj_pool[src_start + offset];
+                copy_slice(proj_pool, src_start, dst_start, count, offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine substitute_flow_path(
+    proj_pool: @mutable [|tw|::Projection],
+    proj_used: @mutable u64,
+    summary_inputs: u64,
+    actuals: @[|tw|::PlacePath],
+    imported: bool8,
+    resource: |tw|::PlacePath,
+    status: @mutable u8
+) -> |tw|::PlacePath {
+    match resource.root == |tw|::UNKNOWN_ROOT {
+        true -> unknown_path(),
+        false ->
+            match resource.root >= summary_inputs {
+                true ->
+                    match imported {
+                        true -> unknown_path(),
+                        false -> resource
+                    },
+                false ->
+                    match resource.root < actuals.length {
+                        false -> unknown_path(),
+                        true -> {
+                            let actual: |tw|::PlacePath = actuals[resource.root];
+                            let allow_extend: bool8 = !imported || path_is_portable_fixed_indices(@proj_pool[..], resource, 0u64);
+                            match allow_extend && resource.length > 0u64 {
+                                true -> append_path_segments(proj_pool, proj_used, actual, resource.start, resource.length, status),
+                                false -> actual
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine resolve_field_binding(
+    fields: @[FlowFieldEntry],
+    field_len: u64,
+    proj_pool: @mutable [|tw|::Projection],
+    proj_used: @mutable u64,
+    input_path: |tw|::PlacePath,
+    remaining_steps: u64,
+    last_seq: u64,
+    status: @mutable u8
+) -> |tw|::PlacePath
+    requires field_len <= fields.length
+    terminates by remaining_steps {
+    transition remaining_steps == 0u64 || field_len == 0u64 || input_path.root == |tw|::UNKNOWN_ROOT {
+        true -> input_path,
+        false -> {
+            let best_idx: u64 = find_best_field(fields, field_len, @proj_pool[..], input_path, last_seq, 0u64, field_len);
+            match best_idx >= field_len {
+                true -> input_path,
+                false -> {
+                    let matched: FlowFieldEntry = fields[best_idx];
+                    let prefix_len: u64 = matched.key.length;
+                    let next_path: |tw|::PlacePath = match prefix_len == input_path.length {
+                        true -> matched.target,
+                        false ->
+                            match input_path.start <= proj_pool.length && prefix_len <= input_path.length && input_path.length <= proj_pool.length - input_path.start {
+                                false -> unknown_path(),
+                                true ->
+                                    append_path_segments(
+                                        proj_pool,
+                                        proj_used,
+                                        matched.target,
+                                        input_path.start + prefix_len,
+                                        input_path.length - prefix_len,
+                                        status
+                                    )
+                            }
+                    };
+                    resolve_field_binding(fields, field_len, proj_pool, proj_used, next_path, remaining_steps - 1u64, matched.sequence, status)
+                }
+            }
+        }
+    }
+
+    machine find_best_field(
+        fields: @[FlowFieldEntry],
+        field_len: u64,
+        projections: @[|tw|::Projection],
+        input_path: |tw|::PlacePath,
+        last_seq: u64,
+        cursor: u64,
+        best: u64
+    ) -> u64
+        requires field_len <= fields.length && cursor <= field_len && best <= field_len
+        ensures result <= field_len
+        terminates by field_len - cursor {
+        transition cursor >= field_len {
+            true -> best,
+            false -> {
+                let candidate: FlowFieldEntry = fields[cursor];
+                let seq_ok: bool8 = candidate.sequence < last_seq && (best >= field_len || candidate.sequence > fields[best].sequence);
+                let next_best: u64 = match seq_ok && projections_start_with(projections, input_path, candidate.key) {
+                    true -> cursor,
+                    false -> best
+                };
+                find_best_field(fields, field_len, projections, input_path, last_seq, cursor + 1u64, next_best)
+            }
+        }
+    }
+}
+
+public machine site_eq(
+    left: FlowSite,
+    right: FlowSite,
+    live_pool: @[FlowLiveToken],
+    projections: @[|tw|::Projection]
+) -> bool8 {
+    let header_ok: bool8 = left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.action == right.action && left.wait_role == right.wait_role
+        && left.spawned == right.spawned && left.live_len == right.live_len && path_exact_equal(left.wait_target, right.wait_target, projections);
+    match !header_ok {
+        true -> false,
+        false -> live_ranges_subset(live_pool, left.live_start, left.live_len, right.live_start, right.live_len, projections, 0u64)
+    }
+
+    machine live_ranges_subset(
+        live_pool: @[FlowLiveToken],
+        left_start: u64,
+        left_len: u64,
+        right_start: u64,
+        right_len: u64,
+        projections: @[|tw|::Projection],
+        offset: u64
+    ) -> bool8
+        requires offset <= left_len
+        terminates by left_len - offset {
+        transition offset >= left_len {
+            true -> true,
+            false ->
+                match left_start <= live_pool.length && offset < live_pool.length - left_start && right_start <= live_pool.length && right_len <= live_pool.length - right_start {
+                    false -> false,
+                    true ->
+                        match contains_live_token(live_pool, right_start, right_len, live_pool[left_start + offset], projections, 0u64) {
+                            false -> false,
+                            true -> live_ranges_subset(live_pool, left_start, left_len, right_start, right_len, projections, offset + 1u64)
+                        }
+                }
+        }
+    }
+}
+
+public machine append_live_unique(
+    live_pool: @mutable [FlowLiveToken],
+    start: u64,
+    len: @mutable u64,
+    cap: u64,
+    item: FlowLiveToken,
+    projections: @[|tw|::Projection],
+    status: @mutable u8
+) {
+    let cur_len: u64 = $len;
+    match start <= live_pool.length && cap <= live_pool.length - start && cur_len <= cap && cur_len <= live_pool.length - start {
+        false -> {
+            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+        },
+        true ->
+            match contains_live_token(@live_pool[..], start, cur_len, item, projections, 0u64) {
+                true -> {},
+                false ->
+                    match cur_len < cap {
+                        false -> {
+                            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        },
+                        true -> {
+                            live_pool[start + cur_len] = item;
+                            $len = cur_len + 1u64;
+                        }
+                    }
+            }
+    }
+}
+
+public machine site_exists_in_range(
+    sites: @[FlowSite],
+    start: u64,
+    len: u64,
+    candidate: FlowSite,
+    live_pool: @[FlowLiveToken],
+    projections: @[|tw|::Projection],
+    offset: u64
+) -> bool8
+    requires start <= sites.length && len <= sites.length - start && offset <= len
+    terminates by len - offset {
+    transition offset >= len {
+        true -> false,
+        false ->
+            match site_eq(sites[start + offset], candidate, live_pool, projections) {
+                true -> true,
+                false -> site_exists_in_range(sites, start, len, candidate, live_pool, projections, offset + 1u64)
+            }
+    }
+}
+
+public machine push_site_dedup(
+    sites: @mutable [FlowSite],
+    site_start: u64,
+    site_len: @mutable u64,
+    candidate: FlowSite,
+    live_pool: @[FlowLiveToken],
+    projections: @[|tw|::Projection],
+    status: @mutable u8
+) {
+    let cur_len: u64 = $site_len;
+    match site_start <= sites.length && cur_len <= sites.length - site_start {
+        false -> {
+            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+        },
+        true ->
+            match site_exists_in_range(@sites[..], site_start, cur_len, candidate, live_pool, projections, 0u64) {
+                true -> {},
+                false ->
+                    match site_start + cur_len < sites.length {
+                        false -> {
+                            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        },
+                        true -> {
+                            sites[site_start + cur_len] = candidate;
+                            $site_len = cur_len + 1u64;
+                        }
+                    }
+            }
+    }
+}
+
+public machine push_live_snapshot(
+    out_live: @mutable [FlowLiveToken],
+    out_live_used: @mutable u64,
+    src_live: @[FlowLiveToken],
+    src_len: u64,
+    status: @mutable u8
+) -> FlowRange {
+    let used: u64 = $out_live_used;
+    match src_len <= src_live.length && used <= out_live.length && src_len <= out_live.length - used {
+        false -> {
+            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+            FlowRange { start: 0u64, len: 0u64 }
+        },
+        true -> {
+            copy_live(out_live, used, src_live, src_len, 0u64);
+            $out_live_used = used + src_len;
+            FlowRange { start: used, len: src_len }
+        }
+    }
+
+    machine copy_live(
+        out_live: @mutable [FlowLiveToken],
+        dst_start: u64,
+        src_live: @[FlowLiveToken],
+        src_len: u64,
+        offset: u64
+    )
+        requires dst_start <= out_live.length && src_len <= out_live.length - dst_start
+        requires src_len <= src_live.length && offset <= src_len
+        terminates by src_len - offset {
+        transition offset >= src_len {
+            true -> {},
+            false -> {
+                out_live[dst_start + offset] = src_live[offset];
+                copy_live(out_live, dst_start, src_live, src_len, offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine push_tokens_for_owner(
+    live: @mutable [FlowLiveToken],
+    live_len: @mutable u64,
+    type_rows: @[|fc|::FlowTypeRow],
+    type_id: u64,
+    place_id: u64,
+    resource: |tw|::PlacePath,
+    projections: @[|tw|::Projection],
+    status: @mutable u8
+) {
+    let cap: u64 = live.length;
+    let kinds: |fc|::TokenKindList = |fc|::token_kinds_for_type(type_rows, type_id);
+    match kinds.count >= 1u8 {
+        true -> append_live_unique(live, 0u64, live_len, cap, FlowLiveToken { place_id: place_id, kind: kinds.first, resource: resource }, projections, status),
+        false -> {}
+    };
+    match kinds.count >= 2u8 {
+        true -> append_live_unique(live, 0u64, live_len, cap, FlowLiveToken { place_id: place_id, kind: kinds.second, resource: resource }, projections, status),
+        false -> {}
+    };
+}
+
+public machine retain_live_drop_place(
+    live: @mutable [FlowLiveToken],
+    live_len: @mutable u64,
+    drop_place_id: u64,
+    drop_all: bool8,
+    drop_kinds: |fc|::TokenKindList
+) {
+    let cur_len: u64 = $live_len;
+    match cur_len <= live.length {
+        false -> {},
+        true -> {
+            let new_len: u64 = compact(live, cur_len, drop_place_id, drop_all, drop_kinds, 0u64, 0u64);
+            $live_len = new_len;
+        }
+    }
+
+    machine kind_matches(
+        kind: u64,
+        drop_kinds: |fc|::TokenKindList
+    ) -> bool8 {
+        (drop_kinds.count >= 1u8 && kind == drop_kinds.first) || (drop_kinds.count >= 2u8 && kind == drop_kinds.second)
+    }
+
+    machine compact(
+        live: @mutable [FlowLiveToken],
+        len: u64,
+        drop_place_id: u64,
+        drop_all: bool8,
+        drop_kinds: |fc|::TokenKindList,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= live.length && write_idx <= read_idx && read_idx <= len
+        ensures result <= len
+        terminates by len - read_idx {
+        transition read_idx >= len {
+            true -> write_idx,
+            false -> {
+                let item: FlowLiveToken = live[read_idx];
+                let drop_it: bool8 = item.place_id == drop_place_id && (drop_all || kind_matches(item.kind, drop_kinds));
+                match drop_it {
+                    true -> compact(live, len, drop_place_id, drop_all, drop_kinds, read_idx + 1u64, write_idx),
+                    false -> {
+                        live[write_idx] = item;
+                        compact(live, len, drop_place_id, drop_all, drop_kinds, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bind_origin(
+    origins: @mutable [FlowOriginEntry],
+    origin_len: @mutable u64,
+    place_id: u64,
+    origin: |tw|::PlacePath,
+    status: @mutable u8
+) {
+    let cur_len: u64 = $origin_len;
+    match cur_len <= origins.length {
+        false -> {
+            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+        },
+        true -> {
+            let idx: u64 = find_origin_index(@origins[..], 0u64, cur_len, place_id, 0u64);
+            match idx < cur_len {
+                true -> {
+                    origins[idx].origin = origin;
+                },
+                false ->
+                    match cur_len < origins.length {
+                        false -> {
+                            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        },
+                        true -> {
+                            origins[cur_len] = FlowOriginEntry { place_id: place_id, origin: origin };
+                            $origin_len = cur_len + 1u64;
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine bind_occupancy(
+    occupancy: @mutable [FlowOccupancyEntry],
+    occ_len: @mutable u64,
+    path: |tw|::PlacePath,
+    state: u8,
+    projections: @[|tw|::Projection],
+    status: @mutable u8
+) {
+    let cur_len: u64 = $occ_len;
+    match path.root == |tw|::UNKNOWN_ROOT {
+        true -> {},
+        false ->
+            match cur_len <= occupancy.length {
+                false -> {
+                    $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                },
+                true -> {
+                    let idx: u64 = find_occupancy_index(@occupancy[..], 0u64, cur_len, path, projections, 0u64);
+                    match idx < cur_len {
+                        true -> {
+                            occupancy[idx].state = state;
+                        },
+                        false ->
+                            match cur_len < occupancy.length {
+                                false -> {
+                                    $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                                },
+                                true -> {
+                                    occupancy[cur_len] = FlowOccupancyEntry { path: path, state: state };
+                                    $occ_len = cur_len + 1u64;
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine get_occupancy(
+    occupancy: @[FlowOccupancyEntry],
+    occ_len: u64,
+    path: |tw|::PlacePath,
+    projections: @[|tw|::Projection]
+) -> u8 {
+    match path.root == |tw|::UNKNOWN_ROOT || occ_len > occupancy.length {
+        true -> OCC_UNKNOWN,
+        false -> {
+            let idx: u64 = find_occupancy_index(occupancy, 0u64, occ_len, path, projections, 0u64);
+            match idx < occ_len {
+                true -> occupancy[idx].state,
+                false -> OCC_UNKNOWN
+            }
+        }
+    }
+}
+
+public machine degrade_occupancy_for(
+    occupancy: @mutable [FlowOccupancyEntry],
+    occ_len: u64,
+    path: |tw|::PlacePath
+) {
+    match occ_len <= occupancy.length {
+        false -> {},
+        true -> scan(occupancy, occ_len, path.root, 0u64)
+    }
+
+    machine scan(
+        occupancy: @mutable [FlowOccupancyEntry],
+        occ_len: u64,
+        target_root: u64,
+        cursor: u64
+    )
+        requires occ_len <= occupancy.length && cursor <= occ_len
+        terminates by occ_len - cursor {
+        transition cursor >= occ_len {
+            true -> {},
+            false -> {
+                match target_root == |tw|::UNKNOWN_ROOT || occupancy[cursor].path.root == target_root {
+                    true -> {
+                        occupancy[cursor].state = OCC_UNKNOWN;
+                    },
+                    false -> {}
+                };
+                scan(occupancy, occ_len, target_root, cursor + 1u64)
+            }
+        }
+    }
+}
+
+public machine bind_field_entry(
+    fields: @mutable [FlowFieldEntry],
+    field_len: @mutable u64,
+    next_seq: @mutable u64,
+    key: |tw|::PlacePath,
+    target: |tw|::PlacePath,
+    projections: @[|tw|::Projection],
+    status: @mutable u8
+) {
+    let cur_len: u64 = $field_len;
+    let seq: u64 = $next_seq;
+    match cur_len <= fields.length && seq < 18446744073709551615u64 {
+        false -> {
+            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+        },
+        true -> {
+            $next_seq = seq + 1u64;
+            let idx: u64 = find_key(@fields[..], cur_len, key, projections, 0u64);
+            match idx < cur_len {
+                true -> {
+                    fields[idx].target = target;
+                    fields[idx].sequence = seq;
+                },
+                false ->
+                    match cur_len < fields.length {
+                        false -> {
+                            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        },
+                        true -> {
+                            fields[cur_len] = FlowFieldEntry { key: key, target: target, sequence: seq };
+                            $field_len = cur_len + 1u64;
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_key(
+        fields: @[FlowFieldEntry],
+        len: u64,
+        key: |tw|::PlacePath,
+        projections: @[|tw|::Projection],
+        cursor: u64
+    ) -> u64
+        requires len <= fields.length && cursor <= len
+        ensures result <= len
+        terminates by len - cursor {
+        transition cursor >= len {
+            true -> len,
+            false ->
+                match path_exact_equal(fields[cursor].key, key, projections) {
+                    true -> cursor,
+                    false -> find_key(fields, len, key, projections, cursor + 1u64)
+                }
+        }
+    }
+}
+
+public machine bind_task_pool_entry(
+    task_pools: @mutable [FlowTaskPoolEntry],
+    pool_len: @mutable u64,
+    task_path: |tw|::PlacePath,
+    pool_path: |tw|::PlacePath,
+    projections: @[|tw|::Projection],
+    status: @mutable u8
+) {
+    let cur_len: u64 = $pool_len;
+    match cur_len <= task_pools.length {
+        false -> {
+            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+        },
+        true -> {
+            let idx: u64 = find_task_pool_index(@task_pools[..], 0u64, cur_len, task_path, projections, 0u64);
+            match idx < cur_len {
+                true -> {
+                    task_pools[idx].pool_path = pool_path;
+                },
+                false ->
+                    match cur_len < task_pools.length {
+                        false -> {
+                            $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        },
+                        true -> {
+                            task_pools[cur_len] = FlowTaskPoolEntry { task_path: task_path, pool_path: pool_path };
+                            $pool_len = cur_len + 1u64;
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine record_paired_channel_slots_flag(
+    held_kind: u64,
+    held_path: |tw|::PlacePath,
+    target_role: u64,
+    target_path: |tw|::PlacePath
+) -> bool8 {
+    |tw|::is_opposite_channel_wait(held_kind, target_role) && held_path.root != |tw|::UNKNOWN_ROOT && held_path.root == target_path.root && held_path.start == target_path.start
+        && held_path.length == target_path.length && held_path.length == 0u64
+}

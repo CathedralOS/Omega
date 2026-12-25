@@ -1,0 +1,356 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/linear/flow_classification.rs`.
+// Classifies structural token owners, aggregate token carriage, bundled core
+// synchronization operations, task lifecycle boundaries, and token ordering.
+
+use {sync_model}/token_wait.omg as tw;
+
+// Canonical owner tags for bundled Core synchronization and task declarations.
+public const OWNER_NONE: u8 = 0u8;
+public const OWNER_GUARD: u8 = 1u8;
+public const OWNER_RELEASE_SEAL: u8 = 2u8;
+public const OWNER_OBLIGATION: u8 = 3u8;
+public const OWNER_COMPLETION: u8 = 4u8;
+public const OWNER_FULFILLMENT_SEAL: u8 = 5u8;
+public const OWNER_CHANNEL_SENDER: u8 = 6u8;
+public const OWNER_CLOSE_SEAL: u8 = 7u8;
+public const OWNER_CHANNEL_RECEIVER: u8 = 8u8;
+public const OWNER_RECEIVER_CLOSE_SEAL: u8 = 9u8;
+public const OWNER_CHANNEL: u8 = 10u8;
+public const OWNER_PERMIT: u8 = 11u8;
+public const OWNER_CAPACITY_SEAL: u8 = 12u8;
+public const OWNER_INTERRUPT_MASK_GUARD: u8 = 13u8;
+public const OWNER_LOCK: u8 = 14u8;
+public const OWNER_PERMIT_POOL: u8 = 15u8;
+public const OWNER_AWAIT: u8 = 16u8;
+public const OWNER_SLOT: u8 = 17u8;
+public const OWNER_TASK: u8 = 18u8;
+public const OWNER_OTHER: u8 = 255u8;
+
+// Bundled `concurrency/synchronization.omg` primitive operations.
+public const CORE_OP_NONE: u8 = 0u8;
+public const CORE_OP_ACQUIRE: u8 = 1u8;
+public const CORE_OP_ACQUIRE_PERMIT: u8 = 2u8;
+public const CORE_OP_WAIT: u8 = 3u8;
+public const CORE_OP_RECEIVE: u8 = 4u8;
+public const CORE_OP_TRY_RECEIVE: u8 = 5u8;
+public const CORE_OP_RELEASE: u8 = 6u8;
+public const CORE_OP_RELEASE_PERMIT: u8 = 7u8;
+public const CORE_OP_FULFILL: u8 = 8u8;
+public const CORE_OP_CLOSE: u8 = 9u8;
+public const CORE_OP_CLOSE_RECEIVER: u8 = 10u8;
+public const CORE_OP_ONESHOT: u8 = 11u8;
+public const CORE_OP_CHANNEL: u8 = 12u8;
+public const CORE_OP_SEND: u8 = 13u8;
+public const CORE_OP_TRY_SEND: u8 = 14u8;
+
+// Bundled `concurrency/task.omg` lifecycle boundaries.
+public const TASK_BOUNDARY_NONE: u8 = 0u8;
+public const TASK_BOUNDARY_START: u8 = 1u8;
+public const TASK_BOUNDARY_TRY_START: u8 = 2u8;
+public const TASK_BOUNDARY_FINISH: u8 = 3u8;
+public const TASK_BOUNDARY_REQUEST_CANCEL: u8 = 4u8;
+
+public data FlowTypeRow [copy] {
+    type_id: u64;
+    owner_tag: u8;
+    is_reference: bool8;
+}
+
+public data FlowTypeEdge [copy] {
+    parent_type_id: u64;
+    child_type_id: u64;
+}
+
+public data FlowCaseRow [copy] {
+    sum_type_id: u64;
+    case_id: u64;
+    is_started: bool8;
+    field_count: u64;
+    single_field_id: u64;
+}
+
+public data StartOutcomePath [copy] {
+    found: bool8;
+    case_id: u64;
+    field_id: u64;
+}
+
+public data TokenKindList [copy] {
+    count: u8;
+    first: u64;
+    second: u64;
+}
+
+public machine empty_token_kinds(
+) -> TokenKindList {
+    TokenKindList { count: 0u8, first: 0u64, second: 0u64 }
+}
+
+public machine single_token_kind(
+    kind: u64
+) -> TokenKindList {
+    TokenKindList { count: 1u8, first: kind, second: 0u64 }
+}
+
+// Mirrors `flow_classification.rs::token_kinds` (lines 39-54).
+public machine token_kinds_for_owner(
+    owner_tag: u8
+) -> TokenKindList {
+    match {
+        owner_tag == OWNER_GUARD || owner_tag == OWNER_RELEASE_SEAL -> single_token_kind(|tw|::GUARD),
+        owner_tag == OWNER_OBLIGATION || owner_tag == OWNER_COMPLETION || owner_tag == OWNER_FULFILLMENT_SEAL -> single_token_kind(|tw|::OBLIGATION),
+        owner_tag == OWNER_CHANNEL_SENDER || owner_tag == OWNER_CLOSE_SEAL -> single_token_kind(|tw|::CHANNEL_SENDER),
+        owner_tag == OWNER_CHANNEL_RECEIVER || owner_tag == OWNER_RECEIVER_CLOSE_SEAL -> single_token_kind(|tw|::CHANNEL_RECEIVER),
+        owner_tag == OWNER_CHANNEL -> TokenKindList {
+                count: 2u8,
+                first: |tw|::CHANNEL_SENDER,
+                second: |tw|::CHANNEL_RECEIVER
+            },
+        owner_tag == OWNER_PERMIT || owner_tag == OWNER_CAPACITY_SEAL -> single_token_kind(|tw|::PERMIT),
+        owner_tag == OWNER_INTERRUPT_MASK_GUARD -> single_token_kind(|tw|::INTERRUPT_MASK_GUARD),
+        _ -> empty_token_kinds()
+    }
+}
+
+public machine has_primary_token_kind(
+    owner_tag: u8
+) -> bool8 {
+    token_kinds_for_owner(owner_tag).count > 0u8
+}
+
+public machine is_task_owner(
+    owner_tag: u8
+) -> bool8 {
+    owner_tag == OWNER_TASK
+}
+
+public machine is_paired_channel_owner(
+    owner_tag: u8
+) -> bool8 {
+    owner_tag == OWNER_COMPLETION || owner_tag == OWNER_CHANNEL
+}
+
+// Mirrors `flow_classification.rs::kind_rank` (lines 287-298).
+public machine kind_rank(
+    kind: u64
+) -> u8 {
+    match {
+        kind == |tw|::GUARD -> 0u8,
+        kind == |tw|::OBLIGATION -> 1u8,
+        kind == |tw|::CHANNEL_SENDER -> 2u8,
+        kind == |tw|::CHANNEL_RECEIVER -> 3u8,
+        kind == |tw|::PERMIT -> 4u8,
+        kind == |tw|::INTERRUPT_MASK_GUARD -> 5u8,
+        kind == |tw|::TASK_COMPLETION -> 6u8,
+        kind == |tw|::WORKER_CAPACITY -> 7u8,
+        _ -> 255u8
+    }
+}
+
+public machine is_known_token_kind(
+    kind: u64
+) -> bool8 {
+    kind_rank(kind) != 255u8
+}
+
+// Mirrors `flow_classification.rs::type_position` (lines 8-22).
+// Returns `type_rows.length` when `type_id` is absent.
+public machine type_position(
+    type_rows: @[FlowTypeRow],
+    type_id: u64
+) -> u64
+    ensures result <= type_rows.length {
+    match type_id > 0u64 && type_id <= type_rows.length {
+        true -> {
+            let slot: u64 = type_id - 1u64;
+            let ordered_ok: bool8 = slot == 0u64 || type_rows[slot - 1u64].type_id < type_id;
+            match type_rows[slot].type_id == type_id && ordered_ok {
+                true -> slot,
+                false -> scan_type_position(type_rows, type_id, 0u64)
+            }
+        },
+        false -> scan_type_position(type_rows, type_id, 0u64)
+    }
+
+    machine scan_type_position(
+        type_rows: @[FlowTypeRow],
+        type_id: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= type_rows.length
+        ensures result <= type_rows.length
+        terminates by type_rows.length - cursor {
+        transition cursor >= type_rows.length {
+            true -> type_rows.length,
+            false ->
+                match type_rows[cursor].type_id == type_id {
+                    true -> cursor,
+                    false -> scan_type_position(type_rows, type_id, cursor + 1u64)
+                }
+        }
+    }
+}
+
+public machine owner_for_type(
+    type_rows: @[FlowTypeRow],
+    type_id: u64
+) -> u8 {
+    let slot: u64 = type_position(type_rows, type_id);
+    match slot < type_rows.length {
+        true -> type_rows[slot].owner_tag,
+        false -> OWNER_OTHER
+    }
+}
+
+public machine token_kinds_for_type(
+    type_rows: @[FlowTypeRow],
+    type_id: u64
+) -> TokenKindList {
+    token_kinds_for_owner(owner_for_type(type_rows, type_id))
+}
+
+public machine is_task_type(
+    type_rows: @[FlowTypeRow],
+    type_id: u64
+) -> bool8 {
+    let slot: u64 = type_position(type_rows, type_id);
+    slot < type_rows.length && is_task_owner(type_rows[slot].owner_tag)
+}
+
+public machine is_reference_type(
+    type_rows: @[FlowTypeRow],
+    type_id: u64
+) -> bool8 {
+    let slot: u64 = type_position(type_rows, type_id);
+    slot < type_rows.length && type_rows[slot].is_reference
+}
+
+// Mirrors `flow.rs:1398-1433` reverse propagation of token carriage across
+// container/reference/field edges. Returns `false` if `out_carries` is too small.
+public machine compute_carries_token_table(
+    type_rows: @[FlowTypeRow],
+    type_edges: @[FlowTypeEdge],
+    out_carries: @mutable [bool8]
+) -> bool8 {
+    match out_carries.length < type_rows.length {
+        true -> false,
+        false -> {
+            seed_direct_tokens(type_rows, out_carries, 0u64);
+            propagate_carries(type_rows, type_edges, out_carries, type_rows.length);
+            true
+        }
+    }
+
+    machine seed_direct_tokens(
+        type_rows: @[FlowTypeRow],
+        out_carries: @mutable [bool8],
+        cursor: u64
+    )
+        requires cursor <= type_rows.length && type_rows.length <= out_carries.length
+        terminates by type_rows.length - cursor {
+        transition cursor >= type_rows.length {
+            true -> {},
+            false -> {
+                out_carries[cursor] = has_primary_token_kind(type_rows[cursor].owner_tag);
+                seed_direct_tokens(type_rows, out_carries, cursor + 1u64)
+            }
+        }
+    }
+
+    machine propagate_edge_pass(
+        type_rows: @[FlowTypeRow],
+        type_edges: @[FlowTypeEdge],
+        out_carries: @mutable [bool8],
+        cursor: u64,
+        changed: @mutable bool8
+    )
+        requires cursor <= type_edges.length && type_rows.length <= out_carries.length
+        terminates by type_edges.length - cursor {
+        transition cursor >= type_edges.length {
+            true -> {},
+            false -> {
+                let edge: FlowTypeEdge = type_edges[cursor];
+                let parent_slot: u64 = type_position(type_rows, edge.parent_type_id);
+                let child_slot: u64 = type_position(type_rows, edge.child_type_id);
+                let child_carries: bool8 = match child_slot < type_rows.length {
+                    true -> out_carries[child_slot],
+                    false -> true
+                };
+                match parent_slot < type_rows.length && child_carries && !out_carries[parent_slot] {
+                    true -> {
+                        out_carries[parent_slot] = true;
+                        $changed = true;
+                    },
+                    false -> {}
+                };
+                propagate_edge_pass(type_rows, type_edges, out_carries, cursor + 1u64, changed)
+            }
+        }
+    }
+
+    machine propagate_carries(
+        type_rows: @[FlowTypeRow],
+        type_edges: @[FlowTypeEdge],
+        out_carries: @mutable [bool8],
+        remaining_passes: u64
+    )
+        requires type_rows.length <= out_carries.length
+        terminates by remaining_passes {
+        transition remaining_passes == 0u64 {
+            true -> {},
+            false -> {
+                mutable changed: bool8 = false;
+                propagate_edge_pass(type_rows, type_edges, out_carries, 0u64, @mutable changed);
+                match changed {
+                    false -> {},
+                    true -> propagate_carries(type_rows, type_edges, out_carries, remaining_passes - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Fail-closed lookup mirroring `Analysis::carries_token` (`flow.rs:698-705`):
+// unknown structural types conservatively report carrying a token.
+public machine carries_token_lookup(
+    type_rows: @[FlowTypeRow],
+    carries_table: @[bool8],
+    type_id: u64
+) -> bool8 {
+    let slot: u64 = type_position(type_rows, type_id);
+    match slot < type_rows.length && slot < carries_table.length {
+        true -> carries_table[slot],
+        false -> true
+    }
+}
+
+// Mirrors `flow_classification.rs::start_outcome_task_path` (lines 258-278).
+public machine start_outcome_task_path(
+    cases: @[FlowCaseRow],
+    sum_type_id: u64
+) -> StartOutcomePath {
+    scan_cases(cases, sum_type_id, 0u64)
+
+    machine scan_cases(
+        cases: @[FlowCaseRow],
+        sum_type_id: u64,
+        cursor: u64
+    ) -> StartOutcomePath
+        requires cursor <= cases.length
+        terminates by cases.length - cursor {
+        transition cursor >= cases.length {
+            true -> StartOutcomePath { found: false, case_id: 0u64, field_id: 0u64 },
+            false -> {
+                let row: FlowCaseRow = cases[cursor];
+                match row.sum_type_id == sum_type_id && row.is_started && row.field_count == 1u64 {
+                    true -> StartOutcomePath {
+                            found: true,
+                            case_id: row.case_id,
+                            field_id: row.single_field_id
+                        },
+                    false -> scan_cases(cases, sum_type_id, cursor + 1u64)
+                }
+            }
+        }
+    }
+}
