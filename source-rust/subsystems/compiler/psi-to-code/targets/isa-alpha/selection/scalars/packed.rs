@@ -33,6 +33,9 @@ enum PackedLaneBinOp {
     CmpGe,
     AbsDiff,
     Avg,
+    MulHigh,
+    MulHighRoundScale,
+    SubHalving,
 }
 
 #[derive(Clone, Copy)]
@@ -323,6 +326,70 @@ impl Selector<'_> {
                     Instruction::Add(P4, P5),
                     Instruction::Imm(SCRATCH, 1),
                     Instruction::Add(P4, SCRATCH),
+                    Instruction::Imm(SCRATCH, 2),
+                    Instruction::Div(P4, SCRATCH),
+                ]);
+            }
+            PackedLaneBinOp::MulHigh => {
+                self.code.push(Instruction::Mul(P4, P5));
+                if signed {
+                    let is_neg = self.label();
+                    let do_div = self.label();
+                    self.code.extend([
+                        Instruction::Imm(SCRATCH, 0),
+                        Instruction::JumpLess(P4, SCRATCH, is_neg),
+                        Instruction::Jump(do_div),
+                        Instruction::Label(is_neg),
+                        Instruction::Imm(SCRATCH, 65535),
+                        Instruction::Sub(P4, SCRATCH),
+                        Instruction::Label(do_div),
+                    ]);
+                }
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, 65536),
+                    Instruction::Div(P4, SCRATCH),
+                ]);
+            }
+            PackedLaneBinOp::MulHighRoundScale => {
+                let is_neg = self.label();
+                let do_div = self.label();
+                let clamp_to_scratch = self.label();
+                let clamped = self.label();
+                self.code.extend([
+                    Instruction::Mul(P4, P5),
+                    Instruction::Imm(SCRATCH, 16384),
+                    Instruction::Add(P4, SCRATCH),
+                    Instruction::Imm(SCRATCH, 0),
+                    Instruction::JumpLess(P4, SCRATCH, is_neg),
+                    Instruction::Jump(do_div),
+                    Instruction::Label(is_neg),
+                    Instruction::Imm(SCRATCH, 32767),
+                    Instruction::Sub(P4, SCRATCH),
+                    Instruction::Label(do_div),
+                    Instruction::Imm(SCRATCH, 32768),
+                    Instruction::Div(P4, SCRATCH),
+                    Instruction::Imm(SCRATCH, i64::from(i16::MIN) as u64),
+                    Instruction::JumpLess(P4, SCRATCH, clamp_to_scratch),
+                    Instruction::Imm(SCRATCH, i16::MAX as u64),
+                    Instruction::JumpLess(SCRATCH, P4, clamp_to_scratch),
+                    Instruction::Jump(clamped),
+                    Instruction::Label(clamp_to_scratch),
+                    Instruction::Mov(P4, SCRATCH),
+                    Instruction::Label(clamped),
+                ]);
+            }
+            PackedLaneBinOp::SubHalving => {
+                let is_neg = self.label();
+                let do_div = self.label();
+                self.code.extend([
+                    Instruction::Sub(P4, P5),
+                    Instruction::Imm(SCRATCH, 0),
+                    Instruction::JumpLess(P4, SCRATCH, is_neg),
+                    Instruction::Jump(do_div),
+                    Instruction::Label(is_neg),
+                    Instruction::Imm(SCRATCH, 1),
+                    Instruction::Sub(P4, SCRATCH),
+                    Instruction::Label(do_div),
                     Instruction::Imm(SCRATCH, 2),
                     Instruction::Div(P4, SCRATCH),
                 ]);
@@ -854,6 +921,182 @@ impl Selector<'_> {
                 Instruction::Label(done),
             ]);
         }
+        Ok(())
+    }
+
+    fn emit_packed_widen_binary_u8x8(
+        &mut self,
+        result_place: PlaceId,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+        src_offset_bytes: u64,
+        is_mul: bool,
+    ) -> Result<(), String> {
+        self.resolve_packed_argument(left)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.resolve_packed_argument(right)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+        if src_offset_bytes > 0 {
+            self.code.extend([
+                Instruction::Imm(SCRATCH, src_offset_bytes),
+                Instruction::Add(P1, SCRATCH),
+                Instruction::Add(P2, SCRATCH),
+            ]);
+        }
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P3, SCRATCH));
+        let loop_head = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(P0, 8),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            Instruction::LoadByte(P4, P1),
+            Instruction::LoadByte(P5, P2),
+            if is_mul {
+                Instruction::Mul(P4, P5)
+            } else {
+                Instruction::Add(P4, P5)
+            },
+            Instruction::Mov(SCRATCH, P3),
+        ]);
+        self.store_le_bytes(P4, 2)?;
+        self.code.extend([
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(P1, SCRATCH),
+            Instruction::Add(P2, SCRATCH),
+            Instruction::Sub(P0, SCRATCH),
+            Instruction::Imm(SCRATCH, 2),
+            Instruction::Add(P3, SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_packed_pair_narrow_saturating(
+        &mut self,
+        result_place: PlaceId,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+        src_bytes: u8,
+        dst_bytes: u8,
+        half_count: usize,
+        min_val: u64,
+        max_val: u64,
+        lanes_128: usize,
+    ) -> Result<(), String> {
+        let src_half_bytes = (half_count * usize::from(src_bytes)) as u64;
+        let dst_half_bytes = (half_count * usize::from(dst_bytes)) as u64;
+        self.resolve_packed_argument(left)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.resolve_packed_argument(right)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P3, SCRATCH));
+        for lane in 0..lanes_128 {
+            let src_base = (lane as u64) * src_half_bytes;
+            let dst_base = (lane as u64) * dst_half_bytes * 2;
+            for (src_ptr, dst_off) in [(P1, dst_base), (P2, dst_base + dst_half_bytes)] {
+                let loop_head = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(P0, half_count as u64),
+                    Instruction::Mov(TEMP6, src_ptr),
+                    Instruction::Imm(SCRATCH, src_base),
+                    Instruction::Add(TEMP6, SCRATCH),
+                    Instruction::Mov(TEMP7, P3),
+                    Instruction::Imm(SCRATCH, dst_off),
+                    Instruction::Add(TEMP7, SCRATCH),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpZero(P0, done),
+                    Instruction::Mov(SCRATCH, TEMP6),
+                ]);
+                self.load_le_bytes_to(P4, src_bytes, true)?;
+                let clamp_to_scratch = self.label();
+                let clamped = self.label();
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, min_val),
+                    Instruction::JumpLess(P4, SCRATCH, clamp_to_scratch),
+                    Instruction::Imm(SCRATCH, max_val),
+                    Instruction::JumpLess(SCRATCH, P4, clamp_to_scratch),
+                    Instruction::Jump(clamped),
+                    Instruction::Label(clamp_to_scratch),
+                    Instruction::Mov(P4, SCRATCH),
+                    Instruction::Label(clamped),
+                    Instruction::Mov(SCRATCH, TEMP7),
+                ]);
+                self.store_le_bytes(P4, dst_bytes)?;
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, u64::from(src_bytes)),
+                    Instruction::Add(TEMP6, SCRATCH),
+                    Instruction::Imm(SCRATCH, u64::from(dst_bytes)),
+                    Instruction::Add(TEMP7, SCRATCH),
+                    Instruction::Imm(RIGHT_SCRATCH, 1),
+                    Instruction::Sub(P0, RIGHT_SCRATCH),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(done),
+                ]);
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_packed_mul_add_words(
+        &mut self,
+        result_place: PlaceId,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+        out_lanes: usize,
+    ) -> Result<(), String> {
+        self.resolve_packed_argument(left)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.resolve_packed_argument(right)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P3, SCRATCH));
+        let loop_head = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(P0, out_lanes as u64),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            // First product: a[2i] * b[2i] -> TEMP6
+            Instruction::Mov(SCRATCH, P1),
+        ]);
+        self.load_le_bytes_to(P4, 2, true)?;
+        self.code.push(Instruction::Mov(SCRATCH, P2));
+        self.load_le_bytes_to(P5, 2, true)?;
+        self.code.extend([
+            Instruction::Mul(P4, P5),
+            Instruction::Mov(TEMP6, P4),
+            Instruction::Imm(SCRATCH, 2),
+            Instruction::Add(P1, SCRATCH),
+            Instruction::Add(P2, SCRATCH),
+            // Second product: a[2i+1] * b[2i+1]
+            Instruction::Mov(SCRATCH, P1),
+        ]);
+        self.load_le_bytes_to(P4, 2, true)?;
+        self.code.push(Instruction::Mov(SCRATCH, P2));
+        self.load_le_bytes_to(P5, 2, true)?;
+        self.code.extend([
+            Instruction::Mul(P4, P5),
+            Instruction::Add(P4, TEMP6),
+            Instruction::Mov(SCRATCH, P3),
+        ]);
+        self.store_le_bytes(P4, 4)?;
+        self.code.extend([
+            Instruction::Imm(SCRATCH, 2),
+            Instruction::Add(P1, SCRATCH),
+            Instruction::Add(P2, SCRATCH),
+            Instruction::Imm(SCRATCH, 4),
+            Instruction::Add(P3, SCRATCH),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Sub(P0, RIGHT_SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
         Ok(())
     }
 
@@ -2283,33 +2526,186 @@ impl Selector<'_> {
             BinaryOp::UnpackHighQuadwordsInLanesI16x16 => {
                 self.emit_packed_unpack(result_place, left, right, 8, true, 2)
             }
+            BinaryOp::MulHighI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::MulHigh,
+            ),
+            BinaryOp::MulHighU16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                false,
+                PackedLaneBinOp::MulHigh,
+            ),
+            BinaryOp::MulHighI16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                true,
+                PackedLaneBinOp::MulHigh,
+            ),
+            BinaryOp::MulHighRoundScaleI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::MulHighRoundScale,
+            ),
+            BinaryOp::MulHighRoundScaleI16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                true,
+                PackedLaneBinOp::MulHighRoundScale,
+            ),
+            BinaryOp::SubHalvingU16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                false,
+                PackedLaneBinOp::SubHalving,
+            ),
+            BinaryOp::WidenAddU8x8ToI16x8 | BinaryOp::WidenAddLowU8x16ToI16x8 => {
+                self.emit_packed_widen_binary_u8x8(result_place, left, right, 0, false)
+            }
+            BinaryOp::WidenAddHighU8x16ToI16x8 => {
+                self.emit_packed_widen_binary_u8x8(result_place, left, right, 8, false)
+            }
+            BinaryOp::WidenMulU8x8ToU16x8 => {
+                self.emit_packed_widen_binary_u8x8(result_place, left, right, 0, true)
+            }
+            BinaryOp::PackI32x4PairToI16x8Saturating => self.emit_packed_pair_narrow_saturating(
+                result_place,
+                left,
+                right,
+                4,
+                2,
+                4,
+                i64::from(i16::MIN) as u64,
+                i16::MAX as u64,
+                1,
+            ),
+            BinaryOp::NarrowPairI16x8ToU8x16Saturating => self.emit_packed_pair_narrow_saturating(
+                result_place,
+                left,
+                right,
+                2,
+                1,
+                8,
+                0,
+                255,
+                1,
+            ),
+            BinaryOp::PackI32x8PairToI16x16Saturating => self.emit_packed_pair_narrow_saturating(
+                result_place,
+                left,
+                right,
+                4,
+                2,
+                8,
+                i64::from(i16::MIN) as u64,
+                i16::MAX as u64,
+                1,
+            ),
+            BinaryOp::NarrowPairI16x16ToU8x32Saturating => self.emit_packed_pair_narrow_saturating(
+                result_place,
+                left,
+                right,
+                2,
+                1,
+                16,
+                0,
+                255,
+                1,
+            ),
+            BinaryOp::PackI32x8PairInLanesToI16x16Saturating => self
+                .emit_packed_pair_narrow_saturating(
+                    result_place,
+                    left,
+                    right,
+                    4,
+                    2,
+                    4,
+                    i64::from(i16::MIN) as u64,
+                    i16::MAX as u64,
+                    2,
+                ),
+            BinaryOp::NarrowPairInLanesI16x16ToU8x32Saturating => self
+                .emit_packed_pair_narrow_saturating(result_place, left, right, 2, 1, 8, 0, 255, 2),
+            BinaryOp::MulAddWordsToI32x4 => {
+                self.emit_packed_mul_add_words(result_place, left, right, 4)
+            }
+            BinaryOp::MulAddWordsI16x16ToI32x8 => {
+                self.emit_packed_mul_add_words(result_place, left, right, 8)
+            }
+            BinaryOp::ShuffleBytesU8x32 => {
+                // Two independent 128-bit lanes of ShuffleBytesU8x16.
+                self.resolve_packed_argument(left)?;
+                self.code.push(Instruction::Mov(P0, SCRATCH));
+                self.resolve_packed_argument(right)?;
+                self.code.push(Instruction::Mov(P1, SCRATCH));
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P2, SCRATCH));
+                for lane in 0..2u64 {
+                    let off = lane * 16;
+                    let loop_head = self.label();
+                    let in_range = self.label();
+                    let store_label = self.label();
+                    let done = self.label();
+                    self.code.extend([
+                        Instruction::Imm(SCRATCH, off),
+                        Instruction::Mov(TEMP5, P0),
+                        Instruction::Add(TEMP5, SCRATCH),
+                        Instruction::Mov(TEMP6, P1),
+                        Instruction::Add(TEMP6, SCRATCH),
+                        Instruction::Mov(TEMP7, P2),
+                        Instruction::Add(TEMP7, SCRATCH),
+                        Instruction::Imm(TEMP1, 16),
+                        Instruction::Imm(TEMP2, 1),
+                        Instruction::Imm(TEMP3, 16),
+                        Instruction::Label(loop_head),
+                        Instruction::JumpZero(TEMP1, done),
+                        Instruction::LoadByte(SCRATCH, TEMP6),
+                        Instruction::JumpLess(SCRATCH, TEMP3, in_range),
+                        Instruction::Imm(AUXILIARY, 0),
+                        Instruction::Jump(store_label),
+                        Instruction::Label(in_range),
+                        Instruction::Add(SCRATCH, TEMP5),
+                        Instruction::LoadByte(AUXILIARY, SCRATCH),
+                        Instruction::Label(store_label),
+                        Instruction::StoreByte(TEMP7, AUXILIARY),
+                        Instruction::Add(TEMP6, TEMP2),
+                        Instruction::Add(TEMP7, TEMP2),
+                        Instruction::Sub(TEMP1, TEMP2),
+                        Instruction::Jump(loop_head),
+                        Instruction::Label(done),
+                    ]);
+                }
+                Ok(())
+            }
             BinaryOp::ShuffleI16x8 { .. }
             | BinaryOp::UdotU8x16ToU32x4
             | BinaryOp::ClmulStepU64x2
-            | BinaryOp::PackI32x4PairToI16x8Saturating
-            | BinaryOp::NarrowPairI16x8ToU8x16Saturating
-            | BinaryOp::MulHighI16x8
-            | BinaryOp::MulHighRoundScaleI16x8
-            | BinaryOp::MulHighU16x8
-            | BinaryOp::MulAddWordsToI32x4
             | BinaryOp::AlignRightBytesU8x16 { .. }
-            | BinaryOp::WidenAddU8x8ToI16x8
-            | BinaryOp::WidenAddLowU8x16ToI16x8
-            | BinaryOp::WidenAddHighU8x16ToI16x8
-            | BinaryOp::WidenMulU8x8ToU16x8
-            | BinaryOp::MulAddWordsI16x16ToI32x8
-            | BinaryOp::PackI32x8PairToI16x16Saturating
-            | BinaryOp::NarrowPairI16x16ToU8x32Saturating
-            | BinaryOp::ShuffleBytesU8x32
-            | BinaryOp::PackI32x8PairInLanesToI16x16Saturating
-            | BinaryOp::NarrowPairInLanesI16x16ToU8x32Saturating
             | BinaryOp::BroadcastPairI16x4ToI16x16
-            | BinaryOp::SubHalvingU16x8
             | BinaryOp::ShiftLanesI16x8
             | BinaryOp::ShiftLanesU16x8
-            | BinaryOp::MulHighRoundScaleI16x16
             | BinaryOp::PermuteVarI32x8
-            | BinaryOp::MulHighI16x16
             | BinaryOp::MulAddBytesU8x16I8x16SaturatingToI16x8
             | BinaryOp::MulAddBytesU8x32I8x32SaturatingToI16x16
             | BinaryOp::AlignRightBytesU8x32 { .. }
