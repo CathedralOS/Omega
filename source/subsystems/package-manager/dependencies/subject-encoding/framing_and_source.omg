@@ -63,24 +63,30 @@ public machine slice_encoder_push_bytes(
     transition encoder.failed {
         true -> false,
         false -> {
-            let max_limit: u64 = min_u64(encoder.maximum, output.length);
-            transition bytes.length > max_limit -| encoder.len || bytes.length > encoder.budget_max -| encoder.budget_used {
+            let start: u64 = encoder.len;
+            let used: u64 = encoder.budget_used;
+            let max_limit: u64 = match encoder.maximum <= output.length {
+                true -> encoder.maximum,
+                false -> output.length
+            };
+            let budget_max: u64 = encoder.budget_max;
+            transition start > max_limit || bytes.length > max_limit - start || start > output.length || bytes.length > output.length - start
+                    || used > budget_max || bytes.length > budget_max - used {
                 true -> {
                     encoder.failed = true;
                     false
                 },
                 false -> {
-                    let start: u64 = encoder.len;
                     transition encoder.counting {
                         true -> {
                             encoder.len = start + bytes.length;
-                            encoder.budget_used = encoder.budget_used + bytes.length;
+                            encoder.budget_used = used + bytes.length;
                             true
                         },
                         false -> {
                             copy_into(output, start, bytes, 0u64);
                             encoder.len = start + bytes.length;
-                            encoder.budget_used = encoder.budget_used + bytes.length;
+                            encoder.budget_used = used + bytes.length;
                             true
                         }
                     }

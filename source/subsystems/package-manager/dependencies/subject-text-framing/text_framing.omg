@@ -58,26 +58,28 @@ public machine text_slice_writer_push(
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> bool8 {
+    let start: u64 = writer.position;
+    let used: u64 = writer.budget_used;
+    let budget_limit: u64 = writer.budget_limit;
     let limit: u64 = match writer.maximum <= buffer.length {
         true -> writer.maximum,
         false -> buffer.length
     };
-    transition writer.err != 0u64 || writer.position > limit || bytes.length > limit - writer.position {
+    transition writer.err != 0u64 || start > limit || bytes.length > limit - start || start > buffer.length || bytes.length > buffer.length - start {
         true -> {
             writer.err = ERR_FIELD_LIMIT;
             false
         },
         false -> {
-            transition writer.budget_used > writer.budget_limit || bytes.length > writer.budget_limit - writer.budget_used {
+            transition used > budget_limit || bytes.length > budget_limit - used {
                 true -> {
                     writer.err = ERR_FIELD_LIMIT;
                     false
                 },
                 false -> {
-                    let start: u64 = writer.position;
                     copy_bytes(buffer, start, bytes, 0u64);
                     writer.position = start + bytes.length;
-                    writer.budget_used = writer.budget_used + bytes.length;
+                    writer.budget_used = used + bytes.length;
                     writer.append_calls = writer.append_calls +| 1u64;
                     true
                 }
