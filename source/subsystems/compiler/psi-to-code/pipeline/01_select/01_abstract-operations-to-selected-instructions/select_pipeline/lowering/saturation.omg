@@ -8,15 +8,29 @@ use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as polic
 
 machine clamp_saturating_word(
     program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     instruction: |selected|::SelectedInstructionEntry,
     ty: u8,
     first: u64
-) -> bool8 {
+) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     let signed: bool8 = |ir|::signed_integer(ty);
     let bits: u64 = |ir|::integer_bits(ty) as u64;
     mutable next: u64 = first;
-    let left: u64 = |word|::normalize(program, (instruction.source_left_vreg as u64), ty, @mutable next);
-    let right: u64 = |word|::normalize(program, (instruction.source_right_vreg as u64), ty, @mutable next);
+    let left: u64 = |word|::normalize(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, (instruction.source_left_vreg as u64), ty, @mutable next);
+    let right: u64 = |word|::normalize(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, (instruction.source_right_vreg as u64), ty, @mutable next);
     let raw: u64 = next;
     // Each comparison consumes a bound and four temporaries. Only the
     // intermediate signed lower clamp needs a fresh destination.
@@ -34,14 +48,14 @@ machine clamp_saturating_word(
             physical.destination_vreg = (raw) as u16;
             let zero: u64 = raw + 1;
             let maximum: u64 = |policies|::saturation_maximum(signed, bits);
-            transition |word|::append(program, @physical) && constant(program, zero, 0) {
+            transition |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @physical) && constant(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, zero, 0) {
                 false -> false,
                 true ->
                     match signed {
-                        false -> choose_bound(program, raw, zero, raw + 2, maximum, false, false, (instruction.destination_vreg as u64)),
+                        false -> choose_bound(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, zero, raw + 2, maximum, false, false, (instruction.destination_vreg as u64)),
                         true ->
-                            choose_bound(program, raw, zero, raw + 2, ~maximum, true, true, raw + 7) && choose_bound(
-                                program,
+                            choose_bound(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, zero, raw + 2, ~maximum, true, true, raw + 7) && choose_bound(
+                                program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                 raw + 7,
                                 zero,
                                 raw + 8,
@@ -58,9 +72,23 @@ machine clamp_saturating_word(
 
 machine constant(
     program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     result: u64,
     value: u64
-) -> bool8 {
+) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     match result < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
@@ -70,18 +98,32 @@ machine constant(
                 immediate_value: value,
                 ..
             };
-            |word|::append(program, @inst)
+            |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @inst)
         }
     }
 }
 
 machine binary(
     program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     opcode: u8,
     result: u64,
     left: u64,
     right: u64
-) -> bool8 {
+) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     match result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
@@ -92,13 +134,20 @@ machine binary(
                 source_right_vreg: right as u16,
                 ..
             };
-            |word|::append(program, @inst)
+            |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @inst)
         }
     }
 }
 
 machine choose_bound(
     program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     raw: u64,
     zero: u64,
     bound: u64,
@@ -106,7 +155,14 @@ machine choose_bound(
     signed: bool8,
     minimum: bool8,
     result: u64
-) -> bool8 {
+) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     transition bound > |selected|::MAX_SELECTED_VREGS - 5 {
         true -> false,
         false -> {
@@ -122,19 +178,19 @@ machine choose_bound(
             let mask: u64 = bound + 2;
             let difference: u64 = bound + 3;
             let selected_bits: u64 = bound + 4;
-            constant(program, bound, value) && |compare|::registers(program, predicate, left, right, |ir|::COMPARE_LESS_THAN as u64, signed) && binary(
-                program,
+            constant(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, bound, value) && |compare|::registers(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, predicate, left, right, |ir|::COMPARE_LESS_THAN as u64, signed) && binary(
+                program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                 |selected|::SEL_OP_SUB_RR,
                 mask,
                 zero,
                 predicate
-            ) && binary(program, |selected|::SEL_OP_XOR_RR, difference, raw, bound) && binary(
-                program,
+            ) && binary(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected|::SEL_OP_XOR_RR, difference, raw, bound) && binary(
+                program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                 |selected|::SEL_OP_AND_RR,
                 selected_bits,
                 mask,
                 difference
-            ) && binary(program, |selected|::SEL_OP_XOR_RR, result, raw, selected_bits)
+            ) && binary(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected|::SEL_OP_XOR_RR, result, raw, selected_bits)
         }
     }
 }

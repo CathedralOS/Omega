@@ -10,13 +10,27 @@ use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
 public machine project(
     plan: @|record|::Layout,
     out: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     pointer: u64,
     destination: u64
-) -> bool8 {
+) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     let empty: [u32; 0] = [];
     destination > 0 && destination <= pointer && plan.count <= pointer - destination && transfer(
         plan,
-        out,
+        out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
         pointer,
         @empty[..],
         destination,
@@ -29,16 +43,37 @@ public machine project(
 public machine returned(
     plan: @|record|::Layout,
     out: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     pointer: u64,
     sources: @[u32],
     scratch: u64
-) -> bool8 {
-    sources.length == plan.count && transfer(plan, out, pointer, sources, 0, scratch, 0, plan.count)
+) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    sources.length == plan.count && transfer(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, pointer, sources, 0, scratch, 0, plan.count)
 }
 
 machine transfer(
     plan: @|record|::Layout,
     out: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     pointer: u64,
     sources: @[u32],
     destination: u64,
@@ -46,6 +81,13 @@ machine transfer(
     index: u64,
     remaining: u64
 ) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     terminates by remaining {
     transition {
         !plan.indirect || plan.count == 0 || pointer == 0 || pointer >= |selected|::MAX_SELECTED_VREGS -> false,
@@ -61,7 +103,7 @@ machine transfer(
             let value: u64 = match {
                 loading -> scratch,
                 index >= sources.length -> |selected|::MAX_SELECTED_VREGS,
-                _ -> |word|::normalize(out, (sources[index] as u64), |ir|::integer_type(bits, false), @mutable next)
+                _ -> |word|::normalize(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, (sources[index] as u64), |ir|::integer_type(bits, false), @mutable next)
             };
             transition bytes == 0 || bytes > 8 || offset + bytes > plan.bytes || value >= |selected|::MAX_SELECTED_VREGS {
                 true -> false,
@@ -90,10 +132,10 @@ machine transfer(
                         ..
                     };
                     transition {
-                        !|word|::append(out, @mem_inst) -> false,
-                        loading && (destination +| index >= |selected|::MAX_SELECTED_VREGS || !|word|::append_transfer(out, value, destination +| index, ty, |selected|::SEL_REG_CLASS_GPR64)) ->
+                        !|word|::append(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mem_inst) -> false,
+                        loading && (destination +| index >= |selected|::MAX_SELECTED_VREGS || !|word|::append_transfer(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, destination +| index, ty, |selected|::SEL_REG_CLASS_GPR64)) ->
                             false,
-                        _ -> transfer(plan, out, pointer, sources, destination, scratch, index + 1, remaining - 1)
+                        _ -> transfer(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, pointer, sources, destination, scratch, index + 1, remaining - 1)
                     }
                 }
             }

@@ -147,22 +147,19 @@ public data CallArgumentSpan [copy] {
 
 public data CallArguments {
     count: u64;
-    vregs: [u64; MAX_SELECTED_INSTRUCTIONS];
-    // Scalar widths belong to the callee signature. Copy propagation
-    // can rename the source register without changing its ABI slot.
-    parameter_bits: [u16; MAX_SELECTED_INSTRUCTIONS];
 }
 
 public machine contains_arguments(
     table: @CallArguments,
+    vregs: @[u64],
     span: CallArgumentSpan
 ) -> bool8
-    ensures !result || ((span.start as u64) <= table.vregs.length && (span.count as u64) <= table.vregs.length - (span.start as u64)) {
+    ensures !result || ((span.start as u64) <= vregs.length && (span.count as u64) <= vregs.length - (span.start as u64)) {
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
     transition {
-        start > table.vregs.length || count > table.vregs.length - start -> false,
-        table.count > table.vregs.length || start > table.count || count > table.count - start -> false,
+        start > vregs.length || count > vregs.length - start -> false,
+        table.count > vregs.length || start > table.count || count > table.count - start -> false,
         _ -> count <= MAX_SCALAR_PARAMETERS
     }
 }
@@ -289,25 +286,21 @@ public data SelectedInstructionProgram {
     redundant_copies_removed: u64;
     slp_lane_matches: u64;
     published_flag_units: u64;
-    functions: [SelectedFunctionEntry; MAX_SELECTED_FUNCTIONS];
-    blocks: [SelectedBlockEntry; MAX_SELECTED_BLOCKS];
-    instructions: [SelectedInstructionEntry; MAX_SELECTED_INSTRUCTIONS];
-    terminators: [SelectedTerminatorEntry; MAX_SELECTED_BLOCKS];
     trapping_count: u64;
-    trapping_records: [TrappingInteger; MAX_SELECTED_TRAPPING];
 }
 
 // Record rare trapping integer metadata out of the 64-byte instruction row.
 // Returns a one-based index, or 0 when the side-table is full (caller fails closed).
 public machine record_trapping(
     program: @mutable SelectedInstructionProgram,
+    trapping_records: @mutable [TrappingInteger],
     record: TrappingInteger
 ) -> u16 {
     let index: u64 = program.trapping_count;
-    transition index < MAX_SELECTED_TRAPPING {
+    transition index < MAX_SELECTED_TRAPPING && index < trapping_records.length {
         false -> 0u16,
         true -> {
-            program.trapping_records[index] = record;
+            trapping_records[index] = record;
             program.trapping_count = index + 1u64;
             (index + 1u64) as u16
         }
@@ -316,38 +309,44 @@ public machine record_trapping(
 
 public machine trapping_of(
     program: @SelectedInstructionProgram,
+    trapping_records: @[TrappingInteger],
     inst: @SelectedInstructionEntry
 ) -> TrappingInteger {
     let index: u64 = inst.trapping_index as u64;
-    transition index > 0u64 && index <= MAX_SELECTED_TRAPPING {
+    transition index > 0u64 && index <= MAX_SELECTED_TRAPPING && index <= program.trapping_count && index <= trapping_records.length {
         false -> TrappingInteger { .. },
-        true -> program.trapping_records[index - 1u64]
+        true -> trapping_records[index - 1u64]
     }
 }
 
 public machine selected_program_has_opcode(
     program: @SelectedInstructionProgram,
+    si_instructions: @[SelectedInstructionEntry],
     opcode: u8
 ) -> bool8 {
-    let bounded_len: u64 = match program.instruction_count <= MAX_SELECTED_INSTRUCTIONS {
+    let bounded_len: u64 = match program.instruction_count <= MAX_SELECTED_INSTRUCTIONS && program.instruction_count <= si_instructions.length {
         true -> program.instruction_count,
-        false -> MAX_SELECTED_INSTRUCTIONS
+        false ->
+            match si_instructions.length <= MAX_SELECTED_INSTRUCTIONS {
+                true -> si_instructions.length,
+                false -> MAX_SELECTED_INSTRUCTIONS
+            }
     };
-    scan_instructions(program, opcode, 0u64, bounded_len)
+    scan_instructions(si_instructions, opcode, 0u64, bounded_len)
 
     machine scan_instructions(
-        source_program: @SelectedInstructionProgram,
+        instructions: @[SelectedInstructionEntry],
         target_opcode: u8,
         instruction_index: u64,
         limit: u64
     ) -> bool8
-        requires instruction_index <= limit && limit <= MAX_SELECTED_INSTRUCTIONS
+        requires instruction_index <= limit && limit <= MAX_SELECTED_INSTRUCTIONS && limit <= instructions.length
         terminates by limit - instruction_index {
         transition instruction_index < limit {
             true ->
-                match source_program.instructions[instruction_index].opcode == target_opcode {
+                match instructions[instruction_index].opcode == target_opcode {
                     true -> true,
-                    false -> scan_instructions(source_program, target_opcode, instruction_index + 1u64, limit)
+                    false -> scan_instructions(instructions, target_opcode, instruction_index + 1u64, limit)
                 },
             false -> false
         }
@@ -356,30 +355,35 @@ public machine selected_program_has_opcode(
 
 public machine selected_program_count_opcode(
     program: @SelectedInstructionProgram,
+    si_instructions: @[SelectedInstructionEntry],
     opcode: u8
 ) -> u64 {
-    let bounded_len: u64 = match program.instruction_count <= MAX_SELECTED_INSTRUCTIONS {
+    let bounded_len: u64 = match program.instruction_count <= MAX_SELECTED_INSTRUCTIONS && program.instruction_count <= si_instructions.length {
         true -> program.instruction_count,
-        false -> MAX_SELECTED_INSTRUCTIONS
+        false ->
+            match si_instructions.length <= MAX_SELECTED_INSTRUCTIONS {
+                true -> si_instructions.length,
+                false -> MAX_SELECTED_INSTRUCTIONS
+            }
     };
-    count_instructions(program, opcode, 0u64, bounded_len, 0u64)
+    count_instructions(si_instructions, opcode, 0u64, bounded_len, 0u64)
 
     machine count_instructions(
-        source_program: @SelectedInstructionProgram,
+        instructions: @[SelectedInstructionEntry],
         target_opcode: u8,
         instruction_index: u64,
         limit: u64,
         accumulated: u64
     ) -> u64
-        requires instruction_index <= limit && limit <= MAX_SELECTED_INSTRUCTIONS && accumulated <= instruction_index
+        requires instruction_index <= limit && limit <= MAX_SELECTED_INSTRUCTIONS && limit <= instructions.length && accumulated <= instruction_index
         terminates by limit - instruction_index {
         transition instruction_index < limit {
             true -> {
-                let next_count: u64 = match source_program.instructions[instruction_index].opcode == target_opcode {
+                let next_count: u64 = match instructions[instruction_index].opcode == target_opcode {
                     true -> accumulated + 1u64,
                     false -> accumulated
                 };
-                count_instructions(source_program, target_opcode, instruction_index + 1u64, limit, next_count)
+                count_instructions(instructions, target_opcode, instruction_index + 1u64, limit, next_count)
             },
             false -> accumulated
         }

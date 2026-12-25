@@ -154,6 +154,13 @@ machine is_full_def_barrier(
 
 machine sweep_block_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     cursor: u64,
     end: u64,
     state: @mutable DeadStoreAndOverwriteState,
@@ -162,11 +169,18 @@ machine sweep_block_loop(
     dso_is_dirty: @mutable [bool8]
 )
     requires dso_last.length == MAX_VREGS && dso_dirty.length == MAX_VREGS && dso_is_dirty.length == MAX_VREGS && cursor <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by end - cursor {
     transition cursor >= end {
         true -> {},
         false -> {
-            let inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
+            let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
             let op: u8 = inst.opcode;
             let dst: u64 = inst.destination_vreg as u64;
             let high_dst: u64 = inst.high_result_vreg as u64;
@@ -183,7 +197,7 @@ machine sweep_block_loop(
             let mem_barrier: bool8 = is_memory_or_call_barrier(op);
             let def_barrier: bool8 = is_full_def_barrier(op);
             transition op == |selected_ir|::SEL_OP_NOP {
-                true -> sweep_block_loop(program, cursor + 1u64, end, state, dso_last, dso_dirty, dso_is_dirty),
+                true -> sweep_block_loop(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor + 1u64, end, state, dso_last, dso_dirty, dso_is_dirty),
                 false -> {
                     // 1. Invalidate any tracked dead-def candidates read by this instruction.
                     match def_barrier {
@@ -209,14 +223,14 @@ machine sweep_block_loop(
                                     match state.store_val_live && state.store_val == right {
                                         true -> {
                                             // Redundant identical store: drop the second store.
-                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                                            si_instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
                                             program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
                                         },
                                         false -> {
                                             // Overwriting dead store: drop the earlier store.
                                             match state.store_cursor < cursor {
                                                 true -> {
-                                                    program.instructions[state.store_cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                                                    si_instructions[state.store_cursor].opcode = |selected_ir|::SEL_OP_NOP;
                                                     program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
                                                 },
                                                 false -> {}
@@ -272,9 +286,9 @@ machine sweep_block_loop(
                                     match prev_plus_one != 0u32 && ((prev_plus_one as u64) - 1u64) < cursor {
                                         true -> {
                                             let prev_idx: u64 = (prev_plus_one as u64) - 1u64;
-                                            match is_overwritable_row(@program.instructions[prev_idx]) {
+                                            match is_overwritable_row(@si_instructions[prev_idx]) {
                                                 true -> {
-                                                    program.instructions[prev_idx].opcode = |selected_ir|::SEL_OP_NOP;
+                                                    si_instructions[prev_idx].opcode = |selected_ir|::SEL_OP_NOP;
                                                     program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
                                                 },
                                                 false -> {}
@@ -311,7 +325,7 @@ machine sweep_block_loop(
                         },
                         false -> {}
                     };
-                    sweep_block_loop(program, cursor + 1u64, end, state, dso_last, dso_dirty, dso_is_dirty)
+                    sweep_block_loop(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor + 1u64, end, state, dso_last, dso_dirty, dso_is_dirty)
                 }
             }
         }
@@ -320,6 +334,13 @@ machine sweep_block_loop(
 
 public machine eliminate_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     block_cursor: u64,
     block_end: u64,
     state: @mutable DeadStoreAndOverwriteState,
@@ -328,20 +349,27 @@ public machine eliminate_in_range(
     dso_is_dirty: @mutable [bool8]
 )
     requires dso_last.length == MAX_VREGS && dso_dirty.length == MAX_VREGS && dso_is_dirty.length == MAX_VREGS && block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by block_end - block_cursor {
     transition block_cursor >= block_end {
         true -> {},
         false -> {
-            let start: u64 = program.blocks[block_cursor].instructions_start;
-            let len: u64 = program.blocks[block_cursor].instructions_len;
+            let start: u64 = si_blocks[block_cursor].instructions_start;
+            let len: u64 = si_blocks[block_cursor].instructions_len;
             match start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start {
                 true -> {
                     reset_block(state, dso_last, dso_dirty, dso_is_dirty);
-                    sweep_block_loop(program, start, start + len, state, dso_last, dso_dirty, dso_is_dirty);
+                    sweep_block_loop(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, start + len, state, dso_last, dso_dirty, dso_is_dirty);
                 },
                 false -> {}
             };
-            eliminate_in_range(program, block_cursor + 1u64, block_end, state, dso_last, dso_dirty, dso_is_dirty)
+            eliminate_in_range(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_cursor + 1u64, block_end, state, dso_last, dso_dirty, dso_is_dirty)
         }
     }
 }

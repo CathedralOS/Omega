@@ -180,6 +180,13 @@ machine mark_call_arguments(
 
 machine index_instructions(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     trace: @mutable Uses,
     u_used: @mutable [bool8],
     u_head: @mutable [u16],
@@ -189,11 +196,18 @@ machine index_instructions(
     end: u64
 )
     requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && cursor <= end && end <= INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by end - cursor {
     transition cursor < end {
         false -> {},
         true -> {
-            let inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
+            let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
             let dst: u64 = (inst.destination_vreg as u64);
             let row: u64 = trace.count;
             match {
@@ -203,8 +217,8 @@ machine index_instructions(
                         false -> {},
                         true -> {
                             let span: |selected_ir|::CallArgumentSpan = inst.arguments;
-                            match |selected_ir|::contains_arguments(@program.arguments, span) {
-                                true -> mark_call_arguments(trace, u_used, u_pend, @program.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0),
+                            match |selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, span) {
+                                true -> mark_call_arguments(trace, u_used, u_pend, @si_arg_vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0),
                                 false -> {
                                     trace.invalid = true;
                                 }
@@ -240,13 +254,20 @@ machine index_instructions(
                     trace.invalid = true;
                 }
             };
-            index_instructions(program, trace, u_used, u_head, u_defs, u_pend, cursor + 1, end)
+            index_instructions(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, trace, u_used, u_head, u_defs, u_pend, cursor + 1, end)
         }
     }
 }
 
 machine index_blocks(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     block_cursor: u64,
     block_end: u64,
     trace: @mutable Uses,
@@ -256,11 +277,18 @@ machine index_blocks(
     u_pend: @mutable [u16]
 )
     requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         false -> {},
         true -> {
-            let block_entry: @|selected_ir|::SelectedBlockEntry = @program.blocks[block_cursor];
+            let block_entry: @|selected_ir|::SelectedBlockEntry = @si_blocks[block_cursor];
             let start_pos: u64 = block_entry.instructions_start;
             let inst_len: u64 = block_entry.instructions_len;
             transition start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
@@ -268,8 +296,8 @@ machine index_blocks(
                     trace.invalid = true;
                 },
                 true -> {
-                    index_instructions(program, trace, u_used, u_head, u_defs, u_pend, start_pos, start_pos + inst_len);
-                    let term: @|selected_ir|::SelectedTerminatorEntry = @program.terminators[block_cursor];
+                    index_instructions(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, trace, u_used, u_head, u_defs, u_pend, start_pos, start_pos + inst_len);
+                    let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[block_cursor];
                     let term_reads_vreg: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
                         || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
                     match term.high_result_vreg > 0 {
@@ -284,7 +312,7 @@ machine index_blocks(
                         },
                         false -> {}
                     };
-                    index_blocks(program, block_cursor + 1u64, block_end, trace, u_used, u_head, u_defs, u_pend)
+                    index_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_cursor + 1u64, block_end, trace, u_used, u_head, u_defs, u_pend)
                 }
             }
         }
@@ -362,6 +390,13 @@ machine visit(
 
 public machine trace_uses(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     first: u64,
     limit: u64,
     trace: @mutable Uses,
@@ -370,7 +405,14 @@ public machine trace_uses(
     u_defs: @mutable [Definition],
     u_pend: @mutable [u16]
 ) -> bool8
-    requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && first <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && first <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let queued: u64 = trace.end;
     let rows: u64 = trace.count;
     transition queued <= REGISTERS && rows <= INSTRUCTIONS {
@@ -381,7 +423,7 @@ public machine trace_uses(
             trace.count = 0;
             trace.end = 0;
             trace.invalid = false;
-            index_blocks(program, first, limit, trace, u_used, u_head, u_defs, u_pend);
+            index_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, first, limit, trace, u_used, u_head, u_defs, u_pend);
             visit(trace, u_used, u_head, u_defs, u_pend, 0);
             !trace.invalid
         }

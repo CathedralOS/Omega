@@ -100,6 +100,13 @@ machine demand(
 
 machine seed(
     program: @|ir|::SelectedInstructionProgram,
+    si_functions: @[|ir|::SelectedFunctionEntry],
+    si_blocks: @[|ir|::SelectedBlockEntry],
+    si_instructions: @[|ir|::SelectedInstructionEntry],
+    si_terminators: @[|ir|::SelectedTerminatorEntry],
+    si_trapping: @[|ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     start: u64,
     count: u64,
     local: u64,
@@ -108,18 +115,25 @@ machine seed(
     f_queue: @mutable [u32]
 ) -> bool8
     requires f_blocks.length == BLOCKS && f_queue.length == BLOCKS && start <= BLOCKS && count <= BLOCKS - start && local <= count
+    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by count - local {
     transition local < count && local < BLOCKS && start + local < BLOCKS {
         false -> true,
         true -> {
-            let block: @|ir|::SelectedBlockEntry = @program.blocks[start + local];
+            let block: @|ir|::SelectedBlockEntry = @si_blocks[start + local];
             let first: u64 = block.instructions_start;
             let len: u64 = block.instructions_len;
             transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && len <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
-                    let input: Input = first_effect(@program.instructions[first..first + len], 0);
-                    let fused: bool8 = program.terminators[start + local].terminator_kind == |ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                    let input: Input = first_effect(@si_instructions[first..first + len], 0);
+                    let fused: bool8 = si_terminators[start + local].terminator_kind == |ir|::SEL_TERM_FUSED_CMP_BRANCH;
                     let forwarded: bool8 = input in Input::Forwarded;
                     f_blocks[local] = Block {
                         first_predecessor: 0,
@@ -128,7 +142,7 @@ machine seed(
                     };
                     transition {
                         (input in Input::Read || (forwarded && fused)) && !demand(flow, f_queue, local) -> false,
-                        _ -> seed(program, start, count, local + 1, flow, f_blocks, f_queue)
+                        _ -> seed(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, local + 1, flow, f_blocks, f_queue)
                     }
                 }
             }
@@ -266,6 +280,13 @@ machine sweep(
 
 machine sweep_blocks(
     program: @mutable |ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     start: u64,
     blocks: @[Block],
     i: u64
@@ -273,19 +294,26 @@ machine sweep_blocks(
     requires start <= BLOCKS &&
     blocks.length <= BLOCKS - start && i <=
     blocks.length
+    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by
     blocks.length - i {
     transition i < blocks.length && start + i < BLOCKS {
         false -> true,
         true -> {
-            let block: @|ir|::SelectedBlockEntry = @program.blocks[start + i];
+            let block: @|ir|::SelectedBlockEntry = @si_blocks[start + i];
             let first: u64 = block.instructions_start;
             let len: u64 = block.instructions_len;
             transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && len <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
-                    sweep(@mutable program.instructions[first..first + len], len, blocks[i].live_out);
-                    sweep_blocks(program, start, blocks, i + 1)
+                    sweep(si_instructions[first..first + len], len, blocks[i].live_out);
+                    sweep_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, blocks, i + 1)
                 }
             }
         }
@@ -294,6 +322,13 @@ machine sweep_blocks(
 
 public machine remove_dead(
     program: @mutable |ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     start: u64,
     spans: @[|reachability|::BlockSuccessorSpan],
     targets: @[u32],
@@ -302,12 +337,19 @@ public machine remove_dead(
     f_prev: @mutable [u64],
     f_queue: @mutable [u32]
 ) -> bool8
-    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS && start <= BLOCKS && spans.length <= BLOCKS - start && spans.length <= BLOCKS {
+    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS && start <= BLOCKS && spans.length <= BLOCKS - start && spans.length <= BLOCKS
+    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
     flow.tail = 0;
     transition {
-        !seed(program, start, spans.length, 0, flow, f_blocks, f_queue) -> false,
+        !seed(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans.length, 0, flow, f_blocks, f_queue) -> false,
         flow.tail > 0 && !reverse_edges(f_blocks, f_prev, spans, targets, 0) -> false,
         flow.tail > 0 && !solve(flow, f_blocks, f_prev, f_queue, 0) -> false,
-        _ -> sweep_blocks(program, start, @f_blocks[..spans.length], 0)
+        _ -> sweep_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, @f_blocks[..spans.length], 0)
     }
 }

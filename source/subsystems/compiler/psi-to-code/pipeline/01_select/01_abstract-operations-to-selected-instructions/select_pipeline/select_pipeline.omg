@@ -108,8 +108,22 @@ machine saturating_inc_u64(
 // Counts publish the occupied prefixes. Clear every one when reusing a
 // destination or refusing a batch after partially selecting it.
 machine clear_selection(
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
-) {
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
+)
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     out_selected.admitted = false;
     out_selected.function_count = 0u64;
     out_selected.block_count = 0u64;
@@ -134,10 +148,24 @@ machine clear_selection(
 
 machine record_select_refusal(
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     refusal_code: u32,
     refusal_site: u64
-) -> u32 {
-    clear_selection(out_selected);
+) -> u32
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    clear_selection(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits);
     out_selected.refusal_code = refusal_code;
     out_selected.refusal_site = refusal_site;
     refusal_code
@@ -320,21 +348,35 @@ machine select_trapping_integer(
     target_arch: u8,
     operation_index: u64,
     state: @mutable BlockSelectionState,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64]) -> u32
-    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS {
+    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let form: |abstract_ir|::TrappingInteger = operation.trapping;
     let ty: u8 = operation.result_scalar_type;
     let value: |arithmetic|::OptSaturatingCarrier = integer_carrier(ty);
     let operand: |arithmetic|::OptSaturatingCarrier = integer_carrier(form.operand_type);
     transition {
         target_arch != |abstract_ir|::TARGET_ARCH_X86_64 && target_arch != |abstract_ir|::TARGET_ARCH_AARCH64 && target_arch != |abstract_ir|::TARGET_ARCH_ALPHA ->
-            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+            record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
         !|abstract_ir|::valid_trapping_integer(operation.psi_operation, form, ty, operation.right_value_id) || !value.some || !operand.some || form.primitive == 0 || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
-            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+            record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         operation.result_value_id == 0 || operation.result_value_id >= MAX_TRACKED_VREGS || operation.left_value_id == 0 || operation.left_value_id >= MAX_TRACKED_VREGS || operation.right_value_id >= MAX_TRACKED_VREGS || !note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || (operation.right_value_id != 0 && !note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)) ->
-            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+            record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         _ -> {
             // Binary Psi tags start at one. Convert selects the target
             // operation by the source sign, independently of the result.
@@ -344,7 +386,7 @@ machine select_trapping_integer(
                 _ -> |arithmetic|::TRAP_OP_CONVERT_UNSIGNED
             };
             let trapping_slot: u16 = |selected_ir|::record_trapping(
-                out_selected,
+                out_selected, si_trapping,
                 |selected_ir|::TrappingInteger {
                     psi_operation: operation.psi_operation,
                     form: |arithmetic|::TrappingForm { operation: opcode, carrier: value.carrier },
@@ -361,10 +403,10 @@ machine select_trapping_integer(
                 trapping_index: trapping_slot,
                 ..
             };
-            let emitted: bool8 = trapping_slot != 0u16 && |word|::append(out_selected, @trap_inst);
+            let emitted: bool8 = trapping_slot != 0u16 && |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @trap_inst);
             match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                 true -> |selected_ir|::SELECT_OK,
-                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
             }
         }
     }
@@ -476,10 +518,24 @@ machine count_fits(
 // the width of the shifted value, independent of the count's carrier.
 machine masked_count(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     source: u64,
     width: u64,
     next: @mutable u64
-) -> u64 {
+) -> u64
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let temp: u64 = $next;
     transition temp < MAX_TRACKED_VREGS && source < MAX_TRACKED_VREGS && width > 0 && width < 64 {
         false -> MAX_TRACKED_VREGS,
@@ -504,7 +560,7 @@ machine masked_count(
                 logical_imm_bits: encoded.value,
                 ..
             };
-            let ok: bool8 = |word|::append(program, @mask_inst);
+            let ok: bool8 = |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mask_inst);
             $next = temp + 1;
             match ok {
                 true -> temp,
@@ -519,16 +575,30 @@ machine masked_count(
 // carrier and correct a negative remainder by adding the width.
 machine wrapping_count(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     source: u64,
     count_type: u8,
     width: u64,
     next: @mutable u64
-) -> u64 {
+) -> u64
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     transition {
         width == 0 || width >= 64 -> MAX_TRACKED_VREGS,
         width == 1 -> {
             let slot: u64 = $next;
-            transition slot < MAX_TRACKED_VREGS && append_zero_mov(program, slot) {
+            transition slot < MAX_TRACKED_VREGS && append_zero_mov(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, slot) {
                 false -> MAX_TRACKED_VREGS,
                 true -> {
                     $next = slot + 1;
@@ -536,9 +606,9 @@ machine wrapping_count(
                 }
             }
         },
-        (width & (width - 1)) == 0 -> masked_count(program, source, width, next),
+        (width & (width - 1)) == 0 -> masked_count(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, source, width, next),
         _ -> {
-            let value: u64 = |word|::normalize(program, source, count_type, next);
+            let value: u64 = |word|::normalize(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, source, count_type, next);
             let base: u64 = $next;
             let signed: bool8 = |abstract_ir|::signed_integer(count_type);
             let needed: u64 = match signed {
@@ -565,7 +635,7 @@ machine wrapping_count(
                         source_right_vreg: (base) as u16,
                         ..
                     };
-                    transition !|word|::append(program, @divisor) || !|word|::append(program, @remainder) || (signed && !adjust_negative(program, base)) {
+                    transition !|word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @divisor) || !|word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @remainder) || (signed && !adjust_negative(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, base)) {
                         true -> MAX_TRACKED_VREGS,
                         false -> {
                             $next = base + needed;
@@ -579,9 +649,23 @@ machine wrapping_count(
 
     machine adjust_negative(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
         base: u64
     ) -> bool8
-        requires base <= MAX_TRACKED_VREGS {
+        requires base <= MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
         let sign: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
             opcode: |selected_ir|::SEL_OP_SHR_S_RI,
             destination_vreg: (base + 2) as u16,
@@ -605,7 +689,7 @@ machine wrapping_count(
             auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
             ..
         };
-        |word|::append(program, @sign) && |word|::append(program, @correction) && |word|::append(program, @result)
+        |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @sign) && |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @correction) && |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @result)
     }
 }
 
@@ -613,10 +697,24 @@ machine select_integer_shift(
     operation: @|abstract_ir|::AbstractOperationEntry,
     operation_index: u64,
     state: @mutable BlockSelectionState,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64]) -> u32
-    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS {
+    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
     let width: u64 = |abstract_ir|::integer_bits(operation.result_scalar_type) as u64;
     let immediate: bool8 = operation.has_immediate;
@@ -626,9 +724,9 @@ machine select_integer_shift(
         false -> note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)
     };
     transition {
-        !left_ok || !right_ok -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+        !left_ok || !right_ok -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         width < 1 || width > 64 || (immediate && !count_fits(site, operation.immediate_negative, operation.immediate_magnitude)) ->
-            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT, operation_index),
+            record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT, operation_index),
         _ -> {
             let decoded: |imm_fold|::DecodedImmediate = match immediate {
                 false -> |imm_fold|::DecodedImmediate { ok: true, immediate: 0 },
@@ -643,7 +741,7 @@ machine select_integer_shift(
                     )
             };
             transition !decoded.ok {
-                true -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT, operation_index),
+                true -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT, operation_index),
                 false -> {
                     let opcode: u8 = match {
                         !site.right ->
@@ -665,11 +763,11 @@ machine select_integer_shift(
                     let wrapping: bool8 = operation.shift.kind == |integer|::SHIFT_POLICY_WRAPPING;
                     mutable next: u64 = state.highest_vreg;
                     let count: u64 = match wrapping && !immediate && width < 64 {
-                        true -> wrapping_count(out_selected, operation.right_value_id, site.count_type, width, @mutable next),
+                        true -> wrapping_count(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, operation.right_value_id, site.count_type, width, @mutable next),
                         false -> operation.right_value_id
                     };
                     let value: u64 = match site.right {
-                        true -> |word|::normalize(out_selected, operation.left_value_id, operation.result_scalar_type, @mutable next),
+                        true -> |word|::normalize(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, operation.left_value_id, operation.result_scalar_type, @mutable next),
                         false -> operation.left_value_id
                     };
                     let emitted: bool8 = match operation.result_value_id < MAX_TRACKED_VREGS && value < MAX_TRACKED_VREGS && (immediate || count < MAX_TRACKED_VREGS) {
@@ -690,12 +788,12 @@ machine select_integer_shift(
                                 shift_amount: (decoded.immediate & 255) as u8,
                                 ..
                             };
-                            |word|::normalized_result(out_selected, @shift_inst, operation.result_scalar_type, wrapping && !site.right, next)
+                            |word|::normalized_result(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @shift_inst, operation.result_scalar_type, wrapping && !site.right, next)
                         }
                     };
                     match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                         true -> |selected_ir|::SELECT_OK,
-                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
                     }
                 }
             }
@@ -708,10 +806,24 @@ machine select_integer_arithmetic(
     target_arch: u8,
     operation_index: u64,
     state: @mutable BlockSelectionState,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64]) -> u32
-    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS {
+    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let arith: |integer|::IntegerArithmetic = operation.arithmetic;
     let op: u8 = arith.operator;
     let sat: bool8 = arith.policy == |integer|::OVERFLOW_SATURATING;
@@ -733,9 +845,9 @@ machine select_integer_arithmetic(
     let use_imm: bool8 = inline_imm || (immediate && operation.right_value_id == 0 && !operation.immediate_negative);
     transition {
         !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64)) ->
-            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+            record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
         operation.result_value_id >= MAX_TRACKED_VREGS || operation.left_value_id >= MAX_TRACKED_VREGS || operation.right_value_id >= MAX_TRACKED_VREGS || !note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || (!use_imm && !note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)) ->
-            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+            record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         _ -> {
             let opcode: u8 = match {
                 sat -> |selected_ir|::SEL_OP_SATURATING_INTEGER,
@@ -788,10 +900,10 @@ machine select_integer_arithmetic(
                 ..
             };
             let emitted: bool8 = match sat && !carrier.some {
-                true -> |saturation|::clamp_saturating_word(out_selected, instruction, operation.result_scalar_type, state.highest_vreg),
+                true -> |saturation|::clamp_saturating_word(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, instruction, operation.result_scalar_type, state.highest_vreg),
                 false ->
                     |word|::normalized_result(
-                        out_selected,
+                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                         @instruction,
                         operation.result_scalar_type,
                         arith.policy == |integer|::OVERFLOW_WRAPPING,
@@ -800,7 +912,7 @@ machine select_integer_arithmetic(
             };
             match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                 true -> |selected_ir|::SELECT_OK,
-                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
             }
         }
     }
@@ -898,7 +1010,7 @@ machine call_parameters(
             0u64,
             widths.length
         ) {
-        true -> fill(@types_pool.types[start..start + count], widths, 0),
+        true -> fill(@types_bytes[start..start + count], widths, 0),
         false -> false
     }
 
@@ -956,7 +1068,7 @@ machine result_layout(
     transition row.found && row.result_structural_type != 0 && fields == rf_count && |abstract_ir|::scalar_type_span_valid(types_pool, types_bytes, row.result_span) {
         false -> missing,
         true -> {
-            mutable plan: |record|::Layout = |record|::layout(@types_pool.types[rf_start..rf_start + rf_count]);
+            mutable plan: |record|::Layout = |record|::layout(@types_bytes[rf_start..rf_start + rf_count]);
             match admitted_entry {
                 |publication|::AdmittedEntry::Published { entry } -> {
                     let placement: |abi|::IntegerResult = |abi|::integer_result(entry.target_profile, plan.bytes);
@@ -977,17 +1089,31 @@ machine call_result(
     operation: @|abstract_ir|::AbstractOperationEntry,
     state: @mutable BlockSelectionState,
     out: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     raw: u64
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64]) -> bool8
-    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS {
+    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let count: u64 = operation.result_field_count as u64;
     let base: u64 = operation.result_value_id;
     transition {
         count <= 1 -> note_vreg_defined(state, base, b_use_owner, b_defined, b_count_block, b_use_counts),
         raw >= MAX_TRACKED_VREGS || plan.count != count -> false,
-        plan.indirect -> |indirect|::project(plan, out, raw, base) && define_fields(state, base, count, b_use_owner, b_defined, b_count_block, b_use_counts),
-        !|record|::unpack(plan, out, raw, base) -> false,
+        plan.indirect -> |indirect|::project(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, base) && define_fields(state, base, count, b_use_owner, b_defined, b_count_block, b_use_counts),
+        !|record|::unpack(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, base) -> false,
         _ -> {
             match plan.low_count < count && out.vreg_count <= raw + 1 {
                 true -> {
@@ -1033,10 +1159,24 @@ machine packed_return(
     arg_count: u64,
     span: |abstract_ir|::CallArgumentSpan,
     state: @mutable BlockSelectionState,
-    out: @mutable |selected_ir|::SelectedInstructionProgram
+    out: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64]) -> ReturnWords
-    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS {
+    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let invalid: ReturnWords = ReturnWords { low: MAX_TRACKED_VREGS, high: 0 };
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
@@ -1049,17 +1189,17 @@ machine packed_return(
             transition {
                 !use_fields(fields, state, 0, b_use_owner, b_defined, b_count_block, b_use_counts) -> invalid,
                 plan.indirect ->
-                    match |indirect|::returned(@plan, out, state.result_pointer, fields, state.highest_vreg) {
+                    match |indirect|::returned(@plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state.result_pointer, fields, state.highest_vreg) {
                         true -> ReturnWords { low: state.result_pointer, high: 0 },
                         false -> invalid
                     },
                 _ -> {
-                    let low: u64 = |record|::pack_word(@plan, fields, out, false, state.highest_vreg);
+                    let low: u64 = |record|::pack_word(@plan, fields, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, false, state.highest_vreg);
                     transition {
                         !note_vreg_defined(state, low, b_use_owner, b_defined, b_count_block, b_use_counts) -> invalid,
                         plan.low_count == count -> ReturnWords { low: low, high: 0 },
                         _ -> {
-                            let high: u64 = |record|::pack_word(@plan, fields, out, true, state.highest_vreg);
+                            let high: u64 = |record|::pack_word(@plan, fields, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, true, state.highest_vreg);
                             match note_vreg_defined(state, high, b_use_owner, b_defined, b_count_block, b_use_counts) {
                                 true -> ReturnWords { low: low, high: high },
                                 false -> invalid
@@ -1105,10 +1245,24 @@ machine select_single_operation(
     fact_count: u64,
     operation_index: u64,
     state: @mutable BlockSelectionState,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64]) -> u32
-    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS && operation_index < operations.length {
+    requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS && operation_index < operations.length
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let operation: @|abstract_ir|::AbstractOperationEntry = @operations[operation_index];
     let imm_arch: u8 = to_imm_fold_arch(target_arch);
     let projection: u32 = match valid_integer_operands(operation) {
@@ -1125,9 +1279,9 @@ machine select_single_operation(
         false -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
     };
     match {
-        operation.result_value_id >= MAX_TRACKED_VREGS -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
-        !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
-        projection != |selected_ir|::SELECT_OK -> record_select_refusal(out_selected, projection, operation_index),
+        operation.result_value_id >= MAX_TRACKED_VREGS -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
+        !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
+        projection != |selected_ir|::SELECT_OK -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, projection, operation_index),
         operation.operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS -> {
             let span: |literals|::Span = operation.literal;
             let lit_start: u64 = span.start as u64;
@@ -1135,12 +1289,12 @@ machine select_single_operation(
             let start: u64 = out_selected.literals.count;
             transition {
                 target_arch != |abstract_ir|::TARGET_ARCH_ALPHA || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || operation.local_storage_bytes != 0 ->
-                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+                    record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
                 start > 65535u64 || lit_start > literals.count || literals.count > literals.bytes.length || lit_len > literals.count - lit_start ->
-                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                    record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                 _ -> {
                     transition lit_start <= literals.bytes.length && lit_len <= literals.bytes.length - lit_start {
-                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                         true -> {
                             // Each linked package owns only its functions' literals.
                             let bytes: @[u8] = @literals.bytes[lit_start..lit_start + lit_len];
@@ -1152,9 +1306,9 @@ machine select_single_operation(
                                 ..
                             };
                             match note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) && |literals|::append(@mutable out_selected.literals, bytes)
-                                    && |word|::append(out_selected, @address) {
+                                    && |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @address) {
                                 true -> |selected_ir|::SELECT_OK,
-                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
                             }
                         }
                     }
@@ -1165,9 +1319,9 @@ machine select_single_operation(
             let supported: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
             transition {
                 !supported || operation.local_storage_bytes == 0 || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 ->
-                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
-                !note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || !append_frame_address(out_selected, operation.result_value_id, operation.local_storage_bytes) ->
-                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
+                    record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+                !note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || !append_frame_address(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, operation.result_value_id, operation.local_storage_bytes) ->
+                    record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
                 _ -> |selected_ir|::SELECT_OK
             }
         },
@@ -1179,7 +1333,7 @@ machine select_single_operation(
                 false -> true
             };
             match base_ok && value_ok {
-                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                 true -> {
                     let offset_encodable: bool8 = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
                         true -> |slp_vec|::encodable_offset(operation.storage_byte_offset),
@@ -1206,20 +1360,20 @@ machine select_single_operation(
                         memory_offset_folded: offset_encodable,
                         ..
                     };
-                    let emitted: bool8 = |word|::append(out_selected, @mem_inst);
+                    let emitted: bool8 = |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mem_inst);
                     let def_ok: bool8 = match op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
                         true -> note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
                         false -> true
                     };
                     match emitted && def_ok {
                         true -> |selected_ir|::SELECT_OK,
-                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
                     }
                 }
             }
         },
         operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER ->
-            select_trapping_integer(operation, target_arch, operation_index, state, out_selected, b_use_owner, b_defined, b_count_block, b_use_counts),
+            select_trapping_integer(operation, target_arch, operation_index, state, out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, b_use_owner, b_defined, b_count_block, b_use_counts),
         _ -> {
             let op_kind: u8 = operation.operation_kind;
             let is_arithmetic: bool8 = op_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
@@ -1234,10 +1388,10 @@ machine select_single_operation(
                         auxiliary_kind: (norm_kind & 255u64) as u8,
                         ..
                     };
-                    let emitted: bool8 = |word|::append(out_selected, @mov_inst);
+                    let emitted: bool8 = |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mov_inst);
                     match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                         true -> |selected_ir|::SELECT_OK,
-                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
                     }
                 },
                 false ->
@@ -1255,10 +1409,10 @@ machine select_single_operation(
                             let is_copy: bool8 = op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || (conversion && ext_w == 64);
                             let ext_width_ok: bool8 = is_copy || (ext_w > 0 && ext_w < 64);
                             match ext_width_ok {
-                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+                                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
                                 true ->
                                     match note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
-                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                         true -> {
                                             let transfer_type: u8 = match {
                                                 is_copy -> |abstract_ir|::SCALAR_TYPE_UNIT,
@@ -1266,7 +1420,7 @@ machine select_single_operation(
                                                 _ -> |abstract_ir|::integer_type((ext_w & 65535) as u16, op_kind == |abstract_ir|::ADMIT_OP_SEXT)
                                             };
                                             let emitted: bool8 = |word|::append_transfer(
-                                                out_selected,
+                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                 operation.left_value_id,
                                                 operation.result_value_id,
                                                 transfer_type,
@@ -1274,7 +1428,7 @@ machine select_single_operation(
                                             );
                                             match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                                                 true -> |selected_ir|::SELECT_OK,
-                                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                                                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
                                             }
                                         }
                                     }
@@ -1286,7 +1440,7 @@ machine select_single_operation(
                                     let left_ok: bool8 = note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
                                     let right_ok: bool8 = note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
                                     match left_ok && right_ok {
-                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                         true -> {
                                             let is_signed: bool8 = |abstract_ir|::signed_integer(operation.result_scalar_type);
                                             let is_min: bool8 = op_kind == |abstract_ir|::ADMIT_OP_MIN;
@@ -1306,7 +1460,7 @@ machine select_single_operation(
                                                 writes_flags: true,
                                                 ..
                                             };
-                                            let emitted_cmp: bool8 = alpha || |word|::append(out_selected, @cmp_inst);
+                                            let emitted_cmp: bool8 = alpha || |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @cmp_inst);
                                             let csel_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
                                                 opcode: match alpha {
                                                     true -> |selected_ir|::SEL_OP_ALPHA_MIN_MAX,
@@ -1320,17 +1474,17 @@ machine select_single_operation(
                                                 reads_flags: !alpha,
                                                 ..
                                             };
-                                            let emitted_csel: bool8 = |word|::append(out_selected, @csel_inst);
+                                            let emitted_csel: bool8 = |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @csel_inst);
                                             match emitted_cmp && emitted_csel && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                                                 true -> |selected_ir|::SELECT_OK,
-                                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                                                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
                                             }
                                         }
                                     }
                                 },
                                 false ->
                                     match is_arithmetic {
-                                        true -> select_integer_arithmetic(operation, target_arch, operation_index, state, out_selected, b_use_owner, b_defined, b_count_block, b_use_counts),
+                                        true -> select_integer_arithmetic(operation, target_arch, operation_index, state, out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, b_use_owner, b_defined, b_count_block, b_use_counts),
                                         false ->
                                             match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR
                                                     || op_kind == |abstract_ir|::ADMIT_OP_NOT {
@@ -1438,7 +1592,7 @@ machine select_single_operation(
                                                     };
                                                     match left_ok && right_ok {
                                                         false ->
-                                                            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                                                            record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                                         true -> {
                                                             match inline_folded {
                                                                 true -> {
@@ -1462,7 +1616,7 @@ machine select_single_operation(
                                                                         ..
                                                                     };
                                                                     |word|::normalized_result(
-                                                                        out_selected,
+                                                                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                         @norm_inst,
                                                                         operation.result_scalar_type,
                                                                         invert,
@@ -1473,7 +1627,7 @@ machine select_single_operation(
                                                             match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                                                                 true -> |selected_ir|::SELECT_OK,
                                                                 false ->
-                                                                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                                                                    record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
                                                             }
                                                         }
                                                     }
@@ -1490,7 +1644,7 @@ machine select_single_operation(
                                                             transition valid_scan {
                                                                 false ->
                                                                     record_select_refusal(
-                                                                        out_selected,
+                                                                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                         |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
                                                                         operation_index
                                                                     ),
@@ -1504,12 +1658,12 @@ machine select_single_operation(
                                                                         auxiliary_kind: (operation.immediate_magnitude & 3u64) as u8,
                                                                         ..
                                                                     };
-                                                                    let emitted: bool8 = |word|::append(out_selected, @scan_inst);
+                                                                    let emitted: bool8 = |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @scan_inst);
                                                                     match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                                                                         true -> |selected_ir|::SELECT_OK,
                                                                         false ->
                                                                             record_select_refusal(
-                                                                                out_selected,
+                                                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                 |selected_ir|::SELECT_REFUSAL_CAPACITY,
                                                                                 operation_index
                                                                             )
@@ -1530,7 +1684,7 @@ machine select_single_operation(
                                                                     transition valid_bit_op {
                                                                         false ->
                                                                             record_select_refusal(
-                                                                                out_selected,
+                                                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                 |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
                                                                                 operation_index
                                                                             ),
@@ -1553,12 +1707,12 @@ machine select_single_operation(
                                                                                 auxiliary_kind: aux,
                                                                                 ..
                                                                             };
-                                                                            let emitted: bool8 = |word|::append(out_selected, @bit_inst);
+                                                                            let emitted: bool8 = |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @bit_inst);
                                                                             match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                                                                                 true -> |selected_ir|::SELECT_OK,
                                                                                 false ->
                                                                                     record_select_refusal(
-                                                                                        out_selected,
+                                                                                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                         |selected_ir|::SELECT_REFUSAL_CAPACITY,
                                                                                         operation_index
                                                                                     )
@@ -1568,7 +1722,7 @@ machine select_single_operation(
                                                                 },
                                                                 false ->
                                                                     match op_kind == |abstract_ir|::ADMIT_OP_SHIFT {
-                                                                        true -> select_integer_shift(operation, operation_index, state, out_selected, b_use_owner, b_defined, b_count_block, b_use_counts),
+                                                                        true -> select_integer_shift(operation, operation_index, state, out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, b_use_owner, b_defined, b_count_block, b_use_counts),
                                                                         false ->
                                                                             match op_kind == |abstract_ir|::ADMIT_OP_COMPARE {
                                                                                 true -> {
@@ -1580,7 +1734,7 @@ machine select_single_operation(
                                                                                     transition left_ok && right_ok {
                                                                                         false ->
                                                                                             record_select_refusal(
-                                                                                                out_selected,
+                                                                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                                 |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
                                                                                                 operation_index
                                                                                             ),
@@ -1588,14 +1742,14 @@ machine select_single_operation(
                                                                                             let status: u32 = |compare|::select_comparison(
                                                                                                 operation,
                                                                                                 state.highest_vreg,
-                                                                                                out_selected
+                                                                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                                                                                             );
                                                                                             transition {
                                                                                                 status != |selected_ir|::SELECT_OK ->
-                                                                                                    record_select_refusal(out_selected, status, operation_index),
+                                                                                                    record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, status, operation_index),
                                                                                                 !note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) ->
                                                                                                     record_select_refusal(
-                                                                                                        out_selected,
+                                                                                                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                                         |selected_ir|::SELECT_REFUSAL_CAPACITY,
                                                                                                         operation_index
                                                                                                     ),
@@ -1616,11 +1770,11 @@ machine select_single_operation(
                                                                                                     arg_count_pool,
                                                                                                     span
                                                                                                 ) && arg_count <= |selected_ir|::MAX_SCALAR_PARAMETERS
-                                                                                                    && first <= out_selected.arguments.vregs.length
-                                                                                                    && arg_count <= out_selected.arguments.vregs.length - first {
+                                                                                                    && first <= si_arg_vregs.length
+                                                                                                    && arg_count <= si_arg_vregs.length - first {
                                                                                                 false ->
                                                                                                     record_select_refusal(
-                                                                                                        out_selected,
+                                                                                                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                                         |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
                                                                                                         operation_index
                                                                                                     ),
@@ -1637,16 +1791,16 @@ machine select_single_operation(
                                                                                                             callee_functions,
                                                                                                             callee_types, callee_type_bytes,
                                                                                                             operation.call_target_id,
-                                                                                                            @mutable out_selected.arguments.parameter_bits[first..first + arg_count]
+                                                                                                            si_arg_param_bits[first..first + arg_count]
                                                                                                         )) && check_call_args_defined(
                                                                                                             state,
                                                                                                             @arg_values[start..start + arg_count],
-                                                                                                            @mutable out_selected.arguments.vregs[first..first + arg_count],
+                                                                                                            si_arg_vregs[first..first + arg_count],
                                                                                                             0
                                                                                                         , b_use_owner, b_defined, b_count_block, b_use_counts) {
                                                                                                         false ->
                                                                                                             record_select_refusal(
-                                                                                                                out_selected,
+                                                                                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                                                 |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
                                                                                                                 operation_index
                                                                                                             ),
@@ -1703,20 +1857,20 @@ machine select_single_operation(
                                                                                                                         writes_flags: true,
                                                                                                                         ..
                                                                                                                     };
-                                                                                                                    |word|::append(out_selected, @call_inst)
+                                                                                                                    |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @call_inst)
                                                                                                                 }
                                                                                                             };
                                                                                                             match emitted && call_result(
                                                                                                                     @plan,
                                                                                                                     operation,
                                                                                                                     state,
-                                                                                                                    out_selected,
+                                                                                                                    out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                                                     raw
                                                                                                                 , b_use_owner, b_defined, b_count_block, b_use_counts) {
                                                                                                                 true -> |selected_ir|::SELECT_OK,
                                                                                                                 false ->
                                                                                                                     record_select_refusal(
-                                                                                                                        out_selected,
+                                                                                                                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                                                         |selected_ir|::SELECT_REFUSAL_CAPACITY,
                                                                                                                         operation_index
                                                                                                                     )
@@ -1728,7 +1882,7 @@ machine select_single_operation(
                                                                                         },
                                                                                         false ->
                                                                                             record_select_refusal(
-                                                                                                out_selected,
+                                                                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                                                 |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP,
                                                                                                 operation_index
                                                                                             )
@@ -1787,10 +1941,24 @@ machine select_block_operations_loop(
     operation_cursor: u64,
     operation_end: u64,
     state: @mutable BlockSelectionState,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64]) -> u32
     requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS && operation_cursor <= operation_end && operation_end <= operations.length
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by operation_end - operation_cursor {
     transition operation_cursor < operation_end {
         true -> {
@@ -1810,7 +1978,7 @@ machine select_block_operations_loop(
                 fact_count,
                 operation_cursor,
                 state,
-                out_selected
+                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
             , b_use_owner, b_defined, b_count_block, b_use_counts);
             match status != |selected_ir|::SELECT_OK {
                 true -> status,
@@ -1832,7 +2000,7 @@ machine select_block_operations_loop(
                         operation_cursor + 1u64,
                         operation_end,
                         state,
-                        out_selected
+                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                     , b_use_owner, b_defined, b_count_block, b_use_counts)
             }
         },
@@ -1866,14 +2034,28 @@ machine apply_shifted_alu_fusion_to_block(
     has_term_extra_use: bool8,
     use_counts: @[u64],
     scratch: @mutable BlockFusionScratch,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_shift_defs: @mutable [u64], b_shift_uses: @mutable [u64], b_shift_pinned: @mutable [bool8], b_shift_eligible_pos: @mutable [u64], b_shift_last_write: @mutable [u64]) -> u64
-    requires b_shift_defs.length >= MAX_TRACKED_VREGS && b_shift_uses.length >= MAX_TRACKED_VREGS && b_shift_pinned.length >= MAX_TRACKED_VREGS && b_shift_eligible_pos.length >= MAX_TRACKED_VREGS && b_shift_last_write.length >= MAX_TRACKED_VREGS && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start {
+    requires b_shift_defs.length >= MAX_TRACKED_VREGS && b_shift_uses.length >= MAX_TRACKED_VREGS && b_shift_pinned.length >= MAX_TRACKED_VREGS && b_shift_eligible_pos.length >= MAX_TRACKED_VREGS && b_shift_last_write.length >= MAX_TRACKED_VREGS && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let has_aarch64_shifted: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
     // Fusion is optional. Larger blocks still use the selected instructions.
     match !has_aarch64_shifted || block_len < 2u64 || block_len > scratch.shift_rows.length || !has_erasable_shift(
-            out_selected,
+            out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
             use_counts,
             block_start,
             0,
@@ -1885,7 +2067,7 @@ machine apply_shifted_alu_fusion_to_block(
                 true -> term_extra_use + 1u64,
                 false -> 0u64
             };
-            let vreg_limit: u64 = fill_shift_rows(out_selected, use_counts, block_start, 0u64, block_len, init_vreg_limit, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
+            let vreg_limit: u64 = fill_shift_rows(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, use_counts, block_start, 0u64, block_len, init_vreg_limit, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
             mutable extra_uses: [u64; 1];
             extra_uses[0u64] = term_extra_use;
             let extra_slice_len: u64 = match has_term_extra_use {
@@ -1909,8 +2091,8 @@ machine apply_shifted_alu_fusion_to_block(
                     && summary.new_len <= 64u64 {
                 false -> block_len,
                 true -> {
-                    compact_selected_by_deleted(out_selected, block_start, 0u64, 0u64, block_len, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
-                    write_back_fused_rows(out_selected, block_start, 0u64, summary.new_len, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
+                    compact_selected_by_deleted(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, 0u64, 0u64, block_len, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
+                    write_back_fused_rows(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, 0u64, summary.new_len, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
                     out_selected.shifted_alu_fusions = saturating_add_u64(out_selected.shifted_alu_fusions, summary.fused_count);
                     out_selected.instruction_count = block_start + summary.new_len;
                     summary.new_len
@@ -1924,22 +2106,36 @@ machine apply_shifted_alu_fusion_to_block(
     // the largest register the block names.
     machine has_erasable_shift(
         source_selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
         counts: @[u64],
         start_pos: u64,
         offset: u64,
         limit: u64
     ) -> bool8
         requires start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos && offset <= limit
-        terminates by limit - offset {
+        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by limit - offset {
         transition offset < limit {
             false -> false,
             true -> {
-                let opcode: u8 = source_selected.instructions[start_pos + offset].opcode;
-                let result: u64 = (source_selected.instructions[start_pos + offset].destination_vreg as u64);
+                let opcode: u8 = si_instructions[start_pos + offset].opcode;
+                let result: u64 = (si_instructions[start_pos + offset].destination_vreg as u64);
                 transition (opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI)
                         && result < counts.length && counts[result] == 1u64 {
                     true -> true,
-                    false -> has_erasable_shift(source_selected, counts, start_pos, offset + 1u64, limit)
+                    false -> has_erasable_shift(source_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, counts, start_pos, offset + 1u64, limit)
                 }
             }
         }
@@ -1960,6 +2156,13 @@ machine apply_shifted_alu_fusion_to_block(
 
     machine compact_selected_by_deleted(
         target_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
         start_pos: u64,
         read_offset: u64,
         write_offset: u64,
@@ -1972,14 +2175,21 @@ machine apply_shifted_alu_fusion_to_block(
             && limit <= 64u64
             && write_offset <= read_offset
             && read_offset <= limit
-        terminates by limit - read_offset {
+        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by limit - read_offset {
         transition read_offset < limit {
             true ->
                 match source_scratch.shift_deleted[read_offset] {
-                    true -> compact_selected_by_deleted(target_selected, start_pos, read_offset + 1u64, write_offset, limit, source_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write),
+                    true -> compact_selected_by_deleted(target_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start_pos, read_offset + 1u64, write_offset, limit, source_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write),
                     false -> {
-                        target_selected.instructions[start_pos + write_offset] = target_selected.instructions[start_pos + read_offset];
-                        compact_selected_by_deleted(target_selected, start_pos, read_offset + 1u64, write_offset + 1u64, limit, source_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
+                        si_instructions[start_pos + write_offset] = si_instructions[start_pos + read_offset];
+                        compact_selected_by_deleted(target_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start_pos, read_offset + 1u64, write_offset + 1u64, limit, source_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
                     }
                 },
             false -> {}
@@ -1988,6 +2198,13 @@ machine apply_shifted_alu_fusion_to_block(
 
     machine fill_shift_rows(
         source_selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
         counts: @[u64],
         start_pos: u64,
         offset: u64,
@@ -2002,10 +2219,17 @@ machine apply_shifted_alu_fusion_to_block(
             && offset <= limit
             && vreg_limit <= MAX_TRACKED_VREGS
         ensures result <= MAX_TRACKED_VREGS
-        terminates by limit - offset {
+        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by limit - offset {
         transition offset < limit {
             true -> {
-                let inst: @|selected_ir|::SelectedInstructionEntry = @source_selected.instructions[start_pos + offset];
+                let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[start_pos + offset];
                 // Local fusion rows omit some readers, including multiply and call arguments.
                 // Only erase a shift when selection also proved a single use across the function.
                 let is_shift: bool8 = inst.opcode == |selected_ir|::SEL_OP_SHL_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
@@ -2041,7 +2265,7 @@ machine apply_shifted_alu_fusion_to_block(
                 let after_op0: u64 = bump_vreg_limit(vreg_limit, has_op0, (inst.source_left_vreg as u64));
                 let after_op1: u64 = bump_vreg_limit(after_op0, has_two_ops, (inst.source_right_vreg as u64));
                 let next_vreg_limit: u64 = bump_vreg_limit(after_op1, has_dst, (inst.destination_vreg as u64));
-                fill_shift_rows(source_selected, counts, start_pos, offset + 1u64, limit, next_vreg_limit, target_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
+                fill_shift_rows(source_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, counts, start_pos, offset + 1u64, limit, next_vreg_limit, target_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
             },
             false -> vreg_limit
         }
@@ -2049,6 +2273,13 @@ machine apply_shifted_alu_fusion_to_block(
 
     machine write_back_fused_rows(
         target_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
         start_pos: u64,
         offset: u64,
         limit: u64,
@@ -2059,7 +2290,14 @@ machine apply_shifted_alu_fusion_to_block(
             && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos
             && limit <= 64u64
             && offset <= limit
-        terminates by limit - offset {
+        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by limit - offset {
         transition offset < limit {
             true -> {
                 let row: |shifted_alu|::SelectedInstRow = source_scratch.shift_rows[offset];
@@ -2070,7 +2308,7 @@ machine apply_shifted_alu_fusion_to_block(
                         let direction: u8 = ((row.shift_dir -% |shifted_alu|::SHIFT_LEFT) & 3u64) as u8;
                         match row.dst < MAX_TRACKED_VREGS && row.op0 < MAX_TRACKED_VREGS && row.op1 < MAX_TRACKED_VREGS {
                             true -> {
-                                target_selected.instructions[start_pos + offset] = |selected_ir|::SelectedInstructionEntry {
+                                si_instructions[start_pos + offset] = |selected_ir|::SelectedInstructionEntry {
                                     opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
                                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                                     destination_vreg: (row.dst) as u16,
@@ -2086,7 +2324,7 @@ machine apply_shifted_alu_fusion_to_block(
                     },
                     false -> {}
                 };
-                write_back_fused_rows(target_selected, start_pos, offset + 1u64, limit, source_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
+                write_back_fused_rows(target_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start_pos, offset + 1u64, limit, source_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
             },
             false -> {}
         }
@@ -2114,24 +2352,38 @@ machine select_block_terminator(
     block_len: u64,
     state: @mutable BlockSelectionState,
     scratch: @mutable BlockFusionScratch,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64],
     b_shift_defs: @mutable [u64], b_shift_uses: @mutable [u64], b_shift_pinned: @mutable [bool8], b_shift_eligible_pos: @mutable [u64], b_shift_last_write: @mutable [u64]) -> TerminatorSelectOutcome
     requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS && b_shift_defs.length >= MAX_TRACKED_VREGS && b_shift_uses.length >= MAX_TRACKED_VREGS && b_shift_pinned.length >= MAX_TRACKED_VREGS && b_shift_eligible_pos.length >= MAX_TRACKED_VREGS && b_shift_last_write.length >= MAX_TRACKED_VREGS && block_index < |selected_ir|::MAX_SELECTED_BLOCKS
         && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start {
+        && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let term_kind: u8 = term.terminator_kind;
     match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
         true ->
             match (term.value_id as u64) < MAX_TRACKED_VREGS && b_defined[(term.value_id as u64)] {
                 false ->
                     TerminatorSelectOutcome {
-                        status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, block_index),
+                        status: record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, block_index),
                         final_len: 0u64
                     },
                 true -> {
-                    out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                    si_terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                         terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
                         condition_vreg: (term.value_id as u64),
                         high_result_vreg: high,
@@ -2143,13 +2395,13 @@ machine select_block_terminator(
         false ->
             match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
                 true -> {
-                    out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+                    si_terminators[block_index] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
                     TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
                 },
                 false ->
                     match term_kind == |abstract_ir|::ADMIT_TERM_JUMP {
                         true -> {
-                            out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                            si_terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                 terminator_kind: |selected_ir|::SEL_TERM_JUMP,
                                 taken_target_block: term.true_target_block,
                                 ..
@@ -2159,7 +2411,7 @@ machine select_block_terminator(
                         false ->
                             match term_kind == |abstract_ir|::ADMIT_TERM_CRASH {
                                 true -> {
-                                    out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                    si_terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                         terminator_kind: |selected_ir|::SEL_TERM_CRASH,
                                         ..
                                     };
@@ -2169,14 +2421,14 @@ machine select_block_terminator(
                                     match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
                                         false ->
                                             TerminatorSelectOutcome {
-                                                status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, block_index),
+                                                status: record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, block_index),
                                                 final_len: 0u64
                                             },
                                         true ->
                                             match (term.value_id as u64) < MAX_TRACKED_VREGS && b_defined[(term.value_id as u64)] {
                                                 false ->
                                                     TerminatorSelectOutcome {
-                                                        status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, block_index),
+                                                        status: record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, block_index),
                                                         final_len: 0u64
                                                     },
                                                 true -> {
@@ -2187,14 +2439,14 @@ machine select_block_terminator(
                                                         term.edge_structural_arg_count > 0u32,
                                                         false
                                                     );
-                                                    out_selected.blocks[block_index].conditional_bool_source = bool_src;
-                                                    out_selected.blocks[block_index].branch_clone_plan = clone_plan;
+                                                    si_blocks[block_index].conditional_bool_source = bool_src;
+                                                    si_blocks[block_index].branch_clone_plan = clone_plan;
                                                     // Attempt materialized boolean branch fusion via `boolean_branch_fusion`.
                                                     let allow_branch_fuse: bool8 = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
                                                     transition allow_branch_fuse && out_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA
                                                             && block_len < 63u64 && (term.value_id as u64) < MAX_TRACKED_VREGS && block_len > 0u64 {
                                                         false -> {
-                                                            out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                                            si_terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                                                 high_result_vreg: 0u64,
                                                                 terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
                                                                 condition_vreg: (term.value_id as u64),
@@ -2206,7 +2458,7 @@ machine select_block_terminator(
                                                             TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
                                                         },
                                                         true -> {
-                                                            fill_branch_nodes(out_selected, block_start, 0u64, block_len, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
+                                                            fill_branch_nodes(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, 0u64, block_len, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
                                                             scratch.branch_nodes[block_len] = |branch_fuse|::InstNode {
                                                                 kind: |branch_fuse|::OP_COMPARE_I64_ZERO,
                                                                 src0: (term.value_id as u64),
@@ -2241,9 +2493,9 @@ machine select_block_terminator(
                                                                             let cmp: |branch_fuse|::InstNode = scratch.branch_nodes[offset];
                                                                             match cmp.src0 < MAX_TRACKED_VREGS && cmp.src1 < MAX_TRACKED_VREGS {
                                                                                 true -> {
-                                                                                    out_selected.instructions[block_start + offset].source_left_vreg = (cmp.src0) as u16;
-                                                                                    out_selected.instructions[block_start + offset].source_right_vreg = (cmp.src1) as u16;
-                                                                                    out_selected.instructions[block_start + offset].immediate_value = cmp.imm_value;
+                                                                                    si_instructions[block_start + offset].source_left_vreg = (cmp.src0) as u16;
+                                                                                    si_instructions[block_start + offset].source_right_vreg = (cmp.src1) as u16;
+                                                                                    si_instructions[block_start + offset].immediate_value = cmp.imm_value;
                                                                                 },
                                                                                 false -> {}
                                                                             };
@@ -2252,7 +2504,7 @@ machine select_block_terminator(
                                                                     };
                                                                     out_selected.branch_fusions = saturating_inc_u64(out_selected.branch_fusions);
                                                                     out_selected.instruction_count = block_start + fused.new_len;
-                                                                    out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                                                    si_terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                                                         high_result_vreg: 0u64,
                                                                         terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
                                                                         condition_vreg: 0u64,
@@ -2264,7 +2516,7 @@ machine select_block_terminator(
                                                                     TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: fused.new_len }
                                                                 },
                                                                 false -> {
-                                                                    out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                                                    si_terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                                                         high_result_vreg: 0u64,
                                                                         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
                                                                         condition_vreg: (term.value_id as u64),
@@ -2288,6 +2540,13 @@ machine select_block_terminator(
 
     machine fill_branch_nodes(
         source_selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
         start_pos: u64,
         offset: u64,
         limit: u64,
@@ -2298,10 +2557,17 @@ machine select_block_terminator(
             && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos
             && limit <= 64u64
             && offset <= limit
-        terminates by limit - offset {
+        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by limit - offset {
         transition offset < limit {
             true -> {
-                let inst: @|selected_ir|::SelectedInstructionEntry = @source_selected.instructions[start_pos + offset];
+                let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[start_pos + offset];
                 let node_kind: u64 = match inst.opcode == |selected_ir|::SEL_OP_COPY_I64 {
                     true -> |branch_fuse|::OP_COPY_I64,
                     false ->
@@ -2333,7 +2599,7 @@ machine select_block_terminator(
                     has_mem_access: inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM || inst.opcode == |selected_ir|::SEL_OP_STORE_MEM,
                     dst_is_inst_origin: true
                 };
-                fill_branch_nodes(source_selected, start_pos, offset + 1u64, limit, target_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
+                fill_branch_nodes(source_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start_pos, offset + 1u64, limit, target_scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
             },
             false -> {}
         }
@@ -2342,13 +2608,27 @@ machine select_block_terminator(
 
 machine probe_slp_adjacent_loads(
     out_selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     block_start: u64,
     block_len: u64,
     scratch: @mutable BlockFusionScratch
 ,
     b_shift_defs: @mutable [u64], b_shift_uses: @mutable [u64], b_shift_pinned: @mutable [bool8], b_shift_eligible_pos: @mutable [u64], b_shift_last_write: @mutable [u64]) -> u64
-    requires b_shift_defs.length >= MAX_TRACKED_VREGS && b_shift_uses.length >= MAX_TRACKED_VREGS && b_shift_pinned.length >= MAX_TRACKED_VREGS && b_shift_eligible_pos.length >= MAX_TRACKED_VREGS && b_shift_last_write.length >= MAX_TRACKED_VREGS && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start {
-    let load_count: u64 = collect_loads(out_selected, block_start, 0u64, block_len, scratch, 0u64, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
+    requires b_shift_defs.length >= MAX_TRACKED_VREGS && b_shift_uses.length >= MAX_TRACKED_VREGS && b_shift_pinned.length >= MAX_TRACKED_VREGS && b_shift_eligible_pos.length >= MAX_TRACKED_VREGS && b_shift_last_write.length >= MAX_TRACKED_VREGS && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let load_count: u64 = collect_loads(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, 0u64, block_len, scratch, 0u64, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
     transition load_count >= 2u64 && load_count <= 16u64 {
         false -> 0u64,
         true ->
@@ -2360,6 +2640,13 @@ machine probe_slp_adjacent_loads(
 
     machine collect_loads(
         source_selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
         start_pos: u64,
         offset: u64,
         limit: u64,
@@ -2372,12 +2659,19 @@ machine probe_slp_adjacent_loads(
             && offset <= limit
             && found_count <= 16u64
         ensures result <= 16u64
-        terminates by limit - offset {
+        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by limit - offset {
         transition offset < limit && found_count < 16u64 {
             true -> {
-                match source_selected.instructions[start_pos + offset].opcode == |selected_ir|::SEL_OP_LOAD_MEM {
+                match si_instructions[start_pos + offset].opcode == |selected_ir|::SEL_OP_LOAD_MEM {
                     true -> {
-                        let inst: @|selected_ir|::SelectedInstructionEntry = @source_selected.instructions[start_pos + offset];
+                        let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[start_pos + offset];
                         target_scratch.slp_nodes[found_count] = |slp_vec|::TreeNode {
                             op: |slp_vec|::LOAD,
                             left: 0u64,
@@ -2387,9 +2681,9 @@ machine probe_slp_adjacent_loads(
                             origin: 1u64,
                             offset: inst.memory_offset
                         };
-                        collect_loads(source_selected, start_pos, offset + 1u64, limit, target_scratch, found_count + 1u64, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
+                        collect_loads(source_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start_pos, offset + 1u64, limit, target_scratch, found_count + 1u64, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
                     },
-                    false -> collect_loads(source_selected, start_pos, offset + 1u64, limit, target_scratch, found_count, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
+                    false -> collect_loads(source_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start_pos, offset + 1u64, limit, target_scratch, found_count, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
                 }
             },
             false -> found_count
@@ -2599,12 +2893,26 @@ machine select_function_blocks_loop(
     block_end: u64,
     state: @mutable BlockSelectionState,
     scratch: @mutable BlockFusionScratch,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64],
     b_shift_defs: @mutable [u64], b_shift_uses: @mutable [u64], b_shift_pinned: @mutable [bool8], b_shift_eligible_pos: @mutable [u64], b_shift_last_write: @mutable [u64]) -> u32
     requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS && b_shift_defs.length >= MAX_TRACKED_VREGS && b_shift_uses.length >= MAX_TRACKED_VREGS && b_shift_pinned.length >= MAX_TRACKED_VREGS && b_shift_eligible_pos.length >= MAX_TRACKED_VREGS && b_shift_last_write.length >= MAX_TRACKED_VREGS && block_start <= block_cursor && block_cursor <= block_end && block_end <=
     blocks.length && block_end <= terminators.length && block_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         true -> {
@@ -2614,13 +2922,13 @@ machine select_function_blocks_loop(
             let ops_len: u64 = block_entry.operations_len as u64;
             transition dest < |selected_ir|::MAX_SELECTED_BLOCKS && ops_start <= operation_count && ops_len <= operation_count - ops_start && operation_count <= operations.length
                     && ops_start <= operations.length && ops_len <= operations.length - ops_start {
-                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
+                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                 true -> {
                     state.current_block = (block_cursor + 1u64) as u32;
                     let inst_start: u64 = out_selected.instruction_count;
                     let capture: bool8 = state.result_pointer != 0 && state.result_pointer < MAX_TRACKED_VREGS && (block_entry.row.block_id as u64) == state.entry_block;
-                    let ops_status: u32 = match capture && !append_result_pointer(out_selected, state.result_pointer) {
-                        true -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
+                    let ops_status: u32 = match capture && !append_result_pointer(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state.result_pointer) {
+                        true -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                         false ->
                             select_block_operations_loop(
                                 target_arch,
@@ -2639,7 +2947,7 @@ machine select_function_blocks_loop(
                                 ops_start,
                                 ops_start + ops_len,
                                 state,
-                                out_selected
+                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                             , b_use_owner, b_defined, b_count_block, b_use_counts)
                     };
                     match ops_status != |selected_ir|::SELECT_OK {
@@ -2660,7 +2968,7 @@ machine select_function_blocks_loop(
                                         arg_count,
                                         term_entry.returned_fields,
                                         state,
-                                        out_selected
+                                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                                     , b_use_owner, b_defined, b_count_block, b_use_counts);
                                     term_entry.value_id = match words.low <= 0xffffffffu64 {
                                         true -> words.low as u32,
@@ -2679,7 +2987,7 @@ machine select_function_blocks_loop(
                             };
                             let inst_end: u64 = out_selected.instruction_count;
                             transition inst_start <= inst_end && inst_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
+                                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                 true -> {
                                     let raw_len: u64 = inst_end - inst_start;
                                     let has_term_use: bool8 = term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH;
@@ -2694,14 +3002,14 @@ machine select_function_blocks_loop(
                                                 has_term_use,
                                                 b_use_counts,
                                                 scratch,
-                                                out_selected
+                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                                             , b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write),
                                         false -> raw_len
                                     };
                                     transition after_shift_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start {
-                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
+                                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                         true -> {
-                                            out_selected.blocks[dest] = |selected_ir|::SelectedBlockEntry {
+                                            si_blocks[dest] = |selected_ir|::SelectedBlockEntry {
                                                 block_id: (block_entry.row.block_id as u64),
                                                 instructions_start: inst_start,
                                                 instructions_len: after_shift_len,
@@ -2717,23 +3025,23 @@ machine select_function_blocks_loop(
                                                 after_shift_len,
                                                 state,
                                                 scratch,
-                                                out_selected
+                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                                             , b_use_owner, b_defined, b_count_block, b_use_counts, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
                                             transition term_outcome.status != |selected_ir|::SELECT_OK {
                                                 true -> term_outcome.status,
                                                 false -> {
                                                     let final_len: u64 = term_outcome.final_len;
                                                     transition final_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start {
-                                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
+                                                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                                         true -> {
-                                                            out_selected.blocks[dest].instructions_len = final_len;
+                                                            si_blocks[dest].instructions_len = final_len;
                                                             out_selected.block_count = dest + 1;
                                                             let allow_slp: bool8 = |selections|::opt_selections_contains(
                                                                 state.selections,
                                                                 |catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION
                                                             ) || |selections|::opt_selections_contains(state.selections, |catalog|::OPT_AUTO_VECTORIZE);
                                                             let slp_hits: u64 = match allow_slp {
-                                                                true -> probe_slp_adjacent_loads(out_selected, inst_start, final_len, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write),
+                                                                true -> probe_slp_adjacent_loads(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, inst_start, final_len, scratch, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write),
                                                                 false -> 0u64
                                                             };
                                                             out_selected.slp_lane_matches = saturating_add_u64(out_selected.slp_lane_matches, slp_hits);
@@ -2751,10 +3059,10 @@ machine select_function_blocks_loop(
                                                                     targets,
                                                                     state.highest_vreg,
                                                                     b_defined,
-                                                                    out_selected
+                                                                    out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                                                                 ) {
                                                                 true ->
-                                                                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
+                                                                    record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                                                 false ->
                                                                     select_function_blocks_loop(
                                                                         target_arch,
@@ -2780,7 +3088,7 @@ machine select_function_blocks_loop(
                                                                         block_end,
                                                                         state,
                                                                         scratch,
-                                                                        out_selected
+                                                                        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                                                                     , b_use_owner, b_defined, b_count_block, b_use_counts, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
                                                             }
                                                         }
@@ -2854,12 +3162,26 @@ machine select_functions_loop(
     fn_entries: @mutable [|sel_funcs|::FunctionSlotRef],
     state: @mutable BlockSelectionState,
     scratch: @mutable BlockFusionScratch,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ,
     b_use_owner: @mutable [u32], b_defined: @mutable [bool8], b_count_block: @mutable [u32], b_use_counts: @mutable [u64],
     b_shift_defs: @mutable [u64], b_shift_uses: @mutable [u64], b_shift_pinned: @mutable [bool8], b_shift_eligible_pos: @mutable [u64], b_shift_last_write: @mutable [u64]) -> u32
     requires b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS && b_count_block.length >= MAX_TRACKED_VREGS && b_use_counts.length >= MAX_TRACKED_VREGS && b_shift_defs.length >= MAX_TRACKED_VREGS && b_shift_uses.length >= MAX_TRACKED_VREGS && b_shift_pinned.length >= MAX_TRACKED_VREGS && b_shift_eligible_pos.length >= MAX_TRACKED_VREGS && b_shift_last_write.length >= MAX_TRACKED_VREGS && function_cursor <= function_limit && function_limit <= functions.length && block_limit <=
     blocks.length && block_limit <= terminators.length && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by function_limit - function_cursor {
     transition function_cursor < function_limit {
         true -> {
@@ -2870,16 +3192,16 @@ machine select_functions_loop(
             let count: u64 = fn_entry.signature.scalar_params.count as u64;
             let index: u64 = out_selected.function_count;
             transition {
-                index >= |selected_ir|::MAX_SELECTED_FUNCTIONS -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
+                index >= |selected_ir|::MAX_SELECTED_FUNCTIONS -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                 !|abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, fn_entry.signature.scalar_params) || param_start > scalar_type_bytes.length || count > scalar_type_bytes.length - param_start || count > |selected_ir|::MAX_SCALAR_PARAMETERS ->
-                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
+                    record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
                 blocks_len == 0u64 || blocks_start >= block_limit || blocks_len > block_limit - blocks_start ->
-                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, function_cursor),
+                    record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, function_cursor),
                 _ -> {
                     let blocks_end: u64 = blocks_start + blocks_len;
                     let start: u64 = out_selected.block_count;
                     match blocks_start <= blocks_end && blocks_end <= blocks.length && blocks_end <= terminators.length && blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
-                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, function_cursor),
+                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, function_cursor),
                         true -> {
                             init_block_state(state, count, b_use_owner, b_defined, b_count_block, b_use_counts);
                             state.current_block = 0u32;
@@ -2933,14 +3255,14 @@ machine select_functions_loop(
                                 blocks_end,
                                 state,
                                 scratch,
-                                out_selected
+                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                             , b_use_owner, b_defined, b_count_block, b_use_counts, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write);
                             transition {
                                 block_status != |selected_ir|::SELECT_OK -> block_status,
-                                out_selected.block_count < start -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
+                                out_selected.block_count < start -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                                 _ -> {
                                     out_selected.function_count = index + 1;
-                                    out_selected.functions[index] = |selected_ir|::SelectedFunctionEntry {
+                                    si_functions[index] = |selected_ir|::SelectedFunctionEntry {
                                         indirect_result: state.result_pointer != 0,
                                         machine_id: fn_entry.row.machine_id,
                                         entry_block_id: (fn_entry.row.entry_block_id as u64),
@@ -2952,10 +3274,10 @@ machine select_functions_loop(
                                     };
                                     transition select_parameter_carriers(
                                             @scalar_type_bytes[param_start..param_start + count],
-                                            @mutable out_selected.functions[index],
+                                            @mutable si_functions[index],
                                             0
                                         ) {
-                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
+                                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
                                         true -> {
                                             select_functions_loop(
                                                 target_arch,
@@ -2984,7 +3306,7 @@ machine select_functions_loop(
                                                 fn_entries,
                                                 state,
                                                 scratch,
-                                                out_selected
+                                                out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                                             , b_use_owner, b_defined, b_count_block, b_use_counts, b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write)
                                         }
                                     }
@@ -3026,23 +3348,37 @@ machine select_slices_with_workspace(
     fact_count: u64,
     selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     first: u64,
     limit: u64,
     workspace: @mutable SelectionWorkspace
-) -> u32     reaches |vm|::OsPageMemory {
+) -> u32     reaches |vm|::OsPageMemory
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     match admitted {
-        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_NOT_ADMITTED, 0u64),
+        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_NOT_ADMITTED, 0u64),
         true -> {
             let supported_target: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || target_arch == |abstract_ir|::TARGET_ARCH_X86_64
                 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
             match supported_target {
-                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_TARGET, target_arch as u64),
+                false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_TARGET, target_arch as u64),
                 true -> {
                     transition first < limit && limit <= function_count && function_count > 0u64 && function_count <= functions.length && block_count > 0u64
                             && block_count <= blocks.length && block_count <= terminators.length && block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
-                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_EMPTY_PROGRAM, 0u64),
+                        false -> record_select_refusal(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::SELECT_REFUSAL_EMPTY_PROGRAM, 0u64),
                         true -> {
-                            clear_selection(out_selected);
+                            clear_selection(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits);
                             out_selected.refusal_code = |selected_ir|::SELECT_OK;
                             out_selected.refusal_site = 0;
                             out_selected.target_arch = target_arch;
@@ -3066,7 +3402,7 @@ machine select_slices_with_workspace(
                                                                 target_arch, entry, literals, functions, function_count, scalar_types, scalar_type_bytes,
                                                                 callee_functions, callee_types, callee_type_bytes, blocks, terminators, operations, operation_count,
                                                                 binding_rows, binding_count, arg_values, arg_count, fact_rows, fact_count,
-                                                                first, limit, block_count, workspace, out_selected
+                                                                first, limit, block_count, workspace, out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                                                             )
                                                     }
                                             }
@@ -3121,9 +3457,23 @@ machine select_with_tail_bufs(
     limit: u64,
     block_count: u64,
     workspace: @mutable SelectionWorkspace,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     match sel_alloc_zeroed::<u64>(MAX_TRACKED_VREGS) {
         |dyn|::CreateOutcome::Failed -> { |dyn|::release(move uc_ok); |dyn|::release(move cb_ok); |dyn|::release(move def_ok); |dyn|::release(move uo_ok); |selected_ir|::SELECT_REFUSAL_CAPACITY },
         |dyn|::CreateOutcome::Ok { buffer as sd_ok } ->
@@ -3145,7 +3495,7 @@ machine select_with_tail_bufs(
                                                 target_arch, entry, literals, functions, function_count, scalar_types, scalar_type_bytes,
                                                 callee_functions, callee_types, callee_type_bytes, blocks, terminators, operations, operation_count,
                                                 binding_rows, binding_count, arg_values, arg_count, fact_rows, fact_count,
-                                                first, limit, block_count, workspace, out_selected
+                                                first, limit, block_count, workspace, out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits
                                             )
                                     }
                             }
@@ -3188,9 +3538,23 @@ machine select_with_fn_bufs(
     limit: u64,
     block_count: u64,
     workspace: @mutable SelectionWorkspace,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16]
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     match sel_alloc_zeroed::<|sel_funcs|::FunctionPageMeta>(SELECT_FUNCTION_PAGE_COUNT) {
         |dyn|::CreateOutcome::Failed -> { |dyn|::release(move sl_in); |dyn|::release(move se_in); |dyn|::release(move sp_in); |dyn|::release(move su_in); |dyn|::release(move sd_in); |dyn|::release(move uc_in); |dyn|::release(move cb_in); |dyn|::release(move def_in); |dyn|::release(move uo_in); |selected_ir|::SELECT_REFUSAL_CAPACITY },
         |dyn|::CreateOutcome::Ok { buffer as fp_in } ->
@@ -3232,7 +3596,7 @@ machine select_with_fn_bufs(
                             callee_functions, callee_types, callee_type_bytes, blocks, terminators, operations, operation_count,
                             binding_rows, binding_count, arg_values, arg_count, fact_rows, fact_count,
                             first, limit, block_count, @mutable workspace.functions_header,
-                            b_function_pages, b_function_entries, @mutable workspace.state, @mutable workspace.scratch, out_selected,
+                            b_function_pages, b_function_entries, @mutable workspace.state, @mutable workspace.scratch, out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                             b_use_owner, b_defined, b_count_block, b_use_counts,
                             b_shift_defs, b_shift_uses, b_shift_pinned, b_shift_eligible_pos, b_shift_last_write
                         )
@@ -3269,8 +3633,22 @@ public machine select_batch_with_workspace(
     callee_type_bytes: @[u8],
     selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     workspace: @mutable SelectionWorkspace
-) -> u32     reaches |vm|::OsPageMemory {
+) -> u32     reaches |vm|::OsPageMemory
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     select_slices_with_workspace(
         batch.admitted,
         batch.target_arch,
@@ -3295,7 +3673,7 @@ public machine select_batch_with_workspace(
         bt_facts,
         batch.fact_count,
         selections,
-        out_selected,
+        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
         0u64,
         batch.function_count,
         workspace
@@ -3315,11 +3693,25 @@ public machine select_range(
     ab_types: @[u8],
     selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     first: u64,
     limit: u64
-) -> u32     reaches |vm|::OsPageMemory {
+) -> u32     reaches |vm|::OsPageMemory
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     mutable workspace: SelectionWorkspace;
-    select_range_with_workspace(abstract_program, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_facts, ab_types, selections, out_selected, first, limit, @mutable workspace)
+    select_range_with_workspace(abstract_program, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_facts, ab_types, selections, out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, first, limit, @mutable workspace)
 }
 
 public machine select_range_with_workspace(
@@ -3334,10 +3726,24 @@ public machine select_range_with_workspace(
     ab_types: @[u8],
     selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     first: u64,
     limit: u64,
     workspace: @mutable SelectionWorkspace
-) -> u32     reaches |vm|::OsPageMemory {
+) -> u32     reaches |vm|::OsPageMemory
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let empty_callees: [|abstract_ir|::AdmittedFunctionInput; 0] = [];
     select_slices_with_workspace(
         abstract_program.admitted,
@@ -3363,7 +3769,7 @@ public machine select_range_with_workspace(
         ab_facts,
         abstract_program.facts.count,
         selections,
-        out_selected,
+        out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
         first,
         limit,
         workspace
@@ -3381,40 +3787,96 @@ public machine record_result_layout(
 public machine project_indirect_result(
     plan: @|record|::Layout,
     out: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     pointer: u64,
     destination: u64
-) -> bool8 {
-    |indirect|::project(plan, out, pointer, destination)
+) -> bool8
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    |indirect|::project(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, pointer, destination)
 }
 
 public machine clamp_saturating_word(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     instruction: |selected_ir|::SelectedInstructionEntry,
     ty: u8,
     first: u64
-) -> bool8 {
-    |saturation|::clamp_saturating_word(program, instruction, ty, first)
+) -> bool8
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    |saturation|::clamp_saturating_word(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, instruction, ty, first)
 }
 
 machine append_zero_mov(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     slot: u64
 ) -> bool8
-    requires slot < MAX_TRACKED_VREGS {
+    requires slot < MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
         destination_vreg: (slot) as u16,
         ..
     };
-    |word|::append(program, @inst)
+    |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @inst)
 }
 
 machine append_frame_address(
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     dst: u64,
     local_bytes: u16
 ) -> bool8
-    requires dst < MAX_TRACKED_VREGS {
+    requires dst < MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -3422,19 +3884,33 @@ machine append_frame_address(
         local_storage_bytes: local_bytes,
         ..
     };
-    |word|::append(out_selected, @inst)
+    |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @inst)
 }
 
 machine append_result_pointer(
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     dst: u64
 ) -> bool8
-    requires dst < MAX_TRACKED_VREGS {
+    requires dst < MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_RESULT_POINTER,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: (dst) as u16,
         ..
     };
-    |word|::append(out_selected, @inst)
+    |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @inst)
 }

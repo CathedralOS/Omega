@@ -240,6 +240,193 @@ machine alloc_bounddynbufs_6(functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFu
     }
 }
 
+
+data SelectedDynBufs [linear] {
+    functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>;
+    blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>;
+    instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>;
+    terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>;
+    trapping: |dyn|::DynamicBuffer<|selected_ir|::TrappingInteger>;
+    arg_vregs: |dyn|::DynamicBuffer<u64>;
+    arg_param_bits: |dyn|::DynamicBuffer<u16>;
+}
+
+data SelectedDynAlloc {
+    case Failed;
+    case Ok(bufs: SelectedDynBufs);
+}
+
+machine release_selecteddynbufs(bufs: SelectedDynBufs) reaches |vm|::OsPageMemory {
+    |dyn|::release::<u16>(move bufs.arg_param_bits);
+    |dyn|::release::<u64>(move bufs.arg_vregs);
+    |dyn|::release::<|selected_ir|::TrappingInteger>(move bufs.trapping);
+    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move bufs.terminators);
+    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move bufs.instructions);
+    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move bufs.blocks);
+    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move bufs.functions);
+}
+
+machine alloc_selecteddynbufs() -> SelectedDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|selected_ir|::SelectedFunctionEntry>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            SelectedDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_functions } ->
+            match |dyn|::resize_zeroed::<|selected_ir|::SelectedFunctionEntry>(move raw_functions, |selected_ir|::MAX_SELECTED_FUNCTIONS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_functions } -> {
+                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move kept_functions);
+                    SelectedDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_functions } ->
+                    alloc_selecteddynbufs_1(move ok_functions)
+            }
+    }
+}
+
+machine alloc_selecteddynbufs_1(functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>) -> SelectedDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|selected_ir|::SelectedBlockEntry>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+            SelectedDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_blocks } ->
+            match |dyn|::resize_zeroed::<|selected_ir|::SelectedBlockEntry>(move raw_blocks, |selected_ir|::MAX_SELECTED_BLOCKS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_blocks } -> {
+                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move kept_blocks);
+                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                    SelectedDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_blocks } ->
+                    alloc_selecteddynbufs_2(move functions, move ok_blocks)
+            }
+    }
+}
+
+machine alloc_selecteddynbufs_2(functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>, blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>) -> SelectedDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|selected_ir|::SelectedInstructionEntry>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+            SelectedDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_instructions } ->
+            match |dyn|::resize_zeroed::<|selected_ir|::SelectedInstructionEntry>(move raw_instructions, |selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_instructions } -> {
+                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move kept_instructions);
+                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                    SelectedDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_instructions } ->
+                    alloc_selecteddynbufs_3(move functions, move blocks, move ok_instructions)
+            }
+    }
+}
+
+machine alloc_selecteddynbufs_3(functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>, blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>, instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>) -> SelectedDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|selected_ir|::SelectedTerminatorEntry>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+            SelectedDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_terminators } ->
+            match |dyn|::resize_zeroed::<|selected_ir|::SelectedTerminatorEntry>(move raw_terminators, |selected_ir|::MAX_SELECTED_BLOCKS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_terminators } -> {
+                    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move kept_terminators);
+                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                    SelectedDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_terminators } ->
+                    alloc_selecteddynbufs_4(move functions, move blocks, move instructions, move ok_terminators)
+            }
+    }
+}
+
+machine alloc_selecteddynbufs_4(functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>, blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>, instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>, terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>) -> SelectedDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|selected_ir|::TrappingInteger>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+            |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+            SelectedDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_trapping } ->
+            match |dyn|::resize_zeroed::<|selected_ir|::TrappingInteger>(move raw_trapping, |selected_ir|::MAX_SELECTED_TRAPPING) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_trapping } -> {
+                    |dyn|::release::<|selected_ir|::TrappingInteger>(move kept_trapping);
+                    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                    SelectedDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_trapping } ->
+                    alloc_selecteddynbufs_5(move functions, move blocks, move instructions, move terminators, move ok_trapping)
+            }
+    }
+}
+
+machine alloc_selecteddynbufs_5(functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>, blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>, instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>, terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>, trapping: |dyn|::DynamicBuffer<|selected_ir|::TrappingInteger>) -> SelectedDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
+            |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+            |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+            SelectedDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_arg_vregs } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_arg_vregs, |selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_arg_vregs } -> {
+                    |dyn|::release::<u64>(move kept_arg_vregs);
+                    |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
+                    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                    SelectedDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_arg_vregs } ->
+                    alloc_selecteddynbufs_6(move functions, move blocks, move instructions, move terminators, move trapping, move ok_arg_vregs)
+            }
+    }
+}
+
+machine alloc_selecteddynbufs_6(functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>, blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>, instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>, terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>, trapping: |dyn|::DynamicBuffer<|selected_ir|::TrappingInteger>, arg_vregs: |dyn|::DynamicBuffer<u64>) -> SelectedDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u16>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move arg_vregs);
+            |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
+            |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+            |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+            SelectedDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_arg_param_bits } ->
+            match |dyn|::resize_zeroed::<u16>(move raw_arg_param_bits, |selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_arg_param_bits } -> {
+                    |dyn|::release::<u16>(move kept_arg_param_bits);
+                    |dyn|::release::<u64>(move arg_vregs);
+                    |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
+                    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                    SelectedDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_arg_param_bits } ->
+                    SelectedDynAlloc::Ok { bufs: SelectedDynBufs { functions: move functions, blocks: move blocks, instructions: move instructions, terminators: move terminators, trapping: move trapping, arg_vregs: move arg_vregs, arg_param_bits: move ok_arg_param_bits } }
+            }
+    }
+}
+
 public data CanonicalNativeWorkspace {
     completed: AllocationSummary;
     abstract_batch: |abstract_ir|::AbstractBatchProgram;
@@ -615,6 +802,7 @@ machine run_canonical_native_pipeline_with_bt(
                         @mutable workspace.abstract_batch,
                         bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
                         @mutable workspace.selected_program,
+                        si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                         @mutable workspace.front_half
                     );
 
@@ -1223,11 +1411,24 @@ machine compile_batches_dynamic(
                     target_profile: selected_profile,
                     ..
                 },
-                true -> compile_batches(
+                true -> match alloc_selecteddynbufs() {
+                    SelectedDynAlloc::Failed -> CanonicalNativeResult { admitted: false, failed_stage: STAGE_SELECT, status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY, target_profile: selected_profile, .. },
+                    SelectedDynAlloc::Ok { bufs as si_raw } -> {
+                        mutable si_b: SelectedDynBufs = move si_raw;
+                    let s_si_fn: @mutable [|selected_ir|::SelectedFunctionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.functions);
+                    let s_si_bl: @mutable [|selected_ir|::SelectedBlockEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.blocks);
+                    let s_si_in: @mutable [|selected_ir|::SelectedInstructionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.instructions);
+                    let s_si_tm: @mutable [|selected_ir|::SelectedTerminatorEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.terminators);
+                    let s_si_tr: @mutable [|selected_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.trapping);
+                    let s_si_av: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable si_b.arg_vregs);
+                    let s_si_ap: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable si_b.arg_param_bits);
+                        let sr: CanonicalNativeResult = match s_si_fn.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && s_si_bl.length == |selected_ir|::MAX_SELECTED_BLOCKS && s_si_in.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && s_si_tm.length == |selected_ir|::MAX_SELECTED_BLOCKS && s_si_tr.length == |selected_ir|::MAX_SELECTED_TRAPPING && s_si_av.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && s_si_ap.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                            false -> CanonicalNativeResult { admitted: false, failed_stage: STAGE_SELECT, status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY, target_profile: selected_profile, .. },
+                            true -> compile_batches(
                 input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
                 selected_profile,
                 selections,
-                workspace, s_bf_fn, s_bf_pm, s_bf_bl, s_bf_in, s_bf_tm, s_bf_tr, s_bf_ar, bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
+                workspace, s_bf_fn, s_bf_pm, s_bf_bl, s_bf_in, s_bf_tm, s_bf_tr, s_bf_ar, s_si_fn, s_si_bl, s_si_in, s_si_tm, s_si_tr, s_si_av, s_si_ap, bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
                 |dyn|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable bufs.fns),
                 |dyn|::as_mut_slice::<|thk|::SlotCallSite>(@mutable bufs.sc),
                 |dyn|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable bufs.calls),
@@ -1256,6 +1457,11 @@ machine compile_batches_dynamic(
                 frames,
                 remaining
             )
+                        };
+                        release_selecteddynbufs(move si_b);
+                        sr
+                    }
+                }
             };
             release_bounddynbufs(move bf_b);
             r
@@ -1304,6 +1510,13 @@ machine compile_batches(
     bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
     bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
     bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
     bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
@@ -1348,6 +1561,13 @@ machine compile_batches(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by remaining {
     transition !front.admitted {
         true ->
@@ -1367,6 +1587,7 @@ machine compile_batches(
             let abi: u8 = abi_for_profile(selected_profile);
             let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
                 @workspace.selected_program,
+                        si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                 abi,
                 @mutable workspace.bound_program,
                 bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
@@ -1426,6 +1647,7 @@ machine compile_batches(
                                 selections,
                                 @mutable workspace.abstract_batch,
                                 @mutable workspace.selected_program,
+                        si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                 @mutable workspace.front_half
                             );
                             let selected: u64 = instructions +% front.selected_instruction_count;

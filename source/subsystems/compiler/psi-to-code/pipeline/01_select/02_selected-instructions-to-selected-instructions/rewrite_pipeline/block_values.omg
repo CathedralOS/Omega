@@ -100,14 +100,28 @@ public machine forward_load(
     bv_defined: @[u16],
     bv_previous: @[u16],
     program: @mutable |ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     cursor: u64,
     reuse_loads: bool8
 ) -> bool8
-    requires bv_accesses.length == REGISTERS && bv_defined.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS {
-    let load: @|ir|::SelectedInstructionEntry = @program.instructions[cursor];
+    requires bv_accesses.length == REGISTERS && bv_defined.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS
+    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
+    let load: @|ir|::SelectedInstructionEntry = @si_instructions[cursor];
     let base: u64 = (load.source_left_vreg as u64);
     match load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && (bv_accesses[base] as u64) <= cursor {
-        true -> search(index, bv_defined, bv_previous, program, cursor, reuse_loads, bv_accesses[base] as u64),
+        true -> search(index, bv_defined, bv_previous, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor, reuse_loads, bv_accesses[base] as u64),
         false -> false
     }
 
@@ -116,18 +130,32 @@ public machine forward_load(
         defined: @[u16],
         previous: @[u16],
         selected: @mutable |ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
         target: u64,
         reuse: bool8,
         link: u64
     ) -> bool8
         requires defined.length == REGISTERS && previous.length == INSTRUCTIONS && link <= target && target < INSTRUCTIONS
-        terminates by link {
+        requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by link {
         transition link == 0 || link < (facts.barrier as u64) {
             true -> false,
             false -> {
                 let row: u64 = link - 1;
-                let request: @|ir|::SelectedInstructionEntry = @selected.instructions[target];
-                let source: @|ir|::SelectedInstructionEntry = @selected.instructions[row];
+                let request: @|ir|::SelectedInstructionEntry = @si_instructions[target];
+                let source: @|ir|::SelectedInstructionEntry = @si_instructions[row];
                 let store: bool8 = source.opcode == |ir|::SEL_OP_STORE_MEM;
                 let value: u64 = match store {
                     true -> (source.source_right_vreg as u64),
@@ -138,17 +166,17 @@ public machine forward_load(
                 let next: u64 = previous[row] as u64;
                 transition {
                     (store || reuse) && source.memory_offset == request.memory_offset && width(source.memory_width_bytes) == bytes && value < REGISTERS && defined[value] <= link && op != |ir|::SEL_OP_NOP -> {
-                        selected.instructions[target].opcode = op;
-                        selected.instructions[target].source_left_vreg = (value) as u16;
-                        selected.instructions[target].source_right_vreg = 0u16;
-                        selected.instructions[target].immediate_value = 0;
-                        selected.instructions[target].memory_offset = 0;
-                        selected.instructions[target].memory_width_bytes = 0;
-                        selected.instructions[target].memory_offset_folded = false;
-                        selected.instructions[target].memory_direct_offset_required = false;
+                        si_instructions[target].opcode = op;
+                        si_instructions[target].source_left_vreg = (value) as u16;
+                        si_instructions[target].source_right_vreg = 0u16;
+                        si_instructions[target].immediate_value = 0;
+                        si_instructions[target].memory_offset = 0;
+                        si_instructions[target].memory_width_bytes = 0;
+                        si_instructions[target].memory_offset_folded = false;
+                        si_instructions[target].memory_direct_offset_required = false;
                         true
                     },
-                    next < link -> search(facts, defined, previous, selected, target, reuse, next),
+                    next < link -> search(facts, defined, previous, selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, target, reuse, next),
                     _ -> false
                 }
             }
@@ -278,18 +306,32 @@ public machine reuse_expression(
     bv_defined: @[u16],
     bv_previous: @[u16],
     program: @mutable |ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     cursor: u64
 ) -> bool8
-    requires bv_expressions.length == REGISTERS && bv_defined.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS {
+    requires bv_expressions.length == REGISTERS && bv_defined.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS
+    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
     transition !index.has_any_expression {
         true -> false,
         false -> {
-            let request: @|ir|::SelectedInstructionEntry = @program.instructions[cursor];
+            let request: @|ir|::SelectedInstructionEntry = @si_instructions[cursor];
             let args: Inputs = inputs(request);
             transition {
                 !eligible(request) || args.left >= REGISTERS || args.right >= REGISTERS -> false,
                 (bv_expressions[args.left] as u64) > cursor -> false,
-                _ -> search(bv_defined, bv_previous, program, cursor, args, bv_expressions[args.left] as u64)
+                _ -> search(bv_defined, bv_previous, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor, args, bv_expressions[args.left] as u64)
             }
         }
     }
@@ -298,27 +340,41 @@ public machine reuse_expression(
         defined: @[u16],
         previous: @[u16],
         selected: @mutable |ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
         target: u64,
         key: Inputs,
         link: u64
     ) -> bool8
         requires defined.length == REGISTERS && previous.length == INSTRUCTIONS && link <= target && target < INSTRUCTIONS && key.right < REGISTERS
-        terminates by link {
+        requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by link {
         // A definition of the left operand resets this chain. Once the
         // right operand has changed, every older match is stale as well.
         transition link == 0 || (key.binary && (defined[key.right] as u64) >= link) {
             true -> false,
             false -> {
                 let row: u64 = link - 1;
-                let wanted: @|ir|::SelectedInstructionEntry = @selected.instructions[target];
-                let source: @|ir|::SelectedInstructionEntry = @selected.instructions[row];
+                let wanted: @|ir|::SelectedInstructionEntry = @si_instructions[target];
+                let source: @|ir|::SelectedInstructionEntry = @si_instructions[row];
                 let dst: u64 = (source.destination_vreg as u64);
                 let next: u64 = previous[row] as u64;
                 transition {
                     dst < REGISTERS && (defined[dst] as u64) == link && same_expression(source, wanted, key) -> {
                         let result: u64 = (wanted.destination_vreg as u64);
                         let class: u8 = wanted.register_class;
-                        selected.instructions[target] = |ir|::SelectedInstructionEntry {
+                        si_instructions[target] = |ir|::SelectedInstructionEntry {
                             opcode: |ir|::SEL_OP_COPY_I64,
                             destination_vreg: (result) as u16,
                             source_left_vreg: (dst) as u16,
@@ -327,7 +383,7 @@ public machine reuse_expression(
                         };
                         true
                     },
-                    next < link -> search(defined, previous, selected, target, key, next),
+                    next < link -> search(defined, previous, selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, target, key, next),
                     _ -> false
                 }
             }

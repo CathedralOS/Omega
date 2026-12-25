@@ -1510,18 +1510,32 @@ machine prefer_return_register(
 // and duplicate checks; return 0 when non-contiguous.
 machine dense_span_base(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     start: u64,
     count: u64
 ) -> u64
-    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start {
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     transition count == 0u64 || start >= |selected_ir|::MAX_SELECTED_BLOCKS {
         true -> 0u64,
         false -> {
-            let base: u64 = program.blocks[start].block_id;
+            let base: u64 = si_blocks[start].block_id;
             transition base > 0u64 && count <= 18446744073709551615u64 - base {
                 false -> 0u64,
                 true ->
-                    match check(program, start, count, base, 1u64) {
+                    match check(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, base, 1u64) {
                         true -> base,
                         false -> 0u64
                     }
@@ -1531,6 +1545,13 @@ machine dense_span_base(
 
     machine check(
         program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
         start: u64,
         count: u64,
         base: u64,
@@ -1538,12 +1559,19 @@ machine dense_span_base(
     ) -> bool8
         requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start
         requires offset <= count && count <= 18446744073709551615u64 - base
-        terminates by count - offset {
+        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by count - offset {
         transition offset < count {
             false -> true,
             true ->
-                match program.blocks[start + offset].block_id == base + offset {
-                    true -> check(program, start, count, base, offset + 1u64),
+                match si_blocks[start + offset].block_id == base + offset {
+                    true -> check(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, base, offset + 1u64),
                     false -> false
                 }
         }
@@ -1552,14 +1580,28 @@ machine dense_span_base(
 
 machine block_index(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     start: u64,
     count: u64,
     wanted: u64,
     dense_base: u64
 ) -> u64
-    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start {
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     transition {
-        dense_base == 0u64 -> scan_block(program, start, count, wanted, 0),
+        dense_base == 0u64 -> scan_block(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, wanted, 0),
         wanted >= dense_base && wanted - dense_base < count -> wanted - dense_base,
         _ -> count
     }
@@ -1567,25 +1609,46 @@ machine block_index(
 
 machine scan_block(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     start: u64,
     count: u64,
     wanted: u64,
     index: u64
 ) -> u64
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && index <= count
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by count - index {
     transition index < count {
         false -> count,
         true ->
-            match program.blocks[start + index].block_id == wanted {
+            match si_blocks[start + index].block_id == wanted {
                 true -> index,
-                false -> scan_block(program, start, count, wanted, index + 1u64)
+                false -> scan_block(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, wanted, index + 1u64)
             }
     }
 }
 
 machine add_successor(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     graph: @mutable ControlFlowMeta,
     targets_buf: @mutable [u32],
     sub_offsets_buf: @mutable [u32],
@@ -1593,8 +1656,15 @@ machine add_successor(
     count: u64,
     target: u64
 ) -> bool8
-    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && targets_buf.length >= MAX_FLOW_EDGES && sub_offsets_buf.length >= MAX_FLOW_EDGES + 1u64 {
-    let successor: u64 = block_index(program, start, count, target, graph.dense_base);
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && targets_buf.length >= MAX_FLOW_EDGES && sub_offsets_buf.length >= MAX_FLOW_EDGES + 1u64
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let successor: u64 = block_index(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, target, graph.dense_base);
     let edge: u64 = graph.edge_count;
     transition successor < count && edge < MAX_FLOW_EDGES {
         false -> false,
@@ -1609,6 +1679,13 @@ machine add_successor(
 
 machine add_terminator(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     graph: @mutable ControlFlowMeta,
     targets_buf: @mutable [u32],
     sub_offsets_buf: @mutable [u32],
@@ -1616,18 +1693,25 @@ machine add_terminator(
     count: u64,
     source: u64
 ) -> bool8
-    requires targets_buf.length >= MAX_FLOW_EDGES && sub_offsets_buf.length >= MAX_FLOW_EDGES + 1u64 && start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && source < count {
-    let term: @|selected_ir|::SelectedTerminatorEntry = @program.terminators[start + source];
+    requires targets_buf.length >= MAX_FLOW_EDGES && sub_offsets_buf.length >= MAX_FLOW_EDGES + 1u64 && start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && source < count
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[start + source];
     let kind: u8 = term.terminator_kind;
-    transition graph.dense_base != 0u64 || scan_block(program, start, count, program.blocks[start + source].block_id, 0u64) == source {
+    transition graph.dense_base != 0u64 || scan_block(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, si_blocks[start + source].block_id, 0u64) == source {
         false -> false,
         true ->
             match {
                 kind == |selected_ir|::SEL_TERM_RETURN_UNIT || kind == |selected_ir|::SEL_TERM_RETURN_VALUE || kind == |selected_ir|::SEL_TERM_CRASH -> true,
-                kind == |selected_ir|::SEL_TERM_JUMP -> add_successor(program, graph, targets_buf, sub_offsets_buf, start, count, term.taken_target_block),
+                kind == |selected_ir|::SEL_TERM_JUMP -> add_successor(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, graph, targets_buf, sub_offsets_buf, start, count, term.taken_target_block),
                 kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH ->
-                    add_successor(program, graph, targets_buf, sub_offsets_buf, start, count, term.taken_target_block) && add_successor(
-                        program,
+                    add_successor(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, graph, targets_buf, sub_offsets_buf, start, count, term.taken_target_block) && add_successor(
+                        program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                         graph,
                         targets_buf,
                         sub_offsets_buf,
@@ -1699,6 +1783,13 @@ machine record_copy_edge(
 
 machine scan_reverse(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     state: @mutable VregAllocationState,
     b_domain_of: @mutable [u64],
     b_vregs: @mutable [u64],
@@ -1731,6 +1822,13 @@ machine scan_reverse(
     emit: bool8
 )
     requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && word < DOMAIN_WORDS && block < |selected_ir|::MAX_SELECTED_BLOCKS && start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && remaining <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {
@@ -1744,9 +1842,9 @@ machine scan_reverse(
         },
         true -> {
             let idx: u64 = start + (remaining - 1u64);
-            let op: u8 = program.instructions[idx].opcode;
-            let destination: u64 = (program.instructions[idx].destination_vreg as u64);
-            let high: u64 = (program.instructions[idx].high_result_vreg as u64);
+            let op: u8 = si_instructions[idx].opcode;
+            let destination: u64 = (si_instructions[idx].destination_vreg as u64);
+            let high: u64 = (si_instructions[idx].high_result_vreg as u64);
             let low_bit: u64 = match destination == 0u64 {
                 true -> 0u64,
                 false -> domain_bit(@b_domain_of[..], destination, word)
@@ -1761,17 +1859,17 @@ machine scan_reverse(
             let arguments: u64 = match call {
                 false -> 0u64,
                 true -> {
-                    let span: |selected_ir|::CallArgumentSpan = program.instructions[idx].arguments;
+                    let span: |selected_ir|::CallArgumentSpan = si_instructions[idx].arguments;
                     let first: u64 = span.start as u64;
                     let count: u64 = span.count as u64;
-                    match first <= program.arguments.vregs.length && count <= program.arguments.vregs.length - first {
-                        true -> call_operand_bits(@b_domain_of[..], word, @program.arguments.vregs[first..first + count], 0, 0),
+                    match first <= si_arg_vregs.length && count <= si_arg_vregs.length - first {
+                        true -> call_operand_bits(@b_domain_of[..], word, @si_arg_vregs[first..first + count], 0, 0),
                         false -> 0u64
                     }
                 }
             };
-            let left_v: u64 = (program.instructions[idx].source_left_vreg as u64);
-            let right_v: u64 = (program.instructions[idx].source_right_vreg as u64);
+            let left_v: u64 = (si_instructions[idx].source_left_vreg as u64);
+            let right_v: u64 = (si_instructions[idx].source_right_vreg as u64);
             let left_bit: u64 = match left_v == 0u64 {
                 true -> 0u64,
                 false -> domain_bit(@b_domain_of[..], left_v, word)
@@ -1787,8 +1885,8 @@ machine scan_reverse(
                     let layout: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(
                         program.target_arch,
                         op,
-                        |selected_ir|::trapping_of(program, @program.instructions[idx]).form,
-                        program.instructions[idx].saturating
+                        |selected_ir|::trapping_of(program, si_trapping, @si_instructions[idx]).form,
+                        si_instructions[idx].saturating
                     );
                     let lhs: u64 = pinned_mask(state, layout.left, 0);
                     let fixed: u64 = match right_v == 0 {
@@ -1821,7 +1919,7 @@ machine scan_reverse(
             // or value dies here. Protect both operands and the result.
             match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && |machine_forms|::packed_memory(
                     op,
-                    program.instructions[idx].memory_width_bytes
+                    si_instructions[idx].memory_width_bytes
                 ) {
                 true -> {
                     let scratch: u64 = pinned_mask(state, state.spills.right, 0);
@@ -1880,13 +1978,20 @@ machine scan_reverse(
                 },
                 false -> {}
             };
-            scan_reverse(program, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, word, block, start, remaining - 1u64, through | reads, kills | written, emit)
+            scan_reverse(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, word, block, start, remaining - 1u64, through | reads, kills | written, emit)
         }
     }
 }
 
 machine scan_blocks(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     state: @mutable VregAllocationState,
     b_domain_of: @mutable [u64],
     b_vregs: @mutable [u64],
@@ -1917,12 +2022,19 @@ machine scan_blocks(
     emit: bool8
 ) -> bool8
     requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && block <= count && word < DOMAIN_WORDS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by count - block {
     transition block < count && block < |selected_ir|::MAX_SELECTED_BLOCKS {
         false -> block == count,
         true -> {
-            let row: @|selected_ir|::SelectedBlockEntry = @program.blocks[start + block];
-            let term: @|selected_ir|::SelectedTerminatorEntry = @program.terminators[start + block];
+            let row: @|selected_ir|::SelectedBlockEntry = @si_blocks[start + block];
+            let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[start + block];
             let condition: u64 = match term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
                 true -> 0u64,
                 false -> domain_bit(@b_domain_of[..], term.condition_vreg, word) | domain_bit(@b_domain_of[..], term.high_result_vreg, word)
@@ -1936,8 +2048,8 @@ machine scan_blocks(
             transition first <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
-                    scan_reverse(program, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, word, block, first, length, exit_mask | condition, 0u64, emit);
-                    scan_blocks(program, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, start, count, word, block + 1u64, emit)
+                    scan_reverse(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, word, block, first, length, exit_mask | condition, 0u64, emit);
+                    scan_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, start, count, word, block + 1u64, emit)
                 }
             }
         }
@@ -1946,6 +2058,13 @@ machine scan_blocks(
 
 machine solve_words(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     state: @mutable VregAllocationState,
     b_domain_of: @mutable [u64],
     b_vregs: @mutable [u64],
@@ -1979,12 +2098,19 @@ machine solve_words(
     word: u64
 ) -> bool8
     requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word <= DOMAIN_WORDS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by DOMAIN_WORDS - word {
     // Even a function with no definitions needs its CFG validated once.
     transition {
         word == DOMAIN_WORDS || (word != 0 && word * 64 >= state.problem.domain_count) -> true,
-        !solve_word(program, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, start, count, word) -> false,
-        _ -> solve_words(program, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, start, count, word + 1)
+        !solve_word(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, start, count, word) -> false,
+        _ -> solve_words(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, start, count, word + 1)
     }
 }
 
@@ -2074,6 +2200,13 @@ machine clear_conflicts(
 
 machine solve_word(
     program: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     state: @mutable VregAllocationState,
     b_domain_of: @mutable [u64],
     b_vregs: @mutable [u64],
@@ -2106,15 +2239,22 @@ machine solve_word(
     count: u64,
     word: u64
 ) -> bool8
-    requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word < DOMAIN_WORDS{
+    requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word < DOMAIN_WORDS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let edges: u64 = state.graph.edge_count;
     let entry: u64 = state.graph.entry;
-    let pre_ok: bool8 = (word == 0u64 && state.graph.fused_uses_valid) || scan_blocks(program, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, start, count, word, 0u64, false);
+    let pre_ok: bool8 = (word == 0u64 && state.graph.fused_uses_valid) || scan_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, start, count, word, 0u64, false);
     transition edges <= MAX_FLOW_EDGES && entry < count && entry < |selected_ir|::MAX_SELECTED_BLOCKS && pre_ok {
         false -> false,
         true -> {
             solve_liveness(@state.graph, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, count) && (b_entries[entry] & (~b_parameters[word])) == 0u64
-                && scan_blocks(program, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, start, count, word, 0u64, true)
+                && scan_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, start, count, word, 0u64, true)
         }
     }
 }
@@ -2882,6 +3022,13 @@ machine plan_preservation(
 // End-to-end Stage 03 allocation pass.
 public machine allocate_selected_instructions(
     selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     abi: u8,
     out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
     bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
@@ -2899,13 +3046,27 @@ public machine allocate_selected_instructions(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     mutable state: VregAllocationState;
-    allocate_with_state(selected, abi, out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @mutable state)
+    allocate_with_state(selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, abi, out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @mutable state)
 }
 
 public machine allocate_with_state(
     selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
     abi: u8,
     out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
     bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
@@ -2924,7 +3085,14 @@ public machine allocate_with_state(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     out_program.admitted = false;
     out_program.refusal_code = |bound_ir|::ALLOC_OK;
     out_program.refusal_site = 0u64;
@@ -3002,7 +3170,7 @@ public machine allocate_with_state(
                                                                 initialize_vreg_maps(vstate, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, 0);
                                                                 vstate.maps_ready = false;
                                                                 allocate_functions(
-                                                                    selected,
+                                                                    selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                                                     abi,
                                                                     codec,
                                                                     0u64,
@@ -3040,6 +3208,13 @@ public machine allocate_with_state(
 
     machine collect_function_domains(
         src: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
         bstart: u64,
         boffset: u64,
         blen: u64,
@@ -3069,23 +3244,30 @@ public machine allocate_with_state(
     b_parameters: @mutable [u64]
     ) -> AllocStepResult
         requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && boffset <= blen && bstart <= |selected_ir|::MAX_SELECTED_BLOCKS && blen <= |selected_ir|::MAX_SELECTED_BLOCKS - bstart
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by blen - boffset {
         transition boffset < blen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let bslot: u64 = bstart + boffset;
-                let blk: @|selected_ir|::SelectedBlockEntry = @src.blocks[bslot];
+                let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[bslot];
                 let istart: u64 = blk.instructions_start;
                 let ilen: u64 = blk.instructions_len;
-                let appended: bool8 = add_terminator(src, @mutable state.graph, b_targets, b_sub_offsets, bstart, blen, boffset);
+                let appended: bool8 = add_terminator(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mutable state.graph, b_targets, b_sub_offsets, bstart, blen, boffset);
                 let edge_end: u64 = state.graph.edge_count;
                 transition appended && boffset < |selected_ir|::MAX_SELECTED_BLOCKS && edge_end <= MAX_FLOW_EDGES && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
                         && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && istart <= src.instruction_count && ilen <= src.instruction_count - istart {
                     false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
                     true -> {
                         b_offsets[boffset + 1] = edge_end as u32;
-                        collect_definitions(src, boffset, istart, 0u64, ilen, max_call_args, 0u64, 0u64, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters);
-                        let term: @|selected_ir|::SelectedTerminatorEntry = @src.terminators[bslot];
+                        collect_definitions(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, boffset, istart, 0u64, ilen, max_call_args, 0u64, 0u64, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters);
+                        let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[bslot];
                         match state.graph.fused_uses_valid && term.terminator_kind != |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
                             true -> {
                                 let tc: u64 = term.condition_vreg;
@@ -3128,7 +3310,7 @@ public machine allocate_with_state(
                             },
                             false -> {}
                         };
-                        collect_function_domains(src, bstart, boffset + 1u64, blen, max_call_args, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters)
+                        collect_function_domains(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, bstart, boffset + 1u64, blen, max_call_args, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters)
                     }
                 }
             }
@@ -3136,6 +3318,13 @@ public machine allocate_with_state(
 
         machine collect_definitions(
             src_prog: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
             blk_idx: u64,
             istart: u64,
             ioffset: u64,
@@ -3168,6 +3357,13 @@ public machine allocate_with_state(
     b_parameters: @mutable [u64]
         )
             requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && blk_idx < |selected_ir|::MAX_SELECTED_BLOCKS && ioffset <= ilen && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by ilen - ioffset {
             transition ioffset < ilen {
                 false -> {
@@ -3176,7 +3372,7 @@ public machine allocate_with_state(
                 },
                 true -> {
                     let islot: u64 = istart + ioffset;
-                    let inst: @|selected_ir|::SelectedInstructionEntry = @src_prog.instructions[islot];
+                    let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[islot];
                     let dst_v: u64 = (inst.destination_vreg as u64);
                     let high_v: u64 = (inst.high_result_vreg as u64);
                     let op: u8 = inst.opcode;
@@ -3282,7 +3478,7 @@ public machine allocate_with_state(
                                 false -> {}
                             };
                             let args: |selected_ir|::CallArgumentSpan = inst.arguments;
-                            match args.count > max_args || !|selected_ir|::contains_arguments(@src_prog.arguments, args) {
+                            match args.count > max_args || !|selected_ir|::contains_arguments(@src_prog.arguments, si_arg_vregs, args) {
                                 true -> {
                                     vstate.problem.domain_count = MAX_TRACKED_VREGS;
                                 },
@@ -3291,7 +3487,7 @@ public machine allocate_with_state(
                         },
                         false -> {}
                     };
-                    collect_definitions(src_prog, blk_idx, istart, ioffset + 1u64, ilen, max_args, next_uses, next_kills, vstate, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters)
+                    collect_definitions(src_prog, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, blk_idx, istart, ioffset + 1u64, ilen, max_args, next_uses, next_kills, vstate, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters)
                 }
             }
         }
@@ -3428,6 +3624,13 @@ public machine allocate_with_state(
 
     machine allocate_block_instructions(
         src: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
         istart: u64,
         ioffset: u64,
         ilen: u64,
@@ -3471,12 +3674,19 @@ public machine allocate_with_state(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by ilen - ioffset {
         transition ioffset < ilen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let islot: u64 = istart + ioffset;
-                let inst: @|selected_ir|::SelectedInstructionEntry = @src.instructions[islot];
+                let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[islot];
                 let capture: bool8 = inst.opcode == |selected_ir|::SEL_OP_RESULT_POINTER;
                 let hidden: u8 = state.hidden_result_register;
                 let left: u64 = (inst.source_left_vreg as u64);
@@ -3505,16 +3715,16 @@ public machine allocate_with_state(
                                         true
                                     },
                                     false ->
-                                        first <= bf_arg_rows.length && count <= bf_arg_rows.length - first && offset <= src.arguments.vregs.length
-                                            && count <= src.arguments.vregs.length - offset && place_inputs(
+                                        first <= bf_arg_rows.length && count <= bf_arg_rows.length - first && offset <= si_arg_vregs.length
+                                            && count <= si_arg_vregs.length - offset && place_inputs(
                                             out_prog.abi,
                                             |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, inst.result_storage_bytes != 0),
                                             is_call_op,
-                                            @src.arguments.parameter_bits[offset..offset + count],
+                                            @si_arg_param_bits[offset..offset + count],
                                             @mutable state.outgoing
                                         ) && bind_call_arguments(
                                             state, @b_domain_of[..], @b_vregs[..], @b_homes[..], @b_defined[..], @b_assigned_preg[..], @b_assigned_spill[..], @b_domain_masks[..], @b_copy_peer[..], @b_copies[..], @b_edges[..], @b_occupants[..], @b_blocked[..], @b_offsets[..], @b_targets[..], @b_sub_offsets[..], @b_uses[..], @b_kills[..], @b_entries[..], @b_exits[..], @b_conflicts[..], @b_crossing[..], @b_parameters[..],
-                                            @src.arguments.vregs[offset..offset + count],
+                                            @si_arg_vregs[offset..offset + count],
                                             @mutable bf_arg_rows[first..first + count],
                                             0
                                         )
@@ -3535,7 +3745,7 @@ public machine allocate_with_state(
                                             false -> {
                                                 let bound_trap: u16 = match inst.trapping_index != 0u16 {
                                                     true -> {
-                                                        let trap_info: |selected_ir|::TrappingInteger = |selected_ir|::trapping_of(src, inst);
+                                                        let trap_info: |selected_ir|::TrappingInteger = |selected_ir|::trapping_of(src, si_trapping, inst);
                                                         |bound_ir|::record_trapping(
                                                             @mutable out_prog.trapping, bf_trapping,
                                                             |bound_ir|::TrappingInteger {
@@ -3566,7 +3776,7 @@ public machine allocate_with_state(
                                                             bound_trap,
                                                             @mutable bf_instructions[islot]
                                                         );
-                                                        allocate_block_instructions(src, istart, ioffset + 1u64, ilen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
+                                                        allocate_block_instructions(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, istart, ioffset + 1u64, ilen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
                                                     }
                                                 }
                                             }
@@ -3583,6 +3793,13 @@ public machine allocate_with_state(
 
     machine allocate_function_blocks(
         src: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
         bstart: u64,
         boffset: u64,
         blen: u64,
@@ -3626,22 +3843,29 @@ public machine allocate_with_state(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by blen - boffset {
         transition boffset < blen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let bslot: u64 = bstart + boffset;
-                let blk: @|selected_ir|::SelectedBlockEntry = @src.blocks[bslot];
+                let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[bslot];
                 let istart: u64 = blk.instructions_start;
                 let ilen: u64 = blk.instructions_len;
                 transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
                     false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
                     true -> {
-                        let ires: AllocStepResult = allocate_block_instructions(src, istart, 0u64, ilen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows);
+                        let ires: AllocStepResult = allocate_block_instructions(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, istart, 0u64, ilen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows);
                         transition ires.status != |bound_ir|::ALLOC_OK {
                             true -> ires,
                             false -> {
-                                let term: @|selected_ir|::SelectedTerminatorEntry = @src.terminators[bslot];
+                                let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[bslot];
                                 // A fused branch reads flags. Register zero stands for no operand.
                                 let condition: u64 = match term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
                                     true -> 0,
@@ -3672,7 +3896,7 @@ public machine allocate_with_state(
                                             fallthrough_target_block: term.fallthrough_target_block,
                                             inverted_condition_code: term.inverted_condition_code
                                         };
-                                        allocate_function_blocks(src, bstart, boffset + 1u64, blen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
+                                        allocate_function_blocks(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, bstart, boffset + 1u64, blen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
                                     }
                                 }
                             }
@@ -3685,6 +3909,13 @@ public machine allocate_with_state(
 
     machine allocate_functions(
         src: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
         selected_abi: u8,
         codec: u8,
         func_index: u64,
@@ -3734,6 +3965,13 @@ public machine allocate_with_state(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by limit - func_index {
         transition {
             func_index == limit -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
@@ -3742,7 +3980,7 @@ public machine allocate_with_state(
                     site: func_index
                 },
             _ -> {
-                let func: @|selected_ir|::SelectedFunctionEntry = @src.functions[func_index];
+                let func: @|selected_ir|::SelectedFunctionEntry = @si_functions[func_index];
                 transition func.blocks_len == 0u64 || func.blocks_start > src.block_count || func.blocks_len > src.block_count - func.blocks_start
                         || func.blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS || func.blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func.blocks_start {
                     true -> AllocStepResult {
@@ -3754,7 +3992,7 @@ public machine allocate_with_state(
                         state.indirect_result = func.indirect_result;
                         state.hidden_result_register = |bound_ir|::indirect_result_register(out_prog.scalar_calls, src.target_arch);
                         state.spills = |bound_ir|::spill_registers(src.target_arch);
-                        state.graph.dense_base = dense_span_base(src, func.blocks_start, func.blocks_len);
+                        state.graph.dense_base = dense_span_base(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func.blocks_start, func.blocks_len);
                         let capacity: u64 = |bound_ir|::MAX_PARAMETERS;
                         let p_ok: bool8 = func.parameter_count <= capacity && parameter_inputs(
                             func,
@@ -3765,17 +4003,17 @@ public machine allocate_with_state(
                         transition !p_ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
                             false -> {
-                                let live_res: AllocStepResult = collect_function_domains(src, func.blocks_start, 0u64, func.blocks_len, capacity, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters);
+                                let live_res: AllocStepResult = collect_function_domains(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func.blocks_start, 0u64, func.blocks_len, capacity, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters);
                                 transition live_res.status != |bound_ir|::ALLOC_OK {
                                     true -> live_res,
                                     false -> {
-                                        state.graph.entry = block_index(src, func.blocks_start, func.blocks_len, func.entry_block_id, state.graph.dense_base);
+                                        state.graph.entry = block_index(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func.blocks_start, func.blocks_len, func.entry_block_id, state.graph.dense_base);
                                         let domains: u64 = state.problem.domain_count;
                                         let active: u64 = active_words(domains);
                                         state.prev_active_words = active;
                                         clear_conflicts(b_conflicts, 0u64, domains, active);
                                         let valid: bool8 = state.problem.domain_count <= MAX_DOMAINS && solve_words(
-                                            src,
+                                            src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                             state,
                                             b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack,
                                             func.blocks_start,
@@ -3810,7 +4048,7 @@ public machine allocate_with_state(
                                                     status: |bound_ir|::ALLOC_REFUSAL_REGISTER_EXHAUSTED,
                                                     site: func_index
                                                 },
-                                            _ -> allocate_function_blocks(src, func.blocks_start, 0u64, func.blocks_len, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
+                                            _ -> allocate_function_blocks(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func.blocks_start, 0u64, func.blocks_len, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
                                         };
                                         transition {
                                             blk_res.status != |bound_ir|::ALLOC_OK -> blk_res,
@@ -3882,7 +4120,7 @@ public machine allocate_with_state(
                                                             },
                                                             false -> {}
                                                         };
-                                                        allocate_functions(src, selected_abi, codec, func_index + 1u64, limit, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
+                                                        allocate_functions(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, selected_abi, codec, func_index + 1u64, limit, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
                                                     }
                                                 }
                                             }

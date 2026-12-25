@@ -17,23 +17,37 @@ public machine normalization(
     )
 }
 
-// Emit a single transfer directly into `program.instructions` with the same
+// Emit a single transfer directly into `si_instructions` with the same
 // declared sign and width as the input, avoiding an intermediate 64 B return copy.
 public machine append_transfer(
     program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     source: u64,
     result: u64,
     ty: u8,
     register_class: u8
 ) -> bool8
-    requires source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS {
+    requires source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     let at: u64 = program.instruction_count;
-    transition at < program.instructions.length {
+    transition at < si_instructions.length {
         false -> false,
         true -> {
             let bits: u16 = |ir|::integer_bits(ty);
             let signed: bool8 = |ir|::signed_integer(ty);
-            program.instructions[at] = |selected|::SelectedInstructionEntry {
+            si_instructions[at] = |selected|::SelectedInstructionEntry {
                 opcode: |selected|::SEL_OP_COPY_I64,
                 register_class: register_class,
                 destination_vreg: result as u16,
@@ -41,7 +55,7 @@ public machine append_transfer(
                 ..
             };
             match bits > 0 && bits < 64 {
-                true -> |selected|::set_extension(@mutable program.instructions[at], bits as u8, signed),
+                true -> |selected|::set_extension(@mutable si_instructions[at], bits as u8, signed),
                 false -> {}
             };
             program.instruction_count = at + 1;
@@ -58,12 +72,26 @@ public machine append_transfer(
 
 machine extend(
     program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     source: u64,
     result: u64,
     ty: u8
-) -> bool8 {
+) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS && append_transfer(
-        program,
+        program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
         source,
         result,
         ty,
@@ -75,15 +103,29 @@ machine extend(
 // Normalization never changes an abstract value ID or a proof site.
 public machine normalize(
     program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     value: u64,
     ty: u8,
     next: @mutable u64
-) -> u64 {
+) -> u64
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     let bits: u16 = |ir|::integer_bits(ty);
     let temp: u64 = $next;
     transition {
         bits == 0 || bits == 64 -> value,
-        temp >= |selected|::MAX_SELECTED_VREGS || !extend(program, value, temp, ty) -> |selected|::MAX_SELECTED_VREGS,
+        temp >= |selected|::MAX_SELECTED_VREGS || !extend(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, temp, ty) -> |selected|::MAX_SELECTED_VREGS,
         _ -> {
             $next = temp + 1;
             temp
@@ -93,33 +135,61 @@ public machine normalize(
 
 public machine normalized_result(
     program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     instruction: @|selected|::SelectedInstructionEntry,
     ty: u8,
     narrow: bool8,
     temp: u64
-) -> bool8 {
+) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     let bits: u16 = |ir|::integer_bits(ty);
     transition {
-        !narrow || bits == 0 || bits == 64 -> append(program, instruction),
+        !narrow || bits == 0 || bits == 64 -> append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, instruction),
         temp >= |selected|::MAX_SELECTED_VREGS -> false,
         _ -> {
             mutable raw: |selected|::SelectedInstructionEntry = $instruction;
             raw.destination_vreg = (temp) as u16;
-            append(program, @raw) && extend(program, temp, (instruction.destination_vreg as u64), ty)
+            append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @raw) && extend(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, temp, (instruction.destination_vreg as u64), ty)
         }
     }
 }
 
 public machine append(
     program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
     instruction: @|selected|::SelectedInstructionEntry
-) -> bool8 {
+) -> bool8
+    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     let at: u64 = program.instruction_count;
     let dst: u64 = (instruction.destination_vreg as u64);
-    transition at < program.instructions.length && dst < |selected|::MAX_SELECTED_VREGS {
+    transition at < si_instructions.length && dst < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
-            program.instructions[at] = $instruction;
+            si_instructions[at] = $instruction;
             program.instruction_count = at + 1;
             let op_bit: u8 = match {
                 instruction.opcode == |selected|::SEL_OP_CALL_DIRECT -> |selected|::SEL_BATCH_FLAG_DIRECT_CALL,

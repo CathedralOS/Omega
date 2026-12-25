@@ -250,7 +250,7 @@ public machine enter(
     terminates by |bound|::MAX_PARAMETERS - arg {
         transition {
             arg >= |bound|::MAX_PARAMETERS -> true,
-            (row.parameter_move_mask & (1u64 << arg)) == 0 -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
+            (row.parameter_move_mask & (1u64 << arg)) == 0 -> move_parameters(cursor, bytes, source, bf_parameter_moves, row, fn_index, arg + 1),
             _ -> {
                 let item: |bound|::ParameterMove = bf_parameter_moves[fn_index * |bound|::MAX_PARAMETERS + arg];
                 transition arg >= row.parameter_count {
@@ -267,7 +267,7 @@ public machine enter(
                                         |tape|::pair(cursor, bytes, |tape|::ADD, 4u8, 1u8);
                                         |tape|::pair(cursor, bytes, |tape|::LOAD, 5u8, 4u8);
                                         transition write_home(cursor, bytes, row, item.destination, item.spill_slot, 5u8) {
-                                            true -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
+                                            true -> move_parameters(cursor, bytes, source, bf_parameter_moves, row, fn_index, arg + 1),
                                             false -> false
                                         }
                                     }
@@ -276,7 +276,7 @@ public machine enter(
                             false -> {
                                 transition arg < |alpha|::ARGUMENT_COUNT && item.source == |alpha|::ARGUMENT_FIRST +% (arg as u8) && item.destination >= |alpha|::CALLEE_SAVED_FIRST
                                         && write_home(cursor, bytes, row, item.destination, item.spill_slot, item.source) {
-                                    true -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
+                                    true -> move_parameters(cursor, bytes, source, bf_parameter_moves, row, fn_index, arg + 1),
                                     false -> false
                                 }
                             }
