@@ -800,12 +800,8 @@
 80 source/subsystems/compiler/psi/semantics/references/value-identity/value_identity.omg
 72 source/subsystems/compiler/psi/semantics/scalars/observations/arrays/scalar_array.omg
 64 source/subsystems/compiler/psi/semantics/scalars/observations/evaluation-roots/scalar_evaluation_roots.omg
-60 source/subsystems/compiler/psi/semantics/scalars/observations/origins/atomic_update.omg
 88 source/subsystems/compiler/psi/semantics/scalars/observations/origins/unchanged_scalar.omg
 64 source/subsystems/compiler/psi/semantics/scalars/observations/producers/float_meaning_sources.omg
-56 source/subsystems/compiler/psi/semantics/scalars/observations/qualifications/scalar_qualifications.omg
-60 source/subsystems/compiler/psi/semantics/scalars/observations/requirements/scalar_conditions.omg
-56 source/subsystems/compiler/psi/semantics/scalars/observations/scalar_observations.omg
 60 source/subsystems/compiler/psi/semantics/scalars/observations/target-ranges/analysis/storage.omg
 60 source/subsystems/compiler/psi/semantics/storage-bounds/storage_bounds.omg
 96 source/subsystems/compiler/psi/semantics/storage/activation/demand/activation_demand.omg

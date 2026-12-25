@@ -107,8 +107,8 @@ public machine atomic_read_modify_write(
         false -> {
             let lhs: u64 = prior.bits & mask;
             let rhs: u64 = operand.bits & mask;
-            transition (operation == RMW_FETCH_ADD) {
-                true ->
+            transition {
+                operation == RMW_FETCH_ADD ->
                     AtomicUpdateResult {
                         ok: true,
                         value: AtomicScalarValue {
@@ -119,67 +119,51 @@ public machine atomic_read_modify_write(
                             bits: wrapping_add_masked(lhs, rhs, mask)
                         }
                     },
-                false -> {
-                    transition (operation == RMW_FETCH_SUB) {
-                        true ->
-                            AtomicUpdateResult {
-                                ok: true,
-                                value: AtomicScalarValue {
-                                    carrier_kind: prior.carrier_kind,
-                                    is_signed: prior.is_signed,
-                                    is_address: prior.is_address,
-                                    bit_width: prior.bit_width,
-                                    bits: wrapping_sub_masked(lhs, rhs, mask)
-                                }
-                            },
-                        false -> {
-                            transition (operation == RMW_FETCH_AND) {
-                                true ->
-                                    AtomicUpdateResult {
-                                        ok: true,
-                                        value: AtomicScalarValue {
-                                            carrier_kind: prior.carrier_kind,
-                                            is_signed: prior.is_signed,
-                                            is_address: prior.is_address,
-                                            bit_width: prior.bit_width,
-                                            bits: lhs & rhs
-                                        }
-                                    },
-                                false -> {
-                                    transition (operation == RMW_FETCH_OR) {
-                                        true ->
-                                            AtomicUpdateResult {
-                                                ok: true,
-                                                value: AtomicScalarValue {
-                                                    carrier_kind: prior.carrier_kind,
-                                                    is_signed: prior.is_signed,
-                                                    is_address: prior.is_address,
-                                                    bit_width: prior.bit_width,
-                                                    bits: lhs | rhs
-                                                }
-                                            },
-                                        false -> {
-                                            transition (operation == RMW_FETCH_XOR) {
-                                                true ->
-                                                    AtomicUpdateResult {
-                                                        ok: true,
-                                                        value: AtomicScalarValue {
-                                                            carrier_kind: prior.carrier_kind,
-                                                            is_signed: prior.is_signed,
-                                                            is_address: prior.is_address,
-                                                            bit_width: prior.bit_width,
-                                                            bits: lhs ^ rhs
-                                                        }
-                                                    },
-                                                false -> invalid
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                operation == RMW_FETCH_SUB ->
+                    AtomicUpdateResult {
+                        ok: true,
+                        value: AtomicScalarValue {
+                            carrier_kind: prior.carrier_kind,
+                            is_signed: prior.is_signed,
+                            is_address: prior.is_address,
+                            bit_width: prior.bit_width,
+                            bits: wrapping_sub_masked(lhs, rhs, mask)
                         }
-                    }
-                }
+                    },
+                operation == RMW_FETCH_AND ->
+                    AtomicUpdateResult {
+                        ok: true,
+                        value: AtomicScalarValue {
+                            carrier_kind: prior.carrier_kind,
+                            is_signed: prior.is_signed,
+                            is_address: prior.is_address,
+                            bit_width: prior.bit_width,
+                            bits: lhs & rhs
+                        }
+                    },
+                operation == RMW_FETCH_OR ->
+                    AtomicUpdateResult {
+                        ok: true,
+                        value: AtomicScalarValue {
+                            carrier_kind: prior.carrier_kind,
+                            is_signed: prior.is_signed,
+                            is_address: prior.is_address,
+                            bit_width: prior.bit_width,
+                            bits: lhs | rhs
+                        }
+                    },
+                operation == RMW_FETCH_XOR ->
+                    AtomicUpdateResult {
+                        ok: true,
+                        value: AtomicScalarValue {
+                            carrier_kind: prior.carrier_kind,
+                            is_signed: prior.is_signed,
+                            is_address: prior.is_address,
+                            bit_width: prior.bit_width,
+                            bits: lhs ^ rhs
+                        }
+                    },
+                _ -> invalid
             }
         }
     }

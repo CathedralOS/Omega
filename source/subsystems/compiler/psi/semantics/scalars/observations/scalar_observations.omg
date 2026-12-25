@@ -1252,95 +1252,57 @@ machine step_index(
     proj: ReadProjection,
     is_fixed: bool8
 ) -> WalkState {
-    transition (st.has_case || (!is_fixed && (proj.kind != PROJ_RUNTIME_INDEX || !proj.index_is_valid_integer || proj.index_is_address)) || st.target_kind == TARGET_SCALAR) {
-        true -> {
-            fail_walk(st)
-        },
-        false -> {
-            transition (st.target_kind == TARGET_BYTES) {
-                true -> {
-                    step_index_bytes(st, st.byte_carrier, st.byte_access, st.byte_capacity, is_fixed, proj.target_id)
-                },
+    transition {
+        st.has_case || (!is_fixed && (proj.kind != PROJ_RUNTIME_INDEX || !proj.index_is_valid_integer || proj.index_is_address)) || st.target_kind == TARGET_SCALAR ->
+            fail_walk(st),
+        st.target_kind == TARGET_BYTES -> step_index_bytes(st, st.byte_carrier, st.byte_access, st.byte_capacity, is_fixed, proj.target_id),
+        _ -> {
+            let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+            transition index >= types.length {
+                true -> fail_walk(st),
                 false -> {
-                    let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-                    transition (index >= types.length) {
-                        true -> {
-                            fail_walk(st)
-                        },
-                        false -> {
-                            let decl: TypeDecl = types[index];
-                            transition (decl.shape == SHAPE_FIXED_ARRAY) {
-                                true -> {
-                                    transition (decl.has_literal_length && is_fixed && proj.target_id >= decl.array_length) {
-                                        true -> {
-                                            fail_walk(st)
-                                        },
-                                        false -> {
-                                            let ic: u64 = st.indexed_count;
-                                            let fc: u64 = st.fixed_indexed_count;
-                                            WalkState {
-                                                ok: true,
-                                                done_early: false,
-                                                target_kind: TARGET_DECL,
-                                                decl_id: decl.element_type_id,
-                                                byte_carrier: st.byte_carrier,
-                                                byte_access: st.byte_access,
-                                                byte_capacity: st.byte_capacity,
-                                                scalar: st.scalar,
-                                                has_case: false,
-                                                active_case_id: 0u64,
-                                                indexed_count: sat_inc_u64(ic),
-                                                fixed_indexed_count: sat_inc_u64(fc),
-                                                last_fixed_extent: decl.array_length,
-                                                crossing_count: st.crossing_count,
-                                                last_crossing_access: st.last_crossing_access
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition (decl.shape == SHAPE_ELEMENT_VIEW) {
-                                        true -> {
-                                            transition (!readable_view_access(decl.access)) {
-                                                true -> {
-                                                    fail_walk(st)
-                                                },
-                                                false -> {
-                                                    let ic: u64 = st.indexed_count;
-                                                    WalkState {
-                                                        ok: true,
-                                                        done_early: false,
-                                                        target_kind: TARGET_DECL,
-                                                        decl_id: decl.element_type_id,
-                                                        byte_carrier: st.byte_carrier,
-                                                        byte_access: st.byte_access,
-                                                        byte_capacity: st.byte_capacity,
-                                                        scalar: st.scalar,
-                                                        has_case: false,
-                                                        active_case_id: 0u64,
-                                                        indexed_count: sat_inc_u64(ic),
-                                                        fixed_indexed_count: st.fixed_indexed_count,
-                                                        last_fixed_extent: st.last_fixed_extent,
-                                                        crossing_count: st.crossing_count,
-                                                        last_crossing_access: st.last_crossing_access
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            transition (decl.shape == SHAPE_BYTE_SEQUENCE) {
-                                                true -> {
-                                                    step_index_bytes(st, decl.byte_carrier, decl.access, decl.byte_capacity, is_fixed, proj.target_id)
-                                                },
-                                                false -> {
-                                                    fail_walk(st)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let decl: TypeDecl = types[index];
+                    transition {
+                        decl.shape == SHAPE_FIXED_ARRAY && decl.has_literal_length && is_fixed && proj.target_id >= decl.array_length -> fail_walk(st),
+                        decl.shape == SHAPE_FIXED_ARRAY ->
+                            WalkState {
+                                ok: true,
+                                done_early: false,
+                                target_kind: TARGET_DECL,
+                                decl_id: decl.element_type_id,
+                                byte_carrier: st.byte_carrier,
+                                byte_access: st.byte_access,
+                                byte_capacity: st.byte_capacity,
+                                scalar: st.scalar,
+                                has_case: false,
+                                active_case_id: 0u64,
+                                indexed_count: sat_inc_u64(st.indexed_count),
+                                fixed_indexed_count: sat_inc_u64(st.fixed_indexed_count),
+                                last_fixed_extent: decl.array_length,
+                                crossing_count: st.crossing_count,
+                                last_crossing_access: st.last_crossing_access
+                            },
+                        decl.shape == SHAPE_ELEMENT_VIEW && !readable_view_access(decl.access) -> fail_walk(st),
+                        decl.shape == SHAPE_ELEMENT_VIEW ->
+                            WalkState {
+                                ok: true,
+                                done_early: false,
+                                target_kind: TARGET_DECL,
+                                decl_id: decl.element_type_id,
+                                byte_carrier: st.byte_carrier,
+                                byte_access: st.byte_access,
+                                byte_capacity: st.byte_capacity,
+                                scalar: st.scalar,
+                                has_case: false,
+                                active_case_id: 0u64,
+                                indexed_count: sat_inc_u64(st.indexed_count),
+                                fixed_indexed_count: st.fixed_indexed_count,
+                                last_fixed_extent: st.last_fixed_extent,
+                                crossing_count: st.crossing_count,
+                                last_crossing_access: st.last_crossing_access
+                            },
+                        decl.shape == SHAPE_BYTE_SEQUENCE -> step_index_bytes(st, decl.byte_carrier, decl.access, decl.byte_capacity, is_fixed, proj.target_id),
+                        _ -> fail_walk(st)
                     }
                 }
             }
@@ -1377,49 +1339,14 @@ machine dispatch_projection(
     proj: ReadProjection,
     is_last: bool8
 ) -> WalkState {
-    transition (proj.kind == PROJ_STATIC_REFERENT) {
-        true -> {
-            fail_walk(st)
-        },
-        false -> {
-            transition (proj.kind == PROJ_ALIGNMENT) {
-                true -> {
-                    step_alignment(types, st, is_last)
-                },
-                false -> {
-                    transition (proj.kind == PROJ_EXTENT) {
-                        true -> {
-                            step_extent(types, st, is_last)
-                        },
-                        false -> {
-                            transition (proj.kind == PROJ_REFERENT) {
-                                true -> {
-                                    step_referent(types, st)
-                                },
-                                false -> {
-                                    transition (proj.kind == PROJ_STATIC_CASE) {
-                                        true -> {
-                                            step_case(types, fields, st, proj.target_id)
-                                        },
-                                        false -> {
-                                            transition (proj.kind == PROJ_STATIC_FIELD) {
-                                                true -> {
-                                                    step_field(types, fields, st, proj.target_id, is_last)
-                                                },
-                                                false -> {
-                                                    let is_fixed: bool8 = proj.kind == PROJ_STATIC_FIXED_INDEX;
-                                                    step_index(types, st, proj, is_fixed)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition {
+        proj.kind == PROJ_STATIC_REFERENT -> fail_walk(st),
+        proj.kind == PROJ_ALIGNMENT -> step_alignment(types, st, is_last),
+        proj.kind == PROJ_EXTENT -> step_extent(types, st, is_last),
+        proj.kind == PROJ_REFERENT -> step_referent(types, st),
+        proj.kind == PROJ_STATIC_CASE -> step_case(types, fields, st, proj.target_id),
+        proj.kind == PROJ_STATIC_FIELD -> step_field(types, fields, st, proj.target_id, is_last),
+        _ -> step_index(types, st, proj, proj.kind == PROJ_STATIC_FIXED_INDEX)
     }
 }
 
