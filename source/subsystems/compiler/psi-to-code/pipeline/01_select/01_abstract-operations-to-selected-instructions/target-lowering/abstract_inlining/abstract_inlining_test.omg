@@ -1,6 +1,8 @@
 use abstract_inlining/abstract_inlining.omg as ai;
 use abstract_inlining/compatibility.omg as compat;
 use abstract_inlining/provenance_and_inline_site.omg as prov;
+use {target_lowering_observations_and_references}/lowering/reference_establishment_and_transfers.omg as ret;
+use {target_lowering_observations_and_references}/model/observations_model.omg as oar;
 
 public trait AbstractInliningTests {
     machine run()
@@ -160,12 +162,212 @@ public machine test_borrow_at_and_soundness_refusals()
     let plain_ops: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL,.. }];
     require_true(|compat|::callee_is_sound_to_inline(@header, @plain_ops[..], @empty_types[..], @empty_fields[..]));
 
-    // Regression (`1d6263c1`): BorrowAt callees must be refused (scalar or slice forms).
-    let borrow_ops: [|compat|::AbstractOpDesc; 2] = [
+    // BorrowAt soundness twins: resolved non-escaping BorrowAt is sound to inline;
+    // default/unresolved, escaping, or claim-transferring BorrowAt must fail closed.
+    let borrow_unresolved: [|compat|::AbstractOpDesc; 2] = [
         |compat|::AbstractOpDesc { kind: |compat|::OP_BORROW_AT, place_a: 2u64, .. },
         |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
     ];
-    require_true(!|compat|::callee_is_sound_to_inline(@header, @borrow_ops[..], @empty_types[..], @empty_fields[..]));
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @borrow_unresolved[..], @empty_types[..], @empty_fields[..]));
+
+    let borrow_resolved: [|compat|::AbstractOpDesc; 2] = [
+        |compat|::AbstractOpDesc {
+            kind: |compat|::OP_BORROW_AT,
+            place_a: 2u64,
+            borrow_at_origin_resolved: true,
+            borrow_at_escapes: false,
+            ..
+        },
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
+    ];
+    require_true(|compat|::callee_is_sound_to_inline(@header, @borrow_resolved[..], @empty_types[..], @empty_fields[..]));
+
+    let borrow_escaping: [|compat|::AbstractOpDesc; 2] = [
+        |compat|::AbstractOpDesc {
+            kind: |compat|::OP_BORROW_AT,
+            place_a: 2u64,
+            borrow_at_origin_resolved: true,
+            borrow_at_escapes: true,
+            ..
+        },
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
+    ];
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @borrow_escaping[..], @empty_types[..], @empty_fields[..]));
+
+    let borrow_claim: [|compat|::AbstractOpDesc; 2] = [
+        |compat|::AbstractOpDesc {
+            kind: |compat|::OP_BORROW_AT,
+            place_a: 2u64,
+            borrow_at_origin_resolved: true,
+            has_claim_transfers: true,
+            ..
+        },
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
+    ];
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @borrow_claim[..], @empty_types[..], @empty_fields[..]));
+
+    // Non-escaping ElementView CallStructural twins (models DynamicBuffer::as_mut_slice).
+    let view_types: [|compat|::StructuralTypeDesc; 2] = [
+        |compat|::StructuralTypeDesc {
+            type_id: 1u64,
+            shape: |compat|::SHAPE_PRIMITIVE_SCALAR,
+            multiplicity: |compat|::MULT_UNRESTRICTED,
+            scalar_byte_size: 8u32,
+            ..
+        },
+        |compat|::StructuralTypeDesc {
+            type_id: 2u64,
+            shape: |compat|::SHAPE_ELEMENT_VIEW,
+            multiplicity: |compat|::MULT_AFFINE,
+            element_type_id: 1u64,
+            element_access: |compat|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ];
+    let view_call_ok: [|compat|::AbstractOpDesc; 2] = [
+        |compat|::AbstractOpDesc {
+            kind: |compat|::OP_CALL_STRUCTURAL,
+            call_target_is_machine: true,
+            call_result_is_structural: true,
+            call_result_type_id: 2u64,
+            call_result_is_non_escaping_view: true,
+            ..
+        },
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_STRUCTURAL, .. }
+    ];
+    require_true(|compat|::callee_is_sound_to_inline(@header, @view_call_ok[..], @view_types[..], @empty_fields[..]));
+
+    let view_call_default_denied: [|compat|::AbstractOpDesc; 2] = [
+        |compat|::AbstractOpDesc {
+            kind: |compat|::OP_CALL_STRUCTURAL,
+            call_target_is_machine: true,
+            call_result_is_structural: true,
+            call_result_type_id: 2u64,
+            ..
+        },
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_STRUCTURAL, .. }
+    ];
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @view_call_default_denied[..], @view_types[..], @empty_fields[..]));
+
+    let view_call_local_escape: [|compat|::AbstractOpDesc; 2] = [
+        |compat|::AbstractOpDesc {
+            kind: |compat|::OP_CALL_STRUCTURAL,
+            call_target_is_machine: true,
+            call_result_is_structural: true,
+            call_result_type_id: 2u64,
+            call_result_is_non_escaping_view: true,
+            callee_local_borrow_escapes: true,
+            ..
+        },
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_STRUCTURAL, .. }
+    ];
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @view_call_local_escape[..], @view_types[..], @empty_fields[..]));
+
+    let view_call_ext_origin: [|compat|::AbstractOpDesc; 2] = [
+        |compat|::AbstractOpDesc {
+            kind: |compat|::OP_CALL_STRUCTURAL,
+            call_target_is_machine: true,
+            call_result_is_structural: true,
+            call_result_type_id: 2u64,
+            call_result_is_non_escaping_view: true,
+            call_has_external_origins: true,
+            ..
+        },
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_STRUCTURAL, .. }
+    ];
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @view_call_ext_origin[..], @view_types[..], @empty_fields[..]));
+
+    let view_call_unknown_type: [|compat|::AbstractOpDesc; 2] = [
+        |compat|::AbstractOpDesc {
+            kind: |compat|::OP_CALL_STRUCTURAL,
+            call_target_is_machine: true,
+            call_result_is_structural: true,
+            call_result_type_id: 99u64,
+            call_result_is_non_escaping_view: true,
+            ..
+        },
+        |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_STRUCTURAL, .. }
+    ];
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @view_call_unknown_type[..], @view_types[..], @empty_fields[..]));
+
+    // Origin-aware TRUSTED_BORROW_AT_REF native_roots resolution twins.
+    let origins: [|ret|::OperationOriginEntry; 3] = [
+        |ret|::OperationOriginEntry {
+            operation_id: 50u64,
+            origin_machine_id: 7u64,
+            origin_operation_id: 12u64
+        },
+        |ret|::OperationOriginEntry {
+            operation_id: 52u64,
+            origin_machine_id: 7u64,
+            origin_operation_id: 12u64
+        },
+        |ret|::OperationOriginEntry {
+            operation_id: 52u64,
+            origin_machine_id: 8u64,
+            origin_operation_id: 99u64
+        }
+    ];
+    let native_roots: [|ret|::NativeRootEntry; 1] = [|ret|::NativeRootEntry { machine_id: 7u64, operation_id: 12u64 }];
+    require_true(|ret|::resolve_native_roots_for_op(99u64, 50u64, @origins[..], @native_roots[..]));
+    require_true(!|ret|::resolve_native_roots_for_op(99u64, 51u64, @origins[..], @native_roots[..]));
+    require_true(!|ret|::resolve_native_roots_for_op(99u64, 52u64, @origins[..], @native_roots[..]));
+
+    mutable counts: |ret|::RefTransferCounts;
+    mutable homes: [|ret|::LiveHomeSlot; 4];
+    mutable views: [|ret|::LiveViewSlot; 1];
+    mutable refs: [|ret|::LiveRefSlot; 4];
+    mutable spec: |ret|::EstablishTrustedSpec;
+    spec.kind = |ret|::TRUSTED_BORROW_AT_REF;
+    spec.op_id = 50u64;
+    spec.result_place = 20u64;
+    spec.result_type = 200u64;
+    spec.result_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    spec.result_claims_empty = true;
+    spec.result_qual_estabs_empty = true;
+    spec.result_home_ok = true;
+    spec.result_is_reference = true;
+    spec.result_ref_access = |oar|::ACCESS_MUTABLE_BORROW;
+    spec.result_ref_referent = 300u64;
+    spec.address_scalar_admitted = true;
+    spec.has_native_roots = false;
+    let ok_inlined: |ret|::RefLoweringOut = |ret|::lower_establish_trusted_with_origins(
+        @mutable counts,
+        @mutable homes[..],
+        @mutable views[..],
+        @mutable refs[..],
+        @spec,
+        99u64,
+        @origins[..],
+        @native_roots[..]
+    );
+    require_true(ok_inlined.err == |ret|::RET_OK && ok_inlined.inserted_ref);
+
+    spec.op_id = 51u64;
+    spec.result_place = 21u64;
+    require_true(|ret|::lower_establish_trusted_with_origins(
+        @mutable counts,
+        @mutable homes[..],
+        @mutable views[..],
+        @mutable refs[..],
+        @spec,
+        99u64,
+        @origins[..],
+        @native_roots[..]
+    ).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    spec.op_id = 52u64;
+    spec.result_place = 22u64;
+    require_true(|ret|::lower_establish_trusted_with_origins(
+        @mutable counts,
+        @mutable homes[..],
+        @mutable views[..],
+        @mutable refs[..],
+        @spec,
+        99u64,
+        @origins[..],
+        @native_roots[..]
+    ).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Allowed register access event vs privileged IO vs unknown op tag (fail closed).
     let fence_ops: [|compat|::AbstractOpDesc; 2] = [

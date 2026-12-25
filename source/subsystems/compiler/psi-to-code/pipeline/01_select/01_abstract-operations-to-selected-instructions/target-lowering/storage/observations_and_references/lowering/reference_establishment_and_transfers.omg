@@ -487,6 +487,163 @@ public data EstablishTrustedSpec [copy] {
     formation_indices_ok: bool8;
 }
 
+public data OperationOriginEntry [copy] {
+    operation_id: u64;
+    origin_machine_id: u64;
+    origin_operation_id: u64;
+}
+
+public data NativeRootEntry [copy] {
+    machine_id: u64;
+    operation_id: u64;
+}
+
+// Resolve `(owner_machine, operation_id)` through `origins` (failing closed on
+// conflicting duplicate mappings) and confirm the origin exists in `native_roots`.
+public machine resolve_native_roots_for_op(
+    owner_machine: u64,
+    operation_id: u64,
+    origins: @[OperationOriginEntry],
+    native_roots: @[NativeRootEntry]
+) -> bool8 {
+    let resolved_machine: u64 = find_origin(origins, owner_machine, operation_id, false, owner_machine, operation_id, 0u64, false);
+    let resolved_op: u64 = find_origin(origins, owner_machine, operation_id, false, owner_machine, operation_id, 0u64, true);
+    let conflict: bool8 = has_origin_conflict(origins, operation_id, false, 0u64, 0u64, 0u64);
+    !conflict && has_native_root_entry(native_roots, resolved_machine, resolved_op, 0u64)
+
+    machine find_origin(
+        origins: @[OperationOriginEntry],
+        fallback_machine: u64,
+        fallback_op: u64,
+        found: bool8,
+        matched_machine: u64,
+        matched_op: u64,
+        index: u64,
+        want_op: bool8
+    ) -> u64
+        requires index <= origins.length
+        terminates by origins.length - index {
+        transition index < origins.length {
+            false ->
+                match want_op {
+                    true ->
+                        match found {
+                            true -> matched_op,
+                            false -> fallback_op
+                        },
+                    false ->
+                        match found {
+                            true -> matched_machine,
+                            false -> fallback_machine
+                        }
+                },
+            true -> {
+                let row: OperationOriginEntry = origins[index];
+                match row.operation_id == fallback_op && !found {
+                    true -> find_origin(origins, fallback_machine, fallback_op, true, row.origin_machine_id, row.origin_operation_id, index + 1u64, want_op),
+                    false -> find_origin(origins, fallback_machine, fallback_op, found, matched_machine, matched_op, index + 1u64, want_op)
+                }
+            }
+        }
+    }
+
+    machine has_origin_conflict(
+        origins: @[OperationOriginEntry],
+        operation_id: u64,
+        found: bool8,
+        first_machine: u64,
+        first_op: u64,
+        index: u64
+    ) -> bool8
+        requires index <= origins.length
+        terminates by origins.length - index {
+        transition index < origins.length {
+            false -> false,
+            true -> {
+                let row: OperationOriginEntry = origins[index];
+                match row.operation_id == operation_id {
+                    false -> has_origin_conflict(origins, operation_id, found, first_machine, first_op, index + 1u64),
+                    true ->
+                        match found {
+                            false -> has_origin_conflict(origins, operation_id, true, row.origin_machine_id, row.origin_operation_id, index + 1u64),
+                            true ->
+                                match row.origin_machine_id == first_machine && row.origin_operation_id == first_op {
+                                    true -> has_origin_conflict(origins, operation_id, true, first_machine, first_op, index + 1u64),
+                                    false -> true
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine has_native_root_entry(
+        native_roots: @[NativeRootEntry],
+        machine_id: u64,
+        operation_id: u64,
+        index: u64
+    ) -> bool8
+        requires index <= native_roots.length
+        terminates by native_roots.length - index {
+        transition index < native_roots.length {
+            false -> false,
+            true -> {
+                let entry: NativeRootEntry = native_roots[index];
+                match entry.machine_id == machine_id && entry.operation_id == operation_id {
+                    true -> true,
+                    false -> has_native_root_entry(native_roots, machine_id, operation_id, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Origin-aware `lower_establish_trusted`: resolves `TRUSTED_BORROW_AT_REF`
+// native roots via `inlined_origins` when `spec.has_native_roots` is false,
+// failing closed if the resolved origin is missing or conflicting.
+public machine lower_establish_trusted_with_origins(
+    counts: @mutable RefTransferCounts,
+    homes: @mutable [LiveHomeSlot],
+    views: @mutable [LiveViewSlot],
+    refs: @mutable [LiveRefSlot],
+    spec: @EstablishTrustedSpec,
+    owner_machine: u64,
+    origins: @[OperationOriginEntry],
+    native_roots: @[NativeRootEntry]
+) -> RefLoweringOut {
+    transition spec.kind == TRUSTED_BORROW_AT_REF {
+        false -> lower_establish_trusted(counts, homes, views, refs, spec),
+        true -> {
+            let roots_ok: bool8 = resolve_native_roots_for_op(owner_machine, spec.op_id, origins, native_roots);
+            mutable resolved_spec: EstablishTrustedSpec = EstablishTrustedSpec {
+                kind: spec.kind,
+                op_id: spec.op_id,
+                result_place: spec.result_place,
+                result_type: spec.result_type,
+                result_multiplicity: spec.result_multiplicity,
+                result_claims_empty: spec.result_claims_empty,
+                result_qual_estabs_empty: spec.result_qual_estabs_empty,
+                result_home_ok: spec.result_home_ok,
+                has_native_slice_access: spec.has_native_slice_access,
+                result_is_reference: spec.result_is_reference,
+                result_ref_access: spec.result_ref_access,
+                result_ref_referent: spec.result_ref_referent,
+                address_scalar_admitted: spec.address_scalar_admitted,
+                has_native_roots: spec.has_native_roots || roots_ok,
+                source_access: spec.source_access,
+                source_from_found: spec.source_from_found,
+                descriptor_projection_ok: spec.descriptor_projection_ok,
+                from_is_native_view_desc: spec.from_is_native_view_desc,
+                result_is_native_view_desc: spec.result_is_native_view_desc,
+                upgrade_shapes_match: spec.upgrade_shapes_match,
+                normalized_source_ok: spec.normalized_source_ok,
+                formation_indices_ok: spec.formation_indices_ok
+            };
+            lower_establish_trusted(counts, homes, views, refs, @resolved_spec)
+        }
+    }
+}
+
 public machine lower_establish_trusted(
     counts: @mutable RefTransferCounts,
     homes: @mutable [LiveHomeSlot],
