@@ -140,6 +140,38 @@ public machine validate_type_permissions(
         }
     }
 
+    machine check_single_type(
+        types: @[TypePermDesc],
+        num_types: u64,
+        children: @[u64],
+        slot: u64
+    ) -> u32
+        requires num_types <= types.length && slot < num_types {
+        let d: TypePermDesc = types[slot];
+        match d.id >= 1u64 && d.id - 1u64 == slot {
+            false -> PERM_ERR_ID_ORDER,
+            true ->
+                match valid_type_tags(d) {
+                    false -> PERM_ERR_INVALID_TAG,
+                    true ->
+                        match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
+                            false -> PERM_ERR_OUT_OF_CATALOG,
+                            true -> {
+                                let c_res: u32 = check_children(types, num_types, children, d, 0u64);
+                                match c_res != PERM_OK {
+                                    true -> c_res,
+                                    false ->
+                                        match d.shape == SHAPE_FIXED_ARRAY {
+                                            true -> check_child_id(types, num_types, d, d.array_element),
+                                            false -> PERM_OK
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
     machine check_types(
         types: @[TypePermDesc],
         num_types: u64,
@@ -150,34 +182,10 @@ public machine validate_type_permissions(
         terminates by num_types - slot {
         transition slot < num_types {
             true -> {
-                let depth: TypePermDesc = types[slot];
-                match depth.id >= 1u64 && depth.id - 1u64 == slot {
-                    false -> PERM_ERR_ID_ORDER,
-                    true ->
-                        match valid_type_tags(depth) {
-                            false -> PERM_ERR_INVALID_TAG,
-                            true ->
-                                match depth.child_start <= children.length && depth.child_len <= children.length - depth.child_start {
-                                    false -> PERM_ERR_OUT_OF_CATALOG,
-                                    true -> {
-                                        let c_res: u32 = check_children(types, num_types, children, depth, 0u64);
-                                        match c_res != PERM_OK {
-                                            true -> c_res,
-                                            false ->
-                                                match depth.shape == SHAPE_FIXED_ARRAY {
-                                                    true -> {
-                                                        let a_res: u32 = check_child_id(types, num_types, depth, depth.array_element);
-                                                        match a_res != PERM_OK {
-                                                            true -> a_res,
-                                                            false -> check_types(types, num_types, children, slot + 1u64)
-                                                        }
-                                                    },
-                                                    false -> check_types(types, num_types, children, slot + 1u64)
-                                                }
-                                        }
-                                    }
-                                }
-                        }
+                let res: u32 = check_single_type(types, num_types, children, slot);
+                match res != PERM_OK {
+                    true -> res,
+                    false -> check_types(types, num_types, children, slot + 1u64)
                 }
             },
             false -> PERM_OK
@@ -296,6 +304,40 @@ public machine prepare_disposition(
         }
     }
 
+    machine eval_non_nominal_node(
+        types: @[TypePermDesc],
+        num_types: u64,
+        children: @[u64],
+        rows: @[u32],
+        d: TypePermDesc
+    ) -> u32
+        requires num_types <= types.length && num_types <= rows.length {
+        match !d.owns_linear_claim && d.shape == SHAPE_FIXED_ARRAY && d.has_literal_array_len {
+            true ->
+                match d.array_element >= 1u64 && d.array_element - 1u64 < num_types {
+                    false -> 3u32,
+                    true -> rows[d.array_element - 1u64]
+                },
+            false ->
+                match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
+                    true -> DISP_FALSE,
+                    false ->
+                        match d.shape == SHAPE_TYPE_PARAM || (d.no_code_affine_cleanup && d.descriptor_cleanup) {
+                            true -> DISP_TRUE,
+                            false ->
+                                match d.shape == SHAPE_RECORD_SUM_MIXED && !d.has_erased_field {
+                                    false -> DISP_FALSE,
+                                    true ->
+                                        match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
+                                            false -> 3u32,
+                                            true -> scan_children(types, num_types, children, d, rows, 0u64, true, false, false, false)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
     machine eval_node(
         types: @[TypePermDesc],
         num_types: u64,
@@ -317,51 +359,7 @@ public machine prepare_disposition(
                                     true -> DISP_NOMINAL,
                                     false -> 3u32
                                 },
-                            false ->
-                                match !depth.owns_linear_claim && depth.shape == SHAPE_FIXED_ARRAY && depth.has_literal_array_len {
-                                    true ->
-                                        match depth.array_element >= 1u64 && depth.array_element - 1u64 < num_types {
-                                            false -> 3u32,
-                                            true -> rows[depth.array_element - 1u64]
-                                        },
-                                    false ->
-                                        match depth.multiplicity == MULT_LINEAR || depth.owns_linear_claim {
-                                            true -> DISP_FALSE,
-                                            false ->
-                                                match depth.shape == SHAPE_TYPE_PARAM {
-                                                    true -> DISP_TRUE,
-                                                    false ->
-                                                        match depth.no_code_affine_cleanup && depth.descriptor_cleanup {
-                                                            true -> DISP_TRUE,
-                                                            false ->
-                                                                match depth.shape == SHAPE_RECORD_SUM_MIXED {
-                                                                    true ->
-                                                                        match depth.has_erased_field {
-                                                                            true -> DISP_FALSE,
-                                                                            false ->
-                                                                                match depth.child_start <= children.length && depth.child_len <= children.length - depth.child_start {
-                                                                                    false -> 3u32,
-                                                                                    true ->
-                                                                                        scan_children(
-                                                                                            types,
-                                                                                            num_types,
-                                                                                            children,
-                                                                                            depth,
-                                                                                            rows,
-                                                                                            0u64,
-                                                                                            true,
-                                                                                            false,
-                                                                                            false,
-                                                                                            false
-                                                                                        )
-                                                                                }
-                                                                        },
-                                                                    false -> DISP_FALSE
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
+                            false -> eval_non_nominal_node(types, num_types, children, rows, depth)
                         }
                 }
         }

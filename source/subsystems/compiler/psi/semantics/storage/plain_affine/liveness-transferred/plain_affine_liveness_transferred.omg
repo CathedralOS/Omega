@@ -560,6 +560,56 @@ machine enqueue_predecessors_loop(
     }
 }
 
+machine liveness_drain_step(
+    transfers: @[BlockTransferRow],
+    succs: @[u64],
+    incoming_offsets: @[u64],
+    incoming_slots: @[u64],
+    block_count: u64,
+    block_index: u64,
+    live_out: @mutable [u64],
+    queued: @mutable [bool8],
+    worklist: @mutable [u64],
+    popped_length: u64
+) -> EnqueuePredsResult
+    requires block_index < block_count
+    requires block_count <= transfers.length
+    requires block_count < incoming_offsets.length
+    requires block_count <= live_out.length
+    requires block_count <= queued.length
+    requires block_count <= worklist.length
+    requires popped_length <= worklist.length
+    ensures result.length <= worklist.length {
+    queued[block_index] = false;
+    let transfer_row: BlockTransferRow = transfers[block_index];
+    let s_start: u64 = transfer_row.succ_start;
+    let s_len: u64 = transfer_row.succ_len;
+    transition s_start <= succs.length && s_len <= succs.length - s_start {
+        false -> EnqueuePredsResult { ok: false, length: popped_length },
+        true -> {
+            let su: UnionSuccsResult = union_succs_loop(succs, s_start, s_start + s_len, @live_out[..], block_count, 0u64);
+            transition !su.ok {
+                true -> EnqueuePredsResult { ok: false, length: popped_length },
+                false -> {
+                    let before_mask: u64 = (su.mask & (transfer_row.defs_mask ^ U64_MAX)) | transfer_row.uses_mask;
+                    transition live_out[block_index] == before_mask {
+                        true -> EnqueuePredsResult { ok: true, length: popped_length },
+                        false -> {
+                            live_out[block_index] = before_mask;
+                            let pred_start: u64 = incoming_offsets[block_index];
+                            let pred_end: u64 = incoming_offsets[block_index + 1u64];
+                            transition pred_start <= pred_end && pred_end <= incoming_slots.length {
+                                false -> EnqueuePredsResult { ok: false, length: popped_length },
+                                true -> enqueue_predecessors_loop(incoming_slots, block_count, pred_start, pred_end, queued, worklist, popped_length)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine liveness_worklist_drain_loop(
     transfers: @[BlockTransferRow],
     succs: @[u64],
@@ -590,71 +640,33 @@ machine liveness_worklist_drain_loop(
                     transition block_index < block_count {
                         false -> false,
                         true -> {
-                            queued[block_index] = false;
-                            let transfer_row: BlockTransferRow = transfers[block_index];
-                            let s_start: u64 = transfer_row.succ_start;
-                            let s_len: u64 = transfer_row.succ_len;
-                            transition s_start <= succs.length && s_len <= succs.length - s_start {
-                                false -> false,
-                                true -> {
-                                    let su: UnionSuccsResult = union_succs_loop(succs, s_start, s_start + s_len, @live_out[..], block_count, 0u64);
-                                    transition !su.ok {
-                                        true -> false,
-                                        false -> {
-                                            let before_mask: u64 = (su.mask & (transfer_row.defs_mask ^ U64_MAX)) | transfer_row.uses_mask;
-                                            transition live_out[block_index] == before_mask {
-                                                true ->
-                                                    liveness_worklist_drain_loop(
-                                                        transfers,
-                                                        succs,
-                                                        incoming_offsets,
-                                                        incoming_slots,
-                                                        block_count,
-                                                        live_out,
-                                                        queued,
-                                                        worklist,
-                                                        popped_length,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false -> {
-                                                    live_out[block_index] = before_mask;
-                                                    let pred_start: u64 = incoming_offsets[block_index];
-                                                    let pred_end: u64 = incoming_offsets[block_index + 1u64];
-                                                    transition pred_start <= pred_end && pred_end <= incoming_slots.length {
-                                                        false -> false,
-                                                        true -> {
-                                                            let enq: EnqueuePredsResult = enqueue_predecessors_loop(
-                                                                incoming_slots,
-                                                                block_count,
-                                                                pred_start,
-                                                                pred_end,
-                                                                queued,
-                                                                worklist,
-                                                                popped_length
-                                                            );
-                                                            transition !enq.ok {
-                                                                true -> false,
-                                                                false ->
-                                                                    liveness_worklist_drain_loop(
-                                                                        transfers,
-                                                                        succs,
-                                                                        incoming_offsets,
-                                                                        incoming_slots,
-                                                                        block_count,
-                                                                        live_out,
-                                                                        queued,
-                                                                        worklist,
-                                                                        enq.length,
-                                                                        remaining_steps - 1u64
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            let step: EnqueuePredsResult = liveness_drain_step(
+                                transfers,
+                                succs,
+                                incoming_offsets,
+                                incoming_slots,
+                                block_count,
+                                block_index,
+                                live_out,
+                                queued,
+                                worklist,
+                                popped_length
+                            );
+                            transition !step.ok {
+                                true -> false,
+                                false ->
+                                    liveness_worklist_drain_loop(
+                                        transfers,
+                                        succs,
+                                        incoming_offsets,
+                                        incoming_slots,
+                                        block_count,
+                                        live_out,
+                                        queued,
+                                        worklist,
+                                        step.length,
+                                        remaining_steps - 1u64
+                                    )
                             }
                         }
                     }
@@ -795,24 +807,14 @@ public machine build_move_buckets(
                                     true -> {
                                         next_links[tail_idx] = node_id;
                                         tails[slot] = node_id;
-                                        transition head == tail && multi_count < slot_count {
+                                        let next_multi: u64 = match head == tail && multi_count < slot_count {
                                             true -> {
                                                 multi_slots[multi_count] = slot_u32;
-                                                link_moves(
-                                                    move_slots,
-                                                    move_count,
-                                                    slot_count,
-                                                    heads,
-                                                    tails,
-                                                    next_links,
-                                                    multi_slots,
-                                                    index + 1u64,
-                                                    multi_count + 1u64
-                                                )
+                                                multi_count + 1u64
                                             },
-                                            false ->
-                                                link_moves(move_slots, move_count, slot_count, heads, tails, next_links, multi_slots, index + 1u64, multi_count)
-                                        }
+                                            false -> multi_count
+                                        };
+                                        link_moves(move_slots, move_count, slot_count, heads, tails, next_links, multi_slots, index + 1u64, next_multi)
                                     }
                                 }
                             }
