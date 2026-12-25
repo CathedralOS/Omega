@@ -75,6 +75,9 @@ machine make_addr(
         unprotected: true,
         has_mem_access: false,
         other_origin_dep: false,
+        op0_constrained: false,
+        op1_constrained: false,
+        may_clobber: false,
         block_idx: b_idx
     }
 }
@@ -97,6 +100,9 @@ machine make_mat(
         unprotected: true,
         has_mem_access: false,
         other_origin_dep: false,
+        op0_constrained: false,
+        op1_constrained: false,
+        may_clobber: false,
         block_idx: b_idx
     }
 }
@@ -120,6 +126,9 @@ machine make_load64(
         unprotected: true,
         has_mem_access: true,
         other_origin_dep: false,
+        op0_constrained: false,
+        op1_constrained: false,
+        may_clobber: false,
         block_idx: b_idx
     }
 }
@@ -140,6 +149,9 @@ machine make_call(
         unprotected: true,
         has_mem_access: false,
         other_origin_dep: false,
+        op0_constrained: false,
+        op1_constrained: false,
+        may_clobber: true,
         block_idx: b_idx
     }
 }
@@ -659,4 +671,90 @@ public machine test_cross_block_memory_users_and_edge_escapes(
     ));
     require_true(bufs.insts[0].byte_offset == 98304 && bufs.insts[2].byte_offset == 8 && bufs.insts[3].byte_offset == 16);
     require_true(bufs.insts[1].op0 == 7 && bufs.insts[1].imm_val == 123);
+}
+
+// Mirrors Rust `#28065`: constrained uses (`fixed_view`, `tied_to`, `early_clobber`)
+// block eliminating duplicates, and clobbering constrained uses block seeding `seen`,
+// while non-clobbering constrained uses of the first definition still allow reusing it.
+public machine test_same_block_cse_preserves_fixed_view_and_clobber_constraints(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressCseTests::run
+    crashes? Trap {
+    let none: [|regs|::Reference; 0] = [];
+    _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
+
+    // 1. Negative twin: duplicate MaterializeI64 registers used with fixed_view
+    // constraints at the same instruction must not be merged into one vreg.
+    bufs.insts[0u64] = make_mat(1u64, 77u64, 0u64);
+    bufs.insts[1u64] = make_mat(2u64, 77u64, 0u64);
+    bufs.insts[2u64] = |regs|::InstRec {
+        kind: |regs|::INST_OTHER,
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        imm_val: 0u64,
+        op_count: 2u8,
+        op0: 1u64,
+        op0_access: |regs|::ACCESS_USE,
+        op1: 2u64,
+        op1_access: |regs|::ACCESS_USE,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        op0_constrained: true,
+        op1_constrained: true,
+        may_clobber: false,
+        block_idx: 0u64
+    };
+    require_true(|regs|::collect(@bufs.insts[0u64..3u64], @none[..], @mutable bufs.facts[..]));
+    let fixed_use_res: |cse|::CseResult = |cse|::cse_same_block(
+        0u64,
+        @mutable bufs.insts[..],
+        3u64,
+        @bufs.facts[..],
+        @bufs.vreg_meta[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..]
+    );
+    require_true(!fixed_use_res.changed && fixed_use_res.kept_len == 3u64 && fixed_use_res.prov_move_count == 0u64);
+
+    // 2. Negative twin: a MaterializeI64 used with a fixed_view at a clobbering
+    // instruction must not seed `seen` to replace a later unconstrained MaterializeI64.
+    bufs.insts[2u64].op1_constrained = false;
+    bufs.insts[2u64].may_clobber = true;
+    require_true(|regs|::collect(@bufs.insts[0u64..3u64], @none[..], @mutable bufs.facts[..]));
+    let clobbered_prev_res: |cse|::CseResult = |cse|::cse_same_block(
+        0u64,
+        @mutable bufs.insts[..],
+        3u64,
+        @bufs.facts[..],
+        @bufs.vreg_meta[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..]
+    );
+    require_true(!clobbered_prev_res.changed && clobbered_prev_res.kept_len == 3u64 && clobbered_prev_res.prov_move_count == 0u64);
+
+    // 3. Positive twin: a non-clobbering constrained use of the first def (e.g.
+    // ReturnScalar-fixed constant) still allows eliminating a later unconstrained duplicate.
+    bufs.insts[2u64].may_clobber = false;
+    require_true(|regs|::collect(@bufs.insts[0u64..3u64], @none[..], @mutable bufs.facts[..]));
+    let non_clobber_res: |cse|::CseResult = |cse|::cse_same_block(
+        0u64,
+        @mutable bufs.insts[..],
+        3u64,
+        @bufs.facts[..],
+        @bufs.vreg_meta[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..]
+    );
+    require_true(non_clobber_res.changed && non_clobber_res.kept_len == 2u64 && bufs.insts[1u64].op1 == 1u64);
 }
