@@ -159,8 +159,15 @@ fn git_cache_lock_wait_obeys_the_whole_resolution_budget() {
     std::fs::write(&fake_git, b"#!/bin/sh\nexit 0\n").expect("write fake Git");
     std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o700))
         .expect("make fake Git executable");
-    let executor = GitExecutor::open_with_budget(&fake_git, 1, Duration::from_millis(30))
-        .expect("capture time-bounded Git");
+    let executor = GitExecutor::open(
+        &fake_git,
+        crate::source_acquisition::git::executable::GitExecutorBudgets {
+            maximum_launches: 1,
+            timeout: Duration::from_millis(30),
+            ..Default::default()
+        },
+    )
+    .expect("capture time-bounded Git");
 
     assert!(matches!(
         StorageEntryLock::acquire_within(&lock_path, &executor),
