@@ -321,7 +321,7 @@ fn prepare_windows_private_filesystem(
         false,
     )
     .map_err(|error| {
-        EngineError::Unavailable(format!("cannot create a private test directory: {error}"))
+        EngineError::Unavailable(format!("cannot create a private test directory: {error}").into())
     })?;
     let mut total = 0usize;
     for (path, bytes) in &inputs.files {
@@ -344,22 +344,27 @@ fn prepare_windows_private_filesystem(
         let target_path = directory.path().join(&relative);
         if let Some(parent) = target_path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| {
-                EngineError::Failed(format!("cannot create seeded parent directory: {error}"))
+                EngineError::Failed(
+                    format!("cannot create seeded parent directory: {error}").into(),
+                )
             })?;
         }
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&target_path)
-            .map_err(|error| EngineError::Failed(format!("cannot seed private file: {error}")))?;
-        file.write_all(bytes)
-            .map_err(|error| EngineError::Failed(format!("cannot write seeded file: {error}")))?;
+            .map_err(|error| {
+                EngineError::Failed(format!("cannot seed private file: {error}").into())
+            })?;
+        file.write_all(bytes).map_err(|error| {
+            EngineError::Failed(format!("cannot write seeded file: {error}").into())
+        })?;
     }
     let mut mappings = DirectoryMappings::default();
     mappings
         .grant(directory.path(), "/", DirectoryAccess::ReadWrite)
         .map_err(|error| {
-            EngineError::Unavailable(format!("cannot bind private test directory: {error}"))
+            EngineError::Unavailable(format!("cannot bind private test directory: {error}").into())
         })?;
     Ok((
         TerminalFilesystemDelegation::Mapped(mappings),
@@ -409,7 +414,7 @@ fn collect_windows_private_files(
             EngineError::Failed(reason)
             | EngineError::Incomplete(reason)
             | EngineError::Unavailable(reason) => {
-                EngineError::Incomplete(format!("cannot observe declared files: {reason}"))
+                EngineError::Incomplete(format!("cannot observe declared files: {reason}").into())
             }
         })?;
         // Walk each component under the private root so a guest-created reparse
@@ -432,9 +437,9 @@ fn collect_windows_private_files(
                     break;
                 }
                 Err(error) => {
-                    return Err(EngineError::Incomplete(format!(
-                        "cannot observe declared files: {error}"
-                    )));
+                    return Err(EngineError::Incomplete(
+                        format!("cannot observe declared files: {error}").into(),
+                    ));
                 }
             };
             if metadata.file_type().is_symlink()
@@ -459,10 +464,10 @@ fn collect_windows_private_files(
             continue;
         }
         let file = std::fs::File::open(&current).map_err(|error| {
-            EngineError::Incomplete(format!("cannot observe declared files: {error}"))
+            EngineError::Incomplete(format!("cannot observe declared files: {error}").into())
         })?;
         let metadata = file.metadata().map_err(|error| {
-            EngineError::Incomplete(format!("cannot observe declared files: {error}"))
+            EngineError::Incomplete(format!("cannot observe declared files: {error}").into())
         })?;
         if !metadata.is_file() {
             return Err(EngineError::Incomplete(
@@ -479,14 +484,14 @@ fn collect_windows_private_files(
         bytes
             .try_reserve_exact(metadata.len() as usize)
             .map_err(|error| {
-                EngineError::Incomplete(format!("cannot observe declared files: {error}"))
+                EngineError::Incomplete(format!("cannot observe declared files: {error}").into())
             })?;
         // Read up to `remaining + 1` bytes so a file that grew past `metadata.len()`
         // after the metadata check is still caught by `checked_sub` below.
         file.take((remaining as u64).saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|error| {
-                EngineError::Incomplete(format!("cannot observe declared files: {error}"))
+                EngineError::Incomplete(format!("cannot observe declared files: {error}").into())
             })?;
         remaining = remaining.checked_sub(bytes.len()).ok_or_else(|| {
             EngineError::Incomplete(

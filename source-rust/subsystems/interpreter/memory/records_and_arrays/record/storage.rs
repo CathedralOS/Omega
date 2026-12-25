@@ -1132,6 +1132,60 @@ impl ConstructorStorage {
                 }
             }
         }
+        if let [StructuralPathSegment::FixedIndex(index), suffix @ ..] = argument.path.as_slice()
+            && let Some(view) = execution.element_view_values.get(&argument.place)
+            && view.is_representation()
+        {
+            let index = usize::try_from(*index).map_err(|_| malformed())?;
+            for leaf in execution.representation_element_leaves(view, index)? {
+                let (path, scalar) = leaf?;
+                let Some(relative) = path.strip_prefix(suffix) else {
+                    continue;
+                };
+                let mut full_path = Vec::with_capacity(destination.path.len() + relative.len());
+                full_path.extend_from_slice(&destination.path);
+                full_path.extend_from_slice(relative);
+                let mut home = StructuralRuntimePlace {
+                    opaque_identity: destination.opaque_identity,
+                    path: full_path,
+                };
+                let endpoint = if let Some(field) = terminal_semantics::runtime_structural_field(
+                    types,
+                    child.structural_type,
+                    relative,
+                ) && field.field_type.scalar_type().is_some()
+                {
+                    if !scalar.satisfies_field(&field.field_type) {
+                        return Err(malformed());
+                    }
+                    home.path.pop();
+                    crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(
+                        StructuralScalarRuntimeField::member(home, field.id),
+                    )
+                } else {
+                    crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(home)
+                };
+                self.stage_scalar_endpoint(&endpoint, scalar)?;
+            }
+            return Ok(());
+        }
+        if let Ok(projection) = execution.resolve_live_storage_projection(
+            argument.place,
+            &argument.path,
+            terminal_psi::StructuralAccess::SharedBorrow,
+        ) && let Some(region) = &projection.byte_region
+        {
+            let bytes = execution.read_reference_byte_region_bytes(region)?;
+            crate::memory::providers::value_image::decoding::restore_structure_into(
+                execution,
+                None,
+                child.structural_type,
+                &bytes,
+                destination.clone(),
+                self,
+            )?;
+            return Ok(());
+        }
         self.stage_subtree(execution, &child_place, destination, transfers_custody)
     }
 

@@ -243,6 +243,18 @@ impl TerminalExecution<'_> {
             return Ok(OperationFlow::Advance);
         }
         let cell = self.observed_field_cell_in(&parent, None, namespace, field)?;
+        if let Some(region) = &projection.byte_region {
+            let mut leaf_path = Vec::with_capacity(cell.parent.path.len() + 1);
+            leaf_path.extend_from_slice(&cell.parent.path);
+            leaf_path.push(StructuralPathSegment::Field(member.identity));
+            let relative = leaf_path
+                .strip_prefix(parent.path.as_slice())
+                .ok_or(malformed())?;
+            let (storage, scalar_type) =
+                self.captured_byte_region_access(&parent, region, relative)?;
+            self.store_primitive_storage(destination, storage, scalar_type, source)?;
+            return Ok(OperationFlow::Advance);
+        }
         if self.has_reference_byte_region_for(parent.opaque_identity) {
             let mut leaf_path = Vec::with_capacity(cell.parent.path.len() + 1);
             leaf_path.extend_from_slice(&cell.parent.path);

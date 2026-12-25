@@ -434,7 +434,7 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
     let function_arc = plan.functions.shared_at(function_index);
     let mut slot_scratch = slot_scratch;
     if let Some(reuse) = slot_scratch.as_deref_mut() {
-        reuse.prepare_snapshot_caches(function_arc.as_ref());
+        reuse.prepare_snapshot_tables(function_arc.as_ref());
     }
     let spans = reload_spans::plan_reload_spans_with_snapshot(
         function,

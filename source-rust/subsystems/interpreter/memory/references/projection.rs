@@ -8,6 +8,7 @@ struct ProjectionStart<'a> {
     view: Option<AggregateViewRegion>,
     placed: Option<AccessReference>,
     array: Option<crate::storage::element_views::ElementView>,
+    byte_region: Option<(TerminalStructuralValue, super::ReferenceByteRegion)>,
     capture: Option<&'a ReferenceReferent>,
 }
 
@@ -366,17 +367,38 @@ impl TerminalExecution<'_> {
         + Copy,
     ) -> Result<ResolvedStructuralProjection, TerminalInterpretError> {
         let backing = self.aggregate_argument_backings.get(&place);
-        self.resolve_reference_view_path_with_leaf_type(
-            backing.map_or(owner, |backing| &backing.value),
+        let root = backing.map_or(owner, |backing| &backing.value);
+        let placed = backing
+            .and_then(|backing| backing.placed.clone())
+            .or_else(|| {
+                self.access_view_occurrences
+                    .values()
+                    .find(|occurrence| {
+                        occurrence.view.opaque_identity == root.opaque_identity
+                            && occurrence.view.path == root.path
+                    })
+                    .and_then(|occurrence| occurrence.ram.clone())
+            });
+        self.resolve_projection_from(
+            root,
             path,
             access,
             expected,
             leaf_type,
-            backing.and_then(|backing| backing.region),
-            backing.and_then(|backing| backing.placed.clone()),
-            backing
-                .and_then(|backing| backing.array_loan.clone())
-                .or_else(|| self.element_view_values.get(&place).cloned()),
+            ProjectionStart {
+                view: backing.and_then(|backing| backing.region),
+                placed,
+                array: backing
+                    .and_then(|backing| backing.array_loan.clone())
+                    .or_else(|| self.element_view_values.get(&place).cloned()),
+                byte_region: backing.and_then(|backing| {
+                    backing
+                        .byte_region
+                        .clone()
+                        .map(|region| (backing.value.clone(), region))
+                }),
+                capture: None,
+            },
             None,
         )?
         .ok_or(malformed())
@@ -467,6 +489,7 @@ impl TerminalExecution<'_> {
                 view: initial_view,
                 placed,
                 array: initial_array,
+                byte_region: None,
                 capture: None,
             },
             package_endpoint,
@@ -570,7 +593,7 @@ impl TerminalExecution<'_> {
         let mut array_loan = start.array;
         let mut placed = start.placed;
         let mut staged_capture = start.capture;
-        let mut byte_region: Option<(TerminalStructuralValue, super::ReferenceByteRegion)> = None;
+        let mut byte_region = start.byte_region;
         loop {
             if aggregate_view.is_none()
                 && placed.is_none()
@@ -825,6 +848,7 @@ impl TerminalExecution<'_> {
                         project_structural_value(&types, &collection, &selected)?
                     };
                     collection_home = Some((view, &remaining[boundary..boundary + 1]));
+                    byte_region = None;
                     remaining = &remaining[boundary + 1..];
                     continue;
                 }
@@ -871,6 +895,10 @@ impl TerminalExecution<'_> {
                     .as_ref()
                     .map(|loan| (loan, &[][..]));
                 array_loan = captured.collection_loan.clone();
+                byte_region = captured
+                    .byte_region
+                    .clone()
+                    .map(|region| (captured.view.clone(), region));
                 let suffix = &remaining[boundary + 1..];
                 // The suffix is spelled in the referent's coordinates. A collection loan
                 // reads it directly only when the referent presents the collection as
@@ -1082,10 +1110,10 @@ impl TerminalExecution<'_> {
         }
     }
 
-    pub(crate) fn observation_view_root(
+    pub(crate) fn observation_storage_root(
         &self,
         source: PlaceId,
-    ) -> Result<(TerminalStructuralValue, Option<AggregateViewTip>), TerminalInterpretError> {
+    ) -> Result<ResolvedStructuralProjection, TerminalInterpretError> {
         let value =
             crate::engine::custody::verified_structural_place(&self.structural_values, source)?;
         if !matches!(
@@ -1094,9 +1122,13 @@ impl TerminalExecution<'_> {
                 .map(|declaration| &declaration.shape),
             Some(StructuralTypeShape::Reference { .. })
         ) {
-            return self.resolve_live_view_projection(source, &[], StructuralAccess::SharedBorrow);
+            return self.resolve_live_storage_projection(
+                source,
+                &[],
+                StructuralAccess::SharedBorrow,
+            );
         }
-        self.resolve_live_view_projection(
+        self.resolve_live_storage_projection(
             source,
             &[StructuralPathSegment::Referent],
             StructuralAccess::SharedBorrow,

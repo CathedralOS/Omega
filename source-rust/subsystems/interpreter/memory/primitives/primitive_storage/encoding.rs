@@ -111,6 +111,38 @@ impl TerminalExecution<'_> {
             .map(|projected| projected.region))
     }
 
+    pub(crate) fn read_reference_byte_region_bytes(
+        &self,
+        region: &crate::storage::reference::ReferenceByteRegion,
+    ) -> Result<Vec<u8>, TerminalInterpretError> {
+        let mut bytes = Vec::with_capacity(region.byte_length);
+        match &region.endpoint {
+            PrimitiveStorageEndpoint::RepresentationByte(byte) => {
+                for offset in 0..region.byte_length {
+                    let index = byte.index.checked_add(offset).ok_or(malformed())?;
+                    bytes.push(self.read_representation_byte(&byte.view, index)?);
+                }
+            }
+            PrimitiveStorageEndpoint::ViewByte { bytes: view, index } => {
+                let end = index.checked_add(region.byte_length).ok_or(malformed())?;
+                let slice = view.bytes().get(*index..end).ok_or(malformed())?;
+                bytes.extend_from_slice(slice);
+            }
+            PrimitiveStorageEndpoint::ArrayElement { array, index } => {
+                for offset in 0..region.byte_length {
+                    let element = index.checked_add(offset).ok_or(malformed())?;
+                    bytes.push(self.stored_byte_array_read(array, element)?);
+                }
+            }
+            PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+            | PrimitiveStorageEndpoint::Scalar(_)
+            | PrimitiveStorageEndpoint::ScalarField(_)
+            | PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::Projection { .. } => return Err(malformed()),
+        }
+        Ok(bytes)
+    }
+
     fn project_reference_byte_region(
         &self,
         view: &crate::boundary::values::TerminalStructuralValue,

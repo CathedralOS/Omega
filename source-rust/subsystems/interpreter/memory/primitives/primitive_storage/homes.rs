@@ -533,9 +533,10 @@ impl TerminalExecution<'_> {
                         .ok_or(malformed())?;
                 return Ok(Some((storage, scalar_type, !writing)));
             }
-            let (referent, view) = self
-                .resolve_reference_view_path(owner, &path[..=crossing], access)?
+            let projection = self
+                .resolve_reference_storage_projection(owner, &path[..=crossing], access)?
                 .ok_or(malformed())?;
+            let (referent, view) = (projection.value, projection.view_tip);
             if let Some(view) = view {
                 return self
                     .aggregate_view_primitive_access(
@@ -548,6 +549,11 @@ impl TerminalExecution<'_> {
                     .map(Some);
             }
             let suffix = &path[crossing + 1..];
+            if let Some(region) = &projection.byte_region {
+                let (storage, scalar_type) =
+                    self.captured_byte_region_access(&referent, region, suffix)?;
+                return Ok(Some((storage, scalar_type, !writing)));
+            }
             if self.has_reference_byte_region_for(referent.opaque_identity) {
                 let mut owned_projected_path;
                 let projected_path: &[StructuralPathSegment] = if suffix.is_empty() {

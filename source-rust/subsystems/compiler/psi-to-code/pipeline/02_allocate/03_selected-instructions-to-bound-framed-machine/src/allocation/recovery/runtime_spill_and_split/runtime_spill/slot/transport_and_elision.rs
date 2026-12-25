@@ -881,9 +881,9 @@ pub(super) struct SameSlotElisionContext<'a> {
     pub(super) victim_dead_after_spill: bool,
     pub(super) mem_bits: &'a [u64],
     pub(super) call_bits: &'a [u64],
-    pub(super) origin_index_cache:
+    pub(super) origin_index_table:
         Option<selected_instructions::compaction::OriginInstructionIndex>,
-    pub(super) settlement_blocks_cache: Option<Vec<bool>>,
+    pub(super) settlement_blocks_table: Option<Vec<bool>>,
 }
 
 pub(super) fn plan_same_slot_elisions(
@@ -906,13 +906,13 @@ pub(super) fn plan_same_slot_elisions(
         victim_dead_after_spill,
         mem_bits,
         call_bits,
-        mut origin_index_cache,
-        mut settlement_blocks_cache,
+        mut origin_index_table,
+        mut settlement_blocks_table,
     } = context;
     let settlement_blocks = if function.boundary_settlements.is_empty() {
         None
     } else {
-        Some(settlement_blocks_cache.get_or_insert_with(|| {
+        Some(settlement_blocks_table.get_or_insert_with(|| {
             let mut flags = vec![false; function.blocks.len()];
             for settlement in &function.boundary_settlements {
                 if let Some(block_index) = function.block_index(settlement.block) {
@@ -929,7 +929,7 @@ pub(super) fn plan_same_slot_elisions(
     };
     let mut elided_instruction_slots: Option<Vec<u32>> = None;
     let mut binding_rewrite_slots: Option<Vec<u32>> = None;
-    let origin_index = &mut origin_index_cache;
+    let origin_index = &mut origin_index_table;
     let victim_rebound_at_block_start = function.virtual_register(victim).is_some_and(|reg| {
         matches!(
             reg.origin,
@@ -1169,5 +1169,5 @@ pub(super) fn plan_same_slot_elisions(
             }
         }
     }
-    (origin_index_cache, settlement_blocks_cache)
+    (origin_index_table, settlement_blocks_table)
 }

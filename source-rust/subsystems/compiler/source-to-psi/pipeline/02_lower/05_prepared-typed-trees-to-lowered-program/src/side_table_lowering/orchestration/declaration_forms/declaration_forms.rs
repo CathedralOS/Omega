@@ -34,6 +34,48 @@ impl DeclarationFormsScope<'_> {
     }
 }
 
+pub(super) fn publish_layout_observation_scalar_applications(
+    layout_observations: &[context::ScalarAppEntry],
+    module: &mut terminal_psi::TerminalModule,
+) -> bool {
+    if layout_observations.is_empty() {
+        return true;
+    }
+    let u64_scalar = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .expect("u64"),
+    );
+    for (index, entry_row) in layout_observations.iter().enumerate() {
+        let Some(expected_id) = u64::try_from(index + 1)
+            .ok()
+            .and_then(semantic_vocabulary::ScalarApplicationId::new)
+        else {
+            return false;
+        };
+        let application = match *entry_row {
+            context::ScalarAppEntry::LayoutObservation(subject, measurement) => {
+                terminal_psi::ScalarApplication::LayoutObservation {
+                    subject,
+                    measurement,
+                    semantics_version: terminal_psi::LayoutMeasurement::SEMANTICS_VERSION,
+                    scalar_type: u64_scalar,
+                }
+            }
+            context::ScalarAppEntry::Evaluate(machine_id)
+            | context::ScalarAppEntry::UnboundExtent(machine_id) => {
+                terminal_psi::ScalarApplication::Evaluate {
+                    entry: terminal_psi::TargetMachineCallable::Machine(machine_id),
+                    scalar_type: u64_scalar,
+                }
+            }
+        };
+        if module.scalars.scalar_applications.insert(application) != Ok(expected_id) {
+            return false;
+        }
+    }
+    true
+}
+
 pub(crate) fn publish_machine_declarations(
     declarations: &[PlannedDeclaration<'_>],
     signatures: &arena::IdTable<MachineId, crate::body::Signature>,
