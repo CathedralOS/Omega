@@ -1,5 +1,4 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
-use {omega}/language/core/numeric/integer.omg;
 use simd/mask.omg;
 use simd/simd.omg;
 
@@ -310,14 +309,16 @@ public machine to_le_bytes(
 public machine swap_bytes(
     input: @|simd|::Lanes<u32, 4>
 ) -> |simd|::Lanes<u32, 4> {
-    |simd|::Lanes {
-        values: [
-            |integer|::swap_bytes_u32(input.values[0]),
-            |integer|::swap_bytes_u32(input.values[1]),
-            |integer|::swap_bytes_u32(input.values[2]),
-            |integer|::swap_bytes_u32(input.values[3])
-        ]
-    }
+    let b3: |simd|::Lanes<u32, 4> = shift_left::<24u64>(input);
+    let b0: |simd|::Lanes<u32, 4> = shift_right::<24u64>(input);
+    let byte_mask: |simd|::Lanes<u32, 4> = splat(0x0000FF00u32);
+    let mid_lo: |simd|::Lanes<u32, 4> = bit_and(input, @byte_mask);
+    let b2: |simd|::Lanes<u32, 4> = shift_left::<8u64>(@mid_lo);
+    let mid_hi: |simd|::Lanes<u32, 4> = shift_right::<8u64>(input);
+    let b1: |simd|::Lanes<u32, 4> = bit_and(@mid_hi, @byte_mask);
+    let hi: |simd|::Lanes<u32, 4> = bit_or(@b3, @b2);
+    let lo: |simd|::Lanes<u32, 4> = bit_or(@b1, @b0);
+    bit_or(@hi, @lo)
 }
 
 public machine bit_not(
@@ -672,19 +673,31 @@ asm machine vumaxv_u32x4(
 public machine reduce_and(
     input: @|simd|::Lanes<u32, 4>
 ) -> u32 {
-    (input.values[0] & input.values[1]) & (input.values[2] & input.values[3])
+    let s1: |simd|::Lanes<u32, 4> = shuffle_const::<0x4Eu64>(input);
+    let p1: |simd|::Lanes<u32, 4> = bit_and(input, @s1);
+    let s2: |simd|::Lanes<u32, 4> = shuffle_const::<0xB1u64>(@p1);
+    let p2: |simd|::Lanes<u32, 4> = bit_and(@p1, @s2);
+    p2.values[0]
 }
 
 public machine reduce_or(
     input: @|simd|::Lanes<u32, 4>
 ) -> u32 {
-    (input.values[0] | input.values[1]) | (input.values[2] | input.values[3])
+    let s1: |simd|::Lanes<u32, 4> = shuffle_const::<0x4Eu64>(input);
+    let p1: |simd|::Lanes<u32, 4> = bit_or(input, @s1);
+    let s2: |simd|::Lanes<u32, 4> = shuffle_const::<0xB1u64>(@p1);
+    let p2: |simd|::Lanes<u32, 4> = bit_or(@p1, @s2);
+    p2.values[0]
 }
 
 public machine reduce_xor(
     input: @|simd|::Lanes<u32, 4>
 ) -> u32 {
-    (input.values[0] ^ input.values[1]) ^ (input.values[2] ^ input.values[3])
+    let s1: |simd|::Lanes<u32, 4> = shuffle_const::<0x4Eu64>(input);
+    let p1: |simd|::Lanes<u32, 4> = bit_xor(input, @s1);
+    let s2: |simd|::Lanes<u32, 4> = shuffle_const::<0xB1u64>(@p1);
+    let p2: |simd|::Lanes<u32, 4> = bit_xor(@p1, @s2);
+    p2.values[0]
 }
 
 // Permute four 32-bit lanes with a compile-time 8-bit control (`out[i] = input[(Control >> (2 * i)) & 3]`).

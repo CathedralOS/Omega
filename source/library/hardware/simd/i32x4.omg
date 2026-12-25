@@ -1,5 +1,4 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
-use {omega}/language/core/numeric/integer.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use simd/mask.omg;
 use simd/simd.omg;
@@ -115,14 +114,9 @@ public machine to_le_bytes(
 public machine swap_bytes(
     input: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4> {
-    |simd|::Lanes {
-        values: [
-            |convert|::narrow_u32_to_i32_wrapping(|integer|::swap_bytes_u32(|convert|::narrow_i32_to_u32_wrapping(input.values[0]))),
-            |convert|::narrow_u32_to_i32_wrapping(|integer|::swap_bytes_u32(|convert|::narrow_i32_to_u32_wrapping(input.values[1]))),
-            |convert|::narrow_u32_to_i32_wrapping(|integer|::swap_bytes_u32(|convert|::narrow_i32_to_u32_wrapping(input.values[2]))),
-            |convert|::narrow_u32_to_i32_wrapping(|integer|::swap_bytes_u32(|convert|::narrow_i32_to_u32_wrapping(input.values[3])))
-        ]
-    }
+    let raw: |simd|::Lanes<u32, 4> = to_u32x4(input);
+    let swapped: |simd|::Lanes<u32, 4> = |u32x4|::swap_bytes(@raw);
+    from_u32x4(@swapped)
 }
 
 public machine wrapping_add(

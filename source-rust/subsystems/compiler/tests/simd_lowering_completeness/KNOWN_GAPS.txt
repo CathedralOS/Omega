@@ -11,34 +11,30 @@ macos_arm64 f64x8 | no packed computation | reduce_sum
 macos_arm64 f64x8 | no packed transfer | high low
 macos_arm64 i16x16 | no packed computation | permute2x128
 macos_arm64 i16x32 | control-flow or call cycle | bit_and bit_or bit_xor eq_mask saturating_add saturating_sub select wrapping_add wrapping_mul wrapping_sub
-macos_arm64 i16x8 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes
+macos_arm64 i16x8 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 macos_arm64 i16x8 | no packed transfer | store_low4
 macos_arm64 i32x16 | control-flow or call cycle | bit_and bit_or bit_xor select wrapping_add wrapping_mul wrapping_sub
-macos_arm64 i32x4 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes
+macos_arm64 i32x4 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 macos_arm64 i32x8 | repeated scalar memory accesses alongside packed operations | compress_by_mask expand_by_mask
-macos_arm64 i64x2 | no packed computation | clamp max min reduce_max reduce_min reduce_sum rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes wrapping_mul
+macos_arm64 i64x2 | no packed computation | clamp max min reduce_max reduce_min rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right wrapping_mul
 macos_arm64 i8x16 | no packed computation | reduce_max reduce_min
-macos_arm64 i8x16 | repeated scalar memory accesses alongside packed operations | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
+macos_arm64 i8x16 | repeated scalar memory accesses alongside packed operations | shift_elements_left shift_elements_right
 macos_arm64 mask | no packed computation | from_bitmask_u16x8 from_bitmask_u32x16 from_bitmask_u32x4 from_bitmask_u32x8 from_bitmask_u64x2 from_bitmask_u64x4 from_bitmask_u64x8 from_bitmask_u8x16 from_bitmask_u8x32 from_bitmask_u8x64 from_bools_u16x8 from_bools_u32x4 from_bools_u64x2 from_bools_u8x16 from_raw_u8x32 test_u16x8 test_u32x16 test_u32x4 test_u32x8 test_u64x2 test_u64x4 test_u64x8 test_u8x16 test_u8x32 test_u8x64 to_bitmask_u16x8
 macos_arm64 mask | no packed transfer | join_u64x4
 macos_arm64 mask | repeated scalar memory accesses alongside packed operations | join_u32x8 join_u8x32
 macos_arm64 sha256 | no packed computation | sha256_msg1 sha256_msg2 sha256_rounds2
-macos_arm64 u16x8 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes
+macos_arm64 u16x8 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 macos_arm64 u16x8 | no packed transfer | store_low4
-macos_arm64 u16x8 | repeated scalar memory accesses alongside packed operations | load_low4
-macos_arm64 u32x16 | repeated scalar memory accesses alongside packed operations | swap_bytes
-macos_arm64 u32x4 | no packed computation | reduce_and reduce_or reduce_xor rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes
+macos_arm64 u32x4 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 macos_arm64 u32x8 | no packed computation | gather
-macos_arm64 u32x8 | repeated scalar memory accesses alongside packed operations | from_halves swap_bytes
-macos_arm64 u64x2 | no packed computation | clamp cmp_gt cmp_lt max min reduce_and reduce_max reduce_min reduce_or reduce_sum reduce_xor rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes wrapping_mul
-macos_arm64 u64x4 | no packed computation | clamp cmp_gt cmp_lt max min swap_bytes
+macos_arm64 u32x8 | repeated scalar memory accesses alongside packed operations | from_halves
+macos_arm64 u64x2 | no packed computation | clamp cmp_gt cmp_lt max min reduce_max reduce_min rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right wrapping_mul
+macos_arm64 u64x4 | no packed computation | clamp cmp_gt cmp_lt max min
 macos_arm64 u64x4 | no packed transfer | from_halves high low
 macos_arm64 u64x4 | repeated scalar memory accesses alongside packed operations | cmp_ge cmp_le
-macos_arm64 u64x8 | no packed computation | clamp cmp_gt cmp_lt max min swap_bytes
+macos_arm64 u64x8 | no packed computation | clamp cmp_gt cmp_lt max min
 macos_arm64 u64x8 | no packed transfer | high low
 macos_arm64 u64x8 | repeated scalar memory accesses alongside packed operations | cmp_ge cmp_le
-macos_arm64 u8x16 | no packed computation | reduce_and reduce_or reduce_xor
-macos_arm64 u8x16 | repeated scalar memory accesses alongside packed operations | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 macos_arm64 u8x32 | no packed computation | shift_elements_left shift_elements_right
 macos_arm64 u8x64 | control-flow or call cycle | bit_and_into bit_or_into bit_xor_into saturating_add_into saturating_sub_into wrapping_add_into wrapping_sub_into
 macos_arm64 u8x8 | no packed transfer | from_slice load store store_slice
@@ -63,20 +59,20 @@ windows_x86_64 f64x8 | no packed computation | high low reduce_sum
 windows_x86_64 i16x32 | 256-bit operation for 512-bit vector | gt_mask splat
 windows_x86_64 i16x32 | control-flow or call cycle | bit_and bit_or bit_xor eq_mask saturating_add saturating_sub select wrapping_add wrapping_mul wrapping_sub
 windows_x86_64 i16x32 | no packed computation | high low
-windows_x86_64 i16x8 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes
+windows_x86_64 i16x8 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 windows_x86_64 i16x8 | no packed transfer | store_low4
 windows_x86_64 i32x16 | 128-bit operation for 512-bit vector | cmp_eq cmp_gt
 windows_x86_64 i32x16 | 256-bit operation for 512-bit vector | dot_add_u8_i8_x64 splat
 windows_x86_64 i32x16 | control-flow or call cycle | bit_and bit_or bit_xor select wrapping_add wrapping_mul wrapping_sub
 windows_x86_64 i32x16 | no packed computation | high low
-windows_x86_64 i32x4 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes
+windows_x86_64 i32x4 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 windows_x86_64 i32x8 | repeated scalar memory accesses alongside packed operations | compress_by_mask expand_by_mask
-windows_x86_64 i64x2 | no packed computation | clamp max min reduce_max reduce_min reduce_sum rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes wrapping_mul
+windows_x86_64 i64x2 | no packed computation | clamp max min reduce_max reduce_min rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right wrapping_mul
 windows_x86_64 i64x4 | no packed computation | from_halves high low
 windows_x86_64 i64x8 | 256-bit operation for 512-bit vector | cmp_eq cmp_gt cmp_lt
 windows_x86_64 i64x8 | no packed computation | from_halves high low
 windows_x86_64 i8x16 | no packed computation | reduce_max reduce_min
-windows_x86_64 i8x16 | repeated scalar memory accesses alongside packed operations | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
+windows_x86_64 i8x16 | repeated scalar memory accesses alongside packed operations | shift_elements_left shift_elements_right
 windows_x86_64 i8x64 | 256-bit operation for 512-bit vector | cmp_eq cmp_gt cmp_lt
 windows_x86_64 i8x64 | no packed computation | from_halves high low
 windows_x86_64 mask | 128-bit operation for 256-bit vector | all_u32x8 all_u64x4 all_u8x32 and_u32x8 and_u64x4 and_u8x32 any_u32x8 any_u64x4 any_u8x32 not_u32x8 not_u64x4 not_u8x32 or_u32x8 or_u64x4 or_u8x32 select_f32x8 select_f64x4 select_u32x8 select_u64x4 select_u8x32 splat_u32x8 splat_u64x4 splat_u8x32 to_bitmask_u32x8 to_bitmask_u64x4 to_bitmask_u8x32 xor_u32x8 xor_u64x4 xor_u8x32
@@ -86,27 +82,24 @@ windows_x86_64 sha256 | no packed computation | sha256_msg1 sha256_msg2 sha256_r
 windows_x86_64 u16x16 | no packed computation | from_halves high low
 windows_x86_64 u16x32 | 256-bit operation for 512-bit vector | cmp_eq
 windows_x86_64 u16x32 | no packed computation | from_halves high low
-windows_x86_64 u16x8 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes
+windows_x86_64 u16x8 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 windows_x86_64 u16x8 | no packed transfer | store_low4
-windows_x86_64 u16x8 | repeated scalar memory accesses alongside packed operations | load_low4
-windows_x86_64 u32x16 | 128-bit operation for 512-bit vector | bit_and bit_not bit_or bit_xor clamp cmp_eq cmp_ge cmp_gt cmp_le cmp_lt cmp_ne max min reduce_sum select shift_left shift_right splat wrapping_add wrapping_sub
+windows_x86_64 u32x16 | 128-bit operation for 512-bit vector | bit_and bit_not bit_or bit_xor clamp cmp_eq cmp_ge cmp_gt cmp_le cmp_lt cmp_ne max min reduce_sum select shift_left shift_right splat swap_bytes wrapping_add wrapping_sub
 windows_x86_64 u32x16 | 256-bit operation for 512-bit vector | from_le_bytes store_le_bytes
-windows_x86_64 u32x16 | no packed computation | high low swap_bytes
-windows_x86_64 u32x4 | no packed computation | reduce_and reduce_or reduce_xor rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes
-windows_x86_64 u32x8 | 128-bit operation for 256-bit vector | bit_and bit_not bit_or bit_xor clamp cmp_eq cmp_ge cmp_gt cmp_le cmp_lt cmp_ne max min reduce_sum select shift_left shift_right splat store_le_bytes wrapping_add wrapping_sub
-windows_x86_64 u32x8 | no packed computation | from_halves gather high low swap_bytes
+windows_x86_64 u32x16 | no packed computation | high low
+windows_x86_64 u32x4 | no packed computation | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
+windows_x86_64 u32x8 | 128-bit operation for 256-bit vector | bit_and bit_not bit_or bit_xor clamp cmp_eq cmp_ge cmp_gt cmp_le cmp_lt cmp_ne max min reduce_sum select shift_left shift_right splat store_le_bytes swap_bytes wrapping_add wrapping_sub
+windows_x86_64 u32x8 | no packed computation | from_halves gather high low
 windows_x86_64 u32x8 | repeated scalar memory accesses alongside packed operations | from_le_bytes to_le_bytes
-windows_x86_64 u64x2 | no packed computation | clamp clmul cmp_gt cmp_lt max min reduce_and reduce_max reduce_min reduce_or reduce_sum reduce_xor rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right swap_bytes wrapping_mul
+windows_x86_64 u64x2 | no packed computation | clamp clmul cmp_gt cmp_lt max min reduce_max reduce_min rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right wrapping_mul
 windows_x86_64 u64x2 | repeated scalar memory accesses alongside packed operations | cmp_ge cmp_le
-windows_x86_64 u64x4 | 128-bit operation for 256-bit vector | bit_and bit_not bit_or bit_xor cmp_eq cmp_ge cmp_le cmp_ne reduce_sum select shift_left shift_right store_le_bytes wrapping_add wrapping_sub
-windows_x86_64 u64x4 | no packed computation | clamp cmp_gt cmp_lt from_halves high low max min swap_bytes
+windows_x86_64 u64x4 | 128-bit operation for 256-bit vector | bit_and bit_not bit_or bit_xor cmp_eq cmp_ge cmp_le cmp_ne reduce_sum select shift_left shift_right store_le_bytes swap_bytes wrapping_add wrapping_sub
+windows_x86_64 u64x4 | no packed computation | clamp cmp_gt cmp_lt from_halves high low max min
 windows_x86_64 u64x4 | repeated scalar memory accesses alongside packed operations | to_le_bytes
-windows_x86_64 u64x8 | 128-bit operation for 512-bit vector | bit_and bit_not bit_or bit_xor cmp_eq cmp_ge cmp_le cmp_ne reduce_sum select shift_left shift_right wrapping_add wrapping_sub
+windows_x86_64 u64x8 | 128-bit operation for 512-bit vector | bit_and bit_not bit_or bit_xor cmp_eq cmp_ge cmp_le cmp_ne reduce_sum select shift_left shift_right swap_bytes wrapping_add wrapping_sub
 windows_x86_64 u64x8 | 256-bit operation for 512-bit vector | from_le_bytes splat store_le_bytes
-windows_x86_64 u64x8 | no packed computation | clamp cmp_gt cmp_lt high low max min swap_bytes
-windows_x86_64 u8x16 | no packed computation | reduce_and reduce_or reduce_xor
+windows_x86_64 u64x8 | no packed computation | clamp cmp_gt cmp_lt high low max min
 windows_x86_64 u8x16 | no packed transfer | store_stream
-windows_x86_64 u8x16 | repeated scalar memory accesses alongside packed operations | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 windows_x86_64 u8x32 | 128-bit operation for 256-bit vector | avg cmp_ge cmp_gt cmp_le cmp_lt reduce_max reduce_min select
 windows_x86_64 u8x32 | no packed computation | shift_elements_left shift_elements_right
 windows_x86_64 u8x64 | 128-bit operation for 512-bit vector | cmp_ge cmp_gt cmp_le cmp_lt select

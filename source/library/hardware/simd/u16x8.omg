@@ -36,12 +36,6 @@ asm machine vcast_i16x8_to_u16x8(
     ret;
 }
 
-machine swap_u16(
-    value: u16
-) -> u16 {
-    ((value & 255u16) << 8u16) | (value >> 8u16)
-}
-
 public machine load(
     source: @[u16; 8]
 ) -> |simd|::Lanes<u16, 8> {
@@ -51,18 +45,18 @@ public machine load(
 public machine load_low4(
     source: @[u16; 4]
 ) -> |simd|::Lanes<u16, 8> {
-    |simd|::Lanes {
-        values: [
-            source[0],
-            source[1],
-            source[2],
-            source[3],
-            0u16,
-            0u16,
-            0u16,
-            0u16
-        ]
-    }
+    let signed_source: @[i16; 4] = source as @[i16; 4];
+    mutable values: [i16; 8];
+    vmovq(@write values, signed_source);
+    from_i16_array(@values)
+}
+
+asm machine vmovq(
+    destination: @write [i16; 8],
+    source: @[i16; 4]
+) {
+    vmovq $destination, source;
+    ret;
 }
 
 public machine store(
@@ -148,18 +142,9 @@ public machine to_le_bytes(
 public machine swap_bytes(
     input: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8> {
-    |simd|::Lanes {
-        values: [
-            swap_u16(input.values[0]),
-            swap_u16(input.values[1]),
-            swap_u16(input.values[2]),
-            swap_u16(input.values[3]),
-            swap_u16(input.values[4]),
-            swap_u16(input.values[5]),
-            swap_u16(input.values[6]),
-            swap_u16(input.values[7])
-        ]
-    }
+    let hi: |simd|::Lanes<u16, 8> = shift_left::<8u64>(input);
+    let lo: |simd|::Lanes<u16, 8> = shift_right::<8u64>(input);
+    bit_or(@hi, @lo)
 }
 
 public machine wrapping_add(

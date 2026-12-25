@@ -2,6 +2,7 @@ use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use simd/mask.omg;
 use simd/simd.omg;
+use simd/u16x8.omg;
 
 // Each operation is one checked x86-64 instruction over the lane arrays. The
 // compiler owns the instruction's meaning in Psi and on native targets; this
@@ -807,14 +808,6 @@ asm machine vpunpckhdq(
 
 // --- Portable SIMD operations (std::simd parity) ---
 
-machine swap_i16(
-    value: i16
-) -> i16 {
-    let bits: u16 = |convert|::narrow_i16_to_u16_wrapping(value);
-    let swapped: u16 = ((bits & 255u16) << 8u16) | (bits >> 8u16);
-    |convert|::narrow_u16_to_i16_wrapping(swapped)
-}
-
 public machine splat(
     value: i16
 ) -> |simd|::Lanes<i16, 8> {
@@ -879,18 +872,11 @@ public machine to_le_bytes(
 public machine swap_bytes(
     input: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
-    |simd|::Lanes {
-        values: [
-            swap_i16(input.values[0]),
-            swap_i16(input.values[1]),
-            swap_i16(input.values[2]),
-            swap_i16(input.values[3]),
-            swap_i16(input.values[4]),
-            swap_i16(input.values[5]),
-            swap_i16(input.values[6]),
-            swap_i16(input.values[7])
-        ]
-    }
+    let unsigned_raw: @[u16; 8] = @input.values as @[u16; 8];
+    let unsigned_lanes: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: $unsigned_raw };
+    let swapped: |simd|::Lanes<u16, 8> = |u16x8|::swap_bytes(@unsigned_lanes);
+    let signed_raw: @[i16; 8] = @swapped.values as @[i16; 8];
+    |simd|::Lanes { values: $signed_raw }
 }
 
 public machine wrapping_neg(
