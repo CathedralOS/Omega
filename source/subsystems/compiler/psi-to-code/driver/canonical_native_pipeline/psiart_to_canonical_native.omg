@@ -19,6 +19,7 @@ use canonical_native_pipeline.omg as driver;
 use page_slab.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/pages.omg;
 use tier6b_incremental_backend.omg as t6b;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
 
@@ -1720,4 +1721,32 @@ machine run_inc_with_ad_alloc(
                 }
             }
     }
+}
+
+public data InspectionWorkspaceOutcome {
+    case Ok(buffer: |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace>);
+    case Failed;
+}
+
+// Allocate one demand-zeroed InspectionWorkspace off stack via OS virtual pages.
+public machine alloc_inspection_workspace(
+) -> InspectionWorkspaceOutcome
+    reaches |vm|::OsPageMemory {
+    transition |pages|::allocate_zeroed::<|scalar_inspection|::InspectionWorkspace>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> InspectionWorkspaceOutcome::Failed,
+        |pages|::ZeroedAllocation::Ready { storage } -> InspectionWorkspaceOutcome::Ok { buffer: move storage }
+    }
+}
+
+public machine release_inspection_workspace(
+    buffer: |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace>
+)
+    reaches |vm|::OsPageMemory {
+    |pages|::release_plain::<|scalar_inspection|::InspectionWorkspace>(move buffer);
+}
+
+public machine inspection_workspace_slice(
+    buffer: @mutable |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace>
+) -> @mutable [|scalar_inspection|::InspectionWorkspace] {
+    |pages|::as_mut_slice::<|scalar_inspection|::InspectionWorkspace>(buffer)
 }

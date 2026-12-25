@@ -4234,3 +4234,19 @@ machine matching_parameters(
         }
     }
 }
+
+// Reset workspace cursors in O(1) without zeroing untouched tail pages.
+public machine reset_inspection_workspace(
+    scratch: @mutable InspectionWorkspace
+) {
+    scratch.summary.count = 0u64;
+    |scalar|::reset_blocks(@mutable scratch.summary.blocks);
+    |retained|::reset(@mutable scratch.summary.layouts);
+    |publication|::pub_init(@mutable scratch.metadata, false);
+    scratch.graph.count = 0u64;
+    scratch.graph.call_count = 0u64;
+    scratch.graph.boundary_call_count = 0u64;
+    scratch.graph.external_exit_count = 0u64;
+    scratch.graph.process_exit_boundary_count = 0u64;
+    scratch.tables.dirty_scalar_invariant_limit = 0u64;
+}
