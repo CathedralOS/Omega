@@ -1,3 +1,4 @@
+use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg as reg_mod;
@@ -484,6 +485,7 @@ public machine test_a_described_product_must_survive_later_pauses_and_the_final_
         root_id: 2,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: package, length: 4 },
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: false
     };
     |fixtures|::check(keep(buffers, first, "math") in |receiver|::Invocation::Query);

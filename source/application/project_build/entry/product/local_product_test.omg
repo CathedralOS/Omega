@@ -1,3 +1,4 @@
+use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/publication_facts.omg as published_names;
 use host/bindings/installed_requests.omg as installed;
@@ -58,6 +59,7 @@ machine returned_application(
         root_id: 41,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: true
     };
     let admitted: |local|::Admission = |local|::admit(
@@ -115,6 +117,7 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         root_id: 41,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: true
     };
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::MissingBinding);
@@ -167,6 +170,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         root_id: 41,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 4 },
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: true
     };
     // Negative twin: a Package product role is never admitted as an executable Application.
@@ -184,6 +188,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         root_id: 41,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: true
     };
     // Positive: an authenticated native binding with an accounted ticket is admitted.
@@ -241,6 +246,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         root_id: 41,
         proof: |receiver|::ProofLimit::Terms { value: 128 },
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: true
     };
     |fixture|::check(|local|::admit(
@@ -257,6 +263,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         root_id: 41,
         proof: |receiver|::ProofLimit::Terms { value: 0 },
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: true
     };
     |fixture|::check(|local|::admit(zero_proof, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedProofLimit);
@@ -332,6 +339,7 @@ machine provider_activation(
         root_id: original.root,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: true
     }
 }
@@ -392,6 +400,7 @@ machine check_provider_package(
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 6 }
@@ -776,6 +785,7 @@ machine plan(
         root_id: 1,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: true
     };
     |local|::plan(

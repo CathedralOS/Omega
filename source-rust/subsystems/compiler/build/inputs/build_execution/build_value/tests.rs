@@ -138,3 +138,37 @@ fn invalid_deployment_claim_precedes_invalid_subsystem() {
         "{refusal}"
     );
 }
+
+#[test]
+fn returned_optimizations_preserve_sparse_overrides_and_report() {
+    use crate::optimization_requests::OptimizationReportRequest;
+    use optimization_selections::Optimization;
+
+    fn field<'a>(record: &'a mut BuildTimeValue, name: &str) -> &'a mut BuildTimeValue {
+        let BuildTimeValue::Struct { fields, .. } = record else {
+            panic!("expected a record containing {name}");
+        };
+        &mut fields.iter_mut().find(|(key, _)| key == name).unwrap().1
+    }
+
+    let admission = admission(true);
+    let mut returned = admission.initial_value();
+    let options = field(&mut returned, "optimizations");
+    *field(options, "human_report") = BuildTimeValue::Int(1);
+    let BuildTimeValue::Array(slots) = field(options, "selected") else {
+        panic!("expected optimization slots");
+    };
+    slots[0] = BuildTimeValue::Int(2);
+    *slots.last_mut().unwrap() = BuildTimeValue::Int(1);
+
+    let (settings, report) = admission.extract(&returned).unwrap();
+    assert_eq!(report, OptimizationReportRequest::EmitHumanText);
+    for (index, rule) in Optimization::ALL.into_iter().enumerate() {
+        let expected = match index {
+            0 => false,
+            i if i + 1 == Optimization::ALL.len() => true,
+            _ => rule.is_default_enabled(),
+        };
+        assert_eq!(settings.optimizations.contains(rule), expected, "{rule:?}");
+    }
+}

@@ -1,0 +1,117 @@
+// Retain Build.optimizations while the returned interpreter root is live.
+// The planner owns slot decoding, defaults and validation of report requests.
+use activation/record_fields.omg as record;
+use {compiler_build_inputs_build_value}/optimization.omg as opt;
+use {compiler_foundation}/optimization-selections/catalog.omg as rules;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/declarations/places.omg;
+
+data Selection [copy] {
+    case Absent;
+    case Invalid;
+    case Declared(report: |storage|::PathKey, selected: |storage|::PathKey);
+}
+
+machine select(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    receiver: u64
+) -> Selection {
+    let field: |catalog|::NamedField = |catalog|::find_field(semantic, identities, records, receiver, "optimizations");
+    transition field in |catalog|::NamedField::Absent {
+        true -> Selection::Absent,
+        false -> {
+            let owner: |record|::Member = |record|::structural(field);
+            let report: u64 = |record|::unsigned(8, |catalog|::find_field(semantic, identities, records, owner.type_id, "human_report"));
+            let array: |record|::Array = |record|::array_member(
+                vm,
+                |catalog|::find_field(semantic, identities, records, owner.type_id, "selected"),
+                |rules|::OPT_COUNT
+            );
+            let selected: u64 = |record|::unsigned_array(8, semantic, records, array);
+            transition {
+                owner.identity == 0 || report == 0 || selected == 0 -> Selection::Invalid,
+                _ -> {
+                    let home: |storage|::PathKey = |record|::member(|storage|::empty_path(), owner.identity);
+                    Selection::Declared {
+                        report: |record|::member(home, report),
+                        selected: |record|::member(home, selected)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Byte [copy] {
+    case Invalid;
+    case Read(value: i64);
+}
+
+machine read(
+    vm: @|storage|::InterpreterState,
+    root: u64,
+    selection: Selection,
+    output: @mutable |opt|::OptimizationSlots
+) -> bool8 {
+    transition selection {
+        Selection::Invalid -> false,
+        Selection::Absent -> true,
+        Selection::Declared { report, selected } -> {
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, report);
+            transition byte(cell, false) {
+                Byte::Invalid -> false,
+                Byte::Read { value } -> {
+                    output.human_report = value;
+                    slots(vm, root, selected, @mutable output.selected[..], 0)
+                }
+            }
+        }
+    }
+
+    machine byte(
+        cell: |storage|::ScalarLookupResult,
+        sparse: bool8
+    ) -> Byte {
+        let bits: u64 = cell.val.lo;
+        transition {
+            !cell.found && sparse -> Byte::Read { value: |opt|::OPT_USE_DEFAULT },
+            !cell.found || cell.val.tag != |values|::VAL_INT || cell.val.sign != |places|::INT_WIRE_UNSIGNED -> Byte::Invalid,
+            cell.val.width_bits != 8 || cell.val.hi != 0 -> Byte::Invalid,
+            bits <= 255u64 -> Byte::Read { value: bits as i64 },
+            _ -> Byte::Invalid
+        }
+    }
+
+    // Unlike the report field, primitive array elements are sparse. An
+    // unwritten element keeps the zeroed receiver's default selection.
+    machine slots(
+        vm: @|storage|::InterpreterState,
+        root: u64,
+        selected: |storage|::PathKey,
+        output: @mutable [i64],
+        index: u64
+    ) -> bool8
+        requires index <= output.length
+        terminates by output.length - index {
+        transition index == output.length {
+            true -> true,
+            false -> {
+                let path: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, index);
+                let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
+                transition byte(cell, true) {
+                    Byte::Invalid -> false,
+                    Byte::Read { value } -> {
+                        output[index] = value;
+                        slots(vm, root, selected, output, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
