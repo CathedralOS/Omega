@@ -1,0 +1,183 @@
+use zmm.omg;
+
+public trait ZmmTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data ZmmTestFn = machine() crashes? Trap;
+
+public machine run_zmm_test<const Test: ZmmTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine assert_true(
+    cond: bool8
+)
+    crashes? Trap {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_row(
+    inst_id: u32,
+    kind: u8,
+    offset: u32,
+    u0: u32,
+    u1: u32,
+    has_def: bool8,
+    def: u32
+) -> |zmm|::ZmmRow {
+    |zmm|::ZmmRow {
+        inst_id: inst_id,
+        kind: kind,
+        shift_count: 0u8,
+        byte_offset: offset,
+        is_local_slot: false,
+        slot_id: 0u32,
+        extract_high: false,
+        extract_linear_pack: false,
+        operand_count: 2u8,
+        use0_vreg: u0,
+        use1_vreg: u1,
+        has_def: has_def,
+        def_vreg: def,
+        has_obligations: false
+    }
+}
+
+public machine test_zmm_classify_and_feature_gating()
+    satisfies ZmmTests::run
+    crashes? Trap {
+    let f_add: |zmm|::ZmmOpSpec = |zmm|::zmm_classify_op(|zmm|::ZMM_KIND_ADD_I32X8, 0u8);
+    assert_true(f_add.category == |zmm|::ZMM_CAT_BINARY && f_add.avx512f_only && f_add.count == 2u8);
+
+    let bw_add: |zmm|::ZmmOpSpec = |zmm|::zmm_classify_op(|zmm|::ZMM_KIND_ADD_U8X32, 0u8);
+    assert_true(bw_add.category == |zmm|::ZMM_CAT_BINARY && !bw_add.avx512f_only && bw_add.count == 2u8);
+
+    let mulhrs: |zmm|::ZmmOpSpec = |zmm|::zmm_classify_op(|zmm|::ZMM_KIND_MUL_HRS_I16X16, 0u8);
+    assert_true(mulhrs.needs_min_fixup);
+    assert_true(!|zmm|::zmm_classify_op(|zmm|::ZMM_KIND_MUL_HRS_I16X16_RAW, 0u8).needs_min_fixup);
+
+    let lin_narrow: |zmm|::ZmmOpSpec = |zmm|::zmm_classify_op(|zmm|::ZMM_KIND_NARROW_I16X16_TO_U8X32, 0u8);
+    assert_true(lin_narrow.linear_pack);
+    assert_true(!|zmm|::zmm_classify_op(|zmm|::ZMM_KIND_NARROW_PAIR_IN_LANES_I16X16_TO_U8X32, 0u8).linear_pack);
+
+    assert_true(|zmm|::zmm_classify_op(|zmm|::ZMM_KIND_SRL_I16X8, 15u8).category == |zmm|::ZMM_CAT_QUARTERS);
+    assert_true(|zmm|::zmm_classify_op(|zmm|::ZMM_KIND_SRL_I16X8, 16u8).category == |zmm|::ZMM_CAT_NONE);
+    assert_true(|zmm|::zmm_classify_op(|zmm|::ZMM_KIND_AVG_U8X16, 0u8).category == |zmm|::ZMM_CAT_BINARY_QUARTERS);
+    assert_true(|zmm|::zmm_classify_op(|zmm|::ZMM_KIND_WIDEN_U8X16_TO_I16X16, 0u8).category == |zmm|::ZMM_CAT_WIDEN);
+}
+
+public machine test_zmm_average_inputs_and_group_hoisting()
+    satisfies ZmmTests::run
+    crashes? Trap {
+    let avg_rows: [|zmm|::ZmmRow; 7] = [
+        mk_row(1u32, |zmm|::ZMM_KIND_EXTRACT_LO_128_OF_256, 0u32, 1u32, 0u32, true, 10u32),
+        mk_row(2u32, |zmm|::ZMM_KIND_EXTRACT_LO_128_OF_256, 0u32, 2u32, 0u32, true, 11u32),
+        mk_row(3u32, |zmm|::ZMM_KIND_EXTRACT_HI_128_OF_256, 0u32, 1u32, 0u32, true, 12u32),
+        mk_row(4u32, |zmm|::ZMM_KIND_EXTRACT_HI_128_OF_256, 0u32, 2u32, 0u32, true, 13u32),
+        mk_row(5u32, |zmm|::ZMM_KIND_AVG_U8X16, 0u32, 10u32, 11u32, true, 14u32),
+        mk_row(6u32, |zmm|::ZMM_KIND_AVG_U8X16, 0u32, 12u32, 13u32, true, 15u32),
+        mk_row(7u32, |zmm|::ZMM_KIND_INSERT_HI_128_OF_256, 0u32, 14u32, 15u32, true, 16u32)
+    ];
+    let avg: |zmm|::ZmmAverageInputs = |zmm|::zmm_average_inputs(@avg_rows[..], 6u64);
+    assert_true(avg.found && avg.left_vreg == 1u32 && avg.right_vreg == 2u32);
+
+    // Group hoisting across distinct local FrameAddress store slots.
+    mutable fa_src: |zmm|::ZmmRow = mk_row(10u32, |zmm|::ZMM_KIND_FRAME_ADDR, 0u32, 0u32, 0u32, true, 50u32);
+    fa_src.is_local_slot = true;
+    fa_src.slot_id = 1u32;
+    mutable fa_dst: |zmm|::ZmmRow = mk_row(11u32, |zmm|::ZMM_KIND_FRAME_ADDR, 0u32, 0u32, 0u32, true, 51u32);
+    fa_dst.is_local_slot = true;
+    fa_dst.slot_id = 2u32;
+    let hoist_rows: [|zmm|::ZmmRow; 6] = [
+        fa_src,
+        fa_dst,
+        mk_row(12u32, |zmm|::ZMM_KIND_ADD_I32X8, 0u32, 1u32, 2u32, true, 60u32),
+        mk_row(13u32, |zmm|::ZMM_KIND_STORE_256, 0u32, 51u32, 60u32, false, 0u32),
+        mk_row(14u32, |zmm|::ZMM_KIND_LOAD_256, 0u32, 50u32, 0u32, true, 61u32),
+        mk_row(15u32, |zmm|::ZMM_KIND_ADD_I32X8, 0u32, 61u32, 3u32, true, 62u32)
+    ];
+    let grp: |zmm|::ZmmGroupResult = |zmm|::zmm_find_group(@hoist_rows[..], 2u64, false);
+    assert_true(grp.found && grp.pos0 == 2u64 && grp.pos1 == 5u64 && grp.has_late_load && grp.late_load_pos == 4u64);
+
+    // Same local slot store blocks hoisting.
+    mutable fa_same: |zmm|::ZmmRow = fa_dst;
+    fa_same.slot_id = 1u32;
+    let blocked_rows: [|zmm|::ZmmRow; 6] = [
+        fa_src,
+        fa_same,
+        mk_row(12u32, |zmm|::ZMM_KIND_ADD_I32X8, 0u32, 1u32, 2u32, true, 60u32),
+        mk_row(13u32, |zmm|::ZMM_KIND_STORE_256, 0u32, 51u32, 60u32, false, 0u32),
+        mk_row(14u32, |zmm|::ZMM_KIND_LOAD_256, 0u32, 50u32, 0u32, true, 61u32),
+        mk_row(15u32, |zmm|::ZMM_KIND_ADD_I32X8, 0u32, 61u32, 3u32, true, 62u32)
+    ];
+    assert_true(!|zmm|::zmm_find_group(@blocked_rows[..], 2u64, false).found);
+}
+
+public machine test_zmm_coalesce_adjacent_256_stores_reuses_parent()
+    satisfies ZmmTests::run
+    crashes? Trap {
+    mutable fa: |zmm|::ZmmRow = mk_row(1u32, |zmm|::ZMM_KIND_FRAME_ADDR, 16u32, 0u32, 0u32, true, 10u32);
+    fa.is_local_slot = true;
+    fa.slot_id = 7u32;
+    mutable ext_lo: |zmm|::ZmmRow = mk_row(2u32, |zmm|::ZMM_KIND_EXTRACT_256_OF_512, 0u32, 99u32, 0u32, true, 20u32);
+    ext_lo.extract_high = false;
+    mutable ext_hi: |zmm|::ZmmRow = mk_row(3u32, |zmm|::ZMM_KIND_EXTRACT_256_OF_512, 0u32, 99u32, 0u32, true, 21u32);
+    ext_hi.extract_high = true;
+    let rows: [|zmm|::ZmmRow; 5] = [
+        fa,
+        ext_lo,
+        ext_hi,
+        mk_row(4u32, |zmm|::ZMM_KIND_STORE_256, 32u32, 10u32, 20u32, false, 0u32),
+        mk_row(5u32, |zmm|::ZMM_KIND_STORE_256, 64u32, 10u32, 21u32, false, 0u32)
+    ];
+    let accesses: [|zmm|::ZmmAccessRecord; 2] = [
+        |zmm|::ZmmAccessRecord {
+            inst_id: 4u32,
+            is_obligation_role: false,
+            role_id: 1u32,
+            place_id: 3u32,
+            byte_offset: 32u32,
+            byte_count: 32u32
+        },
+        |zmm|::ZmmAccessRecord {
+            inst_id: 5u32,
+            is_obligation_role: false,
+            role_id: 1u32,
+            place_id: 3u32,
+            byte_offset: 64u32,
+            byte_count: 32u32
+        }
+    ];
+    let res: |zmm|::ZmmCoalesceResult = |zmm|::zmm_try_coalesce_adjacent_256_stores(@rows[..], @accesses[..], 3u64, true);
+    assert_true(res.matched && res.reuse_parent_zmm && res.parent_zmm_vreg == 99u32);
+    assert_true(res.use_frame_store && res.frame_slot_id == 7u32 && res.total_byte_offset == 48u32);
+
+    // Obligation-bearing memory access refuses coalescing.
+    let bad_accesses: [|zmm|::ZmmAccessRecord; 2] = [
+        |zmm|::ZmmAccessRecord {
+            inst_id: 4u32,
+            is_obligation_role: true,
+            role_id: 1u32,
+            place_id: 3u32,
+            byte_offset: 32u32,
+            byte_count: 32u32
+        },
+        |zmm|::ZmmAccessRecord {
+            inst_id: 5u32,
+            is_obligation_role: true,
+            role_id: 1u32,
+            place_id: 3u32,
+            byte_offset: 64u32,
+            byte_count: 32u32
+        }
+    ];
+    assert_true(!|zmm|::zmm_try_coalesce_adjacent_256_stores(@rows[..], @bad_accesses[..], 3u64, true).matched);
+}

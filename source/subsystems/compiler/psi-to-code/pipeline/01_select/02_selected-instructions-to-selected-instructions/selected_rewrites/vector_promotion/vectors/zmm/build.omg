@@ -1,0 +1,8 @@
+use zmm_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_vector_zmm" };
+    _ = builder.tests.group::<|test|::ZmmTests::run, |test|::run_zmm_test>();
+}

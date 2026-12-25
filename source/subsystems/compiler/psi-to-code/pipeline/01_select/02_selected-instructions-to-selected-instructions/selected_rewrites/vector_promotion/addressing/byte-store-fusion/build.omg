@@ -1,0 +1,8 @@
+use byte_store_fusion_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_byte_store_fusion" };
+    _ = builder.tests.group::<|test|::ByteStoreFusionTests::run, |test|::run_byte_store_fusion_test>();
+}

@@ -1,0 +1,1324 @@
+// Store-rooted straight-line vectorization (SLP) over closed scalar intervals
+// sharing a single-definition base register (`selected_rewrites/vector_promotion/vectors/slp.rs`).
+// Byte intervals prove independence even for interleaved load/compute/store schedules.
+// All working storage uses caller-owned slices with no fixed-capacity data fields.
+
+public const SLP_KIND_OTHER: u8 = 0u8;
+public const SLP_KIND_STORE: u8 = 1u8;
+public const SLP_KIND_LOAD8: u8 = 2u8;
+public const SLP_KIND_LOAD16: u8 = 3u8;
+public const SLP_KIND_LOAD32: u8 = 4u8;
+public const SLP_KIND_WRAPPING_MUL_I64: u8 = 5u8;
+public const SLP_KIND_INT_ALU: u8 = 6u8;
+public const SLP_KIND_NEAREST_F32_ALU: u8 = 7u8;
+public const SLP_KIND_NEAREST_F32_MUL: u8 = 8u8;
+public const SLP_KIND_SCALAR_F32_ALU: u8 = 9u8;
+public const SLP_KIND_SCALAR_F32_MUL: u8 = 10u8;
+
+public const SLP_ACCESS_USE: u8 = 0u8;
+public const SLP_ACCESS_DEF: u8 = 1u8;
+public const SLP_ACCESS_OTHER: u8 = 2u8;
+
+public const SLP_MAX_DEPTH: u32 = 8u32;
+public const SLP_MAX_PLAN_INSTS: u64 = 24u64;
+
+public const SLP_FORM_NONE: u8 = 0u8;
+public const SLP_FORM_LOAD: u8 = 1u8;
+public const SLP_FORM_STORE: u8 = 2u8;
+public const SLP_FORM_BROADCAST: u8 = 3u8;
+public const SLP_FORM_BINARY: u8 = 4u8;
+
+public data SlpRow [copy] {
+    inst_id: u32;
+    kind: u8;
+    byte_offset: u32;
+    byte_size: u8;
+    operand_count: u8;
+    op0_vreg: u32;
+    op1_vreg: u32;
+    op2_vreg: u32;
+    op0_access: u8;
+    op1_access: u8;
+    op2_access: u8;
+    op0_class: u16;
+    op1_class: u16;
+    op2_class: u16;
+    has_fixed_or_early_clobber: bool8;
+    inline_machine_id: u32;
+    inline_chain_id: u32;
+    has_obligations: bool8;
+    has_work: bool8;
+    has_edges: bool8;
+    has_implicit_defs: bool8;
+    implicit_uses_match_constraint: bool8;
+    has_origin_any: bool8;
+    def_has_other_origin: bool8;
+    def_is_multi: bool8;
+    def_use_count: u32;
+}
+
+public data SlpCosts [copy] {
+    lane_insert_reg_qc: u16;
+    shuffle_in_lane_qc: u16;
+    mul_i16_qc: u16;
+    mul_i32_qc: u16;
+    f32_mul_qc: u16;
+    f32_alu_qc: u16;
+    int_alu_qc: u16;
+}
+
+public data SlpTreeSpec [copy] {
+    base_vreg: u32;
+    base_is_multi: bool8;
+    destination_offset: u32;
+    lane_bytes: u8;
+    vector_bytes: u8;
+    broadcast_supported: bool8;
+    broadcast_input_class: u16;
+    vector_reg_class: u16;
+    vector_capacity: u32;
+    first_register: u32;
+    next_instruction_id: u32;
+    cursor: u64;
+    costs: SlpCosts;
+}
+
+public data SlpEmitInst [copy] {
+    inst_id: u32;
+    form_kind: u8;
+    scalar_kind: u8;
+    byte_offset: u32;
+    input_count: u8;
+    in0_vreg: u32;
+    in1_vreg: u32;
+    out_vreg: u32;
+    inline_machine_id: u32;
+    inline_chain_id: u32;
+}
+
+public data SlpRemapEntry [copy] {
+    old_inst_id: u32;
+    new_inst_id: u32;
+}
+
+public data SlpPlanState [copy] {
+    ok: bool8;
+    first_pos: u64;
+    inst_len: u64;
+    vreg_count: u32;
+    remap_len: u64;
+    scalar_cost: u32;
+    packed_cost: u32;
+    load_count: u32;
+    next_inst_id: u32;
+    result_vreg: u32;
+    inline_machine_id: u32;
+    inline_chain_id: u32;
+}
+
+public data SlpTreeOutcome [copy] {
+    accepted: bool8;
+    start_pos: u64;
+    end_pos: u64;
+    inst_len: u64;
+    vreg_count: u32;
+    remap_len: u64;
+    scalar_cost: u32;
+    packed_cost: u32;
+    load_count: u32;
+    next_inst_id: u32;
+}
+
+public machine slp_is_store(
+    row: SlpRow
+) -> bool8 {
+    row.kind == SLP_KIND_STORE && (row.byte_size == 1u8 || row.byte_size == 2u8 || row.byte_size == 4u8)
+}
+
+public machine slp_is_float_kind(
+    kind: u8
+) -> bool8 {
+    kind == SLP_KIND_NEAREST_F32_ALU || kind == SLP_KIND_NEAREST_F32_MUL || kind == SLP_KIND_SCALAR_F32_ALU || kind == SLP_KIND_SCALAR_F32_MUL
+}
+
+public machine slp_is_binary_kind(
+    kind: u8
+) -> bool8 {
+    kind == SLP_KIND_WRAPPING_MUL_I64 || kind == SLP_KIND_INT_ALU || slp_is_float_kind(kind)
+}
+
+public machine slp_has_candidates(
+    rows: @[SlpRow]
+) -> bool8 {
+    scan(rows, 0u64, 0u32)
+
+    machine scan(
+        items: @[SlpRow],
+        index: u64,
+        stores: u32
+    ) -> bool8
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index >= items.length {
+            true -> false,
+            false -> {
+                let next_stores: u32 = match slp_is_store(items[index]) {
+                    true -> stores +| 1u32,
+                    false -> stores
+                };
+                match next_stores >= 4u32 {
+                    true -> true,
+                    false -> scan(items, index + 1u64, next_stores)
+                }
+            }
+        }
+    }
+}
+
+machine slp_abs_diff_u32(
+    left: u32,
+    right: u32
+) -> u32 {
+    match left >= right {
+        true -> left - right,
+        false -> right - left
+    }
+}
+
+machine slp_row_operand_vreg(
+    row: SlpRow,
+    operand: u8
+) -> u32 {
+    match operand == 0u8 {
+        true -> row.op0_vreg,
+        false ->
+            match operand == 1u8 {
+                true -> row.op1_vreg,
+                false -> row.op2_vreg
+            }
+    }
+}
+
+machine slp_row_operand_class(
+    row: SlpRow,
+    operand: u8
+) -> u16 {
+    match operand == 0u8 {
+        true -> row.op0_class,
+        false ->
+            match operand == 1u8 {
+                true -> row.op1_class,
+                false -> row.op2_class
+            }
+    }
+}
+
+machine slp_row_def_vreg(
+    row: SlpRow
+) -> u32 {
+    match row.operand_count == 3u8 {
+        true -> row.op2_vreg,
+        false -> row.op1_vreg
+    }
+}
+
+machine slp_expected_load_kind(
+    lane_bytes: u8
+) -> u8 {
+    match lane_bytes == 1u8 {
+        true -> SLP_KIND_LOAD8,
+        false ->
+            match lane_bytes == 2u8 {
+                true -> SLP_KIND_LOAD16,
+                false ->
+                    match lane_bytes == 4u8 {
+                        true -> SLP_KIND_LOAD32,
+                        false -> SLP_KIND_OTHER
+                    }
+            }
+    }
+}
+
+public machine slp_contiguous(
+    rows: @[SlpRow],
+    positions: @[u64],
+    count: u64,
+    base_vreg: u32,
+    offset: u32,
+    lane_bytes: u8,
+    vector_bytes: u8,
+    is_store: bool8
+) -> bool8 {
+    let overflow_end: bool8 = (offset as u64) + (vector_bytes as u64) > 4294967295u64;
+    let expected_load: u8 = slp_expected_load_kind(lane_bytes);
+    transition count == 0u64 || count > positions.length || overflow_end || (!is_store && expected_load == SLP_KIND_OTHER) {
+        true -> false,
+        false -> check(rows, positions, count, 0u64, base_vreg, offset, lane_bytes, is_store, expected_load)
+    }
+
+    machine check(
+        items: @[SlpRow],
+        pos_list: @[u64],
+        limit: u64,
+        lane_idx: u64,
+        base: u32,
+        base_off: u32,
+        lane: u8,
+        store: bool8,
+        load_kind: u8
+    ) -> bool8
+        requires limit <= pos_list.length && lane_idx <= limit
+        terminates by limit - lane_idx {
+        transition lane_idx >= limit {
+            true -> true,
+            false -> {
+                let pos: u64 = pos_list[lane_idx];
+                let step: u64 = lane_idx *| (lane as u64);
+                let target_off: u64 = (base_off as u64) +| step;
+                transition pos >= items.length || target_off > 4294967295u64 {
+                    true -> false,
+                    false -> {
+                        let row: SlpRow = items[pos];
+                        let kind_ok: bool8 = match store {
+                            true -> row.kind == SLP_KIND_STORE && row.byte_size == lane,
+                            false -> row.kind == load_kind
+                        };
+                        match kind_ok && row.byte_offset == (target_off as u32) && row.operand_count >= 1u8 && row.op0_vreg == base {
+                            true -> check(items, pos_list, limit, lane_idx + 1u64, base, base_off, lane, store, load_kind),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slp_check_row_operands_clean(
+    row: SlpRow,
+    is_store: bool8
+) -> bool8 {
+    match row.has_fixed_or_early_clobber {
+        true -> false,
+        false ->
+            match row.operand_count == 2u8 {
+                true ->
+                    match is_store {
+                        true -> row.op0_access == SLP_ACCESS_USE && row.op1_access == SLP_ACCESS_USE,
+                        false -> row.op0_access == SLP_ACCESS_USE && row.op1_access == SLP_ACCESS_DEF
+                    },
+                false ->
+                    match row.operand_count == 3u8 && !is_store {
+                        true -> row.op0_access == SLP_ACCESS_USE && row.op1_access == SLP_ACCESS_USE && row.op2_access == SLP_ACCESS_DEF,
+                        false -> false
+                    }
+            }
+    }
+}
+
+public machine slp_span_is_clean(
+    rows: @[SlpRow],
+    start_pos: u64,
+    end_pos: u64
+) -> bool8 {
+    transition start_pos > end_pos || end_pos >= rows.length {
+        true -> false,
+        false -> check(rows, start_pos, end_pos)
+    }
+
+    machine check(
+        items: @[SlpRow],
+        idx: u64,
+        last: u64
+    ) -> bool8
+        requires last < items.length && idx <= last + 1u64
+        terminates by last + 1u64 - idx {
+        transition idx > last {
+            true -> true,
+            false -> {
+                let row: SlpRow = items[idx];
+                let is_store: bool8 = row.kind == SLP_KIND_STORE;
+                let imp_ok: bool8 = match slp_is_float_kind(row.kind) {
+                    true -> row.implicit_uses_match_constraint,
+                    false -> row.implicit_uses_match_constraint
+                };
+                let ok: bool8 = !row.has_obligations && !row.has_work && !row.has_edges && !row.has_implicit_defs && imp_ok && (!is_store || !row.has_origin_any)
+                    && slp_check_row_operands_clean(row, is_store);
+                match ok {
+                    true -> check(items, idx + 1u64, last),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine slp_fail_plan(
+    state: SlpPlanState
+) -> SlpPlanState {
+    SlpPlanState {
+        ok: false,
+        first_pos: state.first_pos,
+        inst_len: state.inst_len,
+        vreg_count: state.vreg_count,
+        remap_len: state.remap_len,
+        scalar_cost: state.scalar_cost,
+        packed_cost: state.packed_cost,
+        load_count: state.load_count,
+        next_inst_id: state.next_inst_id,
+        result_vreg: 0u32,
+        inline_machine_id: state.inline_machine_id,
+        inline_chain_id: state.inline_chain_id
+    }
+}
+
+machine slp_emit_node(
+    rows: @[SlpRow],
+    positions: @[u64],
+    pos_count: u64,
+    form_kind: u8,
+    scalar_kind: u8,
+    byte_offset: u32,
+    input_count: u8,
+    in0_vreg: u32,
+    in1_vreg: u32,
+    is_store: bool8,
+    cost_qc: u16,
+    spec: SlpTreeSpec,
+    state: SlpPlanState,
+    out_insts: @mutable [SlpEmitInst],
+    out_remap: @mutable [SlpRemapEntry]
+) -> SlpPlanState {
+    transition pos_count > positions.length || state.inst_len >= out_insts.length || state.inst_len >= SLP_MAX_PLAN_INSTS {
+        true -> slp_fail_plan(state),
+        false -> {
+            let init_id: u32 = match pos_count > 0u64 {
+                true ->
+                    match positions[0u64] < rows.length {
+                        true -> rows[positions[0u64]].inst_id,
+                        false -> 0u32
+                    },
+                false -> state.next_inst_id +| 1u32
+            };
+            let next_id: u32 = match pos_count > 0u64 {
+                true -> state.next_inst_id,
+                false -> init_id
+            };
+            let init_mach: u32 = match pos_count > 0u64 && positions[0u64] < rows.length {
+                true -> rows[positions[0u64]].inline_machine_id,
+                false -> 0u32
+            };
+            let init_chain: u32 = match pos_count > 0u64 && positions[0u64] < rows.length {
+                true -> rows[positions[0u64]].inline_chain_id,
+                false -> 0u32
+            };
+            transition (pos_count == 0u64 && state.next_inst_id == 4294967295u32) || (pos_count > 0u64 && positions[0u64] >= rows.length) {
+                true -> slp_fail_plan(state),
+                false -> {
+                    let merged: SlpPlanState = record_remaps(rows, positions, pos_count, 0u64, init_id, init_mach, init_chain, state, out_remap);
+                    transition !merged.ok {
+                        true -> merged,
+                        false -> {
+                            let new_vreg_opt_ok: bool8 = (is_store || (spec.first_register as u64) + (merged.vreg_count as u64) <= 4294967295u64)
+                                && merged.inst_len < out_insts.length && pos_count <= 4294967295u64;
+                            transition !new_vreg_opt_ok {
+                                true -> slp_fail_plan(merged),
+                                false -> {
+                                    let out_vreg: u32 = match is_store {
+                                        true -> 0u32,
+                                        false -> spec.first_register +| merged.vreg_count
+                                    };
+                                    let next_vregs: u32 = match is_store {
+                                        true -> merged.vreg_count,
+                                        false -> merged.vreg_count +| 1u32
+                                    };
+                                    let weight: u32 = match is_store {
+                                        true -> 4u32,
+                                        false ->
+                                            match input_count == 1u8 {
+                                                true -> 2u32,
+                                                false -> 1u32
+                                            }
+                                    };
+                                    out_insts[merged.inst_len] = SlpEmitInst {
+                                        inst_id: init_id,
+                                        form_kind: form_kind,
+                                        scalar_kind: scalar_kind,
+                                        byte_offset: byte_offset,
+                                        input_count: input_count,
+                                        in0_vreg: in0_vreg,
+                                        in1_vreg: in1_vreg,
+                                        out_vreg: out_vreg,
+                                        inline_machine_id: init_mach,
+                                        inline_chain_id: init_chain
+                                    };
+                                    SlpPlanState {
+                                        ok: true,
+                                        first_pos: merged.first_pos,
+                                        inst_len: merged.inst_len + 1u64,
+                                        vreg_count: next_vregs,
+                                        remap_len: merged.remap_len,
+                                        scalar_cost: merged.scalar_cost +| ((pos_count as u32) *| weight),
+                                        packed_cost: merged.packed_cost +| (cost_qc as u32),
+                                        load_count: merged.load_count,
+                                        next_inst_id: next_id,
+                                        result_vreg: out_vreg,
+                                        inline_machine_id: init_mach,
+                                        inline_chain_id: init_chain
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_remaps(
+        items: @[SlpRow],
+        pos_list: @[u64],
+        limit: u64,
+        idx: u64,
+        target_id: u32,
+        mach: u32,
+        chain: u32,
+        st: SlpPlanState,
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires limit <= pos_list.length && idx <= limit
+        terminates by limit - idx {
+        transition idx >= limit {
+            true -> st,
+            false -> {
+                let pos: u64 = pos_list[idx];
+                transition pos >= items.length || st.remap_len >= remaps.length {
+                    true -> slp_fail_plan(st),
+                    false -> {
+                        let row: SlpRow = items[pos];
+                        match row.inline_machine_id != mach || row.inline_chain_id != chain {
+                            true -> slp_fail_plan(st),
+                            false -> {
+                                remaps[st.remap_len] = SlpRemapEntry { old_inst_id: row.inst_id, new_inst_id: target_id };
+                                let next_first: u64 = match pos < st.first_pos {
+                                    true -> pos,
+                                    false -> st.first_pos
+                                };
+                                let next_st: SlpPlanState = SlpPlanState {
+                                    ok: true,
+                                    first_pos: next_first,
+                                    inst_len: st.inst_len,
+                                    vreg_count: st.vreg_count,
+                                    remap_len: st.remap_len + 1u64,
+                                    scalar_cost: st.scalar_cost,
+                                    packed_cost: st.packed_cost,
+                                    load_count: st.load_count,
+                                    next_inst_id: st.next_inst_id,
+                                    result_vreg: st.result_vreg,
+                                    inline_machine_id: st.inline_machine_id,
+                                    inline_chain_id: st.inline_chain_id
+                                };
+                                record_remaps(items, pos_list, limit, idx + 1u64, target_id, mach, chain, next_st, remaps)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slp_find_def_pos(
+    rows: @[SlpRow],
+    before_pos: u64,
+    vreg: u32
+) -> u64 {
+    transition before_pos > rows.length {
+        true -> rows.length,
+        false -> scan(rows, before_pos, vreg)
+    }
+
+    machine scan(
+        items: @[SlpRow],
+        remaining: u64,
+        target: u32
+    ) -> u64
+        requires remaining <= items.length
+        ensures result <= items.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> items.length,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let row: SlpRow = items[idx];
+                match row.kind != SLP_KIND_STORE && row.operand_count >= 2u8 && slp_row_def_vreg(row) == target {
+                    true -> idx,
+                    false -> scan(items, idx, target)
+                }
+            }
+        }
+    }
+}
+
+machine slp_all_same_input(
+    rows: @[SlpRow],
+    consumers: @[u64],
+    count: u64,
+    operand: u8,
+    expected: u32,
+    idx: u64
+) -> bool8
+    requires count <= consumers.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let pos: u64 = consumers[idx];
+            transition pos >= rows.length {
+                true -> false,
+                false -> {
+                    let row: SlpRow = rows[pos];
+                    match row.operand_count > operand && slp_row_operand_vreg(row, operand) == expected {
+                        true -> slp_all_same_input(rows, consumers, count, operand, expected, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slp_collect_producers(
+    rows: @[SlpRow],
+    consumers: @[u64],
+    count: u64,
+    operand: u8,
+    out_positions: @mutable [u64],
+    idx: u64
+) -> bool8
+    requires count <= consumers.length && count <= out_positions.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let consumer_pos: u64 = consumers[idx];
+            transition consumer_pos >= rows.length {
+                true -> false,
+                false -> {
+                    let crow: SlpRow = rows[consumer_pos];
+                    match crow.operand_count <= operand {
+                        true -> false,
+                        false -> {
+                            let val_vreg: u32 = slp_row_operand_vreg(crow, operand);
+                            let def_pos: u64 = slp_find_def_pos(rows, consumer_pos, val_vreg);
+                            transition def_pos >= consumer_pos || def_pos >= rows.length {
+                                true -> false,
+                                false -> {
+                                    let prod: SlpRow = rows[def_pos];
+                                    match prod.def_is_multi || prod.def_use_count != 1u32 || prod.def_has_other_origin {
+                                        true -> false,
+                                        false -> {
+                                            out_positions[idx] = def_pos;
+                                            slp_collect_producers(rows, consumers, count, operand, out_positions, idx + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slp_all_same_kind(
+    rows: @[SlpRow],
+    positions: @[u64],
+    count: u64,
+    expected_kind: u8,
+    idx: u64
+) -> bool8
+    requires count <= positions.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let pos: u64 = positions[idx];
+            transition pos >= rows.length {
+                true -> false,
+                false ->
+                    match rows[pos].kind == expected_kind {
+                        true -> slp_all_same_kind(rows, positions, count, expected_kind, idx + 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine slp_binary_cost(
+    kind: u8,
+    lane_bytes: u8,
+    costs: SlpCosts
+) -> u16 {
+    match kind == SLP_KIND_WRAPPING_MUL_I64 {
+        true ->
+            match lane_bytes == 2u8 {
+                true -> costs.mul_i16_qc,
+                false -> costs.mul_i32_qc
+            },
+        false ->
+            match kind == SLP_KIND_NEAREST_F32_MUL || kind == SLP_KIND_SCALAR_F32_MUL {
+                true -> costs.f32_mul_qc,
+                false ->
+                    match kind == SLP_KIND_NEAREST_F32_ALU || kind == SLP_KIND_SCALAR_F32_ALU {
+                        true -> costs.f32_alu_qc,
+                        false -> costs.int_alu_qc
+                    }
+            }
+    }
+}
+
+data SlpFrame [copy] {
+    depth: u32;
+    operand: u8;
+    phase: u8;
+    p0_kind: u8;
+    left_vreg: u32;
+}
+
+machine slp_copy_slice(
+    src: @[u64],
+    count: u64,
+    dst: @mutable [u64],
+    idx: u64
+)
+    requires count <= src.length && count <= dst.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> {},
+        false -> {
+            dst[idx] = src[idx];
+            slp_copy_slice(src, count, dst, idx + 1u64)
+        }
+    }
+}
+
+machine slp_build_input(
+    rows: @[SlpRow],
+    consumers: @[u64],
+    count: u64,
+    operand: u8,
+    depth: u32,
+    spec: SlpTreeSpec,
+    state: SlpPlanState,
+    out_insts: @mutable [SlpEmitInst],
+    out_remap: @mutable [SlpRemapEntry]
+) -> SlpPlanState {
+    transition count == 0u64 || count > consumers.length || count > 64u64 || depth > SLP_MAX_DEPTH {
+        true -> slp_fail_plan(state),
+        false -> {
+            mutable frames: [SlpFrame; 16];
+            mutable frame_pos: [[u64; 64]; 16];
+            mutable vals: [u32; 16];
+            slp_copy_slice(consumers, count, @mutable frame_pos[0u64][..], 0u64);
+            frames[0u64] = SlpFrame {
+                depth: depth,
+                operand: operand,
+                phase: 0u8,
+                p0_kind: SLP_KIND_OTHER,
+                left_vreg: 0u32
+            };
+            run_dfs(rows, count, spec, state, @mutable frames[..], @mutable frame_pos[..], @mutable vals[..], 1u64, 0u64, 128u32, out_insts, out_remap)
+        }
+    }
+
+    machine run_dfs(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        sp_len: u64,
+        val_len: u64,
+        steps_left: u32,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && sp_len <= 16u64
+            && val_len <= 16u64
+        terminates by steps_left {
+        transition steps_left == 0u32 {
+            true -> slp_fail_plan(st),
+            false -> dispatch_dfs(items, lane_cnt, sp, st, stk, pos_stk, val_stk, sp_len, val_len, steps_left - 1u32, insts, remaps)
+        }
+    }
+
+    machine dispatch_dfs(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        sp_len: u64,
+        val_len: u64,
+        next_steps: u32,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && sp_len <= 16u64
+            && val_len <= 16u64 {
+        transition sp_len == 0u64 {
+            true -> finish_dfs(st, val_stk, val_len),
+            false -> step_frame(items, lane_cnt, sp, st, stk, pos_stk, val_stk, sp_len - 1u64, val_len, next_steps, insts, remaps)
+        }
+    }
+
+    machine finish_dfs(
+        st: SlpPlanState,
+        val_stk: @mutable [u32],
+        val_len: u64
+    ) -> SlpPlanState
+        requires val_stk.length == 16u64 && val_len <= 16u64 {
+        transition val_len == 0u64 {
+            true -> slp_fail_plan(st),
+            false ->
+                SlpPlanState {
+                    ok: st.ok,
+                    first_pos: st.first_pos,
+                    inst_len: st.inst_len,
+                    vreg_count: st.vreg_count,
+                    remap_len: st.remap_len,
+                    scalar_cost: st.scalar_cost,
+                    packed_cost: st.packed_cost,
+                    load_count: st.load_count,
+                    next_inst_id: st.next_inst_id,
+                    result_vreg: val_stk[val_len - 1u64],
+                    inline_machine_id: st.inline_machine_id,
+                    inline_chain_id: st.inline_chain_id
+                }
+        }
+    }
+
+    machine step_frame(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        top_idx: u64,
+        val_len: u64,
+        next_steps: u32,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && top_idx < 16u64
+            && val_len <= 16u64 {
+        let fr: SlpFrame = stk[top_idx];
+        transition !st.ok || fr.depth > SLP_MAX_DEPTH || st.inst_len >= SLP_MAX_PLAN_INSTS {
+            true -> slp_fail_plan(st),
+            false ->
+                match fr.phase == 0u8 {
+                    true -> step_visit(items, lane_cnt, sp, st, stk, pos_stk, val_stk, top_idx, val_len, next_steps, fr, insts, remaps),
+                    false ->
+                        match fr.phase == 1u8 {
+                            true -> step_phase1(items, lane_cnt, sp, st, stk, pos_stk, val_stk, top_idx, val_len, next_steps, fr, insts, remaps),
+                            false -> step_phase2(items, lane_cnt, sp, st, stk, pos_stk, val_stk, top_idx, val_len, next_steps, fr, insts, remaps)
+                        }
+                }
+        }
+    }
+
+    machine step_phase1(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        top_idx: u64,
+        val_len: u64,
+        next_steps: u32,
+        fr: SlpFrame,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && top_idx < 16u64
+            && val_len <= 16u64 {
+        transition val_len == 0u64 || top_idx + 1u64 >= 16u64 {
+            true -> slp_fail_plan(st),
+            false -> {
+                let left_v: u32 = val_stk[val_len - 1u64];
+                stk[top_idx].phase = 2u8;
+                stk[top_idx].left_vreg = left_v;
+                let child_idx: u64 = top_idx + 1u64;
+                let tmp_pos: [u64; 64] = pos_stk[top_idx];
+                slp_copy_slice(@tmp_pos[..], lane_cnt, @mutable pos_stk[child_idx][..], 0u64);
+                stk[child_idx] = SlpFrame {
+                    depth: fr.depth +| 1u32,
+                    operand: 1u8,
+                    phase: 0u8,
+                    p0_kind: SLP_KIND_OTHER,
+                    left_vreg: 0u32
+                };
+                run_dfs(items, lane_cnt, sp, st, stk, pos_stk, val_stk, child_idx + 1u64, val_len - 1u64, next_steps, insts, remaps)
+            }
+        }
+    }
+
+    machine step_phase2(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        top_idx: u64,
+        val_len: u64,
+        next_steps: u32,
+        fr: SlpFrame,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && top_idx < 16u64
+            && val_len <= 16u64 {
+        transition val_len == 0u64 {
+            true -> slp_fail_plan(st),
+            false -> {
+                let right_v: u32 = val_stk[val_len - 1u64];
+                let emitted: SlpPlanState = slp_emit_node(
+                    items,
+                    @pos_stk[top_idx][..],
+                    lane_cnt,
+                    SLP_FORM_BINARY,
+                    fr.p0_kind,
+                    0u32,
+                    2u8,
+                    fr.left_vreg,
+                    right_v,
+                    false,
+                    slp_binary_cost(fr.p0_kind, sp.lane_bytes, sp.costs),
+                    sp,
+                    st,
+                    insts,
+                    remaps
+                );
+                transition !emitted.ok || val_len - 1u64 >= 16u64 {
+                    true -> slp_fail_plan(emitted),
+                    false -> {
+                        val_stk[val_len - 1u64] = emitted.result_vreg;
+                        run_dfs(items, lane_cnt, sp, emitted, stk, pos_stk, val_stk, top_idx, val_len, next_steps, insts, remaps)
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_broadcast(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        top_idx: u64,
+        val_len: u64,
+        next_steps: u32,
+        first_crow: SlpRow,
+        operand: u8,
+        first_reg: u32,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && top_idx < 16u64
+            && val_len <= 16u64
+            && first_crow.operand_count > operand {
+        let class_ok: bool8 = sp.broadcast_supported && slp_row_operand_class(first_crow, operand) == sp.broadcast_input_class;
+        transition !class_ok || val_len >= 16u64 {
+            true -> slp_fail_plan(st),
+            false -> {
+                let bcost: u16 = sp.costs.lane_insert_reg_qc +| sp.costs.shuffle_in_lane_qc;
+                let empty_pos: [u64; 0] = [];
+                let emitted: SlpPlanState = slp_emit_node(
+                    items,
+                    @empty_pos[..],
+                    0u64,
+                    SLP_FORM_BROADCAST,
+                    SLP_KIND_OTHER,
+                    0u32,
+                    1u8,
+                    first_reg,
+                    0u32,
+                    false,
+                    bcost,
+                    sp,
+                    st,
+                    insts,
+                    remaps
+                );
+                transition !emitted.ok {
+                    true -> emitted,
+                    false -> {
+                        val_stk[val_len] = emitted.result_vreg;
+                        run_dfs(items, lane_cnt, sp, emitted, stk, pos_stk, val_stk, top_idx, val_len + 1u64, next_steps, insts, remaps)
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_load(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        top_idx: u64,
+        val_len: u64,
+        next_steps: u32,
+        prod_pos: @[u64],
+        p0: SlpRow,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && prod_pos.length >= lane_cnt
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && top_idx < 16u64
+            && val_len <= 16u64 {
+        let dist_ok: bool8 = slp_abs_diff_u32(p0.byte_offset, sp.destination_offset) >= (sp.vector_bytes as u32);
+        let cont_ok: bool8 = slp_contiguous(items, prod_pos, lane_cnt, sp.base_vreg, p0.byte_offset, sp.lane_bytes, sp.vector_bytes, false);
+        transition !dist_ok || !cont_ok || val_len >= 16u64 {
+            true -> slp_fail_plan(st),
+            false -> {
+                let with_load: SlpPlanState = SlpPlanState {
+                    ok: st.ok,
+                    first_pos: st.first_pos,
+                    inst_len: st.inst_len,
+                    vreg_count: st.vreg_count,
+                    remap_len: st.remap_len,
+                    scalar_cost: st.scalar_cost,
+                    packed_cost: st.packed_cost,
+                    load_count: st.load_count +| 1u32,
+                    next_inst_id: st.next_inst_id,
+                    result_vreg: st.result_vreg,
+                    inline_machine_id: st.inline_machine_id,
+                    inline_chain_id: st.inline_chain_id
+                };
+                let emitted: SlpPlanState = slp_emit_node(
+                    items,
+                    prod_pos,
+                    lane_cnt,
+                    SLP_FORM_LOAD,
+                    p0.kind,
+                    p0.byte_offset,
+                    1u8,
+                    sp.base_vreg,
+                    0u32,
+                    false,
+                    2u16,
+                    sp,
+                    with_load,
+                    insts,
+                    remaps
+                );
+                transition !emitted.ok {
+                    true -> emitted,
+                    false -> {
+                        val_stk[val_len] = emitted.result_vreg;
+                        run_dfs(items, lane_cnt, sp, emitted, stk, pos_stk, val_stk, top_idx, val_len + 1u64, next_steps, insts, remaps)
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_binary(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        top_idx: u64,
+        val_len: u64,
+        next_steps: u32,
+        fr: SlpFrame,
+        prod_pos: @[u64],
+        p0_kind: u8,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && prod_pos.length >= lane_cnt
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && top_idx < 16u64
+            && val_len <= 16u64 {
+        let same_k: bool8 = slp_is_binary_kind(p0_kind) && slp_all_same_kind(items, prod_pos, lane_cnt, p0_kind, 0u64);
+        transition !same_k || top_idx + 1u64 >= 16u64 {
+            true -> slp_fail_plan(st),
+            false -> {
+                slp_copy_slice(prod_pos, lane_cnt, @mutable pos_stk[top_idx][..], 0u64);
+                stk[top_idx].phase = 1u8;
+                stk[top_idx].p0_kind = p0_kind;
+                let child_idx: u64 = top_idx + 1u64;
+                slp_copy_slice(prod_pos, lane_cnt, @mutable pos_stk[child_idx][..], 0u64);
+                stk[child_idx] = SlpFrame {
+                    depth: fr.depth +| 1u32,
+                    operand: 0u8,
+                    phase: 0u8,
+                    p0_kind: SLP_KIND_OTHER,
+                    left_vreg: 0u32
+                };
+                run_dfs(items, lane_cnt, sp, st, stk, pos_stk, val_stk, child_idx + 1u64, val_len, next_steps, insts, remaps)
+            }
+        }
+    }
+
+    machine step_producers(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        top_idx: u64,
+        val_len: u64,
+        next_steps: u32,
+        fr: SlpFrame,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && top_idx < 16u64
+            && val_len <= 16u64 {
+        mutable prod_pos: [u64; 64];
+        let prod_ok: bool8 = slp_collect_producers(items, @pos_stk[top_idx][..], lane_cnt, fr.operand, @mutable prod_pos[..], 0u64);
+        let head_pos: u64 = prod_pos[0u64];
+        transition !prod_ok || head_pos >= items.length {
+            true -> slp_fail_plan(st),
+            false -> {
+                let p0: SlpRow = items[head_pos];
+                let is_load: bool8 = p0.kind == SLP_KIND_LOAD8 || p0.kind == SLP_KIND_LOAD16 || p0.kind == SLP_KIND_LOAD32;
+                match is_load {
+                    true -> step_load(items, lane_cnt, sp, st, stk, pos_stk, val_stk, top_idx, val_len, next_steps, @prod_pos[..], p0, insts, remaps),
+                    false ->
+                        step_binary(items, lane_cnt, sp, st, stk, pos_stk, val_stk, top_idx, val_len, next_steps, fr, @prod_pos[..], p0.kind, insts, remaps)
+                }
+            }
+        }
+    }
+
+    machine step_visit(
+        items: @[SlpRow],
+        lane_cnt: u64,
+        sp: SlpTreeSpec,
+        st: SlpPlanState,
+        stk: @mutable [SlpFrame],
+        pos_stk: @mutable [[u64; 64]],
+        val_stk: @mutable [u32],
+        top_idx: u64,
+        val_len: u64,
+        next_steps: u32,
+        fr: SlpFrame,
+        insts: @mutable [SlpEmitInst],
+        remaps: @mutable [SlpRemapEntry]
+    ) -> SlpPlanState
+        requires lane_cnt >= 1u64
+            && lane_cnt <= 64u64
+            && stk.length == 16u64
+            && pos_stk.length == 16u64
+            && val_stk.length == 16u64
+            && top_idx < 16u64
+            && val_len <= 16u64 {
+        let first_cpos: u64 = pos_stk[top_idx][0u64];
+        transition first_cpos >= items.length {
+            true -> slp_fail_plan(st),
+            false -> {
+                let first_crow: SlpRow = items[first_cpos];
+                transition first_crow.operand_count <= fr.operand {
+                    true -> slp_fail_plan(st),
+                    false -> {
+                        let first_reg: u32 = slp_row_operand_vreg(first_crow, fr.operand);
+                        match slp_all_same_input(items, @pos_stk[top_idx][..], lane_cnt, fr.operand, first_reg, 0u64) {
+                            true ->
+                                step_broadcast(
+                                    items,
+                                    lane_cnt,
+                                    sp,
+                                    st,
+                                    stk,
+                                    pos_stk,
+                                    val_stk,
+                                    top_idx,
+                                    val_len,
+                                    next_steps,
+                                    first_crow,
+                                    fr.operand,
+                                    first_reg,
+                                    insts,
+                                    remaps
+                                ),
+                            false -> step_producers(items, lane_cnt, sp, st, stk, pos_stk, val_stk, top_idx, val_len, next_steps, fr, insts, remaps)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine slp_try_store_tree(
+    rows: @[SlpRow],
+    store_positions: @[u64],
+    store_count: u64,
+    spec: SlpTreeSpec,
+    pos_scratch: @mutable [u64],
+    out_insts: @mutable [SlpEmitInst],
+    out_remap: @mutable [SlpRemapEntry]
+) -> SlpTreeOutcome {
+    let fail_out: SlpTreeOutcome = SlpTreeOutcome {
+        accepted: false,
+        start_pos: 0u64,
+        end_pos: 0u64,
+        inst_len: 0u64,
+        vreg_count: 0u32,
+        remap_len: 0u64,
+        scalar_cost: 0u32,
+        packed_cost: 0u32,
+        load_count: 0u32,
+        next_inst_id: spec.next_instruction_id
+    };
+    let cont_ok: bool8 = !spec.base_is_multi && store_count >= 4u64 && store_count <= store_positions.length && slp_contiguous(
+        rows,
+        store_positions,
+        store_count,
+        spec.base_vreg,
+        spec.destination_offset,
+        spec.lane_bytes,
+        spec.vector_bytes,
+        true
+    );
+    transition !cont_ok || pos_scratch.length == 0u64 {
+        true -> fail_out,
+        false -> {
+            let first_store: u64 = store_positions[0u64];
+            let last_store: u64 = store_positions[store_count - 1u64];
+            let init_st: SlpPlanState = SlpPlanState {
+                ok: true,
+                first_pos: first_store,
+                inst_len: 0u64,
+                vreg_count: 0u32,
+                remap_len: 0u64,
+                scalar_cost: 0u32,
+                packed_cost: 0u32,
+                load_count: 0u32,
+                next_inst_id: spec.next_instruction_id,
+                result_vreg: 0u32,
+                inline_machine_id: 0u32,
+                inline_chain_id: 0u32
+            };
+            let res_st: SlpPlanState = slp_build_input(rows, store_positions, store_count, 1u8, 0u32, spec, init_st, out_insts, out_remap);
+            transition !res_st.ok || res_st.load_count == 0u32 || res_st.inst_len < 3u64 {
+                true -> fail_out,
+                false -> {
+                    let final_st: SlpPlanState = slp_emit_node(
+                        rows,
+                        store_positions,
+                        store_count,
+                        SLP_FORM_STORE,
+                        SLP_KIND_STORE,
+                        spec.destination_offset,
+                        2u8,
+                        spec.base_vreg,
+                        res_st.result_vreg,
+                        true,
+                        4u16,
+                        spec,
+                        res_st,
+                        out_insts,
+                        out_remap
+                    );
+                    transition !final_st.ok || final_st.first_pos < spec.cursor || final_st.first_pos > last_store || last_store >= 18446744073709551615u64
+                            || final_st.vreg_count > spec.vector_capacity {
+                        true -> fail_out,
+                        false -> {
+                            let span_len: u64 = last_store - final_st.first_pos + 1u64;
+                            let profitable: bool8 = final_st.remap_len == span_len && final_st.packed_cost < final_st.scalar_cost;
+                            match profitable && slp_span_is_clean(rows, final_st.first_pos, last_store) {
+                                false -> fail_out,
+                                true ->
+                                    SlpTreeOutcome {
+                                        accepted: true,
+                                        start_pos: final_st.first_pos,
+                                        end_pos: last_store,
+                                        inst_len: final_st.inst_len,
+                                        vreg_count: final_st.vreg_count,
+                                        remap_len: final_st.remap_len,
+                                        scalar_cost: final_st.scalar_cost,
+                                        packed_cost: final_st.packed_cost,
+                                        load_count: final_st.load_count,
+                                        next_inst_id: final_st.next_inst_id
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
