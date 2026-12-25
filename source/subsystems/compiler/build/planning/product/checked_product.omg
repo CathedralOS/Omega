@@ -968,3 +968,70 @@ public machine validate_artifact_only_completion(
             }
     }
 }
+
+public const CONSENT_OK: u8 = 0u8;
+public const CONSENT_ERR_INVALID_TARGET: u8 = 1u8;
+public const CONSENT_ERR_MISSING_ACCEPTED_CONSENT: u8 = 2u8;
+
+public data BoundRowConsentState [copy] {
+    target: u8;
+    selected: bool8;
+    has_accepted_consent: bool8;
+}
+
+public data BoundRowConsentOutcome [copy] {
+    status: u8;
+    failing_target: u8;
+    failing_index: u64;
+}
+
+// Mirrors `checked.rs:307` (`#28590`): plain `--check` enforces lockfile consent
+// on selected targets only, whereas `--check --verify` sets `require_all_consents`
+// so every bound target row requires accepted consent.
+public machine row_requires_lockfile_consent(
+    selected: bool8,
+    require_all_consents: bool8
+) -> bool8 {
+    selected || require_all_consents
+}
+
+// Checks accepted lockfile consent across every bound target row according to
+// `require_all_consents` (`checked.rs:299-310`), failing closed on invalid targets.
+public machine check_bound_row_consents(
+    rows: @[BoundRowConsentState],
+    require_all_consents: bool8
+) -> BoundRowConsentOutcome {
+    scan_rows(rows, require_all_consents, 0u64)
+
+    machine scan_rows(
+        bound_rows: @[BoundRowConsentState],
+        verify_all: bool8,
+        row_index: u64
+    ) -> BoundRowConsentOutcome
+        requires row_index <= bound_rows.length
+        terminates by bound_rows.length - row_index {
+        match row_index < bound_rows.length {
+            false -> BoundRowConsentOutcome { status: CONSENT_OK, failing_target: 0u8, failing_index: 0u64 },
+            true -> {
+                let row: BoundRowConsentState = bound_rows[row_index];
+                match !|catalog|::profile_is_valid(row.target) {
+                    true -> BoundRowConsentOutcome {
+                            status: CONSENT_ERR_INVALID_TARGET,
+                            failing_target: row.target,
+                            failing_index: row_index
+                        },
+                    false ->
+                        match row_requires_lockfile_consent(row.selected, verify_all) && !row.has_accepted_consent {
+                            true ->
+                                BoundRowConsentOutcome {
+                                    status: CONSENT_ERR_MISSING_ACCEPTED_CONSENT,
+                                    failing_target: row.target,
+                                    failing_index: row_index
+                                },
+                            false -> scan_rows(bound_rows, verify_all, row_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}

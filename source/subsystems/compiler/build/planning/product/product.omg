@@ -94,3 +94,17 @@ public machine validate_artifact_only_completion(
 ) -> u8 {
     |checked_product|::validate_artifact_only_completion(is_artifact_only, executable_root_count, provider_selection_count, rows, count)
 }
+
+public machine row_requires_lockfile_consent(
+    selected: bool8,
+    require_all_consents: bool8
+) -> bool8 {
+    |checked_product|::row_requires_lockfile_consent(selected, require_all_consents)
+}
+
+public machine check_bound_row_consents(
+    rows: @[|checked_product|::BoundRowConsentState],
+    require_all_consents: bool8
+) -> |checked_product|::BoundRowConsentOutcome {
+    |checked_product|::check_bound_row_consents(rows, require_all_consents)
+}

@@ -37,6 +37,10 @@ public machine test_policy_occurrence_and_acceptance_projection()
     assert_true(|oa|::row_audit_recommended_when_present(|oa|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
     assert_true(|oa|::row_audit_recommended_on_change() == 1u64);
     assert_true(|oa|::row_initial_requires_decision(|oa|::ROW_KIND_CAPABILITY) == 1u64);
+    assert_true(|oa|::row_retained_in_acceptance(|oa|::ROW_KIND_CAPABILITY, 1u64) == 1u64);
+    assert_true(|oa|::row_retained_in_acceptance(|oa|::ROW_KIND_DOMAIN_ISSUANCE, 0u64) == 1u64);
+    assert_true(|oa|::row_retained_in_acceptance(|oa|::ROW_KIND_CAPABILITY, 0u64) == 0u64);
+    assert_true(|oa|::row_retained_in_acceptance(|oa|::ROW_KIND_RUNTIME_CONSENT, 2u64) == 0u64);
 
     mutable rows: [|oa|::AcceptanceRow; 4] = [
         |oa|::AcceptanceRow {

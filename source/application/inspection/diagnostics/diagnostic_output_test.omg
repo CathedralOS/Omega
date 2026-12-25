@@ -617,3 +617,86 @@ public machine test_diagnostic_writers_are_transactional_on_overflow_and_invalid
     assert_true(gv_ok.ok && gv_ok.written == 30u64 && gv_ok.group_count == 1u64);
     assert_bytes_eq(@grp_verbose_exact[..], "\n  error: bad 1\n  error: bad 2");
 }
+
+machine make_note_row(
+    offset: u64,
+    length: u64
+) -> |dout|::DiagnosticRow {
+    |dout|::DiagnosticRow {
+        severity: |dout|::DiagnosticSeverityKind::Note,
+        stage_byte: |dout|::NO_STAGE_OR_CONTEXT,
+        context_byte: |dout|::NO_STAGE_OR_CONTEXT,
+        message_offset: offset,
+        message_length: length
+    }
+}
+
+public machine test_attached_notes_stay_with_primary_and_skip_grouping()
+    satisfies DiagnosticOutputGroupingTests::run
+    crashes? Trap {
+    // Pool:
+    //  "lead" (0..4), "err a" (4..9), "note a" (9..15), "err b 1" (15..22), "err b 2" (22..29), "note b" (29..35)
+    let pool: @[u8] = "leaderr anote aerr b 1err b 2note b";
+    let rows: [|dout|::DiagnosticRow; 5] = [
+        make_error_row(4u64, 5u64),
+        make_note_row(9u64, 6u64),
+        make_error_row(15u64, 7u64),
+        make_error_row(22u64, 7u64),
+        make_note_row(29u64, 6u64)
+    ];
+    mutable causes: [|dout|::CauseGroup; 8];
+    mutable arena: [u8; 256];
+    mutable cbuf: [u8; 64];
+    mutable slots: [u32; 32];
+    mutable next_member: [u32; 8];
+    mutable out_concise: [u8; 256];
+    let concise: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable out_concise[..],
+        pool,
+        @rows[..],
+        false,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    // "err b" has count 2 and sorts before "err a" (count 1). Notes do not create separate cause groups.
+    assert_true(concise.ok && concise.group_count == 2u64);
+    assert_bytes_eq(
+        @out_concise[0u64..concise.written],
+        "\n  error: err b 1\n    and 1 more with this cause; --verbose lists every one\n  error: err a\n  note: note a"
+    );
+
+    mutable out_verbose: [u8; 256];
+    let verbose: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable out_verbose[..],
+        pool,
+        @rows[..],
+        true,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(verbose.ok && verbose.group_count == 2u64);
+    assert_bytes_eq(@out_verbose[0u64..verbose.written], "\n  error: err b 1\n  error: err b 2\n  note: note b\n  error: err a\n  note: note a");
+
+    // Leading note at index 0 is still preserved as its own group.
+    let lead_rows: [|dout|::DiagnosticRow; 2] = [make_note_row(0u64, 4u64), make_error_row(4u64, 5u64)];
+    mutable out_lead: [u8; 128];
+    let lead_res: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable out_lead[..],
+        pool,
+        @lead_rows[..],
+        false,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(lead_res.ok && lead_res.group_count == 2u64);
+    assert_bytes_eq(@out_lead[0u64..lead_res.written], "\n  note: lead\n  error: err a");
+}

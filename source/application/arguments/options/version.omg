@@ -1,0 +1,96 @@
+// Shared CLI compiler version, commit, and host-target formatting helpers.
+// Mirrors `source-rust/application/build.rs` and `main.rs` (`Invocation::Version`).
+use {backend_target}/target_profile.omg as targets;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+public data VersionWriteResult [copy] {
+    ok: bool8;
+    len: u64;
+}
+
+public machine compiler_version(
+) -> @[u8] {
+    "0.1.0-dev"
+}
+
+public machine compiler_commit(
+) -> @[u8] {
+    "unrecorded"
+}
+
+public machine version_host_label(
+    host_profile: u8
+) -> @[u8] {
+    let target_name: @[u8] = |targets|::profile_target_name(host_profile);
+    match target_name.length > 0u64 {
+        true -> target_name,
+        false -> "hosted"
+    }
+}
+
+machine copy_slice(
+    destination: @mutable [u8],
+    start: u64,
+    source: @[u8],
+    byte_index: u64
+)
+    requires start <= destination.length
+    requires source.length <= destination.length - start
+    requires byte_index <= source.length
+    terminates by source.length - byte_index {
+    match byte_index < source.length {
+        false -> {},
+        true -> {
+            destination[start + byte_index] = source[byte_index];
+            copy_slice(destination, start, source, byte_index + 1u64)
+        }
+    }
+}
+
+machine append_literal(
+    out: @mutable [u8],
+    position: u64,
+    text: @[u8]
+) -> VersionWriteResult
+    requires position <= out.length
+    ensures result.len <= out.length {
+    match text.length <= out.length - position && position <= U64_MAX - text.length {
+        false -> VersionWriteResult { ok: false, len: position },
+        true -> {
+            copy_slice(out, position, text, 0u64);
+            VersionWriteResult { ok: true, len: position + text.length }
+        }
+    }
+}
+
+machine append_if_ok(
+    out: @mutable [u8],
+    prior: VersionWriteResult,
+    text: @[u8]
+) -> VersionWriteResult
+    requires prior.len <= out.length
+    ensures result.len <= out.length {
+    match prior.ok {
+        false -> prior,
+        true -> append_literal(out, prior.len, text)
+    }
+}
+
+// Formats `omega <version> (<commit>; <host>)`, mirroring `main.rs` `Invocation::Version`.
+public machine format_cli_version_line(
+    host_profile: u8,
+    out: @mutable [u8]
+) -> VersionWriteResult {
+    let step_1: VersionWriteResult = append_literal(out, 0u64, "omega ");
+    let step_2: VersionWriteResult = append_if_ok(out, step_1, compiler_version());
+    let step_3: VersionWriteResult = append_if_ok(out, step_2, " (");
+    let step_4: VersionWriteResult = append_if_ok(out, step_3, compiler_commit());
+    let step_5: VersionWriteResult = append_if_ok(out, step_4, "; ");
+    let step_6: VersionWriteResult = append_if_ok(out, step_5, version_host_label(host_profile));
+    let step_7: VersionWriteResult = append_if_ok(out, step_6, ")");
+    match step_7.ok {
+        true -> step_7,
+        false -> VersionWriteResult { ok: false, len: 0u64 }
+    }
+}
