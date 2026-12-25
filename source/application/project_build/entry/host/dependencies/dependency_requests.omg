@@ -577,7 +577,8 @@ public machine filesystem_require(
         slot: u64,
         start: u64,
         name_len: u64
-    ) -> |requests|::Reply {
+    ) -> |requests|::Reply
+        requires slot < host.artifacts.length {
         let names_view: @[u8] = |dep_buffers|::artifact_names_slice(dep_bufs);
         let oblig_view: @[|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_slice(dep_bufs);
         transition start > names_view.length || name_len > names_view.length - start || slot >= oblig_view.length {

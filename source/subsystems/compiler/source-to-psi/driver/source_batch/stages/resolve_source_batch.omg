@@ -1304,8 +1304,9 @@ machine save_syntax_rows(
             false -> dst.length
         };
         _ = |slice|::copy_range::<u32>(src, dst, 0u64, 0u64, count);
-        match count < dst.length {
-            true -> |rside|::clear_u32_rows(@mutable dst[count..dst.length], dst.length - count),
+        let total: u64 = dst.length;
+        match count < total {
+            true -> |rside|::clear_u32_rows(@mutable dst[count..total], total - count),
             false -> {}
         };
     }
