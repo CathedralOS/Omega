@@ -255,24 +255,15 @@ public machine call_path_slice(
                             true -> root_entries[index],
                             false -> path_entries[index]
                         };
-                        match entry.via_kind == VIA_CALL {
-                            true -> walk(path_entries, path_count, root_entries, root_count, in_roots, entry.predecessor, out, next_len),
-                            false ->
-                                match entry.via_kind == VIA_IMPORT_REQUESTER {
-                                    true ->
-                                        match root_count == 0u64 {
-                                            true ->
-                                                match next_len < out.length {
-                                                    true -> {
-                                                        out[next_len] = entry.predecessor;
-                                                        next_len + 1u64
-                                                    },
-                                                    false -> next_len
-                                                },
-                                            false -> walk(path_entries, path_count, root_entries, root_count, true, entry.predecessor, out, next_len)
-                                        },
-                                    false -> next_len
-                                }
+                        transition {
+                            entry.via_kind == VIA_CALL -> walk(path_entries, path_count, root_entries, root_count, in_roots, entry.predecessor, out, next_len),
+                            entry.via_kind == VIA_IMPORT_REQUESTER && root_count != 0u64 ->
+                                walk(path_entries, path_count, root_entries, root_count, true, entry.predecessor, out, next_len),
+                            entry.via_kind == VIA_IMPORT_REQUESTER && next_len < out.length -> {
+                                out[next_len] = entry.predecessor;
+                                next_len + 1u64
+                            },
+                            _ -> next_len
                         }
                     }
                 }
@@ -622,24 +613,15 @@ public machine dense_call_path_slice(
                             true -> roots_pred[slot],
                             false -> paths_pred[slot]
                         };
-                        match vk == VIA_CALL {
-                            true -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, in_roots, pred, buffer, next_len),
-                            false ->
-                                match vk == VIA_IMPORT_REQUESTER {
-                                    true ->
-                                        match roots_populated == 0u64 {
-                                            true ->
-                                                match next_len < buffer.length {
-                                                    true -> {
-                                                        buffer[next_len] = pred;
-                                                        next_len + 1u64
-                                                    },
-                                                    false -> next_len
-                                                },
-                                            false -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, true, pred, buffer, next_len)
-                                        },
-                                    false -> next_len
-                                }
+                        transition {
+                            vk == VIA_CALL -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, in_roots, pred, buffer, next_len),
+                            vk == VIA_IMPORT_REQUESTER && roots_populated != 0u64 ->
+                                walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, true, pred, buffer, next_len),
+                            vk == VIA_IMPORT_REQUESTER && next_len < buffer.length -> {
+                                buffer[next_len] = pred;
+                                next_len + 1u64
+                            },
+                            _ -> next_len
                         }
                     },
                     false -> next_len

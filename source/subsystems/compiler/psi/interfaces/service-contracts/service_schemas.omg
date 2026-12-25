@@ -239,32 +239,15 @@ machine coalesce_groups_step(
         true -> JoinSchemasSliceResult { ok: true, len: output_len },
         false -> {
             let head: ServiceSchemaRow = sorted[start];
-            transition head.declaration == ABSENT_ID || head.application == ABSENT_ID {
-                true -> JoinSchemasSliceResult { ok: false, len: 0u64 },
-                false -> {
-                    let end: u64 = scan_group_end(sorted, start, start + 1u64, total);
-                    transition end <= total {
-                        false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
-                        true -> {
-                            transition start < end && total - end < total - start {
-                                false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
-                                true -> {
-                                    transition validate_group_step(sorted, start, start, end, 0u64) {
-                                        false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
-                                        true -> {
-                                            transition output_len < output.length {
-                                                false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
-                                                true -> {
-                                                    output[output_len] = head;
-                                                    coalesce_groups_step(sorted, end, total, output, output_len + 1u64)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let end: u64 = scan_group_end(sorted, start, start + 1u64, total);
+            transition {
+                head.declaration == ABSENT_ID || head.application == ABSENT_ID -> JoinSchemasSliceResult { ok: false, len: 0u64 },
+                !(end <= total && start < end && total - end < total - start) -> JoinSchemasSliceResult { ok: false, len: 0u64 },
+                !validate_group_step(sorted, start, start, end, 0u64) -> JoinSchemasSliceResult { ok: false, len: 0u64 },
+                output_len >= output.length -> JoinSchemasSliceResult { ok: false, len: 0u64 },
+                _ -> {
+                    output[output_len] = head;
+                    coalesce_groups_step(sorted, end, total, output, output_len + 1u64)
                 }
             }
         }

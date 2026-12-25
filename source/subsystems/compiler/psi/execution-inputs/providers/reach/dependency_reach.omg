@@ -96,17 +96,11 @@ public machine is_generated_accessor_boundary_sorted(
                             false -> false,
                             true -> {
                                 let value: u32 = xs[mid];
-                                match value == target {
-                                    true -> true,
-                                    false ->
-                                        match value < target {
-                                            true ->
-                                                match remaining >= 1u64 {
-                                                    false -> false,
-                                                    true -> bsearch(xs, target, mid + 1u64, remaining - 1u64)
-                                                },
-                                            false -> bsearch(xs, target, lo, half)
-                                        }
+                                transition {
+                                    value == target -> true,
+                                    value < target && remaining >= 1u64 -> bsearch(xs, target, mid + 1u64, remaining - 1u64),
+                                    value < target -> false,
+                                    _ -> bsearch(xs, target, lo, half)
                                 }
                             }
                         }
@@ -909,17 +903,11 @@ public machine lookup_implementation_boundary(
                             false -> rows.length,
                             true -> {
                                 let value: u32 = rows[mid].boundary_id;
-                                match value == target {
-                                    true -> mid,
-                                    false ->
-                                        match value < target {
-                                            true ->
-                                                match remaining >= 1u64 {
-                                                    false -> rows.length,
-                                                    true -> bsearch_impl(rows, target, mid + 1u64, remaining - 1u64)
-                                                },
-                                            false -> bsearch_impl(rows, target, lo, half)
-                                        }
+                                transition {
+                                    value == target -> mid,
+                                    value < target && remaining >= 1u64 -> bsearch_impl(rows, target, mid + 1u64, remaining - 1u64),
+                                    value < target -> rows.length,
+                                    _ -> bsearch_impl(rows, target, lo, half)
                                 }
                             }
                         }
@@ -1033,17 +1021,11 @@ public machine lookup_declaration_header(
                             false -> rows.length,
                             true -> {
                                 let value: u32 = rows[mid].declaration_id;
-                                match value == target {
-                                    true -> mid,
-                                    false ->
-                                        match value < target {
-                                            true ->
-                                                match remaining >= 1u64 {
-                                                    false -> rows.length,
-                                                    true -> bsearch_decl(rows, target, mid + 1u64, remaining - 1u64)
-                                                },
-                                            false -> bsearch_decl(rows, target, lo, half)
-                                        }
+                                transition {
+                                    value == target -> mid,
+                                    value < target && remaining >= 1u64 -> bsearch_decl(rows, target, mid + 1u64, remaining - 1u64),
+                                    value < target -> rows.length,
+                                    _ -> bsearch_decl(rows, target, lo, half)
                                 }
                             }
                         }

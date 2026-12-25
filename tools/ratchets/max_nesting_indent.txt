@@ -568,7 +568,6 @@
 64 source/subsystems/compiler/psi/access/validated-placements/plan/plan_policy.omg
 88 source/subsystems/compiler/psi/artifact/authorization/selection_questions.omg
 84 source/subsystems/compiler/psi/artifact/callable-encoding/catalogs/catalogs.omg
-52 source/subsystems/compiler/psi/artifact/callable-encoding/contracts.omg
 92 source/subsystems/compiler/psi/artifact/callable-encoding/evidence_and_signatures/evidence.omg
 56 source/subsystems/compiler/psi/artifact/codec/envelope.omg
 72 source/subsystems/compiler/psi/artifact/codec/inspection/module_observation_profile.omg
@@ -586,7 +585,6 @@
 60 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/content_projections.omg
 84 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/quotients.omg
 76 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg
-52 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg
 76 source/subsystems/compiler/psi/artifact/publication/checked_program_entry.omg
 64 source/subsystems/compiler/psi/artifact/publication/machine_provenance.omg
 72 source/subsystems/compiler/psi/artifact/wire/codecs/machines/assembly_exit/assembly_exit.omg
@@ -630,9 +628,6 @@
 72 source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence/obligation_evidence.omg
 88 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
 76 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
-56 source/subsystems/compiler/psi/execution-inputs/providers/reach/call_paths.omg
-52 source/subsystems/compiler/psi/execution-inputs/providers/reach/dependency_reach.omg
-52 source/subsystems/compiler/psi/execution-inputs/providers/reach/logical_reach.omg
 92 source/subsystems/compiler/psi/execution-inputs/scalar-applications/checks/completion.omg
 60 source/subsystems/compiler/psi/execution-inputs/scalar-applications/checks/entry_checks.omg
 64 source/subsystems/compiler/psi/execution-inputs/scalar-applications/checks/observations.omg
@@ -645,7 +640,6 @@
 72 source/subsystems/compiler/psi/interfaces/boundary-machines/queries.omg
 64 source/subsystems/compiler/psi/interfaces/provider-contracts/applications/applications.omg
 76 source/subsystems/compiler/psi/interfaces/service-contracts/non_observation.omg
-52 source/subsystems/compiler/psi/interfaces/service-contracts/service_schemas.omg
 72 source/subsystems/compiler/psi/interfaces/service-surface/service_surface.omg
 60 source/subsystems/compiler/psi/layouts/geometry/materialization_records.omg
 56 source/subsystems/compiler/psi/layouts/native-layouts/record_storage.omg
