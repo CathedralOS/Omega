@@ -3190,7 +3190,7 @@ machine retain_const_set_disjunction(
         false -> {
             let min_v: i128 = find_min_i128(@values[..], 0u64, res.count, values[0]);
             let max_v: i128 = find_max_i128(@values[..], 0u64, res.count, values[0]);
-            let span_ok: bool8 = min_v <= max_v && min_v >= -1000000i128 && max_v <= 1000000i128 && (max_v - min_v) <= 64i128;
+            let span_ok: bool8 = min_v <= max_v && min_v >= -4611686018427387904i128 && max_v <= 4611686018427387904i128 && (max_v - min_v) <= 64i128;
             let p_slot: u64 = (res.local as u64) -| 1u64;
             transition !span_ok || p_slot >= program.locals.length || machine_index >= program.machines.length {
                 true -> false,

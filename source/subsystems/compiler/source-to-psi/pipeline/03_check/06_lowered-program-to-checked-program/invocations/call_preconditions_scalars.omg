@@ -6,6 +6,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use engine/check_workspace.omg;
 use invocations/call_preconditions_shared.omg as cp_shared;
+use invocations/entry_guards_ext.omg as eg_ext;
 
 // Prove scalar `actual in [minimum, maximum]` via:
 // 1. Natural integer carrier bounds (`u64 >= 0`, `u8 <= 255`, etc.)
@@ -71,18 +72,18 @@ machine scalar_range_extra_holds(
                 },
                 false -> b2
             };
-            (b3.has_min && b3.has_max && b3.min_val >= minimum && b3.max_val <= maximum) || scalar_range_pass2_holds(
+            (b3.has_min && b3.has_max && b3.min_val >= minimum && b3.max_val <= maximum) || (block < workspace.dominators.length && |eg_ext|::eg_eq_disj_proves_range(
                 program,
                 facts,
                 workspace,
                 verdict,
-                caller_machine_idx,
-                block,
+                @s06_doms[block].positive,
+                @s06_doms[block].negative,
                 actual,
-                param_ty,
                 minimum,
                 maximum
-            ) || scalar_range_pass3_holds(program, facts, workspace, verdict, caller_machine_idx, block, actual, param_ty, minimum, maximum)
+            )) || scalar_range_pass2_holds(program, facts, workspace, verdict, caller_machine_idx, block, actual, param_ty, minimum, maximum)
+                || scalar_range_pass3_holds(program, facts, workspace, verdict, caller_machine_idx, block, actual, param_ty, minimum, maximum)
         }
     }
 
@@ -858,8 +859,17 @@ machine scalar_range_pass3_holds(
         true -> {
             let aiv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_a);
             let biv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_b);
+            let a_nat: |cp_shared|::CpInterval = |cp_shared|::cp_natural_carrier_bounds(
+                facts,
+                |cp_shared|::cp_inst(program, |cp_shared|::cp_peel_widening(program, facts, inst.arg_a)).type_id as u32
+            );
+            let b_nat: |cp_shared|::CpInterval = |cp_shared|::cp_natural_carrier_bounds(
+                facts,
+                |cp_shared|::cp_inst(program, |cp_shared|::cp_peel_widening(program, facts, inst.arg_b)).type_id as u32
+            );
             (aiv.has_min && aiv.has_max && aiv.min_val >= 0i128 && aiv.max_val <= maximum) || (biv.has_min && biv.has_max && biv.min_val >= 0i128
-                && biv.max_val <= maximum)
+                && biv.max_val <= maximum) || (a_nat.has_min && a_nat.has_max && a_nat.min_val >= 0i128 && a_nat.max_val <= maximum) || (b_nat.has_min
+                && b_nat.has_max && b_nat.min_val >= 0i128 && b_nat.max_val <= maximum)
         }
     };
     let mod_ok: bool8 = match !and_ok && is_unsigned && inst.op == |lpir|::OP_MOD && minimum <= 0i128 {
@@ -869,14 +879,56 @@ machine scalar_range_pass3_holds(
             biv.has_min && biv.has_max && biv.min_val >= 1i128 && biv.max_val -% 1i128 <= maximum
         }
     };
-    let sub_ok: bool8 = match !and_ok && !mod_ok && is_unsigned && inst.op == |lpir|::OP_SUB && inst.imm_u64 == 0u64 && minimum <= 0i128 {
+    let shr_ok: bool8 = match !and_ok && !mod_ok && is_unsigned && inst.op == |lpir|::OP_SHR {
+        false -> false,
+        true -> {
+            let a_raw: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_a);
+            let a_nat: |cp_shared|::CpInterval = |cp_shared|::cp_natural_carrier_bounds(
+                facts,
+                |cp_shared|::cp_inst(program, |cp_shared|::cp_peel_widening(program, facts, inst.arg_a)).type_id as u32
+            );
+            let aiv: |cp_shared|::CpInterval = |cp_shared|::cp_merge_interval(a_nat, a_raw.has_min, a_raw.min_val, a_raw.has_max, a_raw.max_val);
+            let siv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_b);
+            match aiv.has_min && aiv.has_max && aiv.min_val >= 0i128 && aiv.max_val <= 18446744073709551615i128 && siv.has_min && siv.has_max
+                    && siv.min_val >= 0i128 && siv.max_val < 64i128 {
+                false -> false,
+                true -> {
+                    let lo_val: u64 = (aiv.min_val as u64) >>(siv.max_val as u64);
+                    let hi_val: u64 = (aiv.max_val as u64) >>(siv.min_val as u64);
+                    (lo_val as i128) >= minimum && (hi_val as i128) <= maximum
+                }
+            }
+        }
+    };
+    let div_ok: bool8 = match !and_ok && !mod_ok && !shr_ok && is_unsigned && inst.op == |lpir|::OP_DIV {
+        false -> false,
+        true -> {
+            let a_raw: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_a);
+            let a_nat: |cp_shared|::CpInterval = |cp_shared|::cp_natural_carrier_bounds(
+                facts,
+                |cp_shared|::cp_inst(program, |cp_shared|::cp_peel_widening(program, facts, inst.arg_a)).type_id as u32
+            );
+            let aiv: |cp_shared|::CpInterval = |cp_shared|::cp_merge_interval(a_nat, a_raw.has_min, a_raw.min_val, a_raw.has_max, a_raw.max_val);
+            let div_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_b);
+            match aiv.has_min && aiv.has_max && aiv.min_val >= 0i128 && aiv.max_val <= 18446744073709551615i128 && div_iv.has_min && div_iv.has_max
+                    && div_iv.min_val >= 1i128 && div_iv.max_val <= 18446744073709551615i128 {
+                false -> false,
+                true -> {
+                    let lo_val: u64 = (aiv.min_val as u64) / (div_iv.max_val as u64);
+                    let hi_val: u64 = (aiv.max_val as u64) / (div_iv.min_val as u64);
+                    (lo_val as i128) >= minimum && (hi_val as i128) <= maximum
+                }
+            }
+        }
+    };
+    let sub_ok: bool8 = match !and_ok && !mod_ok && !shr_ok && !div_ok && is_unsigned && inst.op == |lpir|::OP_SUB && inst.imm_u64 == 0u64 && minimum <= 0i128 {
         false -> false,
         true -> {
             let aiv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_a);
             aiv.has_max && aiv.max_val <= maximum
         }
     };
-    let bp_ok: bool8 = match !and_ok && !mod_ok && !sub_ok && inst.op == |lpir|::OP_BLOCK_PARAM {
+    let bp_ok: bool8 = match !and_ok && !mod_ok && !shr_ok && !div_ok && !sub_ok && inst.op == |lpir|::OP_BLOCK_PARAM {
         false -> false,
         true -> {
             mutable pending: [|cp_shared|::PendingUpper; 32];
@@ -896,7 +948,7 @@ machine scalar_range_pass3_holds(
             )
         }
     };
-    and_ok || mod_ok || sub_ok || bp_ok || scalar_range_pass4_holds(
+    and_ok || mod_ok || shr_ok || div_ok || sub_ok || bp_ok || scalar_range_pass4_holds(
         program,
         facts,
         workspace,

@@ -862,9 +862,37 @@ machine try_strict_field_or_dyn_len_bound(
     let lo: |ir|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, lo_slot);
     let hi: |ir|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, hi_slot);
     let has_field: bool8 = lo.field != 0u32 || hi.field != 0u32;
+    let has_widening: bool8 = (lo_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, lo_slot) in |exprs|::ExpressionNode::Cast)
+        || (hi_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, hi_slot) in |exprs|::ExpressionNode::Cast);
     let lo_ok: bool8 = lo.local != 0u32 && !lo.is_length && (lo.field == 0u32 || lo.field >= 65536u32 || record_parameter_or_ref(program, typed, lo));
     let hi_ok: bool8 = hi.local != 0u32 && !hi.is_length && (hi.field == 0u32 || hi.field >= 65536u32 || record_parameter_or_ref(program, typed, hi));
-    has_field && lo_ok && hi_ok && retain_guard(program, target, carrier, |ir|::ScalarGuard::SubConstUpper { value: lo, upper: hi, delta: 1u64 })
+    (has_field || has_widening) && lo_ok && hi_ok && retain_guard(
+        program,
+        target,
+        carrier,
+        |ir|::ScalarGuard::SubConstUpper { value: lo, upper: hi, delta: 1u64 }
+    )
+}
+
+machine try_ordered_widening_bound(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    carrier: u32,
+    lo_slot: u64,
+    hi_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let has_widening: bool8 = (lo_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, lo_slot) in |exprs|::ExpressionNode::Cast)
+        || (hi_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, hi_slot) in |exprs|::ExpressionNode::Cast);
+    let lo: |ir|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, lo_slot);
+    let hi: |ir|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, hi_slot);
+    let lo_ok: bool8 = lo.local != 0u32 && !lo.is_length && (lo.field == 0u32 || lo.field >= 65536u32 || record_parameter_or_ref(program, typed, lo));
+    let hi_ok: bool8 = hi.local != 0u32 && !hi.is_length && (hi.field == 0u32 || hi.field >= 65536u32 || record_parameter_or_ref(program, typed, hi));
+    has_widening && lo_ok && hi_ok && retain_guard(program, target, carrier, |ir|::ScalarGuard::Ordered { lower: lo, upper: hi, upper_prefix: 0u32 })
 }
 
 public machine compound(
@@ -906,6 +934,8 @@ public machine compound(
         ordered && |tside|::expr_types_get(typed, lower_slot) == |tside|::TYPE_U64 && |tside|::expr_types_get(typed, upper_slot) == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && |tside|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Member && (match target { |pb_root|::Target::Machine { postcondition,.. } -> postcondition, _ -> false }) ->
             retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, false, program),
         !ordered && (comparison == |ir|::OP_LT || comparison == |ir|::OP_GT) && |tside|::expr_types_get(typed, test.left) == |tside|::expr_types_get(typed, test.right) && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, test.left)) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, |tside|::expr_types_get(typed, test.left)) == 0 && |tside|::type_data_b(@typed.pool, |tside|::expr_types_get(typed, test.left)) <= 64 && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && try_strict_field_or_dyn_len_bound(tables, resolved, typed, prepared, target, |tside|::expr_types_get(typed, test.left), comparison, test.left, test.right, program) ->
+            true,
+        ordered && |tside|::expr_types_get(typed, test.left) == |tside|::expr_types_get(typed, test.right) && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, test.left)) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, |tside|::expr_types_get(typed, test.left)) == 0 && |tside|::type_data_b(@typed.pool, |tside|::expr_types_get(typed, test.left)) <= 64 && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && try_ordered_widening_bound(tables, resolved, typed, prepared, target, |tside|::expr_types_get(typed, test.left), lower_slot, upper_slot, program) ->
             true,
         ordered && |tside|::expr_types_get(typed, lower_slot) == |tside|::TYPE_U64 && |tside|::expr_types_get(typed, upper_slot) == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && |tside|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Name -> {
             transition target {
@@ -1000,9 +1030,10 @@ public machine compound(
                         collection
                     ));
                     let val_is_deref: bool8 = val_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, val_slot) in |exprs|::ExpressionNode::Unary;
+                    let val_is_cast: bool8 = val_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, val_slot) in |exprs|::ExpressionNode::Cast;
                     let direct_ok: bool8 = val_ok && col_ok && match recv_k == |tside|::TY_KIND_SLICE {
-                        true -> value.field != 0 || collection.field != 0 || val_is_deref,
-                        false -> val_is_deref
+                        true -> value.field != 0 || collection.field != 0 || val_is_deref || val_is_cast,
+                        false -> val_is_deref || val_is_cast
                     };
                     transition direct_ok {
                         true ->
@@ -4232,6 +4263,18 @@ public machine retain_entry_cond_order_disjunction(
                             }
                         }
                     },
+                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Equal) ->
+                        match_uint_zero_flag(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            target,
+                            slot,
+                            expression.left.arena_index as u64,
+                            expression.right.arena_index as u64,
+                            program
+                        ),
                     _ -> {
                         let subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, slot);
                         let lslot: u64 = (subj.local as u64) -| 1u64;
@@ -4244,6 +4287,127 @@ public machine retain_entry_cond_order_disjunction(
                             false -> BoolFlagMatch { .. }
                         }
                     }
+                }
+        }
+    }
+
+    machine match_uint_zero_flag(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        parent_slot: u64,
+        left_idx: u64,
+        right_idx: u64,
+        program: @|ir|::LoweredProgram
+    ) -> BoolFlagMatch {
+        transition left_idx == 0u64 || right_idx == 0u64 || left_idx > parent_slot || right_idx > parent_slot {
+            true -> BoolFlagMatch { .. },
+            false -> {
+                let p_one: u64 = match {
+                    natural(prepared, right_idx - 1u64) == 0i128 -> left_idx,
+                    natural(prepared, left_idx - 1u64) == 0i128 -> right_idx,
+                    _ -> 0u64
+                };
+                transition p_one == 0u64 || p_one > typed.expr_types.length {
+                    true -> BoolFlagMatch { .. },
+                    false -> {
+                        let subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, p_one - 1u64);
+                        let lslot: u64 = (subj.local as u64) -| 1u64;
+                        let raw_local_ty: u32 = match lslot < program.locals.length {
+                            true -> |ir|::locals_at(program, lslot).type_id as u32,
+                            false -> 0u32
+                        };
+                        let carrier: u32 = |tside|::runtime_carrier(typed, raw_local_ty);
+                        let width: u64 = |pb_flt|::integer_bit_width(typed, carrier);
+                        let uint_ok: bool8 = !subj.is_length && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(
+                            @typed.pool,
+                            carrier
+                        ) == 0u32 && width > 0u64 && width <= 64u64;
+                        let col_carrier: u32 = |tside|::reference_carrier(@typed.pool, raw_local_ty);
+                        let col_kind: u8 = |tside|::type_kind(@typed.pool, col_carrier);
+                        let col_len_ok: bool8 = subj.is_length && (col_kind == |tside|::TY_KIND_SLICE || col_kind == |tside|::TY_KIND_ARRAY);
+                        match subj.local != 0u32 && subj.field == 0u32 && lslot < program.locals.length && |ir|::locals_at(program, lslot).is_param
+                                && !|ir|::locals_at(program, lslot).is_mutable && (uint_ok || col_len_ok) {
+                            true -> BoolFlagMatch { local: subj.local, flag_value: false },
+                            false -> BoolFlagMatch { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_arm_conj(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        owner: u64,
+        flag_local: u32,
+        flag_val: bool8,
+        cur_slot: u64,
+        fuel: u8,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+        terminates by fuel {
+        transition fuel == 0u8 || cur_slot >= tables.expressions.nodes.length {
+            true -> false,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, cur_slot) {
+                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) -> {
+                        let a_idx: u64 = expression.left.arena_index as u64;
+                        let b_idx: u64 = expression.right.arena_index as u64;
+                        transition a_idx == 0u64 || b_idx == 0u64 || a_idx > cur_slot || b_idx > cur_slot {
+                            true -> false,
+                            false -> {
+                                let right_is_and: bool8 = (b_idx - 1u64) < tables.expressions.nodes.length && match |exprs|::expr_nodes_get(
+                                        @tables.expressions,
+                                        b_idx - 1u64
+                                    ) {
+                                    |exprs|::ExpressionNode::Binary { expression as r_expr } ->
+                                        !r_expr.negation && (r_expr.operator in |exprs|::BinaryOperator::And),
+                                    _ -> false
+                                };
+                                match right_is_and {
+                                    false ->
+                                        try_arm_single(tables, resolved, typed, prepared, target, owner, flag_local, flag_val, b_idx - 1u64, program)
+                                            && try_arm_conj(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            target,
+                                            owner,
+                                            flag_local,
+                                            flag_val,
+                                            a_idx - 1u64,
+                                            fuel - 1u8,
+                                            program
+                                        ),
+                                    true ->
+                                        try_arm_single(tables, resolved, typed, prepared, target, owner, flag_local, flag_val, a_idx - 1u64, program)
+                                            && try_arm_conj(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            target,
+                                            owner,
+                                            flag_local,
+                                            flag_val,
+                                            b_idx - 1u64,
+                                            fuel - 1u8,
+                                            program
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    _ -> try_arm_single(tables, resolved, typed, prepared, target, owner, flag_local, flag_val, cur_slot, program)
                 }
         }
     }
@@ -4261,14 +4425,80 @@ public machine retain_entry_cond_order_disjunction(
     ) -> bool8
         reaches |vm|::OsPageMemory {
         let bm: BoolFlagMatch = match_bool_flag(tables, resolved, typed, prepared, target, flag_slot, program);
-        let flag_local: u32 = bm.local;
-        let flag_val: bool8 = bm.flag_value;
+        transition bm.local == 0u32 || ord_slot >= tables.expressions.nodes.length {
+            true -> false,
+            false -> {
+                let saved: u64 = program.result_bool_guard_count;
+                match try_arm_conj(tables, resolved, typed, prepared, target, owner, bm.local, bm.flag_value, ord_slot, 16u8, program) {
+                    true -> true,
+                    false -> {
+                        program.result_bool_guard_count = saved;
+                        false
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_entry_cond_const_order(
+        program: @mutable |ir|::LoweredProgram,
+        owner: u64,
+        carrier: u32,
+        flag_local: u32,
+        flag_val: bool8,
+        lower_subj: |ir|::GuardSubject,
+        upper_subj: |ir|::GuardSubject,
+        is_strict: bool8,
+        bound_val: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
+        let slot: u64 = program.result_bool_guard_count;
+        transition flag_local == 0u32 || slot >= |ir|::MAX_RESULT_BOOL_GUARDS {
+            true -> false,
+            false -> {
+                let row: |ir|::ResultBoolGuard = |ir|::ResultBoolGuard {
+                    owner: owner,
+                    carrier: carrier,
+                    predicate: |ir|::ScalarGuard::Ordered { lower: lower_subj, upper: upper_subj, upper_prefix: 0u32 },
+                    strict: is_strict,
+                    has_const_bound: true,
+                    const_bound: bound_val,
+                    row_kind: |ir|::RBG_KIND_ENTRY_COND_ORDER,
+                    entry_flag_local: flag_local,
+                    entry_flag_value: flag_val,
+                    ..
+                };
+                match |ir|::set_result_bool_guards_at(program, slot, row) {
+                    true -> {
+                        program.result_bool_guard_count = slot + 1u64;
+                        true
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine try_arm_single(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        owner: u64,
+        flag_local: u32,
+        flag_val: bool8,
+        ord_slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         let pair: Pair = binary_pair(tables, typed, ord_slot);
+        let is_eq: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Equal;
         let fwd_le: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::LessOrEqual;
         let fwd_lt: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Less;
         let rev_ge: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::GreaterOrEqual;
         let rev_gt: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Greater;
-        let is_fwd: bool8 = fwd_le || fwd_lt;
+        let is_fwd: bool8 = is_eq || fwd_le || fwd_lt;
         let is_strict: bool8 = fwd_lt || rev_gt;
         let low_slot: u64 = match is_fwd {
             true -> pair.left,
@@ -4287,17 +4517,148 @@ public machine retain_entry_cond_order_disjunction(
                     && width > 0u64 && width <= 64u64 && |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, high_slot)) == carrier;
                 let low_subj: |ir|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, low_slot);
                 let high_subj: |ir|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, high_slot);
-                unsigned_ok && low_subj.local != 0u32 && high_subj.local != 0u32 && |ir|::append_entry_cond_order(
-                    program,
-                    |ir|::EntryCondOrder {
-                        owner: owner,
-                        flag_local: flag_local,
-                        flag_value: flag_val,
-                        lower: low_subj,
-                        upper: high_subj,
-                        strict: is_strict
-                    }
-                )
+                let both_subj: bool8 = unsigned_ok && low_subj.local != 0u32 && high_subj.local != 0u32;
+                let high_const: i128 = natural(prepared, high_slot);
+                let low_const: i128 = natural(prepared, low_slot);
+                let upper_const_ok: bool8 = unsigned_ok && !both_subj && low_subj.local != 0u32 && high_subj.local == 0u32 && high_const >= 0i128
+                    && high_const <= 18446744073709551615i128;
+                let lower_const_ok: bool8 = unsigned_ok && !both_subj && low_subj.local == 0u32 && high_subj.local != 0u32 && low_const >= 0i128
+                    && low_const <= 18446744073709551615i128;
+                match {
+                    both_subj && is_eq -> {
+                        let saved_eq: u64 = program.result_bool_guard_count;
+                        let ok_lr: bool8 = |ir|::append_entry_cond_order(
+                            program,
+                            |ir|::EntryCondOrder {
+                                owner: owner,
+                                flag_local: flag_local,
+                                flag_value: flag_val,
+                                lower: low_subj,
+                                upper: high_subj,
+                                strict: false
+                            }
+                        );
+                        let ok_rl: bool8 = ok_lr && |ir|::append_entry_cond_order(
+                            program,
+                            |ir|::EntryCondOrder {
+                                owner: owner,
+                                flag_local: flag_local,
+                                flag_value: flag_val,
+                                lower: high_subj,
+                                upper: low_subj,
+                                strict: false
+                            }
+                        );
+                        match ok_rl {
+                            true -> true,
+                            false -> {
+                                program.result_bool_guard_count = saved_eq;
+                                false
+                            }
+                        }
+                    },
+                    both_subj ->
+                        |ir|::append_entry_cond_order(
+                            program,
+                            |ir|::EntryCondOrder {
+                                owner: owner,
+                                flag_local: flag_local,
+                                flag_value: flag_val,
+                                lower: low_subj,
+                                upper: high_subj,
+                                strict: is_strict
+                            }
+                        ),
+                    upper_const_ok && is_eq -> {
+                        let saved_eq: u64 = program.result_bool_guard_count;
+                        let ok_up: bool8 = append_entry_cond_const_order(
+                            program,
+                            owner,
+                            carrier,
+                            flag_local,
+                            flag_val,
+                            low_subj,
+                            |ir|::GuardSubject { .. },
+                            false,
+                            high_const as u64
+                        );
+                        let ok_lo: bool8 = ok_up && append_entry_cond_const_order(
+                            program,
+                            owner,
+                            carrier,
+                            flag_local,
+                            flag_val,
+                            |ir|::GuardSubject { .. },
+                            low_subj,
+                            false,
+                            high_const as u64
+                        );
+                        match ok_lo {
+                            true -> true,
+                            false -> {
+                                program.result_bool_guard_count = saved_eq;
+                                false
+                            }
+                        }
+                    },
+                    upper_const_ok ->
+                        append_entry_cond_const_order(
+                            program,
+                            owner,
+                            carrier,
+                            flag_local,
+                            flag_val,
+                            low_subj,
+                            |ir|::GuardSubject { .. },
+                            is_strict,
+                            high_const as u64
+                        ),
+                    lower_const_ok && is_eq -> {
+                        let saved_eq: u64 = program.result_bool_guard_count;
+                        let ok_lo: bool8 = append_entry_cond_const_order(
+                            program,
+                            owner,
+                            carrier,
+                            flag_local,
+                            flag_val,
+                            |ir|::GuardSubject { .. },
+                            high_subj,
+                            false,
+                            low_const as u64
+                        );
+                        let ok_up: bool8 = ok_lo && append_entry_cond_const_order(
+                            program,
+                            owner,
+                            carrier,
+                            flag_local,
+                            flag_val,
+                            high_subj,
+                            |ir|::GuardSubject { .. },
+                            false,
+                            low_const as u64
+                        );
+                        match ok_up {
+                            true -> true,
+                            false -> {
+                                program.result_bool_guard_count = saved_eq;
+                                false
+                            }
+                        }
+                    },
+                    lower_const_ok ->
+                        append_entry_cond_const_order(
+                            program,
+                            owner,
+                            carrier,
+                            flag_local,
+                            flag_val,
+                            |ir|::GuardSubject { .. },
+                            high_subj,
+                            is_strict,
+                            low_const as u64
+                        ),
+                    _ -> false
+                }
             }
         }
     }

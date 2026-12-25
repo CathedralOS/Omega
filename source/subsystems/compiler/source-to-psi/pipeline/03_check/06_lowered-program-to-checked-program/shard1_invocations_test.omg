@@ -6463,8 +6463,8 @@ machine run_pass8_embed_fixed_len_eq(
 
 public trait Shard1Pass9Tests {
     machine run()
-        reaches |vm|::OsPageMemory
-        crashes? Trap;
+        crashes? Trap
+        reaches |vm|::OsPageMemory;
 }
 
 public machine test_pass9_log_and_wrapping_add()
@@ -6496,17 +6496,28 @@ machine run_pass9_log_and_wrapping_add(
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    init_test_program(@mutable program);
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass9_log_and_wrapping_add(@mutable s06_w_prog, upper_const);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass9_log_and_wrapping_add(
+    program: @mutable |ir|::LoweredProgram,
+    upper_const: u64
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    init_test_program(program);
     // Callee (spec 3201): requires pos in [0, 96]
-    let c_pos: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_I32, true, false);
-    |ir|::set_local_entry_range(@mutable program, (c_pos as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 96i128 });
-    let b1: u32 = |ir|::append_block(@mutable program);
-    |ir|::begin_block_insts(@mutable program, b1);
-    let r0: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
+    let c_pos: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_I32, true, false);
+    |ir|::set_local_entry_range(program, (c_pos as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 96i128 });
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let r0: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
     _ = |ir|::append_machine(
-        @mutable program,
+        program,
         |ir|::LoweredMachine {
             sym_id: 3201u32,
             spec_id: 3201u32,
@@ -6523,30 +6534,30 @@ machine run_pass9_log_and_wrapping_add(
     );
 
     // Caller (spec 3202): `if exp >= -48 && exp <= upper_const { call(exp +% 48) }` using OP_LOG_AND
-    let p_exp: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_I32, true, false);
-    let cb1: u32 = |ir|::append_block(@mutable program);
-    let cb2: u32 = |ir|::append_block(@mutable program);
-    let cb3: u32 = |ir|::append_block(@mutable program);
-    |ir|::begin_block_insts(@mutable program, cb1);
-    let le: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_PARAM, |types|::TYPE_I32, p_exp, 0u32, 0u64);
+    let p_exp: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_I32, true, false);
+    let cb1: u32 = |ir|::append_block(program);
+    let cb2: u32 = |ir|::append_block(program);
+    let cb3: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, cb1);
+    let le: u32 = |ir|::append_inst(program, cb1, |ir|::OP_PARAM, |types|::TYPE_I32, p_exp, 0u32, 0u64);
     // -48 in two's complement u64 = 18446744073709551568u64
-    let cm48: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_CONST_INT, |types|::TYPE_I32, 0u32, 0u32, 18446744073709551568u64);
-    let chi: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_CONST_INT, |types|::TYPE_I32, 0u32, 0u32, upper_const);
-    let g1: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_GE, |types|::TYPE_BOOL, le, cm48, 0u64);
-    let g2: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_LE, |types|::TYPE_BOOL, le, chi, 0u64);
-    let both: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_LOG_AND, |types|::TYPE_BOOL, g1, g2, 0u64);
-    |ir|::set_block_terminator(@mutable program, cb1, |ir|::TERM_BRANCH, both, 0u32, cb2, cb3);
-    |ir|::begin_block_insts(@mutable program, cb2);
-    let c48: u32 = |ir|::append_inst(@mutable program, cb2, |ir|::OP_CONST_INT, |types|::TYPE_I32, 0u32, 0u32, 48u64);
-    let sum: u32 = |ir|::append_inst(@mutable program, cb2, |ir|::OP_ADD, |types|::TYPE_I32, le, c48, 1u64);
-    let a0: u32 = push_arg(@mutable program, sum);
-    let res: u32 = |ir|::append_inst(@mutable program, cb2, |ir|::OP_CALL, |types|::TYPE_U64, 3201u32, a0, 1u64);
-    |ir|::set_block_terminator(@mutable program, cb2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
-    |ir|::begin_block_insts(@mutable program, cb3);
-    let z0: u32 = |ir|::append_inst(@mutable program, cb3, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, cb3, |ir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
+    let cm48: u32 = |ir|::append_inst(program, cb1, |ir|::OP_CONST_INT, |types|::TYPE_I32, 0u32, 0u32, 18446744073709551568u64);
+    let chi: u32 = |ir|::append_inst(program, cb1, |ir|::OP_CONST_INT, |types|::TYPE_I32, 0u32, 0u32, upper_const);
+    let g1: u32 = |ir|::append_inst(program, cb1, |ir|::OP_GE, |types|::TYPE_BOOL, le, cm48, 0u64);
+    let g2: u32 = |ir|::append_inst(program, cb1, |ir|::OP_LE, |types|::TYPE_BOOL, le, chi, 0u64);
+    let both: u32 = |ir|::append_inst(program, cb1, |ir|::OP_LOG_AND, |types|::TYPE_BOOL, g1, g2, 0u64);
+    |ir|::set_block_terminator(program, cb1, |ir|::TERM_BRANCH, both, 0u32, cb2, cb3);
+    |ir|::begin_block_insts(program, cb2);
+    let c48: u32 = |ir|::append_inst(program, cb2, |ir|::OP_CONST_INT, |types|::TYPE_I32, 0u32, 0u32, 48u64);
+    let sum: u32 = |ir|::append_inst(program, cb2, |ir|::OP_ADD, |types|::TYPE_I32, le, c48, 1u64);
+    let a0: u32 = push_arg(program, sum);
+    let res: u32 = |ir|::append_inst(program, cb2, |ir|::OP_CALL, |types|::TYPE_U64, 3201u32, a0, 1u64);
+    |ir|::set_block_terminator(program, cb2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    |ir|::begin_block_insts(program, cb3);
+    let z0: u32 = |ir|::append_inst(program, cb3, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, cb3, |ir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
     _ = |ir|::append_machine(
-        @mutable program,
+        program,
         |ir|::LoweredMachine {
             sym_id: 3202u32,
             spec_id: 3202u32,
@@ -6561,15 +6572,25 @@ machine run_pass9_log_and_wrapping_add(
             ..
         }
     );
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
-machine run_pass9_plus1_lt_implies_le_build(
+machine run_pass9_plus1_lt_implies_le(
+    strict_lt: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass9_plus1_lt_implies_le(@mutable s06_w_prog, strict_lt);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass9_plus1_lt_implies_le(
     program: @mutable |ir|::LoweredProgram,
     strict_lt: bool8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     // Callee (spec 3203): requires pos <= lim
@@ -6659,18 +6680,7 @@ machine run_pass9_plus1_lt_implies_le_build(
             ..
         }
     );
-}
-
-machine run_pass9_plus1_lt_implies_le(
-    strict_lt: bool8
-) -> u8
-    crashes? Trap
-    reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    run_pass9_plus1_lt_implies_le_build(@mutable program, strict_lt);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 machine run_pass9_sibling_cast_branch(
@@ -6678,17 +6688,28 @@ machine run_pass9_sibling_cast_branch(
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    init_test_program(@mutable program);
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass9_sibling_cast_branch(@mutable s06_w_prog, cap_const);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass9_sibling_cast_branch(
+    program: @mutable |ir|::LoweredProgram,
+    cap_const: u64
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    init_test_program(program);
     // Callee (spec 3205): requires flen <= 4096
-    let c_len: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_U64, true, false);
-    |ir|::set_local_entry_range(@mutable program, (c_len as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 4096i128 });
-    let b1: u32 = |ir|::append_block(@mutable program);
-    |ir|::begin_block_insts(@mutable program, b1);
-    let r0: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
+    let c_len: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(program, (c_len as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 4096i128 });
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let r0: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
     _ = |ir|::append_machine(
-        @mutable program,
+        program,
         |ir|::LoweredMachine {
             sym_id: 3205u32,
             spec_id: 3205u32,
@@ -6705,27 +6726,27 @@ machine run_pass9_sibling_cast_branch(
     );
 
     // Caller (spec 3206): src: i64 >= 0; if (src as u64) <= cap_const { call(src as u64) } (distinct OP_CAST!)
-    let p_src: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_I64, true, false);
-    |ir|::set_local_entry_range(@mutable program, (p_src as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 9223372036854775807i128 });
-    let cb1: u32 = |ir|::append_block(@mutable program);
-    let cb2: u32 = |ir|::append_block(@mutable program);
-    let cb3: u32 = |ir|::append_block(@mutable program);
-    |ir|::begin_block_insts(@mutable program, cb1);
-    let ls: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_PARAM, |types|::TYPE_I64, p_src, 0u32, 0u64);
-    let cast1: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_CAST, |types|::TYPE_U64, ls, 0u32, 0u64);
-    let ccap: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, cap_const);
-    let cond: u32 = |ir|::append_inst(@mutable program, cb1, |ir|::OP_LE, |types|::TYPE_BOOL, cast1, ccap, 0u64);
-    |ir|::set_block_terminator(@mutable program, cb1, |ir|::TERM_BRANCH, cond, 0u32, cb2, cb3);
-    |ir|::begin_block_insts(@mutable program, cb2);
-    let cast2: u32 = |ir|::append_inst(@mutable program, cb2, |ir|::OP_CAST, |types|::TYPE_U64, ls, 0u32, 0u64);
-    let a0: u32 = push_arg(@mutable program, cast2);
-    let res: u32 = |ir|::append_inst(@mutable program, cb2, |ir|::OP_CALL, |types|::TYPE_U64, 3205u32, a0, 1u64);
-    |ir|::set_block_terminator(@mutable program, cb2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
-    |ir|::begin_block_insts(@mutable program, cb3);
-    let z0: u32 = |ir|::append_inst(@mutable program, cb3, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, cb3, |ir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
+    let p_src: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_I64, true, false);
+    |ir|::set_local_entry_range(program, (p_src as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 9223372036854775807i128 });
+    let cb1: u32 = |ir|::append_block(program);
+    let cb2: u32 = |ir|::append_block(program);
+    let cb3: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, cb1);
+    let ls: u32 = |ir|::append_inst(program, cb1, |ir|::OP_PARAM, |types|::TYPE_I64, p_src, 0u32, 0u64);
+    let cast1: u32 = |ir|::append_inst(program, cb1, |ir|::OP_CAST, |types|::TYPE_U64, ls, 0u32, 0u64);
+    let ccap: u32 = |ir|::append_inst(program, cb1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, cap_const);
+    let cond: u32 = |ir|::append_inst(program, cb1, |ir|::OP_LE, |types|::TYPE_BOOL, cast1, ccap, 0u64);
+    |ir|::set_block_terminator(program, cb1, |ir|::TERM_BRANCH, cond, 0u32, cb2, cb3);
+    |ir|::begin_block_insts(program, cb2);
+    let cast2: u32 = |ir|::append_inst(program, cb2, |ir|::OP_CAST, |types|::TYPE_U64, ls, 0u32, 0u64);
+    let a0: u32 = push_arg(program, cast2);
+    let res: u32 = |ir|::append_inst(program, cb2, |ir|::OP_CALL, |types|::TYPE_U64, 3205u32, a0, 1u64);
+    |ir|::set_block_terminator(program, cb2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    |ir|::begin_block_insts(program, cb3);
+    let z0: u32 = |ir|::append_inst(program, cb3, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, cb3, |ir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
     _ = |ir|::append_machine(
-        @mutable program,
+        program,
         |ir|::LoweredMachine {
             sym_id: 3206u32,
             spec_id: 3206u32,
@@ -6740,9 +6761,7 @@ machine run_pass9_sibling_cast_branch(
             ..
         }
     );
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // ============================================================================
@@ -6750,8 +6769,8 @@ machine run_pass9_sibling_cast_branch(
 // ============================================================================
 public trait Shard1Pass10Tests {
     machine run()
-        reaches |vm|::OsPageMemory
-        crashes? Trap;
+        crashes? Trap
+        reaches |vm|::OsPageMemory;
 }
 
 // Twin 1 (P10-3b): 4-term EMBED_REL_MERGE_ADJ (`l_len == 0 || r_len == 0 || r_base == l_base + l_len`).
@@ -6766,10 +6785,22 @@ public machine test_pass10_merge_adj_4_twins()
     require_true(run_pass10_merge_adj_4(2u8) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
-machine run_pass10_merge_adj_4_build(
+machine run_pass10_merge_adj_4(
+    mode: u8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass10_merge_adj_4(@mutable s06_w_prog, mode);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass10_merge_adj_4(
     program: @mutable |ir|::LoweredProgram,
     mode: u8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     // Machine 1 (spec 3301): callee(l_base: u64, l_len: u64, r_base: u64, r_len: u64)
@@ -6867,18 +6898,7 @@ machine run_pass10_merge_adj_4_build(
             ..
         }
     );
-}
-
-machine run_pass10_merge_adj_4(
-    mode: u8
-) -> u8
-    crashes? Trap
-    reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    run_pass10_merge_adj_4_build(@mutable program, mode);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // Twin 2 (P10-2a): finite constant set lowered via EntryRange [1, 16] + NotEqual guards (`align == 1 || 2 || 4 || 8 || 16`).
@@ -6897,16 +6917,27 @@ machine run_pass10_const_set(
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    init_test_program(@mutable program);
-    let p_align: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_U64, true, false);
-    |ir|::set_local_entry_range(@mutable program, (p_align as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 16i128 });
-    let b1: u32 = |ir|::append_block(@mutable program);
-    |ir|::begin_block_insts(@mutable program, b1);
-    let z1: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass10_const_set(@mutable s06_w_prog, arg_val);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass10_const_set(
+    program: @mutable |ir|::LoweredProgram,
+    arg_val: u64
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    init_test_program(program);
+    let p_align: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(program, (p_align as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 16i128 });
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
     let m1: u32 = |ir|::append_machine(
-        @mutable program,
+        program,
         |ir|::LoweredMachine {
             sym_id: 3303u32,
             spec_id: 3303u32,
@@ -6922,7 +6953,7 @@ machine run_pass10_const_set(
         }
     );
     _ = |ir|::append_guard(
-        @mutable program,
+        program,
         |ir|::EntryGuard {
             machine_id: m1,
             carrier: |types|::TYPE_U64,
@@ -6935,14 +6966,14 @@ machine run_pass10_const_set(
         0u32
     );
 
-    let b2: u32 = |ir|::append_block(@mutable program);
-    |ir|::begin_block_insts(@mutable program, b2);
-    let cv: u32 = |ir|::append_inst(@mutable program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, arg_val);
-    let abase: u32 = push_arg(@mutable program, cv);
-    let res: u32 = |ir|::append_inst(@mutable program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3303u32, abase, 1u64);
-    |ir|::set_block_terminator(@mutable program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let cv: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, arg_val);
+    let abase: u32 = push_arg(program, cv);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3303u32, abase, 1u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
     _ = |ir|::append_machine(
-        @mutable program,
+        program,
         |ir|::LoweredMachine {
             sym_id: 3304u32,
             spec_id: 3304u32,
@@ -6957,9 +6988,7 @@ machine run_pass10_const_set(
             ..
         }
     );
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // Twin 3 (P10-4): `@mutable` struct parameter slice-length `ParameterFieldBound` preserved across
@@ -6973,10 +7002,22 @@ public machine test_pass10_mut_param_slice_len_preserved_twins()
     require_true(run_pass10_mut_param_slice_len(true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
-machine run_pass10_mut_param_slice_len_build(
+machine run_pass10_mut_param_slice_len(
+    callee_overwrites_slice_field: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass10_mut_param_slice_len(@mutable s06_w_prog, callee_overwrites_slice_field);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass10_mut_param_slice_len(
     program: @mutable |ir|::LoweredProgram,
     callee_overwrites_slice_field: bool8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
@@ -7083,18 +7124,7 @@ machine run_pass10_mut_param_slice_len_build(
     };
     pfb2.offsets[0] = 0u32;
     _ = |ir|::append_param_field_bound(program, pfb2);
-}
-
-machine run_pass10_mut_param_slice_len(
-    callee_overwrites_slice_field: bool8
-) -> u8
-    crashes? Trap
-    reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    run_pass10_mut_param_slice_len_build(@mutable program, callee_overwrites_slice_field);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // Twin 4 (P10-5): nested field borrow `@companion.providers` under dominating negated `OP_LOG_OR`
@@ -7108,10 +7138,22 @@ public machine test_pass10_nested_field_borrow_length_bound_twins()
     require_true(run_pass10_nested_field_borrow(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
-machine run_pass10_nested_field_borrow_build(
+machine run_pass10_nested_field_borrow(
+    valid_guard: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass10_nested_field_borrow(@mutable s06_w_prog, valid_guard);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass10_nested_field_borrow(
     program: @mutable |ir|::LoweredProgram,
     valid_guard: bool8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
@@ -7223,18 +7265,7 @@ machine run_pass10_nested_field_borrow_build(
             ..
         }
     );
-}
-
-machine run_pass10_nested_field_borrow(
-    valid_guard: bool8
-) -> u8
-    crashes? Trap
-    reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    run_pass10_nested_field_borrow_build(@mutable program, valid_guard);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // ============================================================================
@@ -7242,8 +7273,8 @@ machine run_pass10_nested_field_borrow(
 // ============================================================================
 public trait Shard1Pass11Tests {
     machine run()
-        reaches |vm|::OsPageMemory
-        crashes? Trap;
+        crashes? Trap
+        reaches |vm|::OsPageMemory;
 }
 
 // Twin 1 (P11-3): transitive caller `NotEqual` + `SubConstUpper(a, b, 1)` (`b != 0`).
@@ -7256,10 +7287,22 @@ public machine test_pass11_caller_not_equal_transitivity_twins()
     require_true(run_pass11_caller_not_equal(2u8) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
-machine run_pass11_caller_not_equal_build(
+machine run_pass11_caller_not_equal(
+    mode: u8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass11_caller_not_equal(@mutable s06_w_prog, mode);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass11_caller_not_equal(
     program: @mutable |ir|::LoweredProgram,
     mode: u8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     // Machine 1 (spec 3401): callee(x: u64) requires x != 0 (mode 1/2) or x != 12 (mode 0)
@@ -7364,18 +7407,7 @@ machine run_pass11_caller_not_equal_build(
         },
         _ -> {}
     };
-}
-
-machine run_pass11_caller_not_equal(
-    mode: u8
-) -> u8
-    crashes? Trap
-    reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    run_pass11_caller_not_equal_build(@mutable program, mode);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // Twin 2 (P11-4): `LinearRelation(right + left == total)` discharged from preceding call's
@@ -7388,10 +7420,22 @@ public machine test_pass11_lr_call_ensures_eq_twins()
     require_true(run_pass11_lr_call_ensures_eq(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
-machine run_pass11_lr_call_ensures_eq_build(
+machine run_pass11_lr_call_ensures_eq(
+    pass_matching_total: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass11_lr_call_ensures_eq(@mutable s06_w_prog, pass_matching_total);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass11_lr_call_ensures_eq(
     program: @mutable |ir|::LoweredProgram,
     pass_matching_total: bool8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let parts_sym: u32 = 9201u32;
@@ -7564,18 +7608,7 @@ machine run_pass11_lr_call_ensures_eq_build(
         },
         0u32
     );
-}
-
-machine run_pass11_lr_call_ensures_eq(
-    pass_matching_total: bool8
-) -> u8
-    crashes? Trap
-    reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    run_pass11_lr_call_ensures_eq_build(@mutable program, pass_matching_total);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // Twin 3 (P11-5a): caller `SubConstUpper(start, end, 1)` (`start < end`) proves `end >= 1`
@@ -7588,10 +7621,22 @@ public machine test_pass11_sub_const_upper_lower_bound_twins()
     require_true(run_pass11_scu_lower(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
-machine run_pass11_scu_lower_build(
+machine run_pass11_scu_lower(
+    has_scu: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass11_scu_lower(@mutable s06_w_prog, has_scu);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass11_scu_lower(
     program: @mutable |ir|::LoweredProgram,
     has_scu: bool8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let cp: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -7660,18 +7705,7 @@ machine run_pass11_scu_lower_build(
         },
         false -> {}
     };
-}
-
-machine run_pass11_scu_lower(
-    has_scu: bool8
-) -> u8
-    crashes? Trap
-    reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    run_pass11_scu_lower_build(@mutable program, has_scu);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // Twin 4 (P11-5d): call-result `is_ensures` `EMBED_REL_EQ` (`result.rest_len + ba - total == 0`)
@@ -7684,10 +7718,22 @@ public machine test_pass11_call_ensures_sub_positive_twins()
     require_true(run_pass11_call_ensures_sub(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
-machine run_pass11_call_ensures_sub_build(
+machine run_pass11_call_ensures_sub(
+    strict_caller_bound: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass11_call_ensures_sub(@mutable s06_w_prog, strict_caller_bound);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass11_call_ensures_sub(
     program: @mutable |ir|::LoweredProgram,
     strict_caller_bound: bool8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let parts_sym: u32 = 9211u32;
@@ -7855,18 +7901,7 @@ machine run_pass11_call_ensures_sub_build(
             );
         }
     };
-}
-
-machine run_pass11_call_ensures_sub(
-    strict_caller_bound: bool8
-) -> u8
-    crashes? Trap
-    reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    run_pass11_call_ensures_sub_build(@mutable program, strict_caller_bound);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // Twin 5 (P11-5c): caller `EntryRange [0, 16]` + `NotEqual(p, 0)` tightens to `[1, 16]`;
@@ -7884,16 +7919,27 @@ machine run_pass11_ne_tighten(
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    init_test_program(@mutable program);
-    let cp: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_U64, true, false);
-    |ir|::set_local_entry_range(@mutable program, (cp as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 16i128 });
-    let b1: u32 = |ir|::append_block(@mutable program);
-    |ir|::begin_block_insts(@mutable program, b1);
-    let z1: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_run_pass11_ne_tighten(@mutable s06_w_prog, excl_val);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_run_pass11_ne_tighten(
+    program: @mutable |ir|::LoweredProgram,
+    excl_val: i128
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    init_test_program(program);
+    let cp: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(program, (cp as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 16i128 });
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
     _ = |ir|::append_machine(
-        @mutable program,
+        program,
         |ir|::LoweredMachine {
             sym_id: 3411u32,
             spec_id: 3411u32,
@@ -7909,16 +7955,16 @@ machine run_pass11_ne_tighten(
         }
     );
 
-    let p0: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_U64, true, false);
-    |ir|::set_local_entry_range(@mutable program, (p0 as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 16i128 });
-    let b2: u32 = |ir|::append_block(@mutable program);
-    |ir|::begin_block_insts(@mutable program, b2);
-    let pv: u32 = |ir|::append_inst(@mutable program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p0, 0u32, 0u64);
-    let ab: u32 = push_arg(@mutable program, pv);
-    let res: u32 = |ir|::append_inst(@mutable program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3411u32, ab, 1u64);
-    |ir|::set_block_terminator(@mutable program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let p0: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(program, (p0 as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 16i128 });
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let pv: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p0, 0u32, 0u64);
+    let ab: u32 = push_arg(program, pv);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3411u32, ab, 1u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
     let m2: u32 = |ir|::append_machine(
-        @mutable program,
+        program,
         |ir|::LoweredMachine {
             sym_id: 3412u32,
             spec_id: 3412u32,
@@ -7934,7 +7980,7 @@ machine run_pass11_ne_tighten(
         }
     );
     _ = |ir|::append_guard(
-        @mutable program,
+        program,
         |ir|::EntryGuard {
             machine_id: m2,
             carrier: |types|::TYPE_U64,
@@ -7946,9 +7992,7 @@ machine run_pass11_ne_tighten(
         },
         0u32
     );
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    run_checker_kind(program)
 }
 
 // =============================================================================
@@ -7958,8 +8002,8 @@ machine run_pass11_ne_tighten(
 // =============================================================================
 public trait Shard1Pass12Tests {
     machine run()
-        reaches |vm|::OsPageMemory
-        crashes? Trap;
+        crashes? Trap
+        reaches |vm|::OsPageMemory;
 }
 
 public machine test_pass12_const_mod_zero_call_twins()
@@ -8024,12 +8068,26 @@ public machine test_pass12_mut_param_depth2_bool_pfb_twins()
     require_true(check_p12_mut_depth2_pfb(true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
-machine check_p12_const_mod_call_build(
+machine check_p12_const_mod_call(
+    caller_div: i64,
+    add_step: u64,
+    callee_div: i64
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p12_const_mod_call(@mutable s06_w_prog, caller_div, add_step, callee_div);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_check_p12_const_mod_call(
     program: @mutable |ir|::LoweredProgram,
     caller_div: i64,
     add_step: u64,
     callee_div: i64
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
@@ -8116,27 +8174,27 @@ machine check_p12_const_mod_call_build(
     };
     eq2.terms[1] = |ir|::EmbedMonomial { coeff: caller_div, first: empty, second: empty };
     _ = |ir|::append_embed_equation(program, eq2, 0u32);
+    run_checker_kind(program)
 }
 
-machine check_p12_const_mod_call(
-    caller_div: i64,
-    add_step: u64,
-    callee_div: i64
+machine check_p12_established_mod(
+    call_lemma: bool8,
+    want_div: i64
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    check_p12_const_mod_call_build(@mutable program, caller_div, add_step, callee_div);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p12_established_mod(@mutable s06_w_prog, call_lemma, want_div);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
 }
 
-machine check_p12_established_mod_build(
+machine s06_wrap_check_p12_established_mod(
     program: @mutable |ir|::LoweredProgram,
     call_lemma: bool8,
     want_div: i64
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
@@ -8237,25 +8295,25 @@ machine check_p12_established_mod_build(
             ..
         }
     );
+    run_checker_kind(program)
 }
 
-machine check_p12_established_mod(
-    call_lemma: bool8,
-    want_div: i64
+machine check_p12_ensures_mod_mul(
+    bad_add: u64
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    check_p12_established_mod_build(@mutable program, call_lemma, want_div);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p12_ensures_mod_mul(@mutable s06_w_prog, bad_add);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
 }
 
-machine check_p12_ensures_mod_mul_build(
+machine s06_wrap_check_p12_ensures_mod_mul(
     program: @mutable |ir|::LoweredProgram,
     bad_add: u64
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
@@ -8304,24 +8362,25 @@ machine check_p12_ensures_mod_mul_build(
     };
     eq1.terms[1] = |ir|::EmbedMonomial { coeff: 16i64, first: empty, second: empty };
     _ = |ir|::append_embed_equation(program, eq1, 0u32);
+    run_checker_kind(program)
 }
 
-machine check_p12_ensures_mod_mul(
-    bad_add: u64
+machine check_p12_ensures_mod_sub(
+    have_left_mod: bool8
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    check_p12_ensures_mod_mul_build(@mutable program, bad_add);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p12_ensures_mod_sub(@mutable s06_w_prog, have_left_mod);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
 }
 
-machine check_p12_ensures_mod_sub_build(
+machine s06_wrap_check_p12_ensures_mod_sub(
     program: @mutable |ir|::LoweredProgram,
     have_left_mod: bool8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
@@ -8413,24 +8472,25 @@ machine check_p12_ensures_mod_sub_build(
     };
     eq_e.terms[1] = |ir|::EmbedMonomial { coeff: 16i64, first: empty, second: empty };
     _ = |ir|::append_embed_equation(program, eq_e, 0u32);
+    run_checker_kind(program)
 }
 
-machine check_p12_ensures_mod_sub(
-    have_left_mod: bool8
+machine check_p12_ensures_finite_domain(
+    exclude_three: bool8
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    check_p12_ensures_mod_sub_build(@mutable program, have_left_mod);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p12_ensures_finite_domain(@mutable s06_w_prog, exclude_three);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
 }
 
-machine check_p12_ensures_finite_domain_build(
+machine s06_wrap_check_p12_ensures_finite_domain(
     program: @mutable |ir|::LoweredProgram,
     exclude_three: bool8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
@@ -8507,24 +8567,25 @@ machine check_p12_ensures_finite_domain_build(
         second: |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: palign, field: 0u32, .. }
     };
     _ = |ir|::append_embed_equation(program, eq_e, 0u32);
+    run_checker_kind(program)
 }
 
-machine check_p12_ensures_finite_domain(
-    exclude_three: bool8
+machine check_p12_mut_depth2_pfb(
+    mutate_nested_flag: bool8
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    check_p12_ensures_finite_domain_build(@mutable program, exclude_three);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p12_mut_depth2_pfb(@mutable s06_w_prog, mutate_nested_flag);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
 }
 
-machine check_p12_mut_depth2_pfb_build(
+machine s06_wrap_check_p12_mut_depth2_pfb(
     program: @mutable |ir|::LoweredProgram,
     mutate_nested_flag: bool8
-)
+) -> u8
+    crashes? Trap
     reaches |vm|::OsPageMemory {
     init_test_program(program);
     // Inner { checked: bool8 (0), count: u64 (1) }
@@ -8660,16 +8721,2335 @@ machine check_p12_mut_depth2_pfb_build(
     pb_c.offsets[0] = 0u32;
     pb_c.offsets[1] = 0u32;
     _ = |ir|::append_param_field_bound(program, pb_c);
+    run_checker_kind(program)
 }
 
-machine check_p12_mut_depth2_pfb(
-    mutate_nested_flag: bool8
+// =============================================================================
+// Shard 1 Pass 13: fail-closed call-site verification of EntryCondOrder
+// (`found_count == 0 || found_index < count`, `!has_selected || selected_index < rows.length`)
+// =============================================================================
+public trait Shard1Pass13Tests {
+    machine run()
+        crashes? Trap
+        reaches |vm|::OsPageMemory;
+}
+
+public machine test_pass13_entry_cond_order_flag_const_twins()
+    satisfies Shard1Pass13Tests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    // found_count == 0u64 || found_index < count:
+    // passing found_count = 0u64 passes; passing found_count = 1u64 unproved refuses!
+    require_true(check_p13_uint_zero_const(0u64) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p13_uint_zero_const(1u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_pass13_entry_cond_order_branch_order_twins()
+    satisfies Shard1Pass13Tests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    // Inside dominating `idx < count` branch, passing (1u64, idx, count) satisfies strict `<`;
+    // inside `idx <= count` branch (non-strict), strict `<` refuses fail-closed!
+    require_true(check_p13_branch_order(true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p13_branch_order(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_pass13_entry_cond_order_inherit_twins()
+    satisfies Shard1Pass13Tests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    // Recursive call inheriting caller's EntryCondOrder: strict -> strict passes;
+    // non-strict caller -> strict callee refuses fail-closed!
+    require_true(check_p13_inherit(true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p13_inherit(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_pass13_entry_cond_order_bool_flag_twins()
+    satisfies Shard1Pass13Tests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    // !has_selected || selected_index < count:
+    // passing has_selected = false passes; passing has_selected = true unproved refuses!
+    require_true(check_p13_bool_flag(false) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(check_p13_bool_flag(true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine check_p13_uint_zero_const(
+    pass_found_count: u64
 ) -> u8
     crashes? Trap
     reaches |vm|::OsPageMemory {
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
-    check_p12_mut_depth2_pfb_build(@mutable program, mutate_nested_flag);
-    let s06_ret: u8 = run_checker_kind(@program);
-    |ir|::lowered_program_release(move program);
-    s06_ret
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p13_uint_zero_const(@mutable s06_w_prog, pass_found_count);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_check_p13_uint_zero_const(
+    program: @mutable |ir|::LoweredProgram,
+    pass_found_count: u64
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    init_test_program(program);
+    // Callee m1(found_count: u64, found_index: u64, count: u64) requires found_count == 0 || found_index < count
+    let c_fc: u32 = |ir|::append_local(program, 3601u32, |types|::TYPE_U64, true, false);
+    let c_fi: u32 = |ir|::append_local(program, 3602u32, |types|::TYPE_U64, true, false);
+    let c_cnt: u32 = |ir|::append_local(program, 3603u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    let m1: u32 = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3601u32,
+            spec_id: 3601u32,
+            param_start: c_fc -| 1u32,
+            param_count: 3u32,
+            local_start: c_fc -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_entry_cond_order(
+        program,
+        |ir|::EntryCondOrder {
+            owner: (m1 -| 1u32) as u64,
+            flag_local: c_fc,
+            flag_value: false,
+            lower: |ir|::GuardSubject { local: c_fi, field: 0u32, is_length: false },
+            upper: |ir|::GuardSubject { local: c_cnt, field: 0u32, is_length: false },
+            strict: true
+        }
+    );
+
+    // Caller m2(idx: u64, cnt: u64) calls m1(pass_found_count, idx, cnt)
+    let p_idx: u32 = |ir|::append_local(program, 3604u32, |types|::TYPE_U64, true, false);
+    let p_cnt: u32 = |ir|::append_local(program, 3605u32, |types|::TYPE_U64, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_fc: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, pass_found_count);
+    let v_idx: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_idx, 0u32, 0u64);
+    let v_cnt: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_cnt, 0u32, 0u64);
+    let ab: u32 = push_arg(program, v_fc);
+    _ = push_arg(program, v_idx);
+    _ = push_arg(program, v_cnt);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3601u32, ab, 3u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3604u32,
+            spec_id: 3604u32,
+            param_start: p_idx -| 1u32,
+            param_count: 2u32,
+            local_start: p_idx -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p13_branch_order(
+    use_strict_branch: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p13_branch_order(@mutable s06_w_prog, use_strict_branch);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_check_p13_branch_order(
+    program: @mutable |ir|::LoweredProgram,
+    use_strict_branch: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    init_test_program(program);
+    let c_fc: u32 = |ir|::append_local(program, 3611u32, |types|::TYPE_U64, true, false);
+    let c_fi: u32 = |ir|::append_local(program, 3612u32, |types|::TYPE_U64, true, false);
+    let c_cnt: u32 = |ir|::append_local(program, 3613u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    let m1: u32 = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3611u32,
+            spec_id: 3611u32,
+            param_start: c_fc -| 1u32,
+            param_count: 3u32,
+            local_start: c_fc -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_entry_cond_order(
+        program,
+        |ir|::EntryCondOrder {
+            owner: (m1 -| 1u32) as u64,
+            flag_local: c_fc,
+            flag_value: false,
+            lower: |ir|::GuardSubject { local: c_fi, field: 0u32, is_length: false },
+            upper: |ir|::GuardSubject { local: c_cnt, field: 0u32, is_length: false },
+            strict: true
+        }
+    );
+
+    let p_idx: u32 = |ir|::append_local(program, 3614u32, |types|::TYPE_U64, true, false);
+    let p_cnt: u32 = |ir|::append_local(program, 3615u32, |types|::TYPE_U64, true, false);
+    let b_e: u32 = |ir|::append_block(program);
+    let b_t: u32 = |ir|::append_block(program);
+    let b_f: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b_e);
+    let v_idx: u32 = |ir|::append_inst(program, b_e, |ir|::OP_PARAM, |types|::TYPE_U64, p_idx, 0u32, 0u64);
+    let v_cnt: u32 = |ir|::append_inst(program, b_e, |ir|::OP_PARAM, |types|::TYPE_U64, p_cnt, 0u32, 0u64);
+    let cmp_op: u8 = match use_strict_branch {
+        true -> |ir|::OP_LT,
+        false -> |ir|::OP_LE
+    };
+    let cond: u32 = |ir|::append_inst(program, b_e, cmp_op, |types|::TYPE_BOOL, v_idx, v_cnt, 0u64);
+    |ir|::set_block_terminator(program, b_e, |ir|::TERM_BRANCH, cond, 0u32, b_t, b_f);
+
+    |ir|::begin_block_insts(program, b_t);
+    let c1: u32 = |ir|::append_inst(program, b_t, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let ab: u32 = push_arg(program, c1);
+    _ = push_arg(program, v_idx);
+    _ = push_arg(program, v_cnt);
+    let res: u32 = |ir|::append_inst(program, b_t, |ir|::OP_CALL, |types|::TYPE_U64, 3611u32, ab, 3u64);
+    |ir|::set_block_terminator(program, b_t, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_f);
+    let z2: u32 = |ir|::append_inst(program, b_f, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_f, |ir|::TERM_RETURN, z2, 0u32, 0u32, 0u32);
+
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3614u32,
+            spec_id: 3614u32,
+            param_start: p_idx -| 1u32,
+            param_count: 2u32,
+            local_start: p_idx -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b_e,
+            block_start: b_e -| 1u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p13_inherit(
+    caller_strict: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p13_inherit(@mutable s06_w_prog, caller_strict);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_check_p13_inherit(
+    program: @mutable |ir|::LoweredProgram,
+    caller_strict: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    init_test_program(program);
+    let c_fc: u32 = |ir|::append_local(program, 3621u32, |types|::TYPE_U64, true, false);
+    let c_fi: u32 = |ir|::append_local(program, 3622u32, |types|::TYPE_U64, true, false);
+    let c_cnt: u32 = |ir|::append_local(program, 3623u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    let m1: u32 = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3621u32,
+            spec_id: 3621u32,
+            param_start: c_fc -| 1u32,
+            param_count: 3u32,
+            local_start: c_fc -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_entry_cond_order(
+        program,
+        |ir|::EntryCondOrder {
+            owner: (m1 -| 1u32) as u64,
+            flag_local: c_fc,
+            flag_value: false,
+            lower: |ir|::GuardSubject { local: c_fi, field: 0u32, is_length: false },
+            upper: |ir|::GuardSubject { local: c_cnt, field: 0u32, is_length: false },
+            strict: true
+        }
+    );
+
+    let p_fc: u32 = |ir|::append_local(program, 3624u32, |types|::TYPE_U64, true, false);
+    let p_fi: u32 = |ir|::append_local(program, 3625u32, |types|::TYPE_U64, true, false);
+    let p_cnt: u32 = |ir|::append_local(program, 3626u32, |types|::TYPE_U64, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_fc: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_fc, 0u32, 0u64);
+    let v_fi: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_fi, 0u32, 0u64);
+    let v_cnt: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_cnt, 0u32, 0u64);
+    let ab: u32 = push_arg(program, v_fc);
+    _ = push_arg(program, v_fi);
+    _ = push_arg(program, v_cnt);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3621u32, ab, 3u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let m2: u32 = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3624u32,
+            spec_id: 3624u32,
+            param_start: p_fc -| 1u32,
+            param_count: 3u32,
+            local_start: p_fc -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_entry_cond_order(
+        program,
+        |ir|::EntryCondOrder {
+            owner: (m2 -| 1u32) as u64,
+            flag_local: p_fc,
+            flag_value: false,
+            lower: |ir|::GuardSubject { local: p_fi, field: 0u32, is_length: false },
+            upper: |ir|::GuardSubject { local: p_cnt, field: 0u32, is_length: false },
+            strict: caller_strict
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p13_bool_flag(
+    pass_flag: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
+    let s06_w_ret: u8 = s06_wrap_check_p13_bool_flag(@mutable s06_w_prog, pass_flag);
+    |ir|::lowered_program_release(move s06_w_prog);
+    s06_w_ret
+}
+
+machine s06_wrap_check_p13_bool_flag(
+    program: @mutable |ir|::LoweredProgram,
+    pass_flag: bool8
+) -> u8
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    init_test_program(program);
+    let c_fl: u32 = |ir|::append_local(program, 3631u32, |types|::TYPE_BOOL, true, false);
+    let c_idx: u32 = |ir|::append_local(program, 3632u32, |types|::TYPE_U64, true, false);
+    let c_cnt: u32 = |ir|::append_local(program, 3633u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    let m1: u32 = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3631u32,
+            spec_id: 3631u32,
+            param_start: c_fl -| 1u32,
+            param_count: 3u32,
+            local_start: c_fl -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_entry_cond_order(
+        program,
+        |ir|::EntryCondOrder {
+            owner: (m1 -| 1u32) as u64,
+            flag_local: c_fl,
+            flag_value: false,
+            lower: |ir|::GuardSubject { local: c_idx, field: 0u32, is_length: false },
+            upper: |ir|::GuardSubject { local: c_cnt, field: 0u32, is_length: false },
+            strict: true
+        }
+    );
+
+    let p_idx: u32 = |ir|::append_local(program, 3634u32, |types|::TYPE_U64, true, false);
+    let p_cnt: u32 = |ir|::append_local(program, 3635u32, |types|::TYPE_U64, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let fl_u64: u64 = match pass_flag {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let v_fl: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, fl_u64);
+    let v_idx: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_idx, 0u32, 0u64);
+    let v_cnt: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_cnt, 0u32, 0u64);
+    let ab: u32 = push_arg(program, v_fl);
+    _ = push_arg(program, v_idx);
+    _ = push_arg(program, v_cnt);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3631u32, ab, 3u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3634u32,
+            spec_id: 3634u32,
+            param_start: p_idx -| 1u32,
+            param_count: 2u32,
+            local_start: p_idx -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+public trait Shard1Pass14Tests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        // P14-1a: `!use_mask || ac <= 64u64` (const upper bound RBG_KIND_ENTRY_COND_ORDER)
+        require_true(check_p14_cond_const_upper(true, 64u64) == 0u8);
+        require_true(check_p14_cond_const_upper(false, 100u64) == 0u8);
+        require_true(check_p14_cond_const_upper(true, 65u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P14-1b: `locals.length == 0u64 || slots.length > 0u64` (slice-len-zero flag + const lower bound)
+        require_true(check_p14_cond_slice_len_zero(true) == 0u8);
+        require_true(check_p14_cond_slice_len_zero(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P14-2: Disjunctive equality branch narrowing (`valid_radix = r == 2 || 8 || 10 || 16`)
+        require_true(check_p14_eq_disj_range_and_ne(3i128) == 0u8);
+        require_true(check_p14_eq_disj_range_and_ne(10i128) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P14-1c: Caller inheritance for const-bound RBG_KIND_ENTRY_COND_ORDER
+        require_true(check_p14_cond_const_inherit(32u64) == 0u8);
+        require_true(check_p14_cond_const_inherit(128u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    }
+}
+
+machine check_p14_cond_const_upper(
+    pass_flag: bool8,
+    pass_count: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p14_cond_const_upper(@mutable prog, pass_flag, pass_count);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p14_cond_const_upper(
+    program: @mutable |ir|::LoweredProgram,
+    pass_flag: bool8,
+    pass_count: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_flag: u32 = |ir|::append_local(program, 3701u32, |types|::TYPE_BOOL, true, false);
+    let c_ac: u32 = |ir|::append_local(program, 3702u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3701u32,
+            spec_id: 3701u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    let slot: u64 = program.result_bool_guard_count;
+    _ = |ir|::set_result_bool_guards_at(
+        program,
+        slot,
+        |ir|::ResultBoolGuard {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::Ordered {
+                lower: |ir|::GuardSubject { local: c_ac, field: 0u32, is_length: false },
+                upper: |ir|::GuardSubject { .. },
+                upper_prefix: 0u32
+            },
+            strict: false,
+            has_const_bound: true,
+            const_bound: 64u64,
+            row_kind: |ir|::RBG_KIND_ENTRY_COND_ORDER,
+            entry_flag_local: c_flag,
+            entry_flag_value: false,
+            ..
+        }
+    );
+    program.result_bool_guard_count = slot + 1u64;
+
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let fl_u64: u64 = match pass_flag {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let v_fl: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, fl_u64);
+    let v_ac: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, pass_count);
+    let ab: u32 = push_arg(program, v_fl);
+    _ = push_arg(program, v_ac);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3701u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3703u32,
+            spec_id: 3703u32,
+            param_start: 2u32,
+            param_count: 0u32,
+            local_start: 2u32,
+            local_count: 0u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p14_cond_slice_len_zero(
+    guard_branch: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p14_cond_slice_len_zero(@mutable prog, guard_branch);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p14_cond_slice_len_zero(
+    program: @mutable |ir|::LoweredProgram,
+    guard_branch: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let slice_ty: u32 = seed_u8_slice_type(program);
+    let c_locals: u32 = |ir|::append_local(program, 3711u32, slice_ty, true, false);
+    let c_slots: u32 = |ir|::append_local(program, 3712u32, slice_ty, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3711u32,
+            spec_id: 3711u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    let slot: u64 = program.result_bool_guard_count;
+    _ = |ir|::set_result_bool_guards_at(
+        program,
+        slot,
+        |ir|::ResultBoolGuard {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::Ordered {
+                lower: |ir|::GuardSubject { .. },
+                upper: |ir|::GuardSubject { local: c_slots, field: 0u32, is_length: true },
+                upper_prefix: 0u32
+            },
+            strict: true,
+            has_const_bound: true,
+            const_bound: 0u64,
+            row_kind: |ir|::RBG_KIND_ENTRY_COND_ORDER,
+            entry_flag_local: c_locals,
+            entry_flag_value: false,
+            ..
+        }
+    );
+    program.result_bool_guard_count = slot + 1u64;
+
+    let p_locals: u32 = |ir|::append_local(program, 3713u32, slice_ty, true, false);
+    let p_slots: u32 = |ir|::append_local(program, 3714u32, slice_ty, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    let b_call: u32 = |ir|::append_block(program);
+    let b_else: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_loc: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, slice_ty, p_locals, 0u32, 0u64);
+    let v_sl: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, slice_ty, p_slots, 0u32, 0u64);
+    let v_len: u32 = |ir|::append_inst(program, b2, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_loc, 0u32, 0u64);
+    let v_zero: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let v_cmp: u32 = match guard_branch {
+        true -> |ir|::append_inst(program, b2, |ir|::OP_EQ, |types|::TYPE_BOOL, v_len, v_zero, 0u64),
+        false -> |ir|::append_inst(program, b2, |ir|::OP_GT, |types|::TYPE_BOOL, v_len, v_zero, 0u64)
+    };
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, v_cmp, 0u32, b_call, b_else);
+
+    |ir|::begin_block_insts(program, b_call);
+    let ab: u32 = push_arg(program, v_loc);
+    _ = push_arg(program, v_sl);
+    let res: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 3711u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_else);
+    let z2: u32 = |ir|::append_inst(program, b_else, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_else, |ir|::TERM_RETURN, z2, 0u32, 0u32, 0u32);
+
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3713u32,
+            spec_id: 3713u32,
+            param_start: p_locals -| 1u32,
+            param_count: 2u32,
+            local_start: p_locals -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p14_eq_disj_range_and_ne(
+    excluded_val: i128
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p14_eq_disj_range_and_ne(@mutable prog, excluded_val);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p14_eq_disj_range_and_ne(
+    program: @mutable |ir|::LoweredProgram,
+    excluded_val: i128
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_radix: u32 = |ir|::append_local(program, 3721u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(program, (c_radix as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 2i128, maximum: 16i128 });
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3721u32,
+            spec_id: 3721u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_guard(
+        program,
+        |ir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::NotEqual {
+                subject: |ir|::GuardSubject { local: c_radix, field: 0u32, is_length: false },
+                value: excluded_val
+            }
+        },
+        3721u32
+    );
+
+    let p_r: u32 = |ir|::append_local(program, 3722u32, |types|::TYPE_U8, true, false);
+    let p_large: u32 = |ir|::append_local(program, 3723u32, |types|::TYPE_BOOL, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    let b_ret0: u32 = |ir|::append_block(program);
+    let b_call: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_r: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U8, p_r, 0u32, 0u64);
+    let v_large: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_BOOL, p_large, 0u32, 0u64);
+    let c2: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 2u64);
+    let c8: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 8u64);
+    let c10: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 10u64);
+    let c16: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 16u64);
+    let eq2: u32 = |ir|::append_inst(program, b2, |ir|::OP_EQ, |types|::TYPE_BOOL, v_r, c2, 0u64);
+    let eq8: u32 = |ir|::append_inst(program, b2, |ir|::OP_EQ, |types|::TYPE_BOOL, v_r, c8, 0u64);
+    let eq10: u32 = |ir|::append_inst(program, b2, |ir|::OP_EQ, |types|::TYPE_BOOL, v_r, c10, 0u64);
+    let eq16: u32 = |ir|::append_inst(program, b2, |ir|::OP_EQ, |types|::TYPE_BOOL, v_r, c16, 0u64);
+    let or1: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOG_OR, |types|::TYPE_BOOL, eq2, eq8, 0u64);
+    let or2: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOG_OR, |types|::TYPE_BOOL, or1, eq10, 0u64);
+    let valid: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOG_OR, |types|::TYPE_BOOL, or2, eq16, 0u64);
+    let not_valid: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOG_NOT, |types|::TYPE_BOOL, valid, 0u32, 0u64);
+    let bad: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOG_OR, |types|::TYPE_BOOL, v_large, not_valid, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, bad, 0u32, b_ret0, b_call);
+
+    |ir|::begin_block_insts(program, b_ret0);
+    let z2: u32 = |ir|::append_inst(program, b_ret0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_ret0, |ir|::TERM_RETURN, z2, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_call);
+    let v_r64: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CAST, |types|::TYPE_U64, v_r, 0u32, 0u64);
+    let ab: u32 = push_arg(program, v_r64);
+    let res: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 3721u32, ab, 1u64);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3722u32,
+            spec_id: 3722u32,
+            param_start: p_r -| 1u32,
+            param_count: 2u32,
+            local_start: p_r -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p14_cond_const_inherit(
+    caller_bound: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p14_cond_const_inherit(@mutable prog, caller_bound);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p14_cond_const_inherit(
+    program: @mutable |ir|::LoweredProgram,
+    caller_bound: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_flag: u32 = |ir|::append_local(program, 3731u32, |types|::TYPE_BOOL, true, false);
+    let c_ac: u32 = |ir|::append_local(program, 3732u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3731u32,
+            spec_id: 3731u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    let s0: u64 = program.result_bool_guard_count;
+    _ = |ir|::set_result_bool_guards_at(
+        program,
+        s0,
+        |ir|::ResultBoolGuard {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::Ordered {
+                lower: |ir|::GuardSubject { local: c_ac, field: 0u32, is_length: false },
+                upper: |ir|::GuardSubject { .. },
+                upper_prefix: 0u32
+            },
+            strict: false,
+            has_const_bound: true,
+            const_bound: 64u64,
+            row_kind: |ir|::RBG_KIND_ENTRY_COND_ORDER,
+            entry_flag_local: c_flag,
+            entry_flag_value: false,
+            ..
+        }
+    );
+    program.result_bool_guard_count = s0 + 1u64;
+
+    let p_flag: u32 = |ir|::append_local(program, 3733u32, |types|::TYPE_BOOL, true, false);
+    let p_ac: u32 = |ir|::append_local(program, 3734u32, |types|::TYPE_U64, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_fl: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_BOOL, p_flag, 0u32, 0u64);
+    let v_ac: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_ac, 0u32, 0u64);
+    let ab: u32 = push_arg(program, v_fl);
+    _ = push_arg(program, v_ac);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3731u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3733u32,
+            spec_id: 3733u32,
+            param_start: p_flag -| 1u32,
+            param_count: 2u32,
+            local_start: p_flag -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    let s1: u64 = program.result_bool_guard_count;
+    _ = |ir|::set_result_bool_guards_at(
+        program,
+        s1,
+        |ir|::ResultBoolGuard {
+            owner: 1u64,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::Ordered {
+                lower: |ir|::GuardSubject { local: p_ac, field: 0u32, is_length: false },
+                upper: |ir|::GuardSubject { .. },
+                upper_prefix: 0u32
+            },
+            strict: false,
+            has_const_bound: true,
+            const_bound: caller_bound,
+            row_kind: |ir|::RBG_KIND_ENTRY_COND_ORDER,
+            entry_flag_local: p_flag,
+            entry_flag_value: false,
+            ..
+        }
+    );
+    program.result_bool_guard_count = s1 + 1u64;
+    run_checker_kind(program)
+}
+
+public trait Shard1Pass15Tests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        // P15-3a: `(idx & mask) < slots.length` when `mask == slots.length - 1` (positive) vs `mask == slots.length` (negative)
+        require_true(check_p15_bit_and_lt_len(true) == 0u8);
+        require_true(check_p15_bit_and_lt_len(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P15-3b: `(x & mask) <= mask` (positive) vs `(x | mask) <= mask` (negative)
+        require_true(check_p15_bit_and_le_mask(true) == 0u8);
+        require_true(check_p15_bit_and_le_mask(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P15-4: Unsigned `OP_SHR` and `OP_DIV` interval bounds on EntryRange [0, 31]
+        require_true(check_p15_shr_div_range(false, 3u64) == 0u8);
+        require_true(check_p15_shr_div_range(false, 2u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+        require_true(check_p15_shr_div_range(true, 9u64) == 0u8);
+        require_true(check_p15_shr_div_range(true, 7u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P15-1 + P15-5: Mixed-width unsigned ScalarGuard::Ordered `(exact_count as u64) <= cursor`
+        require_true(check_p15_widened_ordered(true) == 0u8);
+        require_true(check_p15_widened_ordered(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P15-2: Conditional equality (`!use_keep || a.length == b.length`) via paired RBG_KIND_ENTRY_COND_ORDER rows
+        require_true(check_p15_cond_eq_disj(true) == 0u8);
+        require_true(check_p15_cond_eq_disj(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    }
+}
+
+machine check_p15_bit_and_lt_len(
+    sub_one: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p15_bit_and_lt_len(@mutable prog, sub_one);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p15_bit_and_lt_len(
+    program: @mutable |ir|::LoweredProgram,
+    sub_one: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let slice_ty: u32 = seed_u8_slice_type(program);
+    let c_slot: u32 = |ir|::append_local(program, 3801u32, |types|::TYPE_U64, true, false);
+    let c_arr: u32 = |ir|::append_local(program, 3802u32, slice_ty, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3801u32,
+            spec_id: 3801u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            left: c_slot,
+            right: c_arr,
+            left_length: false,
+            right_length: true,
+            relation: |ir|::ParameterRelation::Less
+        },
+        3801u32
+    );
+
+    let p_idx: u32 = |ir|::append_local(program, 3803u32, |types|::TYPE_U64, true, false);
+    let p_arr: u32 = |ir|::append_local(program, 3804u32, slice_ty, true, false);
+    |ir|::set_local_entry_range(program, (p_arr as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 1024i128 });
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_idx: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_idx, 0u32, 0u64);
+    let v_arr: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, slice_ty, p_arr, 0u32, 0u64);
+    let v_len: u32 = |ir|::append_inst(program, b2, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_arr, 0u32, 0u64);
+    let v_one: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let v_mask: u32 = match sub_one {
+        true -> |ir|::append_inst(program, b2, |ir|::OP_SUB, |types|::TYPE_U64, v_len, v_one, 0u64),
+        false -> v_len
+    };
+    let v_slot: u32 = |ir|::append_inst(program, b2, |ir|::OP_BIT_AND, |types|::TYPE_U64, v_idx, v_mask, 0u64);
+    let ab: u32 = push_arg(program, v_slot);
+    _ = push_arg(program, v_arr);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3801u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3803u32,
+            spec_id: 3803u32,
+            param_start: p_idx -| 1u32,
+            param_count: 2u32,
+            local_start: p_idx -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p15_bit_and_le_mask(
+    use_and: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p15_bit_and_le_mask(@mutable prog, use_and);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p15_bit_and_le_mask(
+    program: @mutable |ir|::LoweredProgram,
+    use_and: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_a: u32 = |ir|::append_local(program, 3811u32, |types|::TYPE_U64, true, false);
+    let c_b: u32 = |ir|::append_local(program, 3812u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3811u32,
+            spec_id: 3811u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            left: c_a,
+            right: c_b,
+            left_length: false,
+            right_length: false,
+            relation: |ir|::ParameterRelation::LessOrEqual
+        },
+        3811u32
+    );
+
+    let p_x: u32 = |ir|::append_local(program, 3813u32, |types|::TYPE_U64, true, false);
+    let p_m: u32 = |ir|::append_local(program, 3814u32, |types|::TYPE_U64, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_x: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_x, 0u32, 0u64);
+    let v_m: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_m, 0u32, 0u64);
+    let op: u8 = match use_and {
+        true -> |ir|::OP_BIT_AND,
+        false -> |ir|::OP_BIT_OR
+    };
+    let v_masked: u32 = |ir|::append_inst(program, b2, op, |types|::TYPE_U64, v_x, v_m, 0u64);
+    let ab: u32 = push_arg(program, v_masked);
+    _ = push_arg(program, v_m);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3811u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3813u32,
+            spec_id: 3813u32,
+            param_start: p_x -| 1u32,
+            param_count: 2u32,
+            local_start: p_x -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p15_shr_div_range(
+    use_div: bool8,
+    rhs_const: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p15_shr_div_range(@mutable prog, use_div, rhs_const);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p15_shr_div_range(
+    program: @mutable |ir|::LoweredProgram,
+    use_div: bool8,
+    rhs_const: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_x: u32 = |ir|::append_local(program, 3821u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(program, (c_x as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 31i128 });
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3821u32,
+            spec_id: 3821u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+
+    let p_b: u32 = |ir|::append_local(program, 3822u32, |types|::TYPE_U8, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_b: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U8, p_b, 0u32, 0u64);
+    let v_u64: u32 = |ir|::append_inst(program, b2, |ir|::OP_CAST, |types|::TYPE_U64, v_b, 0u32, 0u64);
+    let v_rhs: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, rhs_const);
+    let op: u8 = match use_div {
+        true -> |ir|::OP_DIV,
+        false -> |ir|::OP_SHR
+    };
+    let v_out: u32 = |ir|::append_inst(program, b2, op, |types|::TYPE_U64, v_u64, v_rhs, 0u64);
+    let ab: u32 = push_arg(program, v_out);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3821u32, ab, 1u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3822u32,
+            spec_id: 3822u32,
+            param_start: p_b -| 1u32,
+            param_count: 1u32,
+            local_start: p_b -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p15_widened_ordered(
+    branch_proves: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p15_widened_ordered(@mutable prog, branch_proves);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p15_widened_ordered(
+    program: @mutable |ir|::LoweredProgram,
+    branch_proves: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_exact: u32 = |ir|::append_local(program, 3831u32, |types|::TYPE_U32, true, false);
+    let c_cursor: u32 = |ir|::append_local(program, 3832u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3831u32,
+            spec_id: 3831u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_guard(
+        program,
+        |ir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::Ordered {
+                lower: |ir|::GuardSubject { local: c_exact, field: 0u32, is_length: false },
+                upper: |ir|::GuardSubject { local: c_cursor, field: 0u32, is_length: false },
+                upper_prefix: 0u32
+            }
+        },
+        3831u32
+    );
+
+    let p_ex: u32 = |ir|::append_local(program, 3833u32, |types|::TYPE_U32, true, false);
+    let p_cur: u32 = |ir|::append_local(program, 3834u32, |types|::TYPE_U64, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    let b_call: u32 = |ir|::append_block(program);
+    let b_else: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_ex: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U32, p_ex, 0u32, 0u64);
+    let v_cur: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_cur, 0u32, 0u64);
+    let v_ex64: u32 = |ir|::append_inst(program, b2, |ir|::OP_CAST, |types|::TYPE_U64, v_ex, 0u32, 0u64);
+    let cmp_op: u8 = match branch_proves {
+        true -> |ir|::OP_LE,
+        false -> |ir|::OP_GT
+    };
+    let v_cmp: u32 = |ir|::append_inst(program, b2, cmp_op, |types|::TYPE_BOOL, v_ex64, v_cur, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, v_cmp, 0u32, b_call, b_else);
+
+    |ir|::begin_block_insts(program, b_call);
+    let ab: u32 = push_arg(program, v_ex);
+    _ = push_arg(program, v_cur);
+    let res: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 3831u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_else);
+    let z2: u32 = |ir|::append_inst(program, b_else, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_else, |ir|::TERM_RETURN, z2, 0u32, 0u32, 0u32);
+
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3833u32,
+            spec_id: 3833u32,
+            param_start: p_ex -| 1u32,
+            param_count: 2u32,
+            local_start: p_ex -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p15_cond_eq_disj(
+    exact_eq: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p15_cond_eq_disj(@mutable prog, exact_eq);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p15_cond_eq_disj(
+    program: @mutable |ir|::LoweredProgram,
+    exact_eq: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let slice_ty: u32 = seed_u8_slice_type(program);
+    let c_keep: u32 = |ir|::append_local(program, 3841u32, |types|::TYPE_BOOL, true, false);
+    let c_a: u32 = |ir|::append_local(program, 3842u32, slice_ty, true, false);
+    let c_b: u32 = |ir|::append_local(program, 3843u32, slice_ty, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3841u32,
+            spec_id: 3841u32,
+            param_start: 0u32,
+            param_count: 3u32,
+            local_start: 0u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_entry_cond_order(
+        program,
+        |ir|::EntryCondOrder {
+            owner: 0u64,
+            flag_local: c_keep,
+            flag_value: false,
+            lower: |ir|::GuardSubject { local: c_a, field: 0u32, is_length: true },
+            upper: |ir|::GuardSubject { local: c_b, field: 0u32, is_length: true },
+            strict: false
+        }
+    );
+    _ = |ir|::append_entry_cond_order(
+        program,
+        |ir|::EntryCondOrder {
+            owner: 0u64,
+            flag_local: c_keep,
+            flag_value: false,
+            lower: |ir|::GuardSubject { local: c_b, field: 0u32, is_length: true },
+            upper: |ir|::GuardSubject { local: c_a, field: 0u32, is_length: true },
+            strict: false
+        }
+    );
+
+    let p_a: u32 = |ir|::append_local(program, 3844u32, slice_ty, true, false);
+    let p_b: u32 = |ir|::append_local(program, 3845u32, slice_ty, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    let b_call: u32 = |ir|::append_block(program);
+    let b_else: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_a: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, slice_ty, p_a, 0u32, 0u64);
+    let v_b: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, slice_ty, p_b, 0u32, 0u64);
+    let v_la: u32 = |ir|::append_inst(program, b2, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_a, 0u32, 0u64);
+    let v_lb: u32 = |ir|::append_inst(program, b2, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_b, 0u32, 0u64);
+    let cmp_op: u8 = match exact_eq {
+        true -> |ir|::OP_EQ,
+        false -> |ir|::OP_LE
+    };
+    let v_cmp: u32 = |ir|::append_inst(program, b2, cmp_op, |types|::TYPE_BOOL, v_la, v_lb, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, v_cmp, 0u32, b_call, b_else);
+
+    |ir|::begin_block_insts(program, b_call);
+    let v_keep: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    let ab: u32 = push_arg(program, v_keep);
+    _ = push_arg(program, v_a);
+    _ = push_arg(program, v_b);
+    let res: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 3841u32, ab, 3u64);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_else);
+    let z2: u32 = |ir|::append_inst(program, b_else, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_else, |ir|::TERM_RETURN, z2, 0u32, 0u32, 0u32);
+
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3844u32,
+            spec_id: 3844u32,
+            param_start: p_a -| 1u32,
+            param_count: 2u32,
+            local_start: p_a -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+public trait Shard1Pass16Tests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        // P16-1: Mixed-width unsigned ScalarGuard::SubConstUpper (`du < (radix as u64)`)
+        require_true(check_p16_widened_sub_const_upper(true) == 0u8);
+        require_true(check_p16_widened_sub_const_upper(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P16-2: Mixed-width unsigned ScalarGuard::LengthBound (`(idx as u64) < slice.length`)
+        require_true(check_p16_widened_length_bound(true) == 0u8);
+        require_true(check_p16_widened_length_bound(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P16-3a: Unsigned `OP_MOD` monotone `< slots.length` (`hash % cap < slots.length` when `cap <= slots.length`)
+        require_true(check_p16_mod_lt_len(true) == 0u8);
+        require_true(check_p16_mod_lt_len(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P16-3b: Unsigned `OP_SUB` monotone `a - b < a` (exact `b >= 1`) vs saturating/zero `b`
+        require_true(check_p16_sub_lt_self(1u64) == 0u8);
+        require_true(check_p16_sub_lt_self(0u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P16-4: Right-hand exact unsigned `OP_ADD(a, b)` monotone (`a <= a + b`, `a < a + b` when `b >= 1`)
+        require_true(check_p16_le_right_add(true) == 0u8);
+        require_true(check_p16_le_right_add(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    }
+}
+
+machine check_p16_widened_sub_const_upper(
+    strict_branch: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p16_widened_sub_const_upper(@mutable prog, strict_branch);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p16_widened_sub_const_upper(
+    program: @mutable |ir|::LoweredProgram,
+    strict_branch: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_du: u32 = |ir|::append_local(program, 3901u32, |types|::TYPE_U64, true, false);
+    let c_radix: u32 = |ir|::append_local(program, 3902u32, |types|::TYPE_U8, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3901u32,
+            spec_id: 3901u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_guard(
+        program,
+        |ir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::SubConstUpper {
+                value: |ir|::GuardSubject { local: c_du, field: 0u32, is_length: false },
+                upper: |ir|::GuardSubject { local: c_radix, field: 0u32, is_length: false },
+                delta: 1u64
+            }
+        },
+        3901u32
+    );
+
+    let p_du: u32 = |ir|::append_local(program, 3903u32, |types|::TYPE_U64, true, false);
+    let p_rad: u32 = |ir|::append_local(program, 3904u32, |types|::TYPE_U8, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    let b_call: u32 = |ir|::append_block(program);
+    let b_else: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_du: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_du, 0u32, 0u64);
+    let v_rad: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U8, p_rad, 0u32, 0u64);
+    let v_rad64: u32 = |ir|::append_inst(program, b2, |ir|::OP_CAST, |types|::TYPE_U64, v_rad, 0u32, 0u64);
+    let cmp_op: u8 = match strict_branch {
+        true -> |ir|::OP_LT,
+        false -> |ir|::OP_LE
+    };
+    let v_cmp: u32 = |ir|::append_inst(program, b2, cmp_op, |types|::TYPE_BOOL, v_du, v_rad64, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, v_cmp, 0u32, b_call, b_else);
+
+    |ir|::begin_block_insts(program, b_call);
+    let ab: u32 = push_arg(program, v_du);
+    _ = push_arg(program, v_rad);
+    let res: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 3901u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_else);
+    let z2: u32 = |ir|::append_inst(program, b_else, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_else, |ir|::TERM_RETURN, z2, 0u32, 0u32, 0u32);
+
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3903u32,
+            spec_id: 3903u32,
+            param_start: p_du -| 1u32,
+            param_count: 2u32,
+            local_start: p_du -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p16_widened_length_bound(
+    strict_branch: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p16_widened_length_bound(@mutable prog, strict_branch);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p16_widened_length_bound(
+    program: @mutable |ir|::LoweredProgram,
+    strict_branch: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let slice_ty: u32 = seed_u8_slice_type(program);
+    let c_idx: u32 = |ir|::append_local(program, 3911u32, |types|::TYPE_U32, true, false);
+    let c_sl: u32 = |ir|::append_local(program, 3912u32, slice_ty, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3911u32,
+            spec_id: 3911u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_guard(
+        program,
+        |ir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::LengthBound {
+                value: |ir|::GuardSubject { local: c_idx, field: 0u32, is_length: false },
+                collection: |ir|::GuardSubject { local: c_sl, field: 0u32, is_length: false },
+                strict: true
+            }
+        },
+        3911u32
+    );
+
+    let p_idx: u32 = |ir|::append_local(program, 3913u32, |types|::TYPE_U32, true, false);
+    let p_sl: u32 = |ir|::append_local(program, 3914u32, slice_ty, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    let b_call: u32 = |ir|::append_block(program);
+    let b_else: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_idx: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U32, p_idx, 0u32, 0u64);
+    let v_sl: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, slice_ty, p_sl, 0u32, 0u64);
+    let v_idx64: u32 = |ir|::append_inst(program, b2, |ir|::OP_CAST, |types|::TYPE_U64, v_idx, 0u32, 0u64);
+    let v_len: u32 = |ir|::append_inst(program, b2, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_sl, 0u32, 0u64);
+    let cmp_op: u8 = match strict_branch {
+        true -> |ir|::OP_LT,
+        false -> |ir|::OP_LE
+    };
+    let v_cmp: u32 = |ir|::append_inst(program, b2, cmp_op, |types|::TYPE_BOOL, v_idx64, v_len, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, v_cmp, 0u32, b_call, b_else);
+
+    |ir|::begin_block_insts(program, b_call);
+    let ab: u32 = push_arg(program, v_idx);
+    _ = push_arg(program, v_sl);
+    let res: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 3911u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_else);
+    let z2: u32 = |ir|::append_inst(program, b_else, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_else, |ir|::TERM_RETURN, z2, 0u32, 0u32, 0u32);
+
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3913u32,
+            spec_id: 3913u32,
+            param_start: p_idx -| 1u32,
+            param_count: 2u32,
+            local_start: p_idx -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p16_mod_lt_len(
+    cap_le_len: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p16_mod_lt_len(@mutable prog, cap_le_len);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p16_mod_lt_len(
+    program: @mutable |ir|::LoweredProgram,
+    cap_le_len: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let slice_ty: u32 = seed_u8_slice_type(program);
+    let c_slot: u32 = |ir|::append_local(program, 3921u32, |types|::TYPE_U64, true, false);
+    let c_arr: u32 = |ir|::append_local(program, 3922u32, slice_ty, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3921u32,
+            spec_id: 3921u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            left: c_slot,
+            right: c_arr,
+            left_length: false,
+            right_length: true,
+            relation: |ir|::ParameterRelation::Less
+        },
+        3921u32
+    );
+
+    let p_h: u32 = |ir|::append_local(program, 3923u32, |types|::TYPE_U64, true, false);
+    let p_cap: u32 = |ir|::append_local(program, 3924u32, |types|::TYPE_U64, true, false);
+    let p_arr: u32 = |ir|::append_local(program, 3925u32, slice_ty, true, false);
+    |ir|::set_local_entry_range(program, (p_cap as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 1024i128 });
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_h: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_h, 0u32, 0u64);
+    let v_cap: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_cap, 0u32, 0u64);
+    let v_arr: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, slice_ty, p_arr, 0u32, 0u64);
+    let v_slot: u32 = |ir|::append_inst(program, b2, |ir|::OP_MOD, |types|::TYPE_U64, v_h, v_cap, 0u64);
+    let ab: u32 = push_arg(program, v_slot);
+    _ = push_arg(program, v_arr);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3921u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3923u32,
+            spec_id: 3923u32,
+            param_start: p_h -| 1u32,
+            param_count: 3u32,
+            local_start: p_h -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    match cap_le_len {
+        true -> {
+            _ = |ir|::append_comparison(
+                program,
+                |ir|::ParameterComparison {
+                    owner: 1u64,
+                    carrier: |types|::TYPE_U64,
+                    left: p_cap,
+                    right: p_arr,
+                    left_length: false,
+                    right_length: true,
+                    relation: |ir|::ParameterRelation::LessOrEqual
+                },
+                3923u32
+            );
+        },
+        false -> {}
+    };
+    run_checker_kind(program)
+}
+
+machine check_p16_sub_lt_self(
+    delta_const: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p16_sub_lt_self(@mutable prog, delta_const);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p16_sub_lt_self(
+    program: @mutable |ir|::LoweredProgram,
+    delta_const: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_a: u32 = |ir|::append_local(program, 3931u32, |types|::TYPE_U64, true, false);
+    let c_b: u32 = |ir|::append_local(program, 3932u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3931u32,
+            spec_id: 3931u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            left: c_a,
+            right: c_b,
+            left_length: false,
+            right_length: false,
+            relation: |ir|::ParameterRelation::Less
+        },
+        3931u32
+    );
+
+    let p_n: u32 = |ir|::append_local(program, 3933u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(program, (p_n as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 1000i128 });
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_n: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_n, 0u32, 0u64);
+    let v_d: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, delta_const);
+    let v_sub: u32 = |ir|::append_inst(program, b2, |ir|::OP_SUB, |types|::TYPE_U64, v_n, v_d, 0u64);
+    let ab: u32 = push_arg(program, v_sub);
+    _ = push_arg(program, v_n);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3931u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3933u32,
+            spec_id: 3933u32,
+            param_start: p_n -| 1u32,
+            param_count: 1u32,
+            local_start: p_n -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p16_le_right_add(
+    use_add: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p16_le_right_add(@mutable prog, use_add);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p16_le_right_add(
+    program: @mutable |ir|::LoweredProgram,
+    use_add: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_a: u32 = |ir|::append_local(program, 3941u32, |types|::TYPE_U64, true, false);
+    let c_b: u32 = |ir|::append_local(program, 3942u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3941u32,
+            spec_id: 3941u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            left: c_a,
+            right: c_b,
+            left_length: false,
+            right_length: false,
+            relation: |ir|::ParameterRelation::LessOrEqual
+        },
+        3941u32
+    );
+
+    let p_pos: u32 = |ir|::append_local(program, 3943u32, |types|::TYPE_U64, true, false);
+    let p_cnt: u32 = |ir|::append_local(program, 3944u32, |types|::TYPE_U64, true, false);
+    |ir|::set_local_entry_range(program, (p_pos as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 1000i128 });
+    |ir|::set_local_entry_range(program, (p_cnt as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 1000i128 });
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_pos: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_pos, 0u32, 0u64);
+    let v_cnt: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_cnt, 0u32, 0u64);
+    let v_rhs: u32 = match use_add {
+        true -> |ir|::append_inst(program, b2, |ir|::OP_ADD, |types|::TYPE_U64, v_pos, v_cnt, 0u64),
+        false -> v_cnt
+    };
+    let ab: u32 = push_arg(program, v_pos);
+    _ = push_arg(program, v_rhs);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 3941u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 3943u32,
+            spec_id: 3943u32,
+            param_start: p_pos -| 1u32,
+            param_count: 2u32,
+            local_start: p_pos -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+public trait Shard1Pass17Tests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        // P17-4: Compound dominating branch (`if flag && a == b`) for ParameterRelation::Equal
+        require_true(check_p17_conj_branch_eq(true) == 0u8);
+        require_true(check_p17_conj_branch_eq(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P17-5: Transitive equality bridging (`cap == slots.length && idx < cap => idx < slots.length`)
+        require_true(check_p17_eq_bridge(true) == 0u8);
+        require_true(check_p17_eq_bridge(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P17-3: Parameterized EnsuresFieldBound (`ensures result.count <= limit` with `limit <= 32`) -> PFB `<= 64`
+        require_true(check_p17_param_ensures_pfb(32u64) == 0u8);
+        require_true(check_p17_param_ensures_pfb(100u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+        // P17-2: `pfb_last_field_write_in_block` using `scalar_range_extra_holds` (`state.count = b >> 3 <= 31`)
+        require_true(check_p17_field_write_shr(3u64) == 0u8);
+        require_true(check_p17_field_write_shr(2u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    }
+}
+
+machine check_p17_conj_branch_eq(
+    use_eq: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p17_conj_branch_eq(@mutable prog, use_eq);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p17_conj_branch_eq(
+    program: @mutable |ir|::LoweredProgram,
+    use_eq: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let c_a: u32 = |ir|::append_local(program, 4001u32, |types|::TYPE_U64, true, false);
+    let c_b: u32 = |ir|::append_local(program, 4002u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 4001u32,
+            spec_id: 4001u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            left: c_a,
+            right: c_b,
+            left_length: false,
+            right_length: false,
+            relation: |ir|::ParameterRelation::Equal
+        },
+        4001u32
+    );
+
+    let p_ok: u32 = |ir|::append_local(program, 4003u32, |types|::TYPE_BOOL, true, false);
+    let p_a: u32 = |ir|::append_local(program, 4004u32, |types|::TYPE_U64, true, false);
+    let p_b: u32 = |ir|::append_local(program, 4005u32, |types|::TYPE_U64, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    let b_call: u32 = |ir|::append_block(program);
+    let b_else: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_ok: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_BOOL, p_ok, 0u32, 0u64);
+    let v_a: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_a, 0u32, 0u64);
+    let v_b: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_b, 0u32, 0u64);
+    let cmp_op: u8 = match use_eq {
+        true -> |ir|::OP_EQ,
+        false -> |ir|::OP_LE
+    };
+    let v_cmp: u32 = |ir|::append_inst(program, b2, cmp_op, |types|::TYPE_BOOL, v_a, v_b, 0u64);
+    let v_and: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOG_AND, |types|::TYPE_BOOL, v_ok, v_cmp, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, v_and, 0u32, b_call, b_else);
+
+    |ir|::begin_block_insts(program, b_call);
+    let ab: u32 = push_arg(program, v_a);
+    _ = push_arg(program, v_b);
+    let res: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 4001u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_else);
+    let z2: u32 = |ir|::append_inst(program, b_else, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_else, |ir|::TERM_RETURN, z2, 0u32, 0u32, 0u32);
+
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 4003u32,
+            spec_id: 4003u32,
+            param_start: p_ok -| 1u32,
+            param_count: 3u32,
+            local_start: p_ok -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p17_eq_bridge(
+    include_eq: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p17_eq_bridge(@mutable prog, include_eq);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p17_eq_bridge(
+    program: @mutable |ir|::LoweredProgram,
+    include_eq: bool8
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let slice_ty: u32 = seed_u8_slice_type(program);
+    let c_idx: u32 = |ir|::append_local(program, 4011u32, |types|::TYPE_U64, true, false);
+    let c_sl: u32 = |ir|::append_local(program, 4012u32, slice_ty, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 4011u32,
+            spec_id: 4011u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            owner: 0u64,
+            carrier: |types|::TYPE_U64,
+            left: c_idx,
+            right: c_sl,
+            left_length: false,
+            right_length: true,
+            relation: |ir|::ParameterRelation::Less
+        },
+        4011u32
+    );
+
+    let p_idx: u32 = |ir|::append_local(program, 4013u32, |types|::TYPE_U64, true, false);
+    let p_cap: u32 = |ir|::append_local(program, 4014u32, |types|::TYPE_U64, true, false);
+    let p_sl: u32 = |ir|::append_local(program, 4015u32, slice_ty, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_idx: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, p_idx, 0u32, 0u64);
+    let v_sl: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, slice_ty, p_sl, 0u32, 0u64);
+    let ab: u32 = push_arg(program, v_idx);
+    _ = push_arg(program, v_sl);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 4011u32, ab, 2u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 4013u32,
+            spec_id: 4013u32,
+            param_start: p_idx -| 1u32,
+            param_count: 3u32,
+            local_start: p_idx -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            owner: 1u64,
+            carrier: |types|::TYPE_U64,
+            left: p_idx,
+            right: p_cap,
+            left_length: false,
+            right_length: false,
+            relation: |ir|::ParameterRelation::Less
+        },
+        4013u32
+    );
+    match include_eq {
+        true -> {
+            _ = |ir|::append_comparison(
+                program,
+                |ir|::ParameterComparison {
+                    owner: 1u64,
+                    carrier: |types|::TYPE_U64,
+                    left: p_cap,
+                    right: p_sl,
+                    left_length: false,
+                    right_length: true,
+                    relation: |ir|::ParameterRelation::Equal
+                },
+                4013u32
+            );
+        },
+        false -> {}
+    };
+    run_checker_kind(program)
+}
+
+machine check_p17_param_ensures_pfb(
+    limit_val: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p17_param_ensures_pfb(@mutable prog, limit_val);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p17_param_ensures_pfb(
+    program: @mutable |ir|::LoweredProgram,
+    limit_val: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let rec_ty: u32 = |types|::intern(@mutable program.types.pool, |types|::TY_KIND_RECORD, 4020u32, 0u32);
+    _ = |types|::set_sym_type_at(@mutable program.types, 4020u64 - 1u64, rec_ty);
+    let f_idx: u64 = program.field_count;
+    _ = |ir|::set_fields_at(program, f_idx, |ir|::LoweredField { owner_sym: 4020u32, field_sym: 4029u32, type_id: |types|::TYPE_U64, offset: 0u32,.. });
+    program.field_count = f_idx + 1u64;
+
+    // Machine 0: `make(limit: u64) -> Rec` ensures `result.count <= limit`
+    let m0_lim: u32 = |ir|::append_local(program, 4021u32, |types|::TYPE_U64, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b0);
+    let z0: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let init_ab: u32 = push_arg(program, z0);
+    let r0: u32 = |ir|::append_inst(program, b0, |ir|::OP_STRUCT_INIT, rec_ty, init_ab, 1u32, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 4021u32,
+            spec_id: 4021u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            return_type: rec_ty,
+            entry_block: b0,
+            block_start: b0 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_ensures_field_bound(
+        program,
+        |ir|::EnsuresFieldBound {
+            owner: 0u64,
+            param_local: 0u32,
+            result_peer: 0u32,
+            prefix_depth: 1u64,
+            value_param: m0_lim,
+            value_param_is_length: false,
+            lower: false,
+            upper: true,
+            strict: false,
+            endpoint: 0u64,
+            ..
+        },
+        4021u32
+    );
+
+    // Machine 1: `consume(s: Rec)` requires `s.count <= 64u64`
+    let m1_s: u32 = |ir|::append_local(program, 4022u32, rec_ty, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let z1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, z1, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 4022u32,
+            spec_id: 4022u32,
+            param_start: m1_s -| 1u32,
+            param_count: 1u32,
+            local_start: m1_s -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_param_field_bound(
+        program,
+        |ir|::ParameterFieldBound {
+            owner: 1u64,
+            param_local: m1_s,
+            depth: 1u64,
+            lower: false,
+            upper: true,
+            strict: false,
+            endpoint: 64u64,
+            ..
+        }
+    );
+
+    // Machine 2: caller `let s = make(limit_val); consume(s)`
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    let v_lim: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, limit_val);
+    let ab0: u32 = push_arg(program, v_lim);
+    let v_s: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, rec_ty, 4021u32, ab0, 1u64);
+    let ab1: u32 = push_arg(program, v_s);
+    let res: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 4022u32, ab1, 1u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 4023u32,
+            spec_id: 4023u32,
+            param_start: 2u32,
+            param_count: 0u32,
+            local_start: 2u32,
+            local_count: 0u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
+}
+
+machine check_p17_field_write_shr(
+    shift_val: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable prog: |ir|::LoweredProgram = s06_test_make_program();
+    let res: u8 = s06_wrap_check_p17_field_write_shr(@mutable prog, shift_val);
+    |ir|::lowered_program_release(move prog);
+    res
+}
+
+machine s06_wrap_check_p17_field_write_shr(
+    program: @mutable |ir|::LoweredProgram,
+    shift_val: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    init_test_program(program);
+    let rec_ty: u32 = |types|::intern(@mutable program.types.pool, |types|::TY_KIND_RECORD, 4030u32, 0u32);
+    let mut_ref_ty: u32 = |types|::intern(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, rec_ty, |types|::REF_ACCESS_MUTABLE);
+    _ = |types|::set_sym_type_at(@mutable program.types, 4030u64 - 1u64, rec_ty);
+    let f_idx: u64 = program.field_count;
+    _ = |ir|::set_fields_at(program, f_idx, |ir|::LoweredField { owner_sym: 4030u32, field_sym: 4039u32, type_id: |types|::TYPE_U64, offset: 0u32,.. });
+    program.field_count = f_idx + 1u64;
+
+    // Machine 0: `consume(s: @mutable Rec)` requires `s.count <= 31u64`
+    let m0_s: u32 = |ir|::append_local(program, 4031u32, mut_ref_ty, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b0);
+    let z0: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 4031u32,
+            spec_id: 4031u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b0,
+            block_start: b0 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_param_field_bound(
+        program,
+        |ir|::ParameterFieldBound {
+            owner: 0u64,
+            param_local: m0_s,
+            depth: 1u64,
+            lower: false,
+            upper: true,
+            strict: false,
+            endpoint: 31u64,
+            ..
+        }
+    );
+
+    // Machine 1: `caller(s: @mutable Rec, b: u8) { s.count = (b as u64) >> shift_val; consume(s) }`
+    let p_s: u32 = |ir|::append_local(program, 4032u32, mut_ref_ty, true, false);
+    let p_b: u32 = |ir|::append_local(program, 4033u32, |types|::TYPE_U8, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    let v_s: u32 = |ir|::append_inst(program, b1, |ir|::OP_PARAM, mut_ref_ty, p_s, 0u32, 0u64);
+    let v_b: u32 = |ir|::append_inst(program, b1, |ir|::OP_PARAM, |types|::TYPE_U8, p_b, 0u32, 0u64);
+    let v_u64: u32 = |ir|::append_inst(program, b1, |ir|::OP_CAST, |types|::TYPE_U64, v_b, 0u32, 0u64);
+    let v_sh: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, shift_val);
+    let v_val: u32 = |ir|::append_inst(program, b1, |ir|::OP_SHR, |types|::TYPE_U64, v_u64, v_sh, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_FIELD_WRITE, |types|::TYPE_UNIT, v_s, v_val, 0u64);
+    let ab: u32 = push_arg(program, v_s);
+    let res: u32 = |ir|::append_inst(program, b1, |ir|::OP_CALL, |types|::TYPE_U64, 4031u32, ab, 1u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        program,
+        |ir|::LoweredMachine {
+            sym_id: 4032u32,
+            spec_id: 4032u32,
+            param_start: p_s -| 1u32,
+            param_count: 2u32,
+            local_start: p_s -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(program)
 }
