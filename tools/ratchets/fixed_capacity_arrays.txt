@@ -72,4 +72,3 @@
 62 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg
 1 source/subsystems/compiler/source-to-psi/representations/syntax-trees/storage/owner.omg
 53 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg
-1 source/subsystems/interpreter/memory/storage.omg

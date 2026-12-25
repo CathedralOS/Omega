@@ -341,7 +341,7 @@ machine exec_op_payload(
                     transition {
                         has_sres || has_pres || index >= summary.counts.machine_count || index >= tables.machines.length ->
                             |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
-                        _ -> |scalar_ops|::establish_literal(reader, semantic, tables.machines[index].body, stypes, vm)
+                        _ -> |scalar_ops|::establish_literal(reader, semantic, index, tables.machines[index].body, stypes, vm)
                     }
                 }
             }

@@ -246,6 +246,66 @@ public machine test_wrong_reply_cannot_materialize_a_partial_record(
     |fixtures|::require_ok(!|storage|::frame_get_place(@bufs.vm, 9).found && bufs.vm.cell_count == 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
 }
 
+public machine test_resume_verified_with_fields_accepts_verified_and_refuses_mismatch(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies AggregateResultTests::run
+    terminates?
+    crashes? Trap {
+    mutable calls: [|requests|::Site; 2] = [|tests|::site(), |tests|::site()];
+    calls[1].operation_id = 203;
+    let cells: [|results|::Field; 3] = fields_for_reply();
+    // Positive twin: verify binding once, then resume both field replies without re-hashing.
+    let first: |requests|::Pending = begin(bufs, @calls[..]);
+    let verified: [u8; 32] = match |engine|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) {
+        |engine|::VerifiedBindingResult::Verified { binding } -> binding,
+        |engine|::VerifiedBindingResult::Refused -> {
+            crash Trap;
+        }
+    };
+    let second: |requests|::Pending = |tests|::require_request(|engine|::resume_verified_with_fields(
+        @bufs.semantic[..],
+        @calls[..],
+        @verified,
+        first.serial,
+        22,
+        @cells[..],
+        "abc",
+        @bufs.tables,
+        @mutable bufs.vm
+    ));
+    |fixtures|::require_ok(first.site.operation_id == 202 && second.site.operation_id == 203 && first.serial != second.serial);
+    let flag: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, 42, path(7));
+    let word: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, 42, path(5));
+    |fixtures|::require_ok(flag.found && flag.val.lo == 1 && word.found && word.val.lo == 18446744073709551615);
+    let text: |storage|::PlaceLookupResult = |storage|::byte_field_get(@bufs.vm, 42, path(11));
+    |fixtures|::require_ok(text.found && text.binding.kind == |storage|::PLACE_BYTES_ARENA && text.binding.len == 2);
+    match |engine|::resume_verified_with_fields(@bufs.semantic[..], @calls[..], @verified, second.serial, 22, @cells[..], "def", @bufs.tables, @mutable bufs.vm) {
+        |engine|::RecordStart::Finished { invocation } ->
+            |fixtures|::require_ok(invocation.event in |engine|::RunEvent::CompleteUnit && invocation.root_id == 41),
+        _ -> {
+            crash Trap;
+        }
+    };
+    // Negative twin: a mismatched binding digest fails closed without materializing fields.
+    let paused: |requests|::Pending = begin(bufs, @calls[..]);
+    mutable wrong_binding: [u8; 32] = verified;
+    wrong_binding[0] = wrong_binding[0] ^ 1u8;
+    let refused: |engine|::RecordStart = |engine|::resume_verified_with_fields(
+        @bufs.semantic[..],
+        @calls[..],
+        @wrong_binding,
+        paused.serial,
+        22,
+        @cells[..],
+        "abc",
+        @bufs.tables,
+        @mutable bufs.vm
+    );
+    |fixtures|::require_ok(|tests|::refused(refused) && !bufs.vm.waiting.call.available && bufs.vm.next_root_id == 41);
+    |fixtures|::require_ok(!|storage|::frame_get_place(@bufs.vm, 9).found && bufs.vm.cell_count == 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
+}
+
 public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     bufs: @mutable |fixtures|::EngineTestBufs
 )
@@ -263,26 +323,19 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     |fixtures|::require_ok(m1.found && m1.index == 0u64 && m2.found && m2.index == 1u64 && m15.found && m15.index == 2u64 && !m_miss.found);
 
     // Block offsets: sequential 1-based fast path, non-sequential fallback, and miss.
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.machine_block_starts, 1u64));
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.machine_block_counts, 1u64));
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.block_ids, 7u64));
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.block_offsets, 7u64));
-    let mbs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.machine_block_starts);
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<|storage|::MachineBlockSpan>(@mutable bufs.vm.machine_blocks, 1u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<|storage|::IndexedBlock>(@mutable bufs.vm.blocks, 7u64));
+    let mbs: @mutable [|storage|::MachineBlockSpan] = |dyn|::as_mut_slice::<|storage|::MachineBlockSpan>(@mutable bufs.vm.machine_blocks);
     |fixtures|::require_ok(mbs.length >= 1u64);
-    mbs[0] = 4u64;
-    let mbc: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.machine_block_counts);
-    |fixtures|::require_ok(mbc.length >= 1u64);
-    mbc[0] = 3u64;
-    let bids: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.block_ids);
-    |fixtures|::require_ok(bids.length >= 7u64);
-    bids[4] = 1u64;
-    bids[5] = 2u64;
-    bids[6] = 9u64;
-    let boffs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.block_offsets);
-    |fixtures|::require_ok(boffs.length >= 7u64);
-    boffs[4] = 100u64;
-    boffs[5] = 200u64;
-    boffs[6] = 900u64;
+    mbs[0] = |storage|::MachineBlockSpan { start: 4u64, count: 3u64 };
+    let blks: @mutable [|storage|::IndexedBlock] = |dyn|::as_mut_slice::<|storage|::IndexedBlock>(@mutable bufs.vm.blocks);
+    |fixtures|::require_ok(blks.length >= 7u64);
+    blks[4].id = 1u64;
+    blks[5].id = 2u64;
+    blks[6].id = 9u64;
+    blks[4].offset = 100u64;
+    blks[5].offset = 200u64;
+    blks[6].offset = 900u64;
     let b2: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 2u64);
     let b9: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 9u64);
     let b_miss: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 5u64);

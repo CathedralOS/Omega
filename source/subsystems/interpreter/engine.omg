@@ -152,19 +152,27 @@ machine carried_qual_span_covers(
     transition required_start > required_end || required_end > semantic.length {
         true -> false,
         false -> {
-            mutable req_reader: |wire|::WireReader = |wire|::WireReader { offset: required_start };
-            let req_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable req_reader, semantic);
-            transition {
-                req_count.status != |codec|::CODEC_OK -> false,
-                req_count.value == 0u32 -> true,
-                carried_start >= carried_end || carried_end > semantic.length -> false,
-                _ -> {
-                    let req_len: u64 = required_end - required_start;
-                    let carried_len: u64 = carried_end - carried_start;
-                    transition req_len == carried_len && required_start <= semantic.length && req_len <= semantic.length - required_start && carried_start <= semantic.length
-                            && req_len <= semantic.length - carried_start {
-                        false -> false,
-                        true -> bytes_span_equal_loop(semantic, required_start, carried_start, req_len, 0u64)
+            let req_len: u64 = required_end - required_start;
+            transition req_len == 4u64 {
+                // `skip_counted_ids` and `skip_path_qualifications_pub` advance by exactly
+                // 4 bytes if and only if the u32 count is 0, so zero required qualifications
+                // are covered without re-reading the wire buffer.
+                true -> true,
+                false -> {
+                    mutable req_reader: |wire|::WireReader = |wire|::WireReader { offset: required_start };
+                    let req_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable req_reader, semantic);
+                    transition {
+                        req_count.status != |codec|::CODEC_OK -> false,
+                        req_count.value == 0u32 -> true,
+                        carried_start >= carried_end || carried_end > semantic.length -> false,
+                        _ -> {
+                            let carried_len: u64 = carried_end - carried_start;
+                            transition req_len == carried_len && required_start <= semantic.length && req_len <= semantic.length - required_start
+                                    && carried_start <= semantic.length && req_len <= semantic.length - carried_start {
+                                false -> false,
+                                true -> bytes_span_equal_loop(semantic, required_start, carried_start, req_len, 0u64)
+                            }
+                        }
                     }
                 }
             }
@@ -214,7 +222,7 @@ machine parameter_type_matches(
     semantic: @[u8],
     vm: @|st|::InterpreterState,
     stypes: @[|structural|::StructuralRow],
-    binding: |st|::PlaceBinding,
+    binding: @|st|::PlaceBinding,
     formal: u64
 ) -> bool8 {
     transition {
@@ -290,32 +298,41 @@ machine bind_struct_param_rows_loop(
             };
             let add_end: u64 = reader.offset;
             let tmp_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-            let tmp_qs: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_place_qual_start);
-            let tmp_qe: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_place_qual_end);
-            let tmp_pqs: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_place_proj_qual_start);
-            let tmp_pqe: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_place_proj_qual_end);
-            transition s2 == |codec|::CODEC_OK && index < tmp_pl.length && index < tmp_qs.length && index < tmp_qe.length && index < tmp_pqs.length
-                    && index < tmp_pqe.length {
+            let carried: |st|::PlaceQualificationSpans = match vm.has_place_quals {
+                false -> |st|::PlaceQualificationSpans { .. },
+                true -> {
+                    let tmp_q: @[|st|::PlaceQualificationSpans] = |dyn|::as_slice::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals);
+                    match index < tmp_q.length {
+                        true -> tmp_q[index],
+                        false -> |st|::PlaceQualificationSpans { .. }
+                    }
+                }
+            };
+            transition s2 == |codec|::CODEC_OK && index < tmp_pl.length {
                 false -> false,
                 true -> {
                     // Keep the caller's projected type and borrow mode. A formal
                     // declaration cannot supply missing type evidence or upgrade a loan.
-                    let right: |st|::PlaceBinding = tmp_pl[index];
-                    let qual_ok: bool8 = carried_qual_span_covers(semantic, qual_start, qual_end, tmp_qs[index], tmp_qe[index]);
-                    let proj_ok: bool8 = carried_qual_span_covers(semantic, proj_start, proj_end, tmp_pqs[index], tmp_pqe[index]);
-                    let add_ok: bool8 = carried_qual_span_covers(semantic, add_start, add_end, tmp_pqs[index], tmp_pqe[index]);
-                    let fresh_param_id: bool8 = !call || !|st|::frame_get_place(vm, place_id.value).found;
-                    let matches: bool8 = (position.value as u64) == index && right.access == accumulator.value && parameter_type_matches(
+                    let qual_ok: bool8 = carried_qual_span_covers(semantic, qual_start, qual_end, carried.qual_start, carried.qual_end);
+                    let proj_ok: bool8 = carried_qual_span_covers(semantic, proj_start, proj_end, carried.proj_qual_start, carried.proj_qual_end);
+                    let add_ok: bool8 = carried_qual_span_covers(semantic, add_start, add_end, carried.proj_qual_start, carried.proj_qual_end);
+                    let fresh_param_id: bool8 = !call || !|st|::frame_get_place_slot(vm, place_id.value).found;
+                    let matches: bool8 = (position.value as u64) == index && tmp_pl[index].access == accumulator.value && parameter_type_matches(
                         semantic,
                         vm,
                         stypes,
-                        right,
+                        @tmp_pl[index],
                         ty_id.value
                     ) && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK && qual_ok && proj_ok && add_ok && fresh_param_id;
-                    let bound: bool8 = match {
-                        !matches -> false,
-                        call -> |st|::bind_argument(vm, place_id.value, right, mult.value),
-                        _ -> |st|::frame_set_place(vm, place_id.value, right)
+                    let bound: bool8 = match !matches {
+                        true -> false,
+                        false -> {
+                            let right: |st|::PlaceBinding = tmp_pl[index];
+                            match call {
+                                true -> |st|::bind_argument_ref(vm, place_id.value, @right, mult.value),
+                                false -> |st|::frame_set_place_ref(vm, place_id.value, @right)
+                            }
+                        }
                     };
                     let has_nonempty_quals: bool8 = (qual_end -| qual_start) > 4u64 || (proj_end -| proj_start) > 4u64;
                     let quals_recorded: bool8 = bound && match !has_nonempty_quals && !vm.has_place_quals {
@@ -393,13 +410,13 @@ machine enter_block_with_params(
                                             match !header_ok {
                                                 true -> false,
                                                 false -> {
-                                                    let meta_after: @[|st|::BlockMeta] = |dyn|::as_slice::<|st|::BlockMeta>(@vm.block_meta);
-                                                    let op_start: u64 = match vm.all_machines_indexed && off_res.slot < meta_after.length {
-                                                        true -> meta_after[off_res.slot].op_start as u64,
+                                                    let blocks_after: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+                                                    let op_start: u64 = match vm.all_machines_indexed && off_res.slot < blocks_after.length {
+                                                        true -> blocks_after[off_res.slot].meta.op_start as u64,
                                                         false -> 0u64
                                                     };
-                                                    let t_tag: u8 = match vm.all_machines_indexed && off_res.slot < meta_after.length {
-                                                        true -> meta_after[off_res.slot].term_tag,
+                                                    let t_tag: u8 = match vm.all_machines_indexed && off_res.slot < blocks_after.length {
+                                                        true -> blocks_after[off_res.slot].meta.term_tag,
                                                         false -> 0u8
                                                     };
                                                     let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
@@ -450,12 +467,12 @@ machine enter_block(
             transition off_res.found {
                 false -> false,
                 true -> {
-                    let meta_ro: @[|st|::BlockMeta] = |dyn|::as_slice::<|st|::BlockMeta>(@vm.block_meta);
-                    let fast_zero_params: bool8 = vm.all_machines_indexed && in_scalars == 0u64 && in_structs == 0u64 && off_res.slot < meta_ro.length
-                        && meta_ro[off_res.slot].zero_params;
+                    let blocks_ro: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+                    let fast_zero_params: bool8 = vm.all_machines_indexed && in_scalars == 0u64 && in_structs == 0u64 && off_res.slot < blocks_ro.length
+                        && blocks_ro[off_res.slot].meta.zero_params;
                     transition fast_zero_params {
                         true -> {
-                            let meta: |st|::BlockMeta = meta_ro[off_res.slot];
+                            let meta: |st|::BlockMeta = blocks_ro[off_res.slot].meta;
                             let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
                             transition fidx < frames_mut.length {
                                 false -> false,
@@ -512,6 +529,7 @@ machine push_call_frame(
         false -> false,
         true -> {
             let machine_entry: |catalog|::MachineEntryRow = machines[found.index];
+            let dir_epoch: u32 = |st|::alloc_frame_dir_epoch(vm);
             let frames_init: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
             transition fidx < frames_init.length {
                 false -> false,
@@ -538,12 +556,14 @@ machine push_call_frame(
                     frames_init[fidx].cell_epoch = vm.cell_compaction_epoch;
                     frames_init[fidx].case_epoch = vm.case_compaction_epoch;
                     frames_init[fidx].byte_field_epoch = vm.byte_field_compaction_epoch;
+                    frames_init[fidx].byte_field_mutation_epoch = vm.byte_field_mutation_epoch;
                     frames_init[fidx].scalar_base = vm.scalar_top;
                     frames_init[fidx].scalar_count = 0u64;
                     frames_init[fidx].max_scalar_id = 0u64;
                     frames_init[fidx].place_base = vm.place_top;
                     frames_init[fidx].place_count = 0u64;
                     frames_init[fidx].max_place_id = 0u64;
+                    frames_init[fidx].dir_epoch = dir_epoch;
                     frames_init[fidx].cleanup_mode = |st|::CLEANUP_NONE;
                     frames_init[fidx].cleanup_offset = 0u64;
                     frames_init[fidx].cleanup_remaining = 0u64;
@@ -580,6 +600,12 @@ machine push_call_frame(
                             vm.case_indexed_count = 0u64;
                             vm.case_index_dirty = true;
                             vm.byte_field_count = fields;
+                            match vm.root_view_bounds_valid {
+                                true -> {
+                                    vm.root_view_tracked_count = fields;
+                                },
+                                false -> {}
+                            };
                             vm.byte_field_indexed_count = 0u64;
                             vm.byte_field_index_dirty = true;
                             let frames_rb: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
@@ -1276,6 +1302,32 @@ public machine project_view(
     }
 }
 
+machine charge_unit_fast(
+    vm: @mutable |st|::InterpreterState,
+    site_id: u64
+) -> bool8 {
+    transition !vm.work.track_sites && !vm.work.payment.bounded && site_id > 0u64 && vm.work.usage.total_units < 18446744073709551615u64 && vm.work.usage.attribution.populated < 1000000u64
+            && (!vm.work.has_budget || vm.work.work_remaining >= 1u64) {
+        true -> {
+            vm.work.usage.total_units = vm.work.usage.total_units + 1u64;
+            match vm.work.has_budget {
+                true -> {
+                    vm.work.work_remaining = vm.work.work_remaining - 1u64;
+                },
+                false -> {}
+            };
+            match vm.work.payment.charged_units < 18446744073709551615u64 {
+                true -> {
+                    vm.work.payment.charged_units = vm.work.payment.charged_units + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> false
+    }
+}
+
 machine charge_result(
     charge: |meter|::ChargeOutcome
 ) -> OpOutcome {
@@ -1387,37 +1439,45 @@ machine exec_with_requests_mode(
                 site.tag != 35u8 && (!use_indexed || site.tag == 93u8 || site.tag == 131u8) && !|idx|::admitted_operation(site, semantic, machines) ->
                     yield_op(RunEvent::SynchronizationRefused),
                 _ -> {
-                    let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.identity, site.tag));
-                    transition charged.kind != 0u8 {
-                        true -> charged,
+                    let charged_fast: bool8 = charge_unit_fast(vm, site.identity);
+                    transition charged_fast {
                         false -> {
-                            let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                            transition fidx < frames_mut.length {
-                                false -> yield_op(RunEvent::Malformed { code: 1u8 }),
-                                true -> {
-                                    frames_mut[fidx].op_offset = reader.offset;
-                                    frames_mut[fidx].op_index = frame_op_index +% 1u64;
-                                    frames_mut[fidx].ops_remaining = frame_ops_remaining - 1u64;
-                                    reader.offset = site.payload_start;
-                                    transition fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
-                                        false -> yield_op(RunEvent::Malformed { code: 1u8 }),
-                                        true ->
-                                            |op_disp|::exec_op_payload(
-                                                @mutable reader,
-                                                semantic,
-                                                summary,
-                                                tables,
-                                                @tables.structural_types[..stcount],
-                                                vm,
-                                                fidx,
-                                                @site
-                                            )
-                                    }
-                                }
+                            let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.identity, site.tag));
+                            transition charged.kind != 0u8 {
+                                true -> charged,
+                                false ->
+                                    dispatch_charged_op(semantic, summary, tables, stcount, vm, fidx, frame_op_index, frame_ops_remaining, reader.offset, @site)
                             }
-                        }
+                        },
+                        true -> dispatch_charged_op(semantic, summary, tables, stcount, vm, fidx, frame_op_index, frame_ops_remaining, reader.offset, @site)
                     }
                 }
+            }
+        }
+    }
+
+    machine dispatch_charged_op(
+        semantic: @[u8],
+        summary: @|mi|::ModuleSummary,
+        tables: @|catalog|::ModuleCatalogTables,
+        stcount: u64,
+        vm: @mutable |st|::InterpreterState,
+        fidx: u64,
+        frame_op_index: u64,
+        frame_ops_remaining: u64,
+        next_offset: u64,
+        site: @|operations|::Operation
+    ) -> OpOutcome
+        requires stcount <= tables.structural_types.length && frame_ops_remaining > 0u64 {
+        let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
+        transition fidx < frames_mut.length {
+            false -> yield_op(RunEvent::Malformed { code: 1u8 }),
+            true -> {
+                frames_mut[fidx].op_offset = next_offset;
+                frames_mut[fidx].op_index = frame_op_index +% 1u64;
+                frames_mut[fidx].ops_remaining = frame_ops_remaining - 1u64;
+                mutable payload_reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
+                |op_disp|::exec_op_payload(@mutable payload_reader, semantic, summary, tables, @tables.structural_types[..stcount], vm, fidx, site)
             }
         }
     }
@@ -1585,21 +1645,18 @@ machine exec_boundary_call_op(
                         },
                         false -> {
                             let slot: |st|::IndexLookupResult = |st|::find_host_boundary_slot(vm, bid.value);
-                            let host_ok_ro: @[bool8] = |dyn|::as_slice::<bool8>(@vm.host_adapter_contained_ok);
-                            let host_kinds_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.host_adapter_kinds);
-                            let host_num_ro: @[|num_imp|::NumericRealization] = |dyn|::as_slice::<|num_imp|::NumericRealization>(@vm.host_adapter_numeric);
-                            let host_ck_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.host_adapter_c_kind);
+                            let adapters_ro: @[|st|::HostAdapterSlot] = |dyn|::as_slice::<|st|::HostAdapterSlot>(@vm.host_adapters);
                             let tmp_pl_ro: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
                             let tmp_id_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_ids);
                             let tmp_sc_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
                             transition {
-                                !slot.found || slot.index >= host_ok_ro.length || slot.index >= host_kinds_ro.length || slot.index >= host_num_ro.length || slot.index >= host_ck_ro.length ->
-                                    yield_op(RunEvent::Unavailable),
-                                vm.contained && !host_ok_ro[slot.index] -> yield_op(RunEvent::SynchronizationRefused),
+                                !slot.found || slot.index >= adapters_ro.length -> yield_op(RunEvent::Unavailable),
+                                vm.contained && !adapters_ro[slot.index].contained_ok -> yield_op(RunEvent::SynchronizationRefused),
                                 _ -> {
-                                    let host_kind: u8 = host_kinds_ro[slot.index];
-                                    let host_numeric: |num_imp|::NumericRealization = host_num_ro[slot.index];
-                                    let host_c_kind: u8 = host_ck_ro[slot.index];
+                                    let host_adapter: |st|::HostAdapterSlot = adapters_ro[slot.index];
+                                    let host_kind: u8 = host_adapter.kind;
+                                    let host_numeric: |num_imp|::NumericRealization = host_adapter.numeric;
+                                    let host_c_kind: u8 = host_adapter.c_kind;
                                     let arg0_place: |st|::PlaceBinding = match tmp_pl_ro.length > 0u64 {
                                         true -> tmp_pl_ro[0u64],
                                         false -> |st|::empty_place()
@@ -1847,72 +1904,56 @@ machine restore_cleanup_scalars_loop(
 
 machine spill_cleanup_places_loop(
     dst_pl: @mutable [|st|::PlaceBinding],
-    dst_qs: @mutable [u64],
-    dst_qe: @mutable [u64],
-    dst_pqs: @mutable [u64],
-    dst_pqe: @mutable [u64],
+    dst_q: @mutable [|st|::PlaceQualificationSpans],
     src_pl: @[|st|::PlaceBinding],
-    src_qs: @[u64],
-    src_qe: @[u64],
-    src_pqs: @[u64],
-    src_pqe: @[u64],
+    src_q: @[|st|::PlaceQualificationSpans],
+    has_quals: bool8,
     base: u64,
     cursor: u64,
     count: u64
 )
     requires base <= dst_pl.length && count <= dst_pl.length - base
-    requires base <= dst_qs.length && count <= dst_qs.length - base
-    requires base <= dst_qe.length && count <= dst_qe.length - base
-    requires base <= dst_pqs.length && count <= dst_pqs.length - base
-    requires base <= dst_pqe.length && count <= dst_pqe.length - base
-    requires count <= src_pl.length && count <= src_qs.length && count <= src_qe.length && count <= src_pqs.length && count <= src_pqe.length
-    requires cursor <= count
+    requires count <= src_pl.length && cursor <= count
     terminates by count - cursor {
     transition cursor >= count {
         true -> {},
         false -> {
             dst_pl[base + cursor] = src_pl[cursor];
-            dst_qs[base + cursor] = src_qs[cursor];
-            dst_qe[base + cursor] = src_qe[cursor];
-            dst_pqs[base + cursor] = src_pqs[cursor];
-            dst_pqe[base + cursor] = src_pqe[cursor];
-            spill_cleanup_places_loop(dst_pl, dst_qs, dst_qe, dst_pqs, dst_pqe, src_pl, src_qs, src_qe, src_pqs, src_pqe, base, cursor + 1u64, count)
+            match has_quals && base + cursor < dst_q.length && cursor < src_q.length {
+                true -> {
+                    dst_q[base + cursor] = src_q[cursor];
+                },
+                false -> {}
+            };
+            spill_cleanup_places_loop(dst_pl, dst_q, src_pl, src_q, has_quals, base, cursor + 1u64, count)
         }
     }
 }
 
 machine restore_cleanup_places_loop(
     src_pl: @[|st|::PlaceBinding],
-    src_qs: @[u64],
-    src_qe: @[u64],
-    src_pqs: @[u64],
-    src_pqe: @[u64],
+    src_q: @[|st|::PlaceQualificationSpans],
     dst_pl: @mutable [|st|::PlaceBinding],
-    dst_qs: @mutable [u64],
-    dst_qe: @mutable [u64],
-    dst_pqs: @mutable [u64],
-    dst_pqe: @mutable [u64],
+    dst_q: @mutable [|st|::PlaceQualificationSpans],
+    has_quals: bool8,
     base: u64,
     cursor: u64,
     count: u64
 )
     requires base <= src_pl.length && count <= src_pl.length - base
-    requires base <= src_qs.length && count <= src_qs.length - base
-    requires base <= src_qe.length && count <= src_qe.length - base
-    requires base <= src_pqs.length && count <= src_pqs.length - base
-    requires base <= src_pqe.length && count <= src_pqe.length - base
-    requires count <= dst_pl.length && count <= dst_qs.length && count <= dst_qe.length && count <= dst_pqs.length && count <= dst_pqe.length
-    requires cursor <= count
+    requires count <= dst_pl.length && cursor <= count
     terminates by count - cursor {
     transition cursor >= count {
         true -> {},
         false -> {
             dst_pl[cursor] = src_pl[base + cursor];
-            dst_qs[cursor] = src_qs[base + cursor];
-            dst_qe[cursor] = src_qe[base + cursor];
-            dst_pqs[cursor] = src_pqs[base + cursor];
-            dst_pqe[cursor] = src_pqe[base + cursor];
-            restore_cleanup_places_loop(src_pl, src_qs, src_qe, src_pqs, src_pqe, dst_pl, dst_qs, dst_qe, dst_pqs, dst_pqe, base, cursor + 1u64, count)
+            match has_quals && base + cursor < src_q.length && cursor < dst_q.length {
+                true -> {
+                    dst_q[cursor] = src_q[base + cursor];
+                },
+                false -> {}
+            };
+            restore_cleanup_places_loop(src_pl, src_q, dst_pl, dst_q, has_quals, base, cursor + 1u64, count)
         }
     }
 }
@@ -1937,54 +1978,26 @@ machine begin_successor_cleanup(
             let fidx: u64 = vm.frame_depth - 1u64;
             let sc_end: u64 = sc_base + in_scalars;
             let pl_end: u64 = pl_base + in_structs;
+            let has_quals: bool8 = vm.has_place_quals;
             transition !|dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars, sc_end) || !|dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(
                     @mutable vm.cleanup_places,
                     pl_end
-                ) || !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.cleanup_place_qual_start, pl_end) || !|dyn|::ensure_len_zeroed_in_place::<u64>(
-                    @mutable vm.cleanup_place_qual_end,
-                    pl_end
-                ) || !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.cleanup_place_proj_qual_start, pl_end) || !|dyn|::ensure_len_zeroed_in_place::<u64>(
-                    @mutable vm.cleanup_place_proj_qual_end,
-                    pl_end
-                ) {
+                ) || (has_quals && !|dyn|::ensure_len_zeroed_in_place::<|st|::PlaceQualificationSpans>(@mutable vm.cleanup_place_quals, pl_end)) {
                 true -> yield_op(RunEvent::Malformed { code: 111u8 }),
                 false -> {
                     let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.cleanup_scalars);
                     let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
                     let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.cleanup_places);
-                    let dst_qs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.cleanup_place_qual_start);
-                    let dst_qe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.cleanup_place_qual_end);
-                    let dst_pqs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.cleanup_place_proj_qual_start);
-                    let dst_pqe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.cleanup_place_proj_qual_end);
+                    let dst_q: @mutable [|st|::PlaceQualificationSpans] = |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable vm.cleanup_place_quals);
                     let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-                    let src_qs: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_place_qual_start);
-                    let src_qe: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_place_qual_end);
-                    let src_pqs: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_place_proj_qual_start);
-                    let src_pqe: @[u64] = |dyn|::as_slice::<u64>(@vm.tmp_place_proj_qual_end);
+                    let src_q: @[|st|::PlaceQualificationSpans] = |dyn|::as_slice::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals);
                     let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
                     transition sc_base <= dst_sc.length && in_scalars <= dst_sc.length - sc_base && in_scalars <= src_sc.length && pl_base <= dst_pl.length
-                            && in_structs <= dst_pl.length - pl_base && pl_base <= dst_qs.length && in_structs <= dst_qs.length - pl_base && pl_base <= dst_qe.length
-                            && in_structs <= dst_qe.length - pl_base && pl_base <= dst_pqs.length && in_structs <= dst_pqs.length - pl_base && pl_base <= dst_pqe.length
-                            && in_structs <= dst_pqe.length - pl_base && in_structs <= src_pl.length && in_structs <= src_qs.length && in_structs <= src_qe.length
-                            && in_structs <= src_pqs.length && in_structs <= src_pqe.length && fidx < frames_mut.length {
+                            && in_structs <= dst_pl.length - pl_base && in_structs <= src_pl.length && fidx < frames_mut.length {
                         false -> yield_op(RunEvent::Malformed { code: 111u8 }),
                         true -> {
                             spill_cleanup_scalars_loop(dst_sc, src_sc, sc_base, 0u64, in_scalars);
-                            spill_cleanup_places_loop(
-                                dst_pl,
-                                dst_qs,
-                                dst_qe,
-                                dst_pqs,
-                                dst_pqe,
-                                src_pl,
-                                src_qs,
-                                src_qe,
-                                src_pqs,
-                                src_pqe,
-                                pl_base,
-                                0u64,
-                                in_structs
-                            );
+                            spill_cleanup_places_loop(dst_pl, dst_q, src_pl, src_q, has_quals, pl_base, 0u64, in_structs);
                             vm.cleanup_scalar_top = sc_end;
                             vm.cleanup_place_top = pl_end;
                             frames_mut[fidx].cleanup_mode = |st|::CLEANUP_SUCCESSOR;
@@ -2214,41 +2227,19 @@ machine finish_cleanup_continuation(
                     let sc_cnt: u64 = frame.cleanup_scalar_count;
                     let pl_base: u64 = frame.cleanup_place_base;
                     let pl_cnt: u64 = frame.cleanup_place_count;
+                    let has_quals: bool8 = vm.has_place_quals;
                     let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.cleanup_scalars);
                     let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
                     let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.cleanup_places);
-                    let src_qs: @[u64] = |dyn|::as_slice::<u64>(@vm.cleanup_place_qual_start);
-                    let src_qe: @[u64] = |dyn|::as_slice::<u64>(@vm.cleanup_place_qual_end);
-                    let src_pqs: @[u64] = |dyn|::as_slice::<u64>(@vm.cleanup_place_proj_qual_start);
-                    let src_pqe: @[u64] = |dyn|::as_slice::<u64>(@vm.cleanup_place_proj_qual_end);
+                    let src_q: @[|st|::PlaceQualificationSpans] = |dyn|::as_slice::<|st|::PlaceQualificationSpans>(@vm.cleanup_place_quals);
                     let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                    let dst_qs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_start);
-                    let dst_qe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_end);
-                    let dst_pqs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_start);
-                    let dst_pqe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_end);
+                    let dst_q: @mutable [|st|::PlaceQualificationSpans] = |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals);
                     transition stcount > tables.structural_types.length || sc_base > src_sc.length || sc_cnt > src_sc.length - sc_base || sc_cnt > dst_sc.length
-                            || pl_base > src_pl.length || pl_cnt > src_pl.length - pl_base || pl_base > src_qs.length || pl_cnt > src_qs.length - pl_base
-                            || pl_base > src_qe.length || pl_cnt > src_qe.length - pl_base || pl_base > src_pqs.length || pl_cnt > src_pqs.length - pl_base
-                            || pl_base > src_pqe.length || pl_cnt > src_pqe.length - pl_base || pl_cnt > dst_pl.length || pl_cnt > dst_qs.length
-                            || pl_cnt > dst_qe.length || pl_cnt > dst_pqs.length || pl_cnt > dst_pqe.length {
+                            || pl_base > src_pl.length || pl_cnt > src_pl.length - pl_base || pl_cnt > dst_pl.length {
                         true -> yield_op(RunEvent::Malformed { code: 111u8 }),
                         false -> {
                             restore_cleanup_scalars_loop(src_sc, dst_sc, sc_base, 0u64, sc_cnt);
-                            restore_cleanup_places_loop(
-                                src_pl,
-                                src_qs,
-                                src_qe,
-                                src_pqs,
-                                src_pqe,
-                                dst_pl,
-                                dst_qs,
-                                dst_qe,
-                                dst_pqs,
-                                dst_pqe,
-                                pl_base,
-                                0u64,
-                                pl_cnt
-                            );
+                            restore_cleanup_places_loop(src_pl, src_q, dst_pl, dst_q, has_quals, pl_base, 0u64, pl_cnt);
                             vm.cleanup_scalar_top = sc_base;
                             vm.cleanup_place_top = pl_base;
                             let stypes: @[|structural|::StructuralRow] = @tables.structural_types[..stcount];
@@ -2390,23 +2381,11 @@ machine continue_cleanup_actions(
                             transition s1 == |codec|::CODEC_OK && sty.value != 0u64 && cmid.value != 0u64 {
                                 false -> yield_op(RunEvent::Malformed { code: 136u8 }),
                                 true -> {
-                                    transition |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
-                                            @mutable vm.tmp_place_qual_start,
-                                            1u64
-                                        ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_qual_end, 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
-                                            @mutable vm.tmp_place_proj_qual_start,
-                                            1u64
-                                        ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_proj_qual_end, 1u64) {
+                                    transition |st|::set_tmp_place_plain(vm, 0u64, sa.binding) {
                                         false -> yield_op(RunEvent::Malformed { code: 136u8 }),
                                         true -> {
                                             let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                                            let tmp_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                                            let tmp_qs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_start);
-                                            let tmp_qe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_end);
-                                            let tmp_pqs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_start);
-                                            let tmp_pqe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_end);
-                                            transition fidx < frames_mut.length && tmp_pl.length > 0u64 && tmp_qs.length > 0u64 && tmp_qe.length > 0u64
-                                                    && tmp_pqs.length > 0u64 && tmp_pqe.length > 0u64 {
+                                            transition fidx < frames_mut.length {
                                                 false -> yield_op(RunEvent::Malformed { code: 136u8 }),
                                                 true -> {
                                                     frames_mut[fidx].cleanup_offset = reader.offset;
@@ -2414,11 +2393,6 @@ machine continue_cleanup_actions(
                                                     frames_mut[fidx].has_scalar_result = false;
                                                     frames_mut[fidx].has_struct_result = false;
                                                     frames_mut[fidx].cleanup_invoked_owned = true;
-                                                    tmp_pl[0u64] = sa.binding;
-                                                    tmp_qs[0u64] = 0u64;
-                                                    tmp_qe[0u64] = 0u64;
-                                                    tmp_pqs[0u64] = 0u64;
-                                                    tmp_pqe[0u64] = 0u64;
                                                     match push_call_frame(semantic, machines, stypes, vm, cmid.value, 0u64, 1u64, false) {
                                                         true -> pushed_op(),
                                                         false -> yield_op(RunEvent::Malformed { code: 136u8 })
@@ -3384,8 +3358,8 @@ machine finish_record(
 // Verified BLAKE3 binding digest matching `vm.waiting.binding`. Callers that
 // hold immutable `@[u8]` and `@[|requests|::Site]` borrows across a tight host
 // request loop call `verify_request_binding` once on entry and pass the
-// verified digest to `resume_verified_response` instead of re-hashing the
-// entire artifact on every suspend/resume cycle.
+// verified digest to `resume_verified_response` / `resume_verified_with_fields`
+// instead of re-hashing the entire artifact on every suspend/resume cycle.
 public data VerifiedBindingResult [copy] {
     case Refused;
     case Verified(binding: [u8; 32]);
@@ -3419,6 +3393,22 @@ public machine resume_verified_response(
     terminates? {
     let empty: [|aggregates|::Field; 0] = [];
     resume_reply_with_binding(artifact, calls, $binding, response, @empty[..], "", tables, vm)
+}
+
+public machine resume_verified_with_fields(
+    artifact: @[u8],
+    calls: @[|requests|::Site],
+    binding: @[u8; 32],
+    serial: u64,
+    result_type: u64,
+    fields: @[|aggregates|::Field],
+    bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordStart
+    terminates? {
+    let response: |requests|::Response = |requests|::Response::Fields { serial: serial, result_type: result_type };
+    resume_reply_with_binding(artifact, calls, $binding, response, fields, bytes, tables, vm)
 }
 
 public machine resume_record_with_requests(

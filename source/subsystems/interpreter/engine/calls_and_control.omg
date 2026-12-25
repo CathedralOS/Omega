@@ -486,7 +486,11 @@ machine charge_exit(
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
             let edge: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
             match edge.status == |codec|::CODEC_OK && kind != 255u8 {
-                true -> |eng|::charge_result(|meter|::meter_charge_terminator(@mutable vm.work, kind, edge.value)),
+                true ->
+                    match |eng|::charge_unit_fast(vm, edge.value) {
+                        true -> |eng|::cont_op(),
+                        false -> |eng|::charge_result(|meter|::meter_charge_terminator(@mutable vm.work, kind, edge.value))
+                    },
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 121u8 })
             }
         }

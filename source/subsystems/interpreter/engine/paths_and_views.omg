@@ -220,13 +220,63 @@ machine eval_canonical_path(
     place: @|st|::PlaceBinding,
     expected: |vals|::ScalarVal
 ) -> PathRead {
+    let count_res: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, semantic, 1u64);
+    transition count_res.status == |codec|::CODEC_OK && count_res.value == 0u64 && expected.tag != |vals|::VAL_UNIT {
+        true -> {
+            let leaf: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
+            transition leaf.status == |codec|::CODEC_OK && (place.path.len as u64) < |st|::MAX_PATH_DEPTH {
+                false -> invalid,
+                true -> {
+                    let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, place.type_id, 8u64);
+                    let field: u64 = declared_field_slot(vm, owner, 0u64, leaf.value);
+                    let zeros_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.field_zeros);
+                    let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+                    match field < vm.field_map_count && field < zeros_ro.length && field < idents_ro.length && same_scalar_type(zeros_ro[field], expected) {
+                        true ->
+                            PathRead {
+                                status: |codec|::CODEC_OK,
+                                path: |st|::single_seg_path(|st|::SEG_KIND_FIELD, idents_ro[field] as u64),
+                                type_id: owner
+                            },
+                        false -> invalid
+                    }
+                }
+            }
+        },
+        false -> eval_canonical_path_general(reader, semantic, stypes, vm, place, expected, count_res)
+    }
+}
+
+machine eval_canonical_path_general(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    place: @|st|::PlaceBinding,
+    expected: |vals|::ScalarVal,
+    count_res: |wire|::ReadU64Result
+) -> PathRead {
     mutable segments: [|fields|::CanonicalStructuralSegment; 8];
-    let count: |wire|::ReadU64Result = |fields|::decode_canonical_structural_path(reader, semantic, @mutable segments[..]);
-    let leaf: |wire|::ReadU64Result = match expected.tag != |vals|::VAL_UNIT && count.status == |codec|::CODEC_OK {
+    let seg_ok: bool8 = count_res.status == |codec|::CODEC_OK && count_res.value <= segments.length && decode_canonical_segments_loop(
+        reader,
+        semantic,
+        @mutable segments[..],
+        count_res.value,
+        0u64
+    ) == |codec|::CODEC_OK;
+    let leaf: |wire|::ReadU64Result = match expected.tag != |vals|::VAL_UNIT && seg_ok {
         true -> |wire|::read_id(reader, semantic),
-        false -> |wire|::ReadU64Result { status: count.status, value: 0 }
+        false ->
+            |wire|::ReadU64Result {
+                status: match seg_ok {
+                    true -> |codec|::CODEC_OK,
+                    false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+                },
+                value: 0u64
+            }
     };
-    transition leaf.status == |codec|::CODEC_OK && count.value <= segments.length {
+    transition leaf.status == |codec|::CODEC_OK && seg_ok && count_res.value <= segments.length {
         true -> {
             let zeros_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.field_zeros);
             let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
@@ -240,7 +290,7 @@ machine eval_canonical_path(
                 targets_ro,
                 shared_ro,
                 place,
-                @segments[..count.value],
+                @segments[..count_res.value],
                 0,
                 |st|::empty_path(),
                 place.type_id,
@@ -251,6 +301,30 @@ machine eval_canonical_path(
             )
         },
         false -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. }
+    }
+
+    machine decode_canonical_segments_loop(
+        reader: @mutable |wire|::WireReader,
+        semantic: @[u8],
+        out_segments: @mutable [|fields|::CanonicalStructuralSegment],
+        total: u64,
+        seg_index: u64
+    ) -> u8
+        requires total <= out_segments.length && seg_index <= total
+        terminates by total - seg_index {
+        transition seg_index < total {
+            false -> |codec|::CODEC_OK,
+            true -> {
+                let res: |fields|::ReadCanonicalSegmentResult = |fields|::decode_canonical_structural_segment(reader, semantic);
+                transition res.status == |codec|::CODEC_OK {
+                    false -> res.status,
+                    true -> {
+                        out_segments[seg_index] = res.segment;
+                        decode_canonical_segments_loop(reader, semantic, out_segments, total, seg_index + 1u64)
+                    }
+                }
+            }
+        }
     }
 
     machine project(
@@ -580,6 +654,92 @@ machine borrow_argument(
     }
 }
 
+machine eval_structural_argument_into(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    out_pid: @mutable u64,
+    out_binding: @mutable |st|::PlaceBinding
+) -> u8 {
+    let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let accumulator: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: pid.status, value: 0u8 }
+    };
+    transition accumulator.status != |codec|::CODEC_OK {
+        true -> accumulator.status,
+        false -> {
+            $out_pid = pid.value;
+            let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, pid.value);
+            let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+            transition slot.found && slot.index < places.length && permits_argument(places[slot.index].binding.access, accumulator.value) {
+                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                true -> {
+                    let path_cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+                    transition {
+                        path_cnt.status != |codec|::CODEC_OK -> path_cnt.status,
+                        path_cnt.value as u64 > |st|::MAX_PATH_DEPTH -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        path_cnt.value == 0u32 && (places[slot.index].binding.kind != |st|::PLACE_HOME || places[slot.index].binding.path.len == 0u8) -> {
+                            // Fast path: empty relative path on a descriptor or root home.
+                            $out_binding = places[slot.index].binding;
+                            out_binding.access = accumulator.value;
+                            out_binding.layout.writable = out_binding.layout.writable && accumulator.value != |tags|::ACCESS_SHARED_BORROW;
+                            |codec|::CODEC_OK
+                        },
+                        _ -> {
+                            let pr: PathRead = match path_cnt.value == 0u32 {
+                                true -> PathRead {
+                                        status: |codec|::CODEC_OK,
+                                        path: |st|::empty_path(),
+                                        type_id: places[slot.index].binding.type_id
+                                    },
+                                false ->
+                                    eval_path_segments_loop(
+                                        reader,
+                                        semantic,
+                                        stypes,
+                                        vm,
+                                        |st|::empty_path(),
+                                        places[slot.index].binding.type_id,
+                                        path_cnt.value as u64
+                                    )
+                            };
+                            transition pr.status != |codec|::CODEC_OK {
+                                true -> pr.status,
+                                false -> {
+                                    let selected: |eng|::ViewProjection = |eng|::project_view(vm, stypes, places[slot.index].binding, pr.path);
+                                    match selected {
+                                        |eng|::ViewProjection::Invalid -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                        |eng|::ViewProjection::Inline { path } -> {
+                                            $out_binding = places[slot.index].binding;
+                                            out_binding.path = path;
+                                            out_binding.type_id = pr.type_id;
+                                            out_binding.access = accumulator.value;
+                                            out_binding.layout.writable = out_binding.layout.writable && accumulator.value != |tags|::ACCESS_SHARED_BORROW;
+                                            |codec|::CODEC_OK
+                                        },
+                                        |eng|::ViewProjection::Descriptor { binding } ->
+                                            match permits_argument(binding.access, accumulator.value) {
+                                                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                true -> {
+                                                    $out_binding = binding;
+                                                    out_binding.access = accumulator.value;
+                                                    out_binding.layout.writable = out_binding.layout.writable && accumulator.value != |tags|::ACCESS_SHARED_BORROW;
+                                                    |codec|::CODEC_OK
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine eval_structural_arguments_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -592,24 +752,22 @@ machine eval_structural_arguments_loop(
     transition index >= total {
         true -> true,
         false -> {
-            let ensured: bool8 = match total <= |dyn|::len::<|st|::PlaceBinding>(@vm.tmp_places) && total <= |dyn|::len::<u64>(@vm.tmp_ids) && total <= |dyn|::len::<u64>(@vm.tmp_place_qual_start)
-                    && total <= |dyn|::len::<u64>(@vm.tmp_place_qual_end) && total <= |dyn|::len::<u64>(@vm.tmp_place_proj_qual_start) && total <= |dyn|::len::<u64>(@vm.tmp_place_proj_qual_end) {
+            let has_quals: bool8 = vm.has_place_quals;
+            let base_ok: bool8 = match total <= |dyn|::len::<|st|::PlaceBinding>(@vm.tmp_places) && total <= |dyn|::len::<u64>(@vm.tmp_ids) {
                 true -> true,
                 false ->
                     |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, total) && |dyn|::ensure_len_zeroed_in_place::<u64>(
                         @mutable vm.tmp_ids,
                         total
-                    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_qual_start, total) && |dyn|::ensure_len_zeroed_in_place::<u64>(
-                        @mutable vm.tmp_place_qual_end,
-                        total
-                    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_proj_qual_start, total) && |dyn|::ensure_len_zeroed_in_place::<u64>(
-                        @mutable vm.tmp_place_proj_qual_end,
-                        total
                     )
             };
-            transition ensured {
+            let quals_ok: bool8 = !has_quals || match total <= |dyn|::len::<|st|::PlaceQualificationSpans>(@vm.tmp_place_quals) {
+                true -> true,
+                false -> |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals, total)
+            };
+            transition base_ok && quals_ok {
                 false -> false,
-                true -> eval_structural_arguments_step(reader, semantic, stypes, vm, index, total)
+                true -> eval_structural_arguments_step(reader, semantic, stypes, vm, has_quals, index, total)
             }
         }
     }
@@ -619,6 +777,7 @@ machine eval_structural_arguments_loop(
         semantic: @[u8],
         stypes: @[|structural|::StructuralRow],
         vm: @mutable |st|::InterpreterState,
+        has_quals: bool8,
         index: u64,
         total: u64
     ) -> bool8
@@ -627,36 +786,36 @@ machine eval_structural_arguments_loop(
         transition index >= total {
             true -> true,
             false -> {
-                mutable peek: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
-                let src_pid: |wire|::ReadU64Result = |wire|::read_id(@mutable peek, semantic);
-                let got: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
-                transition got.status == |codec|::CODEC_OK {
+                mutable src_pid: u64 = 0u64;
+                mutable arg_binding: |st|::PlaceBinding = |st|::empty_place();
+                let status: u8 = eval_structural_argument_into(reader, semantic, stypes, vm, @mutable src_pid, @mutable arg_binding);
+                transition status == |codec|::CODEC_OK {
                     false -> false,
                     true -> {
-                        let carried: |st|::PlaceQualificationSpans = match vm.has_place_quals && src_pid.status == |codec|::CODEC_OK && got.binding.path.len == 0u8 {
-                            true -> |st|::frame_get_place_quals(vm, src_pid.value),
+                        let carried: |st|::PlaceQualificationSpans = match has_quals && src_pid != 0u64 && arg_binding.path.len == 0u8 {
+                            true -> |st|::frame_get_place_quals(vm, src_pid),
                             false -> |st|::PlaceQualificationSpans { .. }
                         };
                         let tmp_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
                         let tmp_id: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_ids);
-                        let tmp_qs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_start);
-                        let tmp_qe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_end);
-                        let tmp_pqs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_start);
-                        let tmp_pqe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_end);
-                        transition index < tmp_pl.length && index < tmp_id.length && index < tmp_qs.length && index < tmp_qe.length && index < tmp_pqs.length
-                                && index < tmp_pqe.length {
+                        transition index < tmp_pl.length && index < tmp_id.length {
                             false -> false,
                             true -> {
-                                tmp_pl[index] = got.binding;
-                                tmp_id[index] = match src_pid.status == |codec|::CODEC_OK {
-                                    true -> src_pid.value,
-                                    false -> 0u64
+                                tmp_pl[index] = arg_binding;
+                                tmp_id[index] = src_pid;
+                                match has_quals {
+                                    true -> {
+                                        let tmp_q: @mutable [|st|::PlaceQualificationSpans] = |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals);
+                                        match index < tmp_q.length {
+                                            true -> {
+                                                tmp_q[index] = carried;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
                                 };
-                                tmp_qs[index] = carried.qual_start;
-                                tmp_qe[index] = carried.qual_end;
-                                tmp_pqs[index] = carried.proj_qual_start;
-                                tmp_pqe[index] = carried.proj_qual_end;
-                                eval_structural_arguments_step(reader, semantic, stypes, vm, index + 1u64, total)
+                                eval_structural_arguments_step(reader, semantic, stypes, vm, has_quals, index + 1u64, total)
                             }
                         }
                     }
@@ -1150,7 +1309,7 @@ machine indexed_path(
         source.offset > |elem_views|::U64_MAX_EV - source.len -> missing,
         _ -> {
             let window: |elem_views|::ElementViewMeta = structural_window(source, |elem_views|::ACCESS_SHARED_BORROW);
-            let selected: |elem_views|::IndexedResult = |elem_views|::element_view_indexed_position(window, |st|::starts_with_index(relative), relative.ids[0]);
+            let selected: |elem_views|::IndexedResult = |elem_views|::element_view_indexed_position(window, |st|::starts_with_index(relative), relative.id0);
             transition selected.ok {
                 false -> missing,
                 true -> {

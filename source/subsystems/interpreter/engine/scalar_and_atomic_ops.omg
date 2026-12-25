@@ -90,59 +90,123 @@ machine exec_scalar_binary_arith(
     }
 }
 
-// The operation has a unit result. Its destination belongs to the current
-// machine's place declarations, including when two machines reuse an ID.
-machine literal_type(
+// Index a machine's `structural_places` table once on its first op 40
+// (`EstablishByteSequenceLiteral`), validating every declaration and rejecting
+// duplicate literal place IDs identically to a full scan, then resolve all
+// subsequent literal operations in that machine from the indexed slice.
+machine index_machine_literals(
     semantic: @[u8],
+    machine_idx: u64,
     body: |machine_body|::MachineBodyRow,
-    destination: u64
-) -> u64 {
+    vm: @mutable |st|::InterpreterState
+) -> |st|::LiteralMachineSpan {
+    let invalid: |st|::LiteralMachineSpan = |st|::LiteralMachineSpan { status: |st|::LITERAL_SPAN_INVALID, start: 0u32, count: 0u32 };
     let start: u64 = body.structural_places_start;
     let end: u64 = body.structural_places_end;
-    transition {
-        start < body.start || end <= start || end > body.blocks_start || end > semantic.length -> 0,
-        _ -> {
+    transition start < body.start || end <= start || end > body.blocks_start || end > semantic.length {
+        true -> {
+            _ = |st|::set_literal_machine_span(vm, machine_idx, invalid);
+            invalid
+        },
+        false -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
             let prefix: @[u8] = @semantic[..end];
             let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, prefix, 9);
-            transition {
-                count.status != |codec|::CODEC_OK || count.value != body.structural_place_count -> 0,
-                _ -> lookup(@mutable reader, prefix, destination, count.value, 0)
+            let entry_start: u64 = vm.literal_entry_count;
+            transition count.status != |codec|::CODEC_OK || count.value != body.structural_place_count || entry_start > 4294967294u64 {
+                true -> {
+                    _ = |st|::set_literal_machine_span(vm, machine_idx, invalid);
+                    invalid
+                },
+                false -> {
+                    let ok: bool8 = scan_places(@mutable reader, prefix, vm, entry_start, count.value);
+                    let entry_end: u64 = vm.literal_entry_count;
+                    let span_count: u64 = entry_end -| entry_start;
+                    transition ok && reader.offset == prefix.length && entry_end >= entry_start && span_count <= 4294967294u64 {
+                        false -> {
+                            _ = |st|::set_literal_machine_span(vm, machine_idx, invalid);
+                            invalid
+                        },
+                        true -> {
+                            let valid: |st|::LiteralMachineSpan = |st|::LiteralMachineSpan {
+                                status: |st|::LITERAL_SPAN_VALID,
+                                start: entry_start as u32,
+                                count: span_count as u32
+                            };
+                            match |st|::set_literal_machine_span(vm, machine_idx, valid) {
+                                true -> valid,
+                                false -> invalid
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine lookup(
+    machine scan_places(
         reader: @mutable |wire|::WireReader,
         prefix: @[u8],
-        destination: u64,
-        remaining: u64,
-        found: u64
-    ) -> u64
+        vm: @mutable |st|::InterpreterState,
+        entry_start: u64,
+        remaining: u64
+    ) -> bool8
         terminates by remaining {
-        transition remaining == 0 {
-            true ->
-                match reader.offset == prefix.length {
-                    true -> found,
-                    false -> 0
-                },
+        transition remaining == 0u64 {
+            true -> true,
             false -> {
                 let place: |wire|::ReadU64Result = |wire|::read_id(reader, prefix);
                 let kind: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(reader, prefix);
-                transition {
-                    place.status != |codec|::CODEC_OK || kind.status != |codec|::CODEC_OK -> 0,
-                    place.value != destination -> lookup(reader, prefix, destination, remaining - 1, found),
-                    found != 0 || kind.value.tag != |places|::PLACE_BYTE_SEQUENCE_LITERAL -> 0,
-                    _ -> lookup(reader, prefix, destination, remaining - 1, kind.value.id_a)
+                transition place.status != |codec|::CODEC_OK || kind.status != |codec|::CODEC_OK {
+                    true -> false,
+                    false -> {
+                        let stored_type: u64 = match kind.value.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL {
+                            true -> kind.value.id_a,
+                            false -> 0u64
+                        };
+                        match stored_type == 0u64 {
+                            true -> {
+                                // Mark any duplicate non-literal declaration sharing a literal place ID invalid.
+                                match |st|::invalidate_literal_place_if_present(vm, entry_start, place.value) {
+                                    true -> scan_places(reader, prefix, vm, entry_start, remaining - 1u64),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match |st|::append_literal_entry_checked(vm, entry_start, place.value, stored_type) {
+                                    true -> scan_places(reader, prefix, vm, entry_start, remaining - 1u64),
+                                    false -> false
+                                }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+machine literal_type_for_machine(
+    semantic: @[u8],
+    machine_idx: u64,
+    body: |machine_body|::MachineBodyRow,
+    vm: @mutable |st|::InterpreterState,
+    destination: u64
+) -> u64 {
+    let existing: |st|::LiteralMachineSpan = |st|::get_literal_machine_span(vm, machine_idx);
+    let span: |st|::LiteralMachineSpan = match existing.status == |st|::LITERAL_SPAN_UNINDEXED {
+        true -> index_machine_literals(semantic, machine_idx, body, vm),
+        false -> existing
+    };
+    transition span.status == |st|::LITERAL_SPAN_VALID {
+        false -> 0u64,
+        true -> |st|::find_literal_entry_type(vm, span.start as u64, span.count as u64, destination)
+    }
+}
+
 machine establish_literal(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
+    machine_idx: u64,
     body: |machine_body|::MachineBodyRow,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState
@@ -154,9 +218,9 @@ machine establish_literal(
         dest.status != |codec|::CODEC_OK || span.status != |codec|::CODEC_OK || claims.status != |codec|::CODEC_OK || claims.value != 0 ->
             |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
         _ -> {
-            let ty: u64 = literal_type(semantic, body, dest.value);
+            let ty: u64 = literal_type_for_machine(semantic, machine_idx, body, vm, dest.value);
             let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, ty, 0);
-            let existing: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest.value);
+            let existing_slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, dest.value);
             mutable view: |st|::PlaceBinding = |st|::PlaceBinding {
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_BYTES_SEMANTIC,
@@ -171,15 +235,24 @@ machine establish_literal(
             transition {
                 ty == 0 || !row.found || row.index >= |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) || !|dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes)[row.index].shared_bytes ->
                     |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
-                existing.found ->
-                    match existing.binding.kind == |st|::PLACE_BYTES_SEMANTIC && existing.binding.access == |tags|::ACCESS_OWNED && existing.binding.type_id == ty
-                            && existing.binding.path.len == 0 && |st|::place_bytes_equal(semantic, vm, existing.binding, existing.binding.len, view, span.len) {
+                existing_slot.found -> {
+                    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+                    match existing_slot.index < places.length && places[existing_slot.index].binding.kind == |st|::PLACE_BYTES_SEMANTIC && places[existing_slot.index].binding.access == |tags|::ACCESS_OWNED
+                            && places[existing_slot.index].binding.type_id == ty && places[existing_slot.index].binding.path.len == 0 && |st|::place_bytes_equal(
+                            semantic,
+                            vm,
+                            places[existing_slot.index].binding,
+                            places[existing_slot.index].binding.len,
+                            view,
+                            span.len
+                        ) {
                         true -> |eng|::cont_op(),
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 44 })
-                    },
+                    }
+                },
                 _ -> {
                     view.root_id = |st|::fresh_root_id(vm);
-                    match view.root_id != 0 && |st|::frame_set_place(vm, dest.value, view) {
+                    match view.root_id != 0 && |st|::frame_set_place_ref(vm, dest.value, @view) {
                         true -> |eng|::cont_op(),
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 44 })
                     }
