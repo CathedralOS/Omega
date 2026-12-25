@@ -96,6 +96,22 @@ machine require_ok(
     }
 }
 
+// Fixture IDs are one-based. Reject a missing or out-of-range ID before
+// translating it to the zero-based slot used by the table accessors.
+machine checked_slot(
+    id: u64,
+    count: u64
+) -> u64
+    ensures result < count
+    crashes? Trap {
+    transition id > 0u64 && id <= count {
+        true -> id - 1u64,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 machine make_handle(
     slot: u64
 ) -> |rel|::PageHandle
@@ -1028,15 +1044,14 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
                                                     );
                                                     require_ok(|lowerer|::is_ok(@program) && |lpir|::blocks_at(@program, 0).terminator_kind == |lpir|::TERM_BRANCH);
                                                     let condition: u64 = |lpir|::blocks_at(@program, 0).term_val_a as u64;
-                                                    require_ok(condition > 0 && condition <= program.insts.length);
-                                                    let comparison: |lpir|::LoweredInst = |lpir|::insts_at(@program, condition - 1);
+                                                    let condition_slot: u64 = checked_slot(condition, program.insts.length);
+                                                    let comparison: |lpir|::LoweredInst = |lpir|::insts_at(@program, condition_slot);
                                                     require_ok(comparison.op == |lpir|::OP_GE && comparison.type_id == |tside|::TYPE_BOOL);
                                                     let captured: u64 = comparison.arg_a as u64;
-                                                    require_ok(captured > 0 && captured < condition && captured <= program.insts.length);
-                                                    require_ok(|lpir|::insts_at(@program, captured - 1).op == |lpir|::OP_LOAD_LOCAL && |lpir|::insts_at(
-                                                        @program,
-                                                        captured - 1
-                                                    ).arg_a == 2);
+                                                    require_ok(captured < condition);
+                                                    let captured_slot: u64 = checked_slot(captured, program.insts.length);
+                                                    let load: |lpir|::LoweredInst = |lpir|::insts_at(@program, captured_slot);
+                                                    require_ok(load.op == |lpir|::OP_LOAD_LOCAL && load.arg_a == 2);
                                                     require_ok(|lpir|::blocks_at(@program, 1).term_target_true == 4 && |lpir|::blocks_at(@program, 2).term_target_true == 4);
 
                                                     // A non-Boolean fact cannot serve as a branch condition.
@@ -1111,23 +1126,8 @@ machine set_sym_type(
     type_id: u32
 )
     crashes? Trap {
-    require_ok(sym_id > 0u32);
-    match sym_id > 0u32 {
-        true -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < |tside|::MAX_TYPED_SYMBOLS {
-                true -> {
-                    |tside|::sym_types_set(typed, slot, type_id);
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let slot: u64 = checked_slot(sym_id as u64, |tside|::MAX_TYPED_SYMBOLS);
+    |tside|::sym_types_set(typed, slot, type_id);
 }
 
 machine set_field_offset(
@@ -1136,22 +1136,8 @@ machine set_field_offset(
     byte_offset: u32
 )
     crashes? Trap {
-    match field_sym > 0u32 {
-        true -> {
-            let slot: u64 = (field_sym - 1u32) as u64;
-            match slot < |pside|::MAX_PREPARED_SYMS {
-                true -> {
-                    |pside|::sym_field_offset_set(prepared, slot, byte_offset);
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let slot: u64 = checked_slot(field_sym as u64, |pside|::MAX_PREPARED_SYMS);
+    |pside|::sym_field_offset_set(prepared, slot, byte_offset);
 }
 
 public machine test_lower_diamond_match_policy_and_field_writes()
@@ -3410,12 +3396,10 @@ public machine test_nested_array_default_preserves_the_element_declaration()
                                                     );
                                                     |lowerer|::init_lowered_program(@mutable program);
                                                     |fixtures|::prepare(@mutable tables.spellings, "");
-                                                    let record_id: u64 = record as u64;
-                                                    require_ok(record_id > 0 && record_id <= |lpir|::MAX_RECORD_SYMBOLS && record_id <= |lpir|::MAX_RECORD_SYMBOLS
-                                                        && record_id <= |lpir|::MAX_RECORD_SYMBOLS);
-                                                    |lpir|::set_record_at(@mutable program, record_id - 1, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+                                                    let record_slot: u64 = checked_slot(record as u64, |lpir|::MAX_RECORD_SYMBOLS);
+                                                    |lpir|::set_record_at(@mutable program, record_slot, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
                                                     program.field_count = 1;
-                                                    |lpir|::set_zeroable_record(@mutable program, record_id - 1u64, true);
+                                                    |lpir|::set_zeroable_record(@mutable program, record_slot, true);
                                                     |lowerer|::lower_machine(
                                                         "",
                                                         @tables,
@@ -3500,9 +3484,10 @@ public machine test_omitted_case_field_uses_its_declaring_page()
                     set_sym_type(@mutable typed, symbol, signature);
                     set_sym_type(@mutable typed, owner, result);
                     set_sym_type(@mutable typed, child, field_type);
-                    require_ok(variant > 0 && variant <= typed.variant_owner.length && nested > 0 && nested <= |lpir|::MAX_RECORD_SYMBOLS);
-                    |tside|::variant_owner_set(@mutable typed, (variant - 1) as u64, owner);
-                    |tside|::variant_arity_set(@mutable typed, (variant - 1) as u64, 1);
+                    let variant_slot: u64 = checked_slot(variant as u64, typed.variant_owner.length);
+                    require_ok(variant_slot < typed.variant_arity.length);
+                    |tside|::variant_owner_set(@mutable typed, variant_slot, owner);
+                    |tside|::variant_arity_set(@mutable typed, variant_slot, 1);
                     match |pside|::prepared_syntax_side_table_create() {
                         |pside|::PreparedCreateOutcome::Failed -> {
                             crash Trap;
@@ -3511,8 +3496,8 @@ public machine test_omitted_case_field_uses_its_declaring_page()
                             mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
                             |pside|::init_prepared_side_table(@mutable prepared);
                             require_ok(|pside|::register_monomorphic_spec(@mutable prepared, symbol, 0, false) != |pside|::SPEC_NONE);
-                            require_ok(variant <= prepared.sym_field_count.length);
-                            |pside|::sym_field_count_set(@mutable prepared, (variant - 1) as u64, 1);
+                            require_ok(variant_slot < prepared.sym_field_count.length);
+                            |pside|::sym_field_count_set(@mutable prepared, variant_slot, 1);
                             set_field_offset(@mutable prepared, child, 0);
                             match |trees|::syntax_tree_tables_create() {
                                 |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -3544,8 +3529,9 @@ public machine test_omitted_case_field_uses_its_declaring_page()
                                     |storage|::lower(@tables, @resolved, @typed, @prepared, definition, owner, @mutable program);
                                     require_ok(|lowerer|::is_ok(@program) && program.field_count == 1 && |lpir|::fields_at(@program, 0).permits_payload_default);
                                     require_ok(!|storage|::can_default_payload(@typed, @program, variant, child, field_type));
-                                    |lpir|::set_record_at(@mutable program, (nested - 1) as u64, |lpir|::SourceRecord::Fields { first: 0, count: 0 });
-                                    |lpir|::set_zeroable_record(@mutable program, (nested - 1) as u64, true);
+                                    let nested_slot: u64 = checked_slot(nested as u64, |lpir|::MAX_RECORD_SYMBOLS);
+                                    |lpir|::set_record_at(@mutable program, nested_slot, |lpir|::SourceRecord::Fields { first: 0, count: 0 });
+                                    |lpir|::set_zeroable_record(@mutable program, nested_slot, true);
                                     require_ok(!|storage|::can_default_payload(@typed, @program, variant, child, |tside|::TYPE_U64));
                                     require_ok(!|storage|::can_default_payload(@typed, @program, variant, owner, field_type));
                                     mutable f0_a: |lpir|::SourceField = |lpir|::fields_at(@program, 0);
@@ -3665,11 +3651,7 @@ public machine test_declared_scalar_zero_is_a_local_store()
                     |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                         mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
                         |tside|::init_typed_side_table(@mutable typed);
-                        let bool8_carrier: u32 = |tside|::intern_boolean(@mutable typed.pool, 8);
-                        let carrier: u32 = match builtin_type == |tside|::TYPE_NONE {
-                            true -> bool8_carrier,
-                            false -> builtin_type
-                        };
+                        let carrier: u32 = resolve_builtin_carrier(@mutable typed.pool, builtin_type);
                         require_ok(carrier != |tside|::TYPE_NONE);
                         let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
                         set_sym_type(@mutable typed, symbol, signature);
@@ -3778,14 +3760,14 @@ public machine test_declared_scalar_zero_is_a_local_store()
 
                                                         // The default is checked against the declared type. Both the zero
                                                         // and its store use the carrier already chosen for the local.
-                                                        check_policy_i8_default(
+                                                        check_i8_policy_default_local(
                                                             carrier,
-                                                            constant,
-                                                            symbol,
                                                             local,
-                                                            type_symbol,
                                                             writable,
+                                                            type_symbol,
                                                             declaration,
+                                                            symbol,
+                                                            constant,
                                                             @mutable tables,
                                                             @mutable resolved,
                                                             @mutable typed,
@@ -3837,9 +3819,9 @@ machine check_i8_policy_default_local(
     transition carrier == |tside|::TYPE_I8 {
         false -> {},
         true -> {
-            mutable row_w_1802: |tside|::DomainPredicate = |tside|::domain_predicates_get(typed, 6);
-            row_w_1802.arithmetic_policy = 1;
-            |tside|::domain_predicates_set(typed, 6, row_w_1802);
+            mutable predicate: |tside|::DomainPredicate = |tside|::domain_predicates_get(typed, 6);
+            predicate.arithmetic_policy = 1;
+            |tside|::domain_predicates_set(typed, 6, predicate);
             let tagged: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, carrier, 7, 0);
             set_sym_type(typed, local, tagged);
             |tside|::type_ref_types_set(typed, 1, tagged);
@@ -3858,8 +3840,10 @@ machine check_i8_policy_default_local(
             |lowerer|::lower_machine("", tables, resolved, typed, prepared, parameters, clauses, declaration, symbol, program);
             require_ok(|lowerer|::is_ok(program) && program.local_count == 1 && |lpir|::locals_at(program, 0).defaulted);
             require_ok(|lpir|::locals_at(program, 0).type_id == carrier && program.inst_count == 2);
-            require_ok(|lpir|::insts_at(program, 0).op == constant && |lpir|::insts_at(program, 0).type_id == carrier);
-            require_ok(|lpir|::insts_at(program, 1).op == |lpir|::OP_STORE_LOCAL && |lpir|::insts_at(program, 1).type_id == carrier);
+            let zero: |lpir|::LoweredInst = |lpir|::insts_at(program, 0);
+            let store: |lpir|::LoweredInst = |lpir|::insts_at(program, 1);
+            require_ok(zero.op == constant && zero.type_id == carrier && zero.imm_u64 == 0);
+            require_ok(store.op == |lpir|::OP_STORE_LOCAL && store.type_id == carrier && store.arg_a == 1 && store.arg_b == 1);
         }
     }
 }
@@ -11034,7 +11018,7 @@ public machine test_boolean_application_uses_its_specialized_width()
                             );
                             require_ok(spec != |pside|::SPEC_NONE);
 
-                            mutable bindings: |instance_types|::Substitution;
+                            mutable bindings: |instance_types|::Substitution = test_make_substitution();
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
                             require_ok(|instance_types|::lookup(@bindings, application) == byte);
                             require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
@@ -11097,6 +11081,7 @@ public machine test_boolean_application_uses_its_specialized_width()
                                 @bindings,
                                 application
                             ));
+                            |instance_types|::substitution_release(move bindings);
                             |pside|::prepared_syntax_side_table_release(move prepared);
                         }
                     };
@@ -11168,7 +11153,7 @@ public machine test_provider_index_needs_the_owning_constant()
                                 @flags[..],
                                 @values[..]
                             );
-                            mutable bindings: |instance_types|::Substitution;
+                            mutable bindings: |instance_types|::Substitution = test_make_substitution();
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
                             require_ok(|instance_types|::lookup(@bindings, application) == application);
                             require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
@@ -11230,6 +11215,7 @@ public machine test_provider_index_needs_the_owning_constant()
                                 @bindings,
                                 application
                             ));
+                            |instance_types|::substitution_release(move bindings);
                             |pside|::prepared_syntax_side_table_release(move prepared);
                         }
                     };
@@ -11323,7 +11309,7 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
                                 @flags[..0],
                                 @values[..0]
                             );
-                            mutable bindings: |instance_types|::Substitution;
+                            mutable bindings: |instance_types|::Substitution = test_make_substitution();
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
                             require_ok(|instance_types|::lookup(@bindings, closed) == closed);
                             require_ok(|instance_types|::lookup(@bindings, open) == open);
@@ -11372,6 +11358,7 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
                                 open
                             ));
 
+                            |instance_types|::substitution_release(move bindings);
                             |pside|::prepared_syntax_side_table_release(move prepared);
                         }
                     };
@@ -15777,14 +15764,10 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
                                                     tables.statements.handle_count = 1u32;
                                                     let body_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
                                                     |lpir|::init_lowered_program(@mutable program);
-                                                    require_ok(box_sym > 0u32 && (box_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS && (box_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
-                                                    |lpir|::set_record_at(
-                                                        @mutable program,
-                                                        (box_sym - 1u32) as u64,
-                                                        |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 }
-                                                    );
+                                                    let box_slot: u64 = checked_slot(box_sym as u64, |lpir|::MAX_RECORD_SYMBOLS);
+                                                    |lpir|::set_record_at(@mutable program, box_slot, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
                                                     program.field_count = 1u64;
-                                                    |lpir|::set_zeroable_record(@mutable program, (box_sym - 1u32) as u64, true);
+                                                    |lpir|::set_zeroable_record(@mutable program, box_slot, true);
                                                     |fixtures|::prepare(@mutable tables.spellings, "build_box");
                                                     |lowerer|::lower_machine(
                                                         "",
@@ -15808,13 +15791,13 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
                                                     );
                                                     |rside|::expr_syms_set(@mutable resolved, 0, alias_sym);
                                                     |lpir|::init_lowered_program(@mutable program);
-                                                    require_ok(region_sym > 0u32 && (region_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS && (region_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
+                                                    let region_slot: u64 = checked_slot(region_sym as u64, |lpir|::MAX_RECORD_SYMBOLS);
                                                     |lpir|::set_record_at(
                                                         @mutable program,
-                                                        (region_sym - 1u32) as u64,
+                                                        region_slot,
                                                         |lpir|::SourceRecord::Fields { first: 0u32, count: 0u32 }
                                                     );
-                                                    |lpir|::set_zeroable_record(@mutable program, (region_sym - 1u32) as u64, true);
+                                                    |lpir|::set_zeroable_record(@mutable program, region_slot, true);
                                                     |fixtures|::prepare(@mutable tables.spellings, "build_box");
                                                     |lowerer|::lower_machine(
                                                         "",
@@ -15833,13 +15816,12 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
                                                     // Negative twin: mismatched non-alias constructor symbol refuses with LOWER_REFUSAL_INVALID_HANDLE.
                                                     |rside|::expr_syms_set(@mutable resolved, 0, other_sym);
                                                     |lpir|::init_lowered_program(@mutable program);
-                                                    require_ok(region_sym > 0u32 && (region_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS && (region_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
                                                     |lpir|::set_record_at(
                                                         @mutable program,
-                                                        (region_sym - 1u32) as u64,
+                                                        region_slot,
                                                         |lpir|::SourceRecord::Fields { first: 0u32, count: 0u32 }
                                                     );
-                                                    |lpir|::set_zeroable_record(@mutable program, (region_sym - 1u32) as u64, true);
+                                                    |lpir|::set_zeroable_record(@mutable program, region_slot, true);
                                                     |fixtures|::prepare(@mutable tables.spellings, "build_box");
                                                     |lowerer|::lower_machine(
                                                         "",
