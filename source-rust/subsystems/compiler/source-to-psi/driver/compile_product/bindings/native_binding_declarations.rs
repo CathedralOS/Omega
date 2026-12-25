@@ -220,6 +220,22 @@ impl<'syntax> BoundaryServices<'syntax> {
         graph: &crate::declaration_selection::product_operands::ProductStaticOperandGraph,
         author: SourceId,
     ) -> Result<(), &'static str> {
+        self.apply_arguments_with_anchors(resolved, graph, author, |_, _| {})
+    }
+
+    /// Like [`Self::apply_arguments`], but also reports each resolved callback
+    /// operand handle together with its canonical member declaration span so
+    /// retained applications can anchor callback source files.
+    pub(in super::super) fn apply_arguments_with_anchors(
+        &self,
+        resolved: &mut ResolvedRequirement,
+        graph: &crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+        author: SourceId,
+        mut on_callback_anchor: impl FnMut(
+            arena::Handle<crate::declaration_selection::product_operands::ProductStaticOperand>,
+            SourceSpan,
+        ),
+    ) -> Result<(), &'static str> {
         let invalid = "invalid static native requirement application";
         let root = graph.operands.try_get(graph.root).ok_or(invalid)?;
         let application = graph
@@ -294,6 +310,7 @@ impl<'syntax> BoundaryServices<'syntax> {
                 .join("::");
             let (target, path) = names.resolve(author, &path)?;
             let declaration = self.callback_member(target, path)?;
+            on_callback_anchor(argument, declaration);
             let file = self.files.get(declaration.source_id).ok_or(invalid)?;
             let filename = file.logical_filename().map_err(|_| invalid)?;
             resolved.arguments.push(declaration);
@@ -1158,5 +1175,183 @@ public machine main() -> u64 { 0u64 }";
         )
         .expect("empty intents capture succeeds");
         assert!(decls.is_empty() && intents.is_empty());
+    }
+
+    #[test]
+    fn captured_native_callback_anchors_separate_implementation_source() {
+        use crate::declaration_selection::product_operands::{
+            ProductOperandName, ProductStaticApplication, ProductStaticOperand,
+            ProductStaticOperandGraph,
+        };
+
+        let mut files = SourceMap::default();
+        let package = PackageKeyIdentity::from_digest([0x42; 32]).unwrap();
+        let io_source = files
+            .add_checked_instance(
+                Path::new("sys/thread/thread_io.omg").to_path_buf(),
+                "public boundary trait WorkerEntry { machine run() -> u64 reaches none; }\n\
+                 public boundary trait ThreadIo { machine spawn<const Entry: WorkerEntry::run>() -> u64 reaches ThreadIo; }\n",
+                "sys".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let impl_source = files
+            .add_checked_instance(
+                Path::new("sys/thread/thread.omg").to_path_buf(),
+                "use thread/thread_io.omg as io;\n\
+                 public WorkerImpl satisfies |io|::WorkerEntry { machine run() -> u64 reaches none { 0u64 } }\n",
+                "sys".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let bindings_source = files
+            .add_checked_instance(
+                Path::new("sys/thread/bindings.omg").to_path_buf(),
+                "use thread/thread_io.omg as io;\n\
+                 use thread/thread.omg as impl_mod;\n",
+                "sys".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed = crate::ParsedStageSources::parse(
+            Arc::new(files.clone()),
+            vec![io_source, impl_source, bindings_source],
+            vec![],
+        )
+        .unwrap();
+        let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
+            Arc::unwrap_or_clone(parsed.syntax.trees),
+        );
+        request.sources = Some(Arc::new(files.clone()));
+        request.top_level_bindings = vec![
+            crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                impl_source,
+                io_source,
+                "io",
+            ),
+            crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                bindings_source,
+                io_source,
+                "io",
+            ),
+            crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                bindings_source,
+                impl_source,
+                "impl_mod",
+            ),
+        ];
+        let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(request);
+        assert!(indexed.is_ok());
+
+        let mut services = BoundaryServices::new(
+            &indexed.ast,
+            &indexed.dense_index,
+            &indexed.side_table,
+            &files,
+        );
+        let mut selected = services.named(Some(io_source), "ThreadIo::spawn").unwrap();
+
+        let mut graph = ProductStaticOperandGraph::default();
+        let arg_path = graph.names.insert_many([
+            ProductOperandName {
+                text: "|impl_mod|".into(),
+                source_span: SourceSpan::new(bindings_source, source_text::Span::new(0, 1)),
+                ..Default::default()
+            },
+            ProductOperandName {
+                text: "WorkerImpl".into(),
+                source_span: SourceSpan::new(bindings_source, source_text::Span::new(0, 1)),
+                ..Default::default()
+            },
+            ProductOperandName {
+                text: "run".into(),
+                source_span: SourceSpan::new(bindings_source, source_text::Span::new(0, 1)),
+                ..Default::default()
+            },
+        ]);
+        let arg_handle = graph.operands.insert(ProductStaticOperand {
+            path: arg_path,
+            ..Default::default()
+        });
+        let args_span = graph.static_arguments.insert_many([arg_handle]);
+        let app_handle = graph.applications.insert(ProductStaticApplication {
+            arguments: args_span,
+            ..Default::default()
+        });
+        graph.root = graph.operands.insert(ProductStaticOperand {
+            application: app_handle,
+            ..Default::default()
+        });
+
+        let mut anchors = Vec::new();
+        services
+            .apply_arguments_with_anchors(
+                &mut selected,
+                &graph,
+                bindings_source,
+                |handle, declaration| anchors.push((handle, declaration)),
+            )
+            .expect("callback resolves across separate io/impl files");
+        assert_eq!(anchors.len(), 1);
+        assert_eq!(anchors[0].1.source_id, impl_source);
+        graph.operands.get_mut(anchors[0].0).declaration = Some(anchors[0].1);
+
+        let captured = crate::compile_product::retained_application::capture_from_side_tables(
+            graph,
+            &files,
+            selected.identity().to_owned(),
+        )
+        .expect("capture preserves impl_source anchor");
+        let anchored_sources: Vec<_> = captured
+            .declaration_spans()
+            .map(|span| captured.sources.get(span.source_id).unwrap().path.clone())
+            .collect();
+        assert_eq!(
+            anchored_sources,
+            vec![Path::new("sys/thread/thread.omg").to_path_buf()]
+        );
+
+        let reanchored =
+            crate::compile_product::retained_application::reanchor_retained_application_for_receiving_sources(
+                &captured,
+                &files,
+                "|io|::ThreadIo::spawn",
+                source_provenance::DependencyScope::Product,
+            )
+            .expect("reanchor succeeds when impl_source is loaded");
+        services
+            .apply_captured_arguments(&mut selected, &reanchored, Some(package))
+            .expect("captured callback resolves directly from its anchor");
+
+        // Negative twin: without `thread.omg` in the receiving SourceMap, reanchoring fails closed.
+        let mut incomplete_files = SourceMap::default();
+        incomplete_files.add_checked_instance(
+            Path::new("sys/thread/thread_io.omg").to_path_buf(),
+            "public boundary trait WorkerEntry { machine run() -> u64 reaches none; }\n\
+             public boundary trait ThreadIo { machine spawn<const Entry: WorkerEntry::run>() -> u64 reaches ThreadIo; }\n",
+            "sys".into(),
+            Some(package),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        );
+        assert!(
+            crate::compile_product::retained_application::reanchor_retained_application_for_receiving_sources(
+                &captured,
+                &incomplete_files,
+                "|io|::ThreadIo::spawn",
+                source_provenance::DependencyScope::Product,
+            )
+            .is_err()
+        );
     }
 }
