@@ -80,8 +80,8 @@ public machine alpha_decode_identity_tier(
 const INITIAL_CALL_PATCH_CAPACITY: u64 = 256u64;
 
 // Demand-zeroed OS-page backing for program-wide and per-batch scalar type pools.
-// 512 KiB supports 32,768 functions averaging 16 scalar parameter/result slots each.
-const INPUT_TYPE_POOL_BYTES: u64 = 524288u64;
+// 1 MiB supports 65,536 functions averaging 16 scalar parameter/result slots each.
+const INPUT_TYPE_POOL_BYTES: u64 = 1048576u64;
 const BATCH_TYPE_POOL_BYTES: u64 = 65536u64;
 const PARAMETER_MOVE_CAPACITY: u64 = |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS;
 

@@ -254,11 +254,14 @@ machine encode_alpha_tiered(
     }
 }
 
+// Demand-zeroed OS-page emit scratch capacities sized for Stage 3 native binaries
+// (38,880+ machines, 46-64 MiB .text, full PE/ELF local symtabs, and 512K call sites).
+// Matches the 64 MiB container/Mach-O guard in `image/container.omg` and `image-macho/plan.omg`.
 public const DEFAULT_SIGNATURE_SCRATCH_CAPACITY: u64 = 1024u64;
-public const DEFAULT_CONTAINER_SCRATCH_CAPACITY: u64 = 8192u64;
-// Calls and stack walks span every batch in the admitted program.
-public const DEFAULT_FUNCTION_TABLE_CAPACITY: u64 = |publication|::MAX_PROGRAM_FUNCTIONS;
-public const DEFAULT_CALL_PATCH_CAPACITY: u64 = |publication|::MAX_PROGRAM_OPERATIONS;
+public const DEFAULT_CONTAINER_SCRATCH_CAPACITY: u64 = 4194304u64;
+// Calls and stack walks span every batch in the admitted program; OS-page backed.
+public const DEFAULT_FUNCTION_TABLE_CAPACITY: u64 = 65536u64;
+public const DEFAULT_CALL_PATCH_CAPACITY: u64 = 524288u64;
 public const EMIT_BATCH_PENDING: u32 = 410u32;
 
 public data EmitScratch {
@@ -318,7 +321,8 @@ machine failed_emit(
 // End-to-end Stage 04 emission pass: `BoundFramedMachineProgram` -> native executable image.
 // The canonical in-memory driver reserves scratch in proportion to its IR
 // table. Callers supply their text storage for the entire batch sequence.
-public const DEFAULT_TEXT_BYTES_CAPACITY: u64 = |bound_ir|::MAX_BOUND_INSTRUCTIONS * 128u64;
+// Demand-zeroed .text reservation matching the 64 MiB container/Mach-O ceiling.
+public const DEFAULT_TEXT_BYTES_CAPACITY: u64 = 67108864u64;
 
 public data EmitPipelineWorkspace {
     state: EmitScratch;
