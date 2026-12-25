@@ -568,6 +568,7 @@ pub(crate) fn normalize_baseline_addressing(
             }
             if address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
                 function,
+                None,
                 &mut address_cse_scratch,
             ) {
                 prune_dead_metadata(function);

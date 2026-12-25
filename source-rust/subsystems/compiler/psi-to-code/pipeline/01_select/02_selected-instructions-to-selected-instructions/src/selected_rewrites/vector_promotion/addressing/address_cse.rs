@@ -478,6 +478,12 @@ enum PureKey {
         class: RegisterClassId,
         scalar_type: ScalarType,
     },
+    ImageAddressContent {
+        content_id: u32,
+        alignment: u8,
+        class: RegisterClassId,
+        scalar_type: ScalarType,
+    },
 }
 
 /// Deduplicates identical pure `AddressOffset` and `MaterializeI64` definitions
@@ -489,11 +495,21 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
     function: &mut SelectedFunction,
 ) -> bool {
     let mut scratch = AddressCseScratch::default();
-    cse_same_block_address_offsets_and_immediates_with_scratch(function, &mut scratch)
+    cse_same_block_address_offsets_and_immediates_with_scratch(function, None, &mut scratch)
+}
+
+#[cfg(test)]
+pub(super) fn cse_same_block_address_offsets_and_immediates_with_publication(
+    function: &mut SelectedFunction,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
+) -> bool {
+    let mut scratch = AddressCseScratch::default();
+    cse_same_block_address_offsets_and_immediates_with_scratch(function, publication, &mut scratch)
 }
 
 pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
     function: &mut SelectedFunction,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
     scratch: &mut AddressCseScratch,
 ) -> bool {
     // Zero-allocation fast path: skip setup when no block has >= 2 pure CSE candidates.
@@ -751,6 +767,8 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
         };
 
     let mut any_changed = false;
+    let mut literal_interner = super::cleanup::LiteralContentInterner::default();
+    let machine_id = function.machine;
     // Reusable per-block scratch buffers and O(1) stamp-cleared replacement table.
     let seen = &mut scratch.seen;
     let repl_map = &mut scratch.repl_map;
@@ -835,37 +853,76 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                         if inst.operands.len() == 1
                             && inst.operands[0].access == RegisterOperandAccess::Def =>
                     {
-                        let key_parts = match reference {
-                            SelectedImageAddressReference::ByteLiteral { operation, place } => {
-                                Some((None, operation, place))
-                            }
-                            SelectedImageAddressReference::InlinedByteLiteral {
-                                owner,
-                                operation,
-                                place,
-                            } => Some((Some(owner), operation, place)),
-                            SelectedImageAddressReference::PrivateFunction { .. }
-                            | SelectedImageAddressReference::NativeCodeLayout { .. }
-                            | SelectedImageAddressReference::RetainedEntryStorageStart
-                            | SelectedImageAddressReference::MachineDescriptor { .. } => None,
-                        };
                         let dst = inst.operands[0].virtual_register;
-                        if let Some((owner, operation, place)) = key_parts
-                            && !protected.is_multi_def(dst)
+                        let key_opt = if !protected.is_multi_def(dst)
                             && let Some((class, scalar_type)) =
                                 vreg_meta.get(dst.0 as usize).copied().flatten()
                         {
-                            (
-                                Some(PureKey::ImageAddress {
+                            match reference {
+                                SelectedImageAddressReference::ByteLiteral { operation, place } => {
+                                    if let Some(facts) = publication
+                                        && let Some(published_literal) =
+                                            super::cleanup::published_byte_literal(
+                                                facts, machine_id, reference,
+                                            )
+                                    {
+                                        let content_id = literal_interner
+                                            .intern(published_literal.bytes.as_ref());
+                                        Some(PureKey::ImageAddressContent {
+                                            content_id,
+                                            alignment: published_literal.alignment,
+                                            class,
+                                            scalar_type,
+                                        })
+                                    } else {
+                                        Some(PureKey::ImageAddress {
+                                            owner: None,
+                                            operation,
+                                            place,
+                                            class,
+                                            scalar_type,
+                                        })
+                                    }
+                                }
+                                SelectedImageAddressReference::InlinedByteLiteral {
                                     owner,
                                     operation,
                                     place,
-                                    class,
-                                    scalar_type,
-                                }),
-                                Some(dst),
-                                MAX_ADDR_CSE_DISTANCE,
-                            )
+                                } => {
+                                    if let Some(facts) = publication
+                                        && let Some(published_literal) =
+                                            super::cleanup::published_byte_literal(
+                                                facts, machine_id, reference,
+                                            )
+                                    {
+                                        let content_id = literal_interner
+                                            .intern(published_literal.bytes.as_ref());
+                                        Some(PureKey::ImageAddressContent {
+                                            content_id,
+                                            alignment: published_literal.alignment,
+                                            class,
+                                            scalar_type,
+                                        })
+                                    } else {
+                                        Some(PureKey::ImageAddress {
+                                            owner: Some(owner),
+                                            operation,
+                                            place,
+                                            class,
+                                            scalar_type,
+                                        })
+                                    }
+                                }
+                                SelectedImageAddressReference::PrivateFunction { .. }
+                                | SelectedImageAddressReference::NativeCodeLayout { .. }
+                                | SelectedImageAddressReference::RetainedEntryStorageStart
+                                | SelectedImageAddressReference::MachineDescriptor { .. } => None,
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(pure_key) = key_opt {
+                            (Some(pure_key), Some(dst), MAX_ADDR_CSE_DISTANCE)
                         } else {
                             (None, None, 0)
                         }
@@ -922,11 +979,32 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                             && exact_provenance_compatible
                             && prov_ok
                         {
+                            let preserved_image_owner = matches!(
+                                block.instructions[prev_idx].kind,
+                                SelectedInstructionKind::ImageAddress { .. }
+                            )
+                            .then(|| {
+                                block.instructions[prev_idx]
+                                    .provenance
+                                    .operations
+                                    .last()
+                                    .copied()
+                            })
+                            .flatten();
                             let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
                             merge_provenance_into(
                                 &mut block.instructions[prev_idx].provenance,
                                 dead_prov,
                             );
+                            if let Some(owner_operation) = preserved_image_owner
+                                && block.instructions[prev_idx].provenance.operations.last()
+                                    != Some(&owner_operation)
+                            {
+                                block.instructions[prev_idx]
+                                    .provenance
+                                    .operations
+                                    .push(owner_operation);
+                            }
                             repl_map.insert(dst.0, prev_vreg);
                             block_replaced = true;
                             delete[i] = true;

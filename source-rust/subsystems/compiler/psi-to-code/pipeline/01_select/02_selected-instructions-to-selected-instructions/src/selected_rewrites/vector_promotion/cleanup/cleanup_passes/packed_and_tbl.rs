@@ -120,6 +120,46 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
         .unwrap_or(&[]);
     let flags_live_on_entry =
         super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
+    let mut pinned_or_implicit_units = StampSet::new();
+    let mut unknown_fixed_view = false;
+    let record_view_units = |view_id: register_model::RegisterViewId,
+                             pinned_units: &mut StampSet,
+                             saw_unknown: &mut bool| {
+        if let Some(view) = environment.physical().model().view(view_id) {
+            for unit in view.units.iter().chain(view.write_units.iter()) {
+                pinned_units.insert(u32::from(unit.0));
+            }
+        } else {
+            *saw_unknown = true;
+        }
+    };
+    for virtual_register in &function.virtual_registers {
+        if let Some(view_id) = virtual_register.entry_fixed_view {
+            record_view_units(
+                view_id,
+                &mut pinned_or_implicit_units,
+                &mut unknown_fixed_view,
+            );
+        }
+    }
+    for block in &function.blocks {
+        for instruction in block_instructions(block) {
+            for operand in &instruction.operands {
+                if let Some(view_id) = operand.fixed_view {
+                    record_view_units(
+                        view_id,
+                        &mut pinned_or_implicit_units,
+                        &mut unknown_fixed_view,
+                    );
+                }
+            }
+            for &unit in &instruction.implicit_uses {
+                if !flag_units.contains(&unit) {
+                    pinned_or_implicit_units.insert(u32::from(unit.0));
+                }
+            }
+        }
+    }
     let clobbers_safe_at = |block: &SelectedBlock,
                             inst_index: usize,
                             new_clobbers: &[register_model::RegisterUnitId]|
@@ -130,7 +170,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                 continue;
             }
             if !flag_units.contains(unit) {
-                return false;
+                if unknown_fixed_view || pinned_or_implicit_units.contains(u32::from(unit.0)) {
+                    return false;
+                }
+                continue;
             }
             let mut killed = false;
             for after in block.instructions[inst_index + 1..]
@@ -187,6 +230,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
             }
             true
         };
+    let registers_redefined_between = |instructions: &[SelectedInstruction],
+                                       producer_index: usize,
+                                       consumer_index: usize,
+                                       source_registers: &[VirtualRegisterId]|
+     -> bool {
+        instructions[producer_index + 1..consumer_index]
+            .iter()
+            .any(|instruction| {
+                instruction.operands.iter().any(|operand| {
+                    matches!(
+                        operand.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) && source_registers.contains(&operand.virtual_register)
+                })
+            })
+    };
     let transfer_producers =
         |instructions: &mut [SelectedInstruction], producers: &[usize], consumer_idx: usize| {
             for &prod_idx in producers {
@@ -242,13 +301,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
             };
             let trackable_producer = |inst: &SelectedInstruction,
                                       destination: VirtualRegisterId,
-                                      srcs: &[VirtualRegisterId]|
+                                      _srcs: &[VirtualRegisterId]|
              -> bool {
                 inst.provenance.edges.is_empty()
                     && !inst.provenance.has_any_obligations()
                     && inst.provenance.work_settles_only_claimed_sites()
                     && !is_multi_def(destination)
-                    && srcs.iter().all(|&source| !is_multi_def(source))
                     && use_counts.get(destination.0).copied() == Some(1)
             };
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -279,6 +337,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             widen_u8x8_defs.get(first_operand.0),
                             widen_u8x8_defs.get(second_operand.0),
                         )
+                        && !registers_redefined_between(&block.instructions, l_idx, i_idx, &[l_src])
+                        && !registers_redefined_between(&block.instructions, r_idx, i_idx, &[r_src])
                         && clobbers_safe_at(block, i_idx, &row.clobbers)
                         && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                     {
@@ -333,6 +393,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             widen_u8x8_defs.get(first_operand.0),
                             widen_u8x8_defs.get(second_operand.0),
                         )
+                        && !registers_redefined_between(&block.instructions, l_idx, i_idx, &[l_src])
+                        && !registers_redefined_between(&block.instructions, r_idx, i_idx, &[r_src])
                         && clobbers_safe_at(block, i_idx, &row.clobbers)
                         && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                     {
@@ -414,6 +476,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                         };
                         if let Some((mul_idx, first_factor, second_factor, addend)) = matched
                             && !origin_index.has_other(block.instructions[i_idx].id, destination)
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                mul_idx,
+                                i_idx,
+                                &[first_factor, second_factor],
+                            )
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                         {
@@ -450,6 +518,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                         && row.operands[0].class == op_class
                         && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
                             (widen_u8x8_defs.get(lhs.0), widen_u8x8_defs.get(rhs.0))
+                        && !registers_redefined_between(&block.instructions, l_idx, i_idx, &[l_src])
+                        && !registers_redefined_between(&block.instructions, r_idx, i_idx, &[r_src])
                         && clobbers_safe_at(block, i_idx, &row.clobbers)
                         && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                     {
@@ -471,6 +541,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             widen_high_u8x16_defs.get(lhs.0),
                             widen_high_u8x16_defs.get(rhs.0),
                         )
+                        && !registers_redefined_between(&block.instructions, l_idx, i_idx, &[l_src])
+                        && !registers_redefined_between(&block.instructions, r_idx, i_idx, &[r_src])
                         && clobbers_safe_at(block, i_idx, &row.clobbers)
                         && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                     {
@@ -502,6 +574,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                         };
                         if let Some((mul_idx, first_factor, second_factor, addend)) = matched_umull
                             && !origin_index.has_other(block.instructions[i_idx].id, destination)
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                mul_idx,
+                                i_idx,
+                                &[first_factor, second_factor],
+                            )
                             && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                         {
                             {
@@ -536,6 +614,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             if let Some((mul_idx, first_factor, second_factor, addend)) = matched
                                 && !origin_index
                                     .has_other(block.instructions[i_idx].id, destination)
+                                && !registers_redefined_between(
+                                    &block.instructions,
+                                    mul_idx,
+                                    i_idx,
+                                    &[first_factor, second_factor],
+                                )
                                 && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                             {
                                 {
@@ -572,6 +656,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                         };
                         if let Some(&(mul_idx, first_factor, second_factor)) = mul16_defs.get(rhs.0)
                             && !origin_index.has_other(block.instructions[i_idx].id, destination)
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                mul_idx,
+                                i_idx,
+                                &[first_factor, second_factor],
+                            )
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                         {
@@ -610,6 +700,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
                                 (srshr_defs.get(left.0), srshr_defs.get(right.0))
                             && l_count == r_count
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                l_idx,
+                                i_idx,
+                                &[l_src],
+                            )
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                r_idx,
+                                i_idx,
+                                &[r_src],
+                            )
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                         {
@@ -649,6 +751,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
                                 (sshr16_defs.get(left.0), sshr16_defs.get(right.0))
                             && l_count == r_count
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                l_idx,
+                                i_idx,
+                                &[l_src],
+                            )
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                r_idx,
+                                i_idx,
+                                &[r_src],
+                            )
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                         {
@@ -682,6 +796,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             )
                         };
                         if let Some(&(s_idx, count, raw_src)) = sshr16_defs.get(source.0)
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                s_idx,
+                                i_idx,
+                                &[raw_src],
+                            )
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[s_idx], i_idx)
                         {
