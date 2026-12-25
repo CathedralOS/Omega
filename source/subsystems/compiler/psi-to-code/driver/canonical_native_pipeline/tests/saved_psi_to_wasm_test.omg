@@ -1074,24 +1074,53 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
     );
     require_true(compiled.status == |wasm_compiler|::WASM_COMPILE_OK && compiled.source_op_count == 68 && compiled.function_count == 2);
 
-    // A linear chain needs no program counter or branch instructions.
-    let loop_hdr_lin: [u8; 2] = [0x03, 0x40];
-    let br_table_lin: [u8; 1] = [0x0E];
+    // 0x0e is both the br_table opcode and an immediate in i64.const 14
+    // and local.set 14. Check instruction boundaries in the first body.
+    require_true(compiled.validator_status == |validator|::VALIDATE_OK);
     require_true(compiled.wasm_byte_length > 8 && compiled.wasm_byte_length <= buffers.wasm_output.length);
-    require_true(!contains_subsequence(@buffers.wasm_output[..compiled.wasm_byte_length], @loop_hdr_lin[..]));
-    require_true(!contains_subsequence(@buffers.wasm_output[..compiled.wasm_byte_length], @br_table_lin[..]));
+    let bytes: @[u8] = @buffers.wasm_output[..compiled.wasm_byte_length];
+    let sections: |validator|::SectionScanResult = |validator|::scan_wasm_sections(bytes, bytes.length);
+    require_true(sections.status == |validator|::VALIDATE_OK && sections.code_section_offset < bytes.length);
+    let code: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, sections.code_section_offset + 1);
+    let functions: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, code.next_cursor);
+    let size: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, functions.next_cursor);
+    require_true(code.status == |leb|::CODEC_OK && functions.status == |leb|::CODEC_OK && functions.value == 2 && size.status == |leb|::CODEC_OK);
+    let end: u64 = size.next_cursor +| (size.value as u64);
+    require_true(size.next_cursor < end && end <= bytes.length);
+    let body: @[u8] = @bytes[size.next_cursor..end];
+    // A single group of 68 i64 locals, with no dispatch counter.
+    require_true(body.length >= 3 && body[0] == 1 && body[1] == 68 && body[2] == |atomics|::BLOCK_VAL_I64);
+    require_true(linear_assignments(body, 3, 0));
 
-    machine no_control_transfer(
-        ops: @[|atomics|::WasmOp],
-        count: u64,
+    machine linear_assignments(
+        body: @[u8],
+        cursor: u64,
         index: u64
     ) -> bool8
-        requires index <= count
-        terminates by count - index {
+        requires index <= 68
+        terminates by 68 - index {
         transition {
-            index == count -> true,
-            index >= ops.length || ops[index].kind == |atomics|::OP_LOOP || ops[index].kind == |atomics|::OP_BR -> false,
-            _ -> no_control_transfer(ops, count, index + 1)
+            cursor >= body.length -> false,
+            index == 68 -> {
+                // local.get 67, return, unreachable, end.
+                let tail: [u8; 5] = [0x20, 67, 0x0f, 0x00, 0x0b];
+                bytes_equal(@body[cursor..], @tail[..])
+            },
+            body[cursor] != 0x42 -> false,
+            _ -> {
+                let value: |leb|::DecodeU64Result = |leb|::decode_i64_bits(body, cursor + 1);
+                let set: u64 = value.next_cursor;
+                transition {
+                    value.status != |leb|::CODEC_OK || value.value != index || set >= body.length || body[set] != 0x21 -> false,
+                    _ -> {
+                        let local: |leb|::DecodeU32Result = |leb|::decode_u32(body, set + 1);
+                        transition local.status == |leb|::CODEC_OK && (local.value as u64) == index {
+                            true -> linear_assignments(body, local.next_cursor, index + 1),
+                            false -> false
+                        }
+                    }
+                }
+            }
         }
     }
 

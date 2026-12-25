@@ -104,40 +104,6 @@ public machine no_imports(
     imports
 }
 
-public data BoundaryImportLookup [copy] {
-    found: bool8;
-    index: u64;
-}
-
-public machine find_boundary_import(
-    imports: @ExternalImports,
-    boundary_id: u64
-) -> BoundaryImportLookup {
-    let limit: u64 = match imports.table.count <= imports.table.entries.length {
-        true -> imports.table.count,
-        false -> imports.table.entries.length
-    };
-    scan_imports(@imports.table, boundary_id, limit, 0u64)
-
-    machine scan_imports(
-        table: @|publication|::ExternalImportTable,
-        target_id: u64,
-        limit: u64,
-        index: u64
-    ) -> BoundaryImportLookup
-        requires index <= limit && limit <= table.entries.length
-        terminates by limit - index {
-        transition index == limit {
-            true -> BoundaryImportLookup { found: false, index: 0u64 },
-            false ->
-                match !table.entries[index].is_process_exit && table.entries[index].boundary_id == target_id {
-                    true -> BoundaryImportLookup { found: true, index: index },
-                    false -> scan_imports(table, target_id, limit, index + 1u64)
-                }
-        }
-    }
-}
-
 public machine register_import(
     imports: @mutable ExternalImports,
     source: BoundaryImport,
@@ -284,67 +250,142 @@ public machine saved_psi_request(
     saved_psi_request_with_optimizations(selected_profile, |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK })
 }
 
-public machine compile_saved_psi_with_bufs(
+// The decoder owns these buffers until it hands the same rows to the
+// selected backend. No backend needs its own artifact reader.
+data SavedRows [linear] {
+    machines: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>;
+    parameters: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>;
+    operations: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>;
+    arguments: |dyn|::DynamicBuffer<u64>;
+    blocks: SavedBlockBuffers;
+}
+
+data RowsOutcome {
+    case Failed(code: u32, site: u64);
+    case Ok(rows: SavedRows);
+}
+
+machine allocate_rows(
+) -> RowsOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
+        |dyn|::CreateOutcome::Failed -> RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 },
+        |dyn|::CreateOutcome::Ok { buffer as m_ready } ->
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
+                    RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 }
+                },
+                |dyn|::CreateOutcome::Ok { buffer as p_ready } ->
+                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(|canonical_publish|::CANONICAL_MAX_OPS) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
+                            |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
+                            RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 }
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as o_ready } ->
+                            match |dyn|::allocate_zeroed::<u64>(|abstract_ir|::BACKEND_MAX_ARGS) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
+                                    |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
+                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move o_ready);
+                                    RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 }
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as a_ready } -> allocate_blocks(move m_ready, move p_ready, move o_ready, move a_ready)
+                            }
+                    }
+            }
+    }
+
+    machine allocate_blocks(
+        m_ready: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>,
+        p_ready: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>,
+        o_ready: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>,
+        a_ready: |dyn|::DynamicBuffer<u64>
+    ) -> RowsOutcome
+        reaches |vm|::OsPageMemory {
+        match alloc_saved_block_bufs() {
+            SavedBlockBuffersOutcome::Failed -> {
+                |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
+                |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
+                |dyn|::release::<|scalar_body|::ScalarOperation>(move o_ready);
+                |dyn|::release::<u64>(move a_ready);
+                RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 }
+            },
+            SavedBlockBuffersOutcome::Ok { bufs } ->
+                RowsOutcome::Ok {
+                    rows: SavedRows {
+                        machines: move m_ready,
+                        parameters: move p_ready,
+                        operations: move o_ready,
+                        arguments: move a_ready,
+                        blocks: move bufs
+                    }
+                }
+        }
+    }
+}
+
+machine release_rows(
+    rows: SavedRows
+)
+    reaches |vm|::OsPageMemory {
+    let SavedRows { machines, parameters, operations, arguments, blocks } = move rows;
+    release_saved_block_bufs(move blocks);
+    |dyn|::release::<u64>(move arguments);
+    |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+    |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+}
+
+machine inspect_rows(
     artifact_bytes: @[u8],
-    request: SavedPsiRequest,
-    machines: @mutable [|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8],
+    request: @SavedPsiRequest,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |driver|::CanonicalNativeResult {
-    let inspected: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::inspect_saved_program(
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    rows: @mutable SavedRows
+) -> |admitted_bridge|::BlockTranslationStatus {
+    |admitted_bridge|::inspect_saved_program(
         artifact_bytes,
         request.load_limits,
         request.selected_profile,
         @request.imports.table,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
+        |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable rows.machines),
+        |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.parameters),
+        |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable rows.operations),
+        |dyn|::as_mut_slice::<u64>(@mutable rows.arguments),
+        |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable rows.blocks.block_rows),
+        |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.blocks.slab.tree.lo.lo.a),
+        |page_slab|::as_chunk_mut_slice::<u8>(@mutable rows.blocks.slab.tree.lo.lo.b),
+        |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable rows.blocks.slab.tree.lo.hi.a),
+        |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable rows.blocks.slab.tree.lo.hi.b),
+        |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable rows.blocks.slab.tree.hi.lo.a),
+        |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable rows.blocks.slab.tree.hi.lo.b),
         ids,
         scratch
-    );
-    transition inspected.ok {
-        false -> failed_bridge(inspected.error_code, inspected.error_site, request.selected_profile),
-        true ->
-            emit_inspected_program(
-                request.selected_profile,
-                request.optimizations,
-                request.imports,
-                @mutable scratch.summary,
-                @machines[..],
-                parameters,
-                operations,
-                arguments,
-                block_rows,
-                block_params,
-                @block_literals[..],
-                @record_rows[..],
-                @proof_rows[..],
-                rt_rows,
-                @rr_rows[..],
-                @mutable workspace.input_program,
-                @mutable workspace.pipeline_workspace,
-                image_output
-            )
+    )
+}
+
+machine load_rows(
+    artifact_bytes: @[u8],
+    request: @SavedPsiRequest,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> RowsOutcome
+    reaches |vm|::OsPageMemory {
+    match allocate_rows() {
+        RowsOutcome::Failed { code, site } -> RowsOutcome::Failed { code: code, site: site },
+        RowsOutcome::Ok { rows as storage } -> {
+            mutable rows: SavedRows = move storage;
+            let inspected: |admitted_bridge|::BlockTranslationStatus = inspect_rows(artifact_bytes, request, ids, scratch, @mutable rows);
+            match inspected.ok {
+                true -> RowsOutcome::Ok { rows: move rows },
+                false -> {
+                    release_rows(move rows);
+                    RowsOutcome::Failed { code: inspected.error_code, site: inspected.error_site }
+                }
+            }
+        }
     }
 }
 
@@ -357,155 +398,78 @@ public machine compile_saved_psi(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
-        |dyn|::CreateOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile),
-        |dyn|::CreateOutcome::Ok { buffer as m_ready } ->
-            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
-                    failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile)
-                },
-                |dyn|::CreateOutcome::Ok { buffer as p_ready } ->
-                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(|canonical_publish|::CANONICAL_MAX_OPS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
-                            |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
-                            failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile)
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as o_ready } ->
-                            match |dyn|::allocate_zeroed::<u64>(|abstract_ir|::BACKEND_MAX_ARGS) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
-                                    |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
-                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move o_ready);
-                                    failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile)
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as a_ready } -> {
-                                    mutable machines_buf: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary> = move m_ready;
-                                    mutable params_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue> = move p_ready;
-                                    mutable ops_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation> = move o_ready;
-                                    mutable args_buf: |dyn|::DynamicBuffer<u64> = move a_ready;
-                                    let outcome: |driver|::CanonicalNativeResult = run_saved_psi_with_sbufs(
-                                        artifact_bytes,
-                                        request,
-                                        |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable machines_buf),
-                                        |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable params_buf),
-                                        |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable ops_buf),
-                                        |dyn|::as_mut_slice::<u64>(@mutable args_buf),
-                                        workspace,
-                                        image_output,
-                                        ids,
-                                        scratch
-                                    );
-                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines_buf);
-                                    |dyn|::release::<|scalar_body|::ScalarValue>(move params_buf);
-                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move ops_buf);
-                                    |dyn|::release::<u64>(move args_buf);
-                                    outcome
-                                }
-                            }
-                    }
-            }
-    }
-}
-
-// Compiles a saved PSIART v4 artifact directly into a caller-mapped output slice
-// with zero intermediate full-image byte-buffer copy; fails closed on an empty slice.
-public machine compile_saved_psi_into_mapped_slice(
-    artifact_bytes: @[u8],
-    request: SavedPsiRequest,
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    mapped_output: @mutable [u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    transition mapped_output.length == 0u64 {
-        true ->
-            |driver|::CanonicalNativeResult {
-                admitted: false,
-                failed_stage: |driver|::STAGE_EMIT,
-                status_code: 403u32,
-                refusal_site: 0u64,
-                target_profile: request.selected_profile,
-                ..
-            },
-        false -> compile_saved_psi(artifact_bytes, request, workspace, mapped_output, ids, scratch)
-    }
-}
-
-public machine compile_saved_psi_with_scalar_bufs(
-    artifact_bytes: @[u8],
-    request: SavedPsiRequest,
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
-        |dyn|::CreateOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile),
-        |dyn|::CreateOutcome::Ok { buffer as m_ready } -> {
-            mutable machines_buf: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary> = move m_ready;
-            let outcome: |driver|::CanonicalNativeResult = run_saved_psi_with_sbufs(
-                artifact_bytes,
-                request,
-                |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable machines_buf),
-                parameters,
-                operations,
-                arguments,
+    match load_rows(artifact_bytes, @request, ids, scratch) {
+        RowsOutcome::Failed { code, site } -> failed_bridge(code, site, request.selected_profile),
+        RowsOutcome::Ok { rows as storage } -> {
+            mutable rows: SavedRows = move storage;
+            let block_literals: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable rows.blocks.slab.tree.lo.lo.b);
+            let record_rows: @mutable [|inputs|::Input] = |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable rows.blocks.slab.tree.lo.hi.a);
+            let proof_rows: @mutable [[u64; 4]] = |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable rows.blocks.slab.tree.lo.hi.b);
+            let rr_rows: @mutable [|inputs|::RecordResult] = |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable rows.blocks.slab.tree.hi.lo.b);
+            let result: |driver|::CanonicalNativeResult = compile_program_into_mapped_slice_with_imports_and_optimizations(
+                request.selected_profile,
+                request.optimizations,
+                request.imports,
+                @mutable scratch.summary,
+                |dyn|::as_slice::<|scalar_inspection|::MachineSummary>(@rows.machines),
+                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.parameters),
+                |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable rows.operations),
+                |dyn|::as_mut_slice::<u64>(@mutable rows.arguments),
+                |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable rows.blocks.block_rows),
+                |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.blocks.slab.tree.lo.lo.a),
+                @block_literals[..],
+                @record_rows[..],
+                @proof_rows[..],
+                |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable rows.blocks.slab.tree.hi.lo.a),
+                @rr_rows[..],
                 workspace,
-                image_output,
-                ids,
-                scratch
+                image_output
             );
-            |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines_buf);
-            outcome
+            release_rows(move rows);
+            result
         }
     }
 }
 
-machine run_saved_psi_with_sbufs(
+public machine compile_saved_psi_wasm(
     artifact_bytes: @[u8],
     request: SavedPsiRequest,
-    machines: @mutable [|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
     workspace: @mutable PsiartCanonicalNativeWorkspace,
+    wasm_workspace: @mutable |driver|::WasmCompileWorkspace,
     image_output: @mutable [u8],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult
     reaches |vm|::OsPageMemory {
-    match alloc_saved_block_bufs() {
-        SavedBlockBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile),
-        SavedBlockBuffersOutcome::Ok { bufs as sb_raw } -> {
-            mutable sbufs: SavedBlockBuffers = move sb_raw;
-            let res: |driver|::CanonicalNativeResult = compile_saved_psi_with_bufs(
-                artifact_bytes,
-                request,
-                machines,
-                parameters,
-                operations,
-                arguments,
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable sbufs.block_rows),
-                |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.slab.tree.lo.lo.a),
-                |page_slab|::as_chunk_mut_slice::<u8>(@mutable sbufs.slab.tree.lo.lo.b),
-                |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable sbufs.slab.tree.lo.hi.a),
-                |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable sbufs.slab.tree.lo.hi.b),
-                |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable sbufs.slab.tree.hi.lo.a),
-                |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable sbufs.slab.tree.hi.lo.b),
+    match load_rows(artifact_bytes, @request, ids, scratch) {
+        RowsOutcome::Failed { code, site } -> failed_bridge(code, site, request.selected_profile),
+        RowsOutcome::Ok { rows as storage } -> {
+            mutable rows: SavedRows = move storage;
+            let block_literals: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable rows.blocks.slab.tree.lo.lo.b);
+            let record_rows: @mutable [|inputs|::Input] = |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable rows.blocks.slab.tree.lo.hi.a);
+            let proof_rows: @mutable [[u64; 4]] = |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable rows.blocks.slab.tree.lo.hi.b);
+            let rr_rows: @mutable [|inputs|::RecordResult] = |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable rows.blocks.slab.tree.hi.lo.b);
+            let result: |driver|::CanonicalNativeResult = compile_program_wasm_with_imports(
+                request.selected_profile,
+                request.imports,
+                @mutable scratch.summary,
+                |dyn|::as_slice::<|scalar_inspection|::MachineSummary>(@rows.machines),
+                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.parameters),
+                |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable rows.operations),
+                |dyn|::as_mut_slice::<u64>(@mutable rows.arguments),
+                |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable rows.blocks.block_rows),
+                |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.blocks.slab.tree.lo.lo.a),
+                @block_literals[..],
+                @record_rows[..],
+                @proof_rows[..],
+                |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable rows.blocks.slab.tree.hi.lo.a),
+                @rr_rows[..],
                 workspace,
-                image_output,
-                ids,
-                scratch
+                wasm_workspace,
+                image_output
             );
-            release_saved_block_bufs(move sbufs);
-            res
+            release_rows(move rows);
+            result
         }
     }
 }
@@ -567,88 +531,6 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
     }
 }
 
-public machine compile_program_with_imports_and_optimizations(
-    selected_profile: u8,
-    optimizations: SavedOptimizationSelections,
-    imports: ExternalImports,
-    program: @mutable |scalar_inspection|::ScalarProgram,
-    machines: @[|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @[u8],
-    record_rows: @[|inputs|::Input],
-    proof_rows: @[[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8]
-) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    emit_inspected_program(
-        selected_profile,
-        optimizations,
-        imports,
-        program,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        @mutable workspace.input_program,
-        @mutable workspace.pipeline_workspace,
-        image_output
-    )
-}
-
-public machine compile_program_with_optimizations(
-    selected_profile: u8,
-    optimizations: SavedOptimizationSelections,
-    program: @mutable |scalar_inspection|::ScalarProgram,
-    machines: @[|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @[u8],
-    record_rows: @[|inputs|::Input],
-    proof_rows: @[[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8]
-) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    compile_program_with_imports_and_optimizations(
-        selected_profile,
-        optimizations,
-        no_imports(),
-        program,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        workspace,
-        image_output
-    )
-}
-
 public machine compile_program(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
@@ -666,9 +548,10 @@ public machine compile_program(
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult {
-    compile_program_with_optimizations(
+    compile_program_into_mapped_slice_with_imports_and_optimizations(
         selected_profile,
         |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        no_imports(),
         program,
         machines,
         parameters,
@@ -847,276 +730,6 @@ machine emit_inspected_program_with_ad(
                         output
                     )
             }
-        }
-    }
-}
-
-public machine compile_saved_psi_wasm_with_bufs(
-    artifact_bytes: @[u8],
-    request: SavedPsiRequest,
-    machines: @mutable [|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    wasm_workspace: @mutable |driver|::WasmCompileWorkspace,
-    image_output: @mutable [u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |driver|::CanonicalNativeResult {
-    let inspected: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::inspect_saved_program(
-        artifact_bytes,
-        request.load_limits,
-        request.selected_profile,
-        @request.imports.table,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        ids,
-        scratch
-    );
-    transition inspected.ok {
-        false -> failed_bridge(inspected.error_code, inspected.error_site, request.selected_profile),
-        true -> {
-            mutable declarations: |publication|::ExternalImportTable = request.imports.table;
-            transition scratch.summary.blocks.count <= block_rows.length && |admission|::complete_imports(
-                    @mutable declarations,
-                    request.selected_profile,
-                    uses_exit(@scratch.summary.blocks, @block_rows[..], 0)
-                ) {
-                false -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, request.selected_profile),
-                true -> {
-                    match ad_alloc() {
-                        AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, request.selected_profile),
-                        AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
-                            mutable ad_bufs: AdmittedInputBuffers = move ad_raw;
-                            let ad_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable ad_bufs.slab.tree.lo.lo.a);
-                            let ad_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable ad_bufs.slab.tree.lo.lo.b);
-                            let ad_args: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable ad_bufs.slab.tree.lo.hi.a);
-                            let ad_ev_idx: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable ad_bufs.slab.tree.lo.hi.b);
-                            let ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ad_bufs.slab.tree.hi.lo.a);
-                            let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable ad_bufs.slab.tree.hi.lo.b);
-                            let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable ad_bufs.slab.tree.hi.hi.a);
-                            let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ad_bufs.slab.tree.hi.hi.b);
-                            let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                                    && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-                                    && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                                    && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-                                false -> |admitted_bridge|::BlockTranslationStatus {
-                                        ok: false,
-                                        error_code: BRIDGE_ERR_INVALID_PSIART,
-                                        error_site: 0u64,
-                                        ..
-                                    },
-                                true ->
-                                    |psiart_storage|::lower_input(
-                                        request.selected_profile,
-                                        @mutable scratch.summary,
-                                        @machines[..],
-                                        declarations,
-                                        parameters,
-                                        operations,
-                                        arguments,
-                                        block_rows,
-                                        block_params,
-                                        @block_literals[..],
-                                        @record_rows[..],
-                                        @proof_rows[..],
-                                        rt_rows,
-                                        @rr_rows[..],
-                                        @mutable workspace.input_program,
-                                        ad_types,
-                                        ad_bindings,
-                                        ad_args,
-                                        ad_ev_idx,
-                                        ad_ev_rows,
-                                        ad_fns,
-                                        ad_blks,
-                                        ad_ops
-                                    )
-                            };
-                            let outcome: |driver|::CanonicalNativeResult = match lowered.ok {
-                                false -> failed_bridge(lowered.error_code, lowered.error_site, request.selected_profile),
-                                true ->
-                                    |driver|::run_wasm_pipeline(
-                                        @workspace.input_program,
-                                        @ad_types[..],
-                                        @ad_bindings[..],
-                                        @ad_args[..],
-                                        @ad_ev_idx[..],
-                                        @ad_ev_rows[..],
-                                        @ad_fns[..],
-                                        @ad_blks[..],
-                                        @ad_ops[..],
-                                        request.selected_profile,
-                                        wasm_workspace,
-                                        image_output
-                                    )
-                            };
-                            ad_release(move ad_bufs);
-                            outcome
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine compile_saved_psi_wasm(
-    artifact_bytes: @[u8],
-    request: SavedPsiRequest,
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    wasm_workspace: @mutable |driver|::WasmCompileWorkspace,
-    image_output: @mutable [u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
-        |dyn|::CreateOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile),
-        |dyn|::CreateOutcome::Ok { buffer as m_ready } ->
-            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
-                    failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile)
-                },
-                |dyn|::CreateOutcome::Ok { buffer as p_ready } ->
-                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(|canonical_publish|::CANONICAL_MAX_OPS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
-                            |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
-                            failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile)
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as o_ready } ->
-                            match |dyn|::allocate_zeroed::<u64>(|abstract_ir|::BACKEND_MAX_ARGS) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
-                                    |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
-                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move o_ready);
-                                    failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile)
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as a_ready } -> {
-                                    mutable machines_buf: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary> = move m_ready;
-                                    mutable params_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue> = move p_ready;
-                                    mutable ops_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation> = move o_ready;
-                                    mutable args_buf: |dyn|::DynamicBuffer<u64> = move a_ready;
-                                    let outcome: |driver|::CanonicalNativeResult = run_saved_psi_wasm_with_sbufs(
-                                        artifact_bytes,
-                                        request,
-                                        |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable machines_buf),
-                                        |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable params_buf),
-                                        |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable ops_buf),
-                                        |dyn|::as_mut_slice::<u64>(@mutable args_buf),
-                                        workspace,
-                                        wasm_workspace,
-                                        image_output,
-                                        ids,
-                                        scratch
-                                    );
-                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines_buf);
-                                    |dyn|::release::<|scalar_body|::ScalarValue>(move params_buf);
-                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move ops_buf);
-                                    |dyn|::release::<u64>(move args_buf);
-                                    outcome
-                                }
-                            }
-                    }
-            }
-    }
-}
-
-public machine compile_saved_psi_wasm_with_scalar_bufs(
-    artifact_bytes: @[u8],
-    request: SavedPsiRequest,
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    wasm_workspace: @mutable |driver|::WasmCompileWorkspace,
-    image_output: @mutable [u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
-        |dyn|::CreateOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile),
-        |dyn|::CreateOutcome::Ok { buffer as m_ready } -> {
-            mutable machines_buf: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary> = move m_ready;
-            let outcome: |driver|::CanonicalNativeResult = run_saved_psi_wasm_with_sbufs(
-                artifact_bytes,
-                request,
-                |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable machines_buf),
-                parameters,
-                operations,
-                arguments,
-                workspace,
-                wasm_workspace,
-                image_output,
-                ids,
-                scratch
-            );
-            |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines_buf);
-            outcome
-        }
-    }
-}
-
-machine run_saved_psi_wasm_with_sbufs(
-    artifact_bytes: @[u8],
-    request: SavedPsiRequest,
-    machines: @mutable [|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    wasm_workspace: @mutable |driver|::WasmCompileWorkspace,
-    image_output: @mutable [u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    match alloc_saved_block_bufs() {
-        SavedBlockBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, request.selected_profile),
-        SavedBlockBuffersOutcome::Ok { bufs as sb_raw } -> {
-            mutable sbufs: SavedBlockBuffers = move sb_raw;
-            let res: |driver|::CanonicalNativeResult = compile_saved_psi_wasm_with_bufs(
-                artifact_bytes,
-                request,
-                machines,
-                parameters,
-                operations,
-                arguments,
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable sbufs.block_rows),
-                |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.slab.tree.lo.lo.a),
-                |page_slab|::as_chunk_mut_slice::<u8>(@mutable sbufs.slab.tree.lo.lo.b),
-                |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable sbufs.slab.tree.lo.hi.a),
-                |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable sbufs.slab.tree.lo.hi.b),
-                |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable sbufs.slab.tree.hi.lo.a),
-                |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable sbufs.slab.tree.hi.lo.b),
-                workspace,
-                wasm_workspace,
-                image_output,
-                ids,
-                scratch
-            );
-            release_saved_block_bufs(move sbufs);
-            res
         }
     }
 }
