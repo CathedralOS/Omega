@@ -9,5 +9,4 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }), @vm_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/checked-program" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/lowered-program" }), @vm_reach[..]);
 }
