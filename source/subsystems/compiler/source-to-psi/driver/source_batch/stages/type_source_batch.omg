@@ -223,8 +223,14 @@ public machine type_resolved_file(
             };
             match summary.has_alias {
                 true -> {
-                    mutable alias_work: AliasWork = AliasWork { .. };
-                    type_file_aliases(roots, resolved, @root_syms[..item_count], item_count, typed, @mutable alias_work, item_count);
+                    match alias_work_create() {
+                        AliasWorkCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                        AliasWorkCreateOutcome::Ok { work as created_alias_work } -> {
+                            mutable alias_work: AliasWork = move created_alias_work;
+                            type_file_aliases(roots, resolved, @root_syms[..item_count], item_count, typed, @mutable alias_work, item_count);
+                            alias_work_release(move alias_work);
+                        }
+                    };
                 },
                 false -> {}
             };
@@ -269,8 +275,14 @@ public machine type_file_headers(
             };
             match summary.has_alias {
                 true -> {
-                    mutable alias_work: AliasWork = AliasWork { .. };
-                    type_file_aliases(roots, resolved, @root_syms[..item_count], item_count, typed, @mutable alias_work, item_count);
+                    match alias_work_create() {
+                        AliasWorkCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                        AliasWorkCreateOutcome::Ok { work as created_alias_work } -> {
+                            mutable alias_work: AliasWork = move created_alias_work;
+                            type_file_aliases(roots, resolved, @root_syms[..item_count], item_count, typed, @mutable alias_work, item_count);
+                            alias_work_release(move alias_work);
+                        }
+                    };
                 },
                 false -> {}
             };
@@ -521,8 +533,8 @@ machine seed_constants_fixpoint(
 // Root order is capture order. An expansion may need the carrier of an
 // alias on a later page. Keep the affected page ordinals and revisit only
 // those pages after other declarations have published new carriers.
-data AliasWork {
-    pages: [bool8; |rside|::MAX_IMPORTED_FILES];
+data AliasWork [linear] {
+    pages: |dyn|::DynamicBuffer<bool8>;
     page: u64;
     waiting: u64;
     completed: u64;
@@ -530,6 +542,107 @@ data AliasWork {
     source_id: u64;
     start: u64;
     end: u64;
+}
+
+data AliasWorkCreateOutcome {
+    case Ok(work: AliasWork);
+    case Failed;
+}
+
+machine alias_work_create(
+) -> AliasWorkCreateOutcome {
+    match |dyn|::allocate_zeroed::<bool8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> AliasWorkCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } ->
+            AliasWorkCreateOutcome::Ok {
+                work: AliasWork {
+                    pages: move buffer,
+                    page: 0u64,
+                    waiting: 0u64,
+                    completed: 0u64,
+                    retry: false,
+                    source_id: 0u64,
+                    start: 0u64,
+                    end: 0u64
+                }
+            }
+    }
+}
+
+machine alias_work_release(
+    work: AliasWork
+) {
+    let AliasWork { pages, .. } = move work;
+    |dyn|::release::<bool8>(move pages);
+}
+
+machine alias_work_is_waiting(
+    work: @mutable AliasWork,
+    page: u64
+) -> bool8 {
+    let slice: @[bool8] = |dyn|::as_slice::<bool8>(@work.pages);
+    transition page < slice.length {
+        true -> slice[page],
+        false -> false
+    }
+}
+
+machine alias_work_clear_page(
+    work: @mutable AliasWork,
+    page: u64
+) {
+    let slice: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable work.pages);
+    transition page < slice.length {
+        true -> {
+            slice[page] = false;
+        },
+        false -> {}
+    }
+}
+
+machine alias_work_record_wait(
+    work: @mutable AliasWork,
+    source_id: u64,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prior: |tside|::TypeRefusal
+) {
+    match alias_work_mark_waiting(work, work.page) {
+        true -> {
+            work.waiting = work.waiting +| 1;
+            work.source_id = source_id;
+            work.start = start;
+            work.end = end;
+            typed.refusal = prior;
+        },
+        false -> {}
+    };
+}
+
+machine alias_work_mark_waiting(
+    work: @mutable AliasWork,
+    page: u64
+) -> bool8 {
+    transition page == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            let needed: u64 = page + 1u64;
+            transition |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable work.pages, needed) {
+                false -> false,
+                true -> {
+                    let slice: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable work.pages);
+                    transition page < slice.length {
+                        true -> {
+                            slice[page] = true;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine finish_alias_round(
@@ -579,8 +692,14 @@ machine run_file_aliases(
     transition has_type_alias(roots, 0u64, limit) {
         false -> {},
         true -> {
-            mutable work: AliasWork = AliasWork { .. };
-            type_file_aliases(roots, resolved, root_syms, limit, typed, @mutable work, limit);
+            match alias_work_create() {
+                AliasWorkCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                AliasWorkCreateOutcome::Ok { work as created_work } -> {
+                    mutable work: AliasWork = move created_work;
+                    type_file_aliases(roots, resolved, root_syms, limit, typed, @mutable work, limit);
+                    alias_work_release(move work);
+                }
+            };
         }
     }
 }
@@ -652,16 +771,16 @@ machine type_aliases(
                                     match typed.refusal.kind == |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL && dependency != 0 && |type_declarations|::lookup_symbol_kind(
                                             resolved,
                                             dependency
-                                        ) == |rside|::KIND_TYPE_ALIAS && |type_declarations|::get_sym_type(typed, dependency) == |tside|::TYPE_NONE
-                                            && work.page < work.pages.length {
-                                        true -> {
-                                            work.pages[work.page] = true;
-                                            work.waiting = work.waiting +| 1;
-                                            work.source_id = definition.name.source_span.source_id as u64;
-                                            work.start = definition.name.source_span.span.start as u64;
-                                            work.end = definition.name.source_span.span.end as u64;
-                                            typed.refusal = prior;
-                                        },
+                                        ) == |rside|::KIND_TYPE_ALIAS && |type_declarations|::get_sym_type(typed, dependency) == |tside|::TYPE_NONE {
+                                        true ->
+                                            alias_work_record_wait(
+                                                work,
+                                                definition.name.source_span.source_id as u64,
+                                                definition.name.source_span.span.start as u64,
+                                                definition.name.source_span.span.end as u64,
+                                                typed,
+                                                prior
+                                            ),
                                         false -> {}
                                     }
                                 }
@@ -2655,12 +2774,7 @@ machine visit(
                             _ = seed_alias_constants(roots, resolved, @binding.root_syms[..], count, typed, false);
                         }
                     };
-                    match work.page < work.pages.length {
-                        true -> {
-                            work.pages[work.page] = false;
-                        },
-                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
-                    };
+                    alias_work_clear_page(work, work.page);
                     type_aliases(roots, resolved, @binding.root_syms[..], 0, count, typed, work);
                 },
                 Pass::Members -> {
@@ -2806,27 +2920,37 @@ public machine type_imports(
                 Pass::Mathematics,
                 Pass::Bodies { headers_only: headers_only }
             ];
-            mutable work: AliasWork = AliasWork { .. };
-            let result: ModuleResult = run(
-                entry,
-                roots,
-                entry_binding,
-                bytes,
-                additional,
-                bindings,
-                resolved,
-                typed,
-                output,
-                scratch,
-                scratch_page,
-                @phases[..],
-                0,
-                @mutable work,
-                |rside|::MAX_SYMBOLS + 5
-            );
-            restore_binding(@saved, resolved);
-            clear_typed_page(typed);
-            result
+            match alias_work_create() {
+                AliasWorkCreateOutcome::Failed -> {
+                    restore_binding(@saved, resolved);
+                    clear_typed_page(typed);
+                    ModuleResult::Capacity
+                },
+                AliasWorkCreateOutcome::Ok { work as created_work } -> {
+                    mutable work: AliasWork = move created_work;
+                    let result: ModuleResult = run(
+                        entry,
+                        roots,
+                        entry_binding,
+                        bytes,
+                        additional,
+                        bindings,
+                        resolved,
+                        typed,
+                        output,
+                        scratch,
+                        scratch_page,
+                        @phases[..],
+                        0,
+                        @mutable work,
+                        |rside|::MAX_SYMBOLS + 5
+                    );
+                    alias_work_release(move work);
+                    restore_binding(@saved, resolved);
+                    clear_typed_page(typed);
+                    result
+                }
+            }
         }
     }
 
@@ -2860,7 +2984,7 @@ public machine type_imports(
             remaining == 0 -> ModuleResult::Capacity,
             _ -> {
                 work.page = 0;
-                let first: ModuleResult = match work.retry && !work.pages[0] {
+                let first: ModuleResult = match work.retry && !alias_work_is_waiting(work, 0u64) {
                     true -> ModuleResult::Complete,
                     false -> visit(entry, roots, entry_binding, phases[phase], resolved, typed, @mutable output[0], work)
                 };
@@ -2934,7 +3058,7 @@ public machine type_imports(
         terminates by bindings.length - index {
         transition {
             index == bindings.length -> ModuleResult::Complete,
-            work.retry && index + 1 < work.pages.length && !work.pages[index + 1] -> {
+            work.retry && !alias_work_is_waiting(work, index + 1u64) -> {
                 let block: u64 = 1 + index / |batch|::RANGES_PER_BLOCK;
                 let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
                 transition {

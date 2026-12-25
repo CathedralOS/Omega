@@ -15,8 +15,7 @@
 1 source/subsystems/compiler/psi-to-code/targets/wasm/components/component_interface.omg
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/prepare_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/resolve_source_batch.omg
-18 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/type_source_batch.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/type_declarations.omg
+17 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/type_source_batch.omg
 4 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/cleanup.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/machines/boolean_edges.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/machines/callbacks.omg
