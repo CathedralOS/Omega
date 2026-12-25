@@ -750,6 +750,509 @@ public machine encode_copy_bytes(
     ]
 }
 
+machine copy_slice_loop(
+    out: @mutable [u8],
+    position: u64,
+    source: @[u8],
+    index: u64
+) -> |sfe|::AppendResult
+    requires position <= out.length && index <= source.length
+    ensures result.next_len <= out.length
+    terminates by source.length - index {
+    transition index < source.length {
+        false -> |sfe|::AppendResult { ok: true, next_len: position },
+        true -> {
+            transition position < out.length {
+                true -> {
+                    out[position] = source[index];
+                    copy_slice_loop(out, position + 1u64, source, index + 1u64)
+                },
+                false -> |sfe|::AppendResult { ok: false, next_len: position }
+            }
+        }
+    }
+}
+
+machine copy_slice_at(
+    out: @mutable [u8],
+    position: u64,
+    source: @[u8]
+) -> |sfe|::AppendResult
+    requires position <= out.length
+    ensures result.next_len <= out.length {
+    transition source.length <= out.length - position {
+        true -> copy_slice_loop(out, position, source, 0u64),
+        false -> |sfe|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+// 3-byte VEX byte 1 for 256-bit `vmovdqu` using `ymm0` and a SIB base+index address.
+machine vex3_ymm0_sib_b1(
+    index: u8,
+    base: u8
+) -> u8
+    requires index < 16u8 && base < 16u8 {
+    let x_inv: u8 = match index < 8u8 {
+        true -> 64u8,
+        false -> 0u8
+    };
+    let b_inv: u8 = match base < 8u8 {
+        true -> 32u8,
+        false -> 0u8
+    };
+    0x81u8 | x_inv | b_inv
+}
+
+public machine encode_vector_zero_bytes(
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    transition destination >= 16u8 || count >= 16u8 || cursor >= 16u8 || cursor == 4u8 || cursor == destination || cursor == count {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> {
+            let sib: u8 = ((cursor & 7u8) << 3u8) | (destination & 7u8);
+            let c0: u8 = |sfe|::rex64(count, 0u8, cursor);
+            let c2: u8 = |sfe|::modrm(3u8, count, cursor);
+            let vex1: u8 = vex3_ymm0_sib_b1(cursor, destination);
+            let bytes: [u8; 85] = [
+                0xc5u8,
+                0xf9u8,
+                0xefu8,
+                0xc0u8,
+                |sfe|::rex(false, 0u8, 0u8, cursor),
+                184u8 | (cursor & 7u8),
+                32u8,
+                0u8,
+                0u8,
+                0u8,
+                c0,
+                57u8,
+                c2,
+                0x77u8,
+                18u8,
+                0xc4u8,
+                vex1,
+                0x7eu8,
+                0x7fu8,
+                |sfe|::modrm(1u8, 0u8, 4u8),
+                sib,
+                224u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                131u8,
+                |sfe|::modrm(3u8, 0u8, cursor),
+                32u8,
+                0x72u8,
+                5u8,
+                c0,
+                57u8,
+                c2,
+                0x76u8,
+                238u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                131u8,
+                |sfe|::modrm(3u8, 5u8, cursor),
+                24u8,
+                c0,
+                57u8,
+                c2,
+                0x77u8,
+                20u8,
+                |sfe|::rex64(0u8, cursor, destination),
+                199u8,
+                |sfe|::modrm(1u8, 0u8, 4u8),
+                sib,
+                248u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                131u8,
+                |sfe|::modrm(3u8, 0u8, cursor),
+                8u8,
+                0x72u8,
+                5u8,
+                c0,
+                57u8,
+                c2,
+                0x76u8,
+                236u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                131u8,
+                |sfe|::modrm(3u8, 5u8, cursor),
+                8u8,
+                c0,
+                57u8,
+                c2,
+                0x73u8,
+                14u8,
+                |sfe|::rex(false, 0u8, cursor, destination),
+                198u8,
+                |sfe|::modrm(1u8, 0u8, 4u8),
+                sib,
+                0u8,
+                0u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                255u8,
+                |sfe|::modrm(3u8, 0u8, cursor),
+                c0,
+                57u8,
+                c2,
+                0x72u8,
+                242u8
+            ];
+            copy_slice_at(out, 0u64, @bytes[..])
+        }
+    }
+}
+
+public machine encode_vector_copy_bytes(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    let regs_bad: bool8 = source >= 16u8 || destination >= 16u8 || count >= 16u8 || cursor >= 16u8 || scratch >= 16u8;
+    let alias_bad: bool8 = cursor == 4u8 || cursor == source || cursor == destination || cursor == count || scratch == source || scratch == destination
+        || scratch == count || scratch == cursor;
+    transition regs_bad || alias_bad {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> {
+            let src_sib: u8 = ((cursor & 7u8) << 3u8) | (source & 7u8);
+            let dst_sib: u8 = ((cursor & 7u8) << 3u8) | (destination & 7u8);
+            let c0: u8 = |sfe|::rex64(count, 0u8, cursor);
+            let c2: u8 = |sfe|::modrm(3u8, count, cursor);
+            let src_vex1: u8 = vex3_ymm0_sib_b1(cursor, source);
+            let dst_vex1: u8 = vex3_ymm0_sib_b1(cursor, destination);
+            let bytes: [u8; 94] = [
+                |sfe|::rex(false, 0u8, 0u8, cursor),
+                184u8 | (cursor & 7u8),
+                32u8,
+                0u8,
+                0u8,
+                0u8,
+                c0,
+                57u8,
+                c2,
+                0x77u8,
+                25u8,
+                0xc4u8,
+                src_vex1,
+                0x7eu8,
+                0x6fu8,
+                |sfe|::modrm(1u8, 0u8, 4u8),
+                src_sib,
+                224u8,
+                0xc4u8,
+                dst_vex1,
+                0x7eu8,
+                0x7fu8,
+                |sfe|::modrm(1u8, 0u8, 4u8),
+                dst_sib,
+                224u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                131u8,
+                |sfe|::modrm(3u8, 0u8, cursor),
+                32u8,
+                0x72u8,
+                5u8,
+                c0,
+                57u8,
+                c2,
+                0x76u8,
+                231u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                131u8,
+                |sfe|::modrm(3u8, 5u8, cursor),
+                24u8,
+                c0,
+                57u8,
+                c2,
+                0x77u8,
+                21u8,
+                |sfe|::rex64(scratch, cursor, source),
+                139u8,
+                |sfe|::modrm(1u8, scratch, 4u8),
+                src_sib,
+                248u8,
+                |sfe|::rex64(scratch, cursor, destination),
+                137u8,
+                |sfe|::modrm(1u8, scratch, 4u8),
+                dst_sib,
+                248u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                131u8,
+                |sfe|::modrm(3u8, 0u8, cursor),
+                8u8,
+                0x72u8,
+                5u8,
+                c0,
+                57u8,
+                c2,
+                0x76u8,
+                235u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                131u8,
+                |sfe|::modrm(3u8, 5u8, cursor),
+                8u8,
+                c0,
+                57u8,
+                c2,
+                0x73u8,
+                19u8,
+                |sfe|::rex64(scratch, cursor, source),
+                15u8,
+                182u8,
+                |sfe|::modrm(1u8, scratch, 4u8),
+                src_sib,
+                0u8,
+                |sfe|::rex(false, scratch, cursor, destination),
+                136u8,
+                |sfe|::modrm(1u8, scratch, 4u8),
+                dst_sib,
+                0u8,
+                |sfe|::rex64(0u8, 0u8, cursor),
+                255u8,
+                |sfe|::modrm(3u8, 0u8, cursor),
+                c0,
+                57u8,
+                c2,
+                0x72u8,
+                237u8
+            ];
+            copy_slice_at(out, 0u64, @bytes[..])
+        }
+    }
+}
+
+machine append_sse2_mem(
+    out: @mutable [u8],
+    position: u64,
+    has_prefix: bool8,
+    prefix: u8,
+    opcode: u8,
+    register: u8,
+    base: u8,
+    disp: i32
+) -> |sfe|::AppendResult
+    requires position <= out.length && register < 16u8 && base < 16u8
+    ensures result.next_len <= out.length {
+    let r0: |sfe|::AppendResult = match has_prefix {
+        true -> p1(out, position, prefix),
+        false -> |sfe|::AppendResult { ok: true, next_len: position }
+    };
+    transition !r0.ok {
+        true -> r0,
+        false -> {
+            let rex_byte: u8 = |sfe|::rex(false, register, 0u8, base);
+            let r1: |sfe|::AppendResult = match rex_byte != 64u8 {
+                true -> p3(out, r0.next_len, rex_byte, 0x0fu8, opcode),
+                false -> p2(out, r0.next_len, 0x0fu8, opcode)
+            };
+            transition !r1.ok {
+                true -> r1,
+                false -> |sfe|::append_base_displacement(out, r1.next_len, register, base, disp)
+            }
+        }
+    }
+}
+
+machine append_streaming_short(
+    out: @mutable [u8],
+    position: u64,
+    source: u8,
+    destination: u8
+) -> |sfe|::AppendResult
+    requires position <= out.length && source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length {
+    let r0: |sfe|::AppendResult = append_sse2_mem(out, position, true, 0xf3u8, 0x6fu8, 0u8, source, 0i32);
+    transition !r0.ok {
+        true -> r0,
+        false -> {
+            let r1: |sfe|::AppendResult = append_sse2_mem(out, r0.next_len, true, 0x66u8, 0xe7u8, 0u8, destination, 0i32);
+            transition !r1.ok {
+                true -> r1,
+                false -> p3(out, r1.next_len, 0x0fu8, 0xaeu8, 0xf8u8)
+            }
+        }
+    }
+}
+
+machine append_streaming_wide(
+    out: @mutable [u8],
+    position: u64,
+    source: u8,
+    destination: u8
+) -> |sfe|::AppendResult
+    requires position <= out.length && source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length {
+    let r0: |sfe|::AppendResult = append_sse2_mem(out, position, false, 0u8, 0x10u8, 0u8, source, 0i32);
+    let r1: |sfe|::AppendResult = match r0.ok {
+        true -> append_sse2_mem(out, r0.next_len, false, 0u8, 0x10u8, 1u8, source, 16i32),
+        false -> r0
+    };
+    let r2: |sfe|::AppendResult = match r1.ok {
+        true -> append_sse2_mem(out, r1.next_len, false, 0u8, 0x2bu8, 0u8, destination, 0i32),
+        false -> r1
+    };
+    let r3: |sfe|::AppendResult = match r2.ok {
+        true -> append_sse2_mem(out, r2.next_len, false, 0u8, 0x2bu8, 1u8, destination, 16i32),
+        false -> r2
+    };
+    match r3.ok {
+        true -> p3(out, r3.next_len, 0x0fu8, 0xaeu8, 0xf8u8),
+        false -> r3
+    }
+}
+
+machine patch_rel32_forward(
+    out: @mutable [u8],
+    patch_offset: u64,
+    target_offset: u64
+) -> bool8
+    requires target_offset <= out.length && target_offset >= 4u64 && patch_offset <= target_offset - 4u64 {
+    let delta: u64 = target_offset - (patch_offset + 4u64);
+    transition delta <= 2147483647u64 {
+        true -> p_i32(out, patch_offset, delta as i64).ok,
+        false -> false
+    }
+}
+
+machine emit_streaming_guard(
+    out: @mutable [u8],
+    position: u64,
+    count: u8,
+    destination: u8,
+    exact_count: u8,
+    align_mask: u8
+) -> |sfe|::AppendResult
+    requires position <= out.length && count < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length {
+    // cmp count, exact_count (4B) ; jne rel32 (6B) ; test dst8, align_mask (4B) ; jne rel32 (6B) = 20B
+    let guard: [u8; 20] = [
+        |sfe|::rex64(0u8, 0u8, count),
+        0x83u8,
+        |sfe|::modrm(3u8, 7u8, count),
+        exact_count,
+        0x0fu8,
+        0x85u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        |sfe|::rex(false, 0u8, 0u8, destination),
+        0xf6u8,
+        |sfe|::modrm(3u8, 0u8, destination),
+        align_mask,
+        0x0fu8,
+        0x85u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    copy_slice_at(out, position, @guard[..])
+}
+
+machine append_jmp_rel32_placeholder(
+    out: @mutable [u8],
+    position: u64
+) -> |sfe|::AppendResult
+    requires position <= out.length
+    ensures result.next_len <= out.length {
+    let jmp: [u8; 5] = [0xe9u8, 0u8, 0u8, 0u8, 0u8];
+    copy_slice_at(out, position, @jmp[..])
+}
+
+machine patch_streaming_jumps(
+    out: @mutable [u8],
+    jmp1_start: u64,
+    check32_off: u64,
+    jmp2_start: u64,
+    fallback_off: u64,
+    end_off: u64
+) -> bool8
+    requires end_off <= out.length {
+    let valid_offsets: bool8 = check32_off >= 10u64 && fallback_off >= 20u64 && check32_off <= fallback_off - 20u64 && fallback_off <= end_off
+        && end_off >= 5u64 && jmp1_start <= end_off - 5u64 && jmp2_start <= end_off - 5u64;
+    transition valid_offsets {
+        true -> {
+            let ok0: bool8 = patch_rel32_forward(out, 6u64, check32_off);
+            let ok1: bool8 = patch_rel32_forward(out, 16u64, fallback_off);
+            let ok2: bool8 = patch_rel32_forward(out, jmp1_start + 1u64, end_off);
+            let ok3: bool8 = patch_rel32_forward(out, check32_off + 6u64, fallback_off);
+            let ok4: bool8 = patch_rel32_forward(out, check32_off + 16u64, fallback_off);
+            let ok5: bool8 = patch_rel32_forward(out, jmp2_start + 1u64, end_off);
+            ok0 && ok1 && ok2 && ok3 && ok4 && ok5
+        },
+        false -> false
+    }
+}
+
+public machine encode_streaming_copy(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    let regs_bad: bool8 = source >= 16u8 || destination >= 16u8 || count >= 16u8 || cursor >= 16u8 || scratch >= 16u8;
+    let alias_bad: bool8 = cursor == 4u8 || cursor == source || cursor == destination || cursor == count || scratch == source || scratch == destination
+        || scratch == count || scratch == cursor;
+    transition regs_bad || alias_bad {
+        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        false -> {
+            let g16: |sfe|::AppendResult = emit_streaming_guard(out, 0u64, count, destination, 16u8, 15u8);
+            let s16: |sfe|::AppendResult = match g16.ok && g16.next_len == 20u64 {
+                true -> append_streaming_short(out, g16.next_len, source, destination),
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            };
+            let jmp1_start: u64 = s16.next_len;
+            let after_jmp1: |sfe|::AppendResult = match s16.ok {
+                true -> append_jmp_rel32_placeholder(out, jmp1_start),
+                false -> s16
+            };
+            let check32_off: u64 = after_jmp1.next_len;
+            let g32: |sfe|::AppendResult = match after_jmp1.ok {
+                true -> emit_streaming_guard(out, check32_off, count, destination, 32u8, 31u8),
+                false -> after_jmp1
+            };
+            let s32: |sfe|::AppendResult = match g32.ok && g32.next_len >= 20u64 && g32.next_len - 20u64 == check32_off {
+                true -> append_streaming_wide(out, g32.next_len, source, destination),
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            };
+            let jmp2_start: u64 = s32.next_len;
+            let after_jmp2: |sfe|::AppendResult = match s32.ok {
+                true -> append_jmp_rel32_placeholder(out, jmp2_start),
+                false -> s32
+            };
+            let fallback_off: u64 = after_jmp2.next_len;
+            let scalar: [u8; 60] = encode_copy_bytes(source, destination, count, cursor, scratch);
+            let end_res: |sfe|::AppendResult = match after_jmp2.ok {
+                true -> copy_slice_at(out, fallback_off, @scalar[..]),
+                false -> after_jmp2
+            };
+            transition end_res.ok {
+                true -> {
+                    match patch_streaming_jumps(out, jmp1_start, check32_off, jmp2_start, fallback_off, end_res.next_len) {
+                        true -> end_res,
+                        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                },
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        }
+    }
+}
+
 public machine encode_compare_byte_sequences(
     lb: u8,
     lc: u8,
