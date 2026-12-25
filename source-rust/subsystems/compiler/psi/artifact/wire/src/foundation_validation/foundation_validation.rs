@@ -353,7 +353,7 @@ pub(crate) fn validate_structural_foundation(
     )
     .map_err(|error| CodecError::MalformedCallableResult {
         machine: error.machine,
-        reason: error.detail,
+        reason: error.detail.into(),
     })?;
     terminal_semantics::nominal_cleanup::validate_selections(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;

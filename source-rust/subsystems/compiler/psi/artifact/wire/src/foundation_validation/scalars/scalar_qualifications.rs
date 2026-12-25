@@ -23,12 +23,12 @@ pub(crate) fn validate(module: &terminal_psi::TerminalModule) -> Result<(), crat
             result,
             reason,
         } => crate::CodecError::MalformedScalarReturnFoundation {
-            machine,
-            domain,
+            machine: machine.into(),
+            domain: domain.into(),
             edge,
             source,
             result,
-            reason,
+            reason: reason.into(),
         },
     })
 }

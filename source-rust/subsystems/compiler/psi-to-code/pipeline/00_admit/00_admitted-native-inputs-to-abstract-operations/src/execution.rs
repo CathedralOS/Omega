@@ -244,7 +244,7 @@ pub fn plan_target_execution(
         TargetPlanningRefusal::Invalid(error) => error,
         TargetPlanningRefusal::Incomplete { missing, .. } => {
             NativeProgramPlanningError::Supply(TargetSupplyRealizationError::MissingSupplies {
-                target: target.target_name().to_owned(),
+                target: target.target_name().into(),
                 boundaries: missing,
             })
         }

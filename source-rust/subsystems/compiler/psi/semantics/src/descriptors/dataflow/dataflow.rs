@@ -54,8 +54,8 @@ use crate::runtime_structural_path_tip;
 /// A missing value and an unavailable dataflow result have different refusal reasons.
 #[derive(Debug)]
 pub enum DescriptorReadError {
-    Unestablished(String),
-    Unavailable(String),
+    Unestablished(Box<str>),
+    Unavailable(Box<str>),
 }
 
 pub use analysis::{

@@ -165,7 +165,7 @@ fn schema_is_demanded(
 #[derive(Debug)]
 pub enum ProviderSelectionError {
     MissingSupplies {
-        target: String,
+        target: Box<str>,
         boundaries: Vec<BoundaryMachineId>,
     },
     MissingCheckedRow {
@@ -173,20 +173,20 @@ pub enum ProviderSelectionError {
         provider_identity: terminal_psi::TerminalIdentityIndex,
         schema_declaration: terminal_psi::TerminalIdentityIndex,
         schema_application: terminal_psi::TerminalIdentityIndex,
-        requirement_identity: String,
+        requirement_identity: Box<str>,
     },
-    ExistingDiagnostics(String),
+    ExistingDiagnostics(Box<str>),
 }
 
 impl From<String> for ProviderSelectionError {
     fn from(reason: String) -> Self {
-        Self::ExistingDiagnostics(reason)
+        Self::ExistingDiagnostics(reason.into())
     }
 }
 
 impl From<&str> for ProviderSelectionError {
     fn from(reason: &str) -> Self {
-        Self::ExistingDiagnostics(reason.to_owned())
+        Self::ExistingDiagnostics(reason.into())
     }
 }
 
@@ -208,15 +208,15 @@ impl ProviderSelectionError {
                     "chosen provider missing a checked row also lost its diagnostic identity".into()
                 }
             },
-            Self::ExistingDiagnostics(reason) => reason.clone(),
+            Self::ExistingDiagnostics(reason) => reason.to_string(),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChosenProviderRow {
-    pub requirement: String, // Canonical requirement identity from the service schema.
-    pub machine: String,     // Canonical callable identity of the selected realization.
+    pub requirement: Box<str>, // Canonical requirement identity from the service schema.
+    pub machine: Box<str>,     // Canonical callable identity of the selected realization.
     pub machine_package: Option<PackageKeyIdentity>,
     pub realization: LogicalRealization,
 }
@@ -323,8 +323,8 @@ fn selected_logical_providers(
                 }
                 package = Some(row_package);
                 rows.push(ChosenProviderRow {
-                    requirement: requirement.to_owned(),
-                    machine: text(module, declaration.realization.callable)?.to_owned(),
+                    requirement: requirement.into(),
+                    machine: text(module, declaration.realization.callable)?.into(),
                     machine_package: row_package,
                     realization: LogicalRealization::External(position),
                 });
@@ -368,7 +368,7 @@ fn selected_logical_providers(
                         provider_identity: choice.provider_identity,
                         schema_declaration: schema.declaration,
                         schema_application: schema.application,
-                        requirement_identity: requirement.to_owned(),
+                        requirement_identity: requirement.into(),
                     });
                 }
             };
@@ -413,8 +413,8 @@ fn selected_logical_providers(
                 .filter(|positions| !positions.is_empty())
                 .ok_or("chosen plan does not rejoin the canonical checked candidate")?;
             rows.push(ChosenProviderRow {
-                requirement: requirement.to_owned(),
-                machine: first.source_callable.to_owned(),
+                requirement: requirement.into(),
+                machine: first.source_callable.into(),
                 machine_package: row_package,
                 realization: LogicalRealization::Checked(positions),
             });

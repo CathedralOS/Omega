@@ -672,7 +672,7 @@ fn declaration_admission_preserves_authority_without_a_pure_effect_floor() {
             .callable_headers
             .insert(terminal_psi::ProofCallableHeader {
                 declaration: root,
-                compiler_evaluation: facts,
+                compiler_evaluation: facts.map_err(Into::into),
                 ..Default::default()
             });
         scope

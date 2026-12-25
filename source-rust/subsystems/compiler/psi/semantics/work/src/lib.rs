@@ -763,7 +763,10 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                     .ok_or(WorkMeterError::AccountingOverflow(site))?;
                 payment
                     .pay(units)
-                    .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                    .map_err(|reason| WorkMeterError::PaymentRefused {
+                        site,
+                        reason: reason.into(),
+                    })?;
                 *slot = WorkAttribution {
                     executions,
                     units: attributed_units,
@@ -771,7 +774,10 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
             } else {
                 payment
                     .pay(units)
-                    .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                    .map_err(|reason| WorkMeterError::PaymentRefused {
+                        site,
+                        reason: reason.into(),
+                    })?;
                 *slot = WorkAttribution {
                     executions: 1,
                     units,
@@ -781,7 +787,10 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         } else {
             payment
                 .pay(units)
-                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                .map_err(|reason| WorkMeterError::PaymentRefused {
+                    site,
+                    reason: reason.into(),
+                })?;
             slots.resize(index + 1, WorkAttribution::default());
             slots[index] = WorkAttribution {
                 executions: 1,
@@ -816,7 +825,10 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                         .ok_or(WorkMeterError::AccountingOverflow(site))?;
                     payment
                         .pay(units)
-                        .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                        .map_err(|reason| WorkMeterError::PaymentRefused {
+                            site,
+                            reason: reason.into(),
+                        })?;
                     *last_slot = WorkAttribution {
                         executions,
                         units: attributed_units,
@@ -826,7 +838,10 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                 std::cmp::Ordering::Less => {
                     payment
                         .pay(units)
-                        .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                        .map_err(|reason| WorkMeterError::PaymentRefused {
+                            site,
+                            reason: reason.into(),
+                        })?;
                     entries.push((
                         id,
                         WorkAttribution {
@@ -842,7 +857,10 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         } else {
             payment
                 .pay(units)
-                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                .map_err(|reason| WorkMeterError::PaymentRefused {
+                    site,
+                    reason: reason.into(),
+                })?;
             entries.push((
                 id,
                 WorkAttribution {
@@ -877,7 +895,10 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                     .ok_or(WorkMeterError::AccountingOverflow(site))?;
                 payment
                     .pay(units)
-                    .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                    .map_err(|reason| WorkMeterError::PaymentRefused {
+                        site,
+                        reason: reason.into(),
+                    })?;
                 *slot = WorkAttribution {
                     executions,
                     units: attributed_units,
@@ -886,7 +907,10 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
             Err(slot) => {
                 payment
                     .pay(units)
-                    .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                    .map_err(|reason| WorkMeterError::PaymentRefused {
+                        site,
+                        reason: reason.into(),
+                    })?;
                 entries.push((
                     id,
                     WorkAttribution {
@@ -984,7 +1008,7 @@ impl std::fmt::Display for WorkBudgetExhausted {
 pub enum WorkMeterError {
     PaymentRefused {
         site: WorkChargeSite,
-        reason: String,
+        reason: Box<str>,
     },
     ConditionalEdgeNotSelected,
     EdgeNotOwnedByTerminator(EdgeId),

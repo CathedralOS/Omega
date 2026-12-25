@@ -5,8 +5,8 @@ use semantic_vocabulary::{IntegerMathTerm, IntegerSign, IntegerValue, Propositio
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatementMismatch {
-    pub required: String, // Truncated to `EXCERPT_LIMIT` bytes (+ ellipsis) so huge premises stay readable.
-    pub supplied: String, // Same bound; falls back to `{:?}` when short forms collide.
+    pub required: Box<str>, // Truncated to `EXCERPT_LIMIT` bytes (+ ellipsis) so huge premises stay readable.
+    pub supplied: Box<str>, // Same bound; falls back to `{:?}` when short forms collide.
 }
 
 impl StatementMismatch {
@@ -28,31 +28,45 @@ impl StatementMismatch {
 }
 
 const EXCERPT_LIMIT: usize = 192;
+const ELLIPSIS: &str = "\u{2026}";
 
 // Stop formatting as soon as the excerpt fills. A saved premise can contain
 // thousands of nested terms, including when the verifier is reporting an error.
-struct Excerpt(String);
+struct Excerpt {
+    buf: [u8; EXCERPT_LIMIT + ELLIPSIS.len()],
+    len: usize,
+}
 
 impl Write for Excerpt {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        let remaining = EXCERPT_LIMIT - self.0.len();
+        let remaining = EXCERPT_LIMIT - self.len;
         if s.len() <= remaining {
-            self.0.push_str(s);
+            self.buf[self.len..self.len + s.len()].copy_from_slice(s.as_bytes());
+            self.len += s.len();
             return Ok(());
         }
-        self.0.push_str(&s[..s.floor_char_boundary(remaining)]);
+        let prefix = &s[..s.floor_char_boundary(remaining)];
+        self.buf[self.len..self.len + prefix.len()].copy_from_slice(prefix.as_bytes());
+        self.len += prefix.len();
         Err(fmt::Error)
     }
 }
 
 impl Excerpt {
-    fn render(write: impl FnOnce(&mut Self) -> fmt::Result) -> String {
-        // Reserve room for up to EXCERPT_LIMIT bytes plus the 3-byte UTF-8 ellipsis.
-        let mut out = Self(String::with_capacity(EXCERPT_LIMIT + 3));
+    fn render(write: impl FnOnce(&mut Self) -> fmt::Result) -> Box<str> {
+        // Reserve room on the stack for up to EXCERPT_LIMIT bytes plus the 3-byte UTF-8 ellipsis.
+        let mut out = Self {
+            buf: [0; EXCERPT_LIMIT + ELLIPSIS.len()],
+            len: 0,
+        };
         if write(&mut out).is_err() {
-            out.0.push('\u{2026}');
+            let ellipsis = ELLIPSIS.as_bytes();
+            out.buf[out.len..out.len + ellipsis.len()].copy_from_slice(ellipsis);
+            out.len += ellipsis.len();
         }
-        out.0
+        let text = std::str::from_utf8(&out.buf[..out.len])
+            .expect("Excerpt only writes valid UTF-8 slices");
+        Box::from(text)
     }
 }
 

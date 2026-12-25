@@ -344,8 +344,9 @@ impl<'a> DescriptorAnalysis<'a> {
             &State,
         ) -> super::super::engine::Value,
     ) -> Result<Vec<DescriptorSourceOrigin>, DescriptorReadError> {
-        let unavailable =
-            |reason: &str| DescriptorReadError::Unavailable(format!("{}: {reason}", context()));
+        let unavailable = |reason: &str| {
+            DescriptorReadError::Unavailable(format!("{}: {reason}", context()).into())
+        };
         self.dataflow
             .prepare_states(identity)
             .ok_or_else(|| unavailable("descriptor snapshots cannot be reconstructed"))?;
@@ -370,10 +371,13 @@ impl<'a> DescriptorAnalysis<'a> {
             return Ok(origins);
         }
         if missing_value {
-            Err(DescriptorReadError::Unestablished(format!(
-                "{}: the descriptor has no established value at this point",
-                context()
-            )))
+            Err(DescriptorReadError::Unestablished(
+                format!(
+                    "{}: the descriptor has no established value at this point",
+                    context()
+                )
+                .into(),
+            ))
         } else {
             Err(unavailable(
                 "the descriptor's original borrow cannot be represented",

@@ -302,14 +302,14 @@ pub struct Error {
     pub operation: Option<OperationId>,
     pub edge: Option<EdgeId>,
     pub block: Option<BlockId>,
-    pub detail: String,
+    pub detail: Box<str>,
 }
 
 impl Error {
     fn local(
         machine: MachineId,
         operation: Option<OperationId>,
-        detail: impl Into<String>,
+        detail: impl Into<Box<str>>,
     ) -> Self {
         Self {
             machine,
@@ -341,7 +341,7 @@ impl Error {
         position: DescriptorPosition,
         fallback_operation: Option<OperationId>,
         kind: ErrorKind,
-        detail: impl Into<String>,
+        detail: impl Into<Box<str>>,
     ) -> Self {
         let block = machine.block(&position.0);
         if let Some(operation) = block
@@ -392,7 +392,7 @@ impl Error {
                     ErrorKind::InvalidIdentity
                 }
             },
-            detail: error.in_module(module),
+            detail: error.in_module(module).into(),
         }
     }
 }
