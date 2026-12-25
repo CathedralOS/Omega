@@ -9,7 +9,9 @@ use reporting/comparison_diagnostic.omg as diagnostic;
 use reporting/counts.omg;
 use planning/roster.omg;
 use planning/preflight.omg;
+use planning/private_fs_host.omg;
 use admission/admission.omg;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {backend_target}/target_profile.omg as targets;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -159,6 +161,7 @@ public machine execute_plan<'a>(
     stderr: @mutable [u8],
     vm: @mutable |storage|::InterpreterState
 ) -> GroupRunResult
+    reaches |vmem|::OsPageMemory
     terminates?
     crashes? Trap {
     report.count = 0;
@@ -187,6 +190,50 @@ public machine execute_plan<'a>(
     )
 }
 
+machine run_one_psi_test(
+    use_private_fs: bool8,
+    artifact_bytes: @[u8],
+    fingerprint: [u8; 32],
+    entry_machine_id: u64,
+    target: u8,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declarations: @mutable [u8],
+    metadata: @mutable |inspection|::EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState,
+    stdout: @mutable [u8],
+    stderr: @mutable [u8],
+    groups_streams: @|streams|::Expectations,
+    registration: u64
+) -> |diagnostic|::Failure
+    reaches |vmem|::OsPageMemory
+    terminates? {
+    let prepared: bool8 = |private_fs_host|::prepare_vm(vm, target, use_private_fs);
+    match prepared {
+        false -> |diagnostic|::Failure::PsiFailed,
+        true -> {
+            vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+            let captured: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
+                artifact_bytes,
+                fingerprint,
+                entry_machine_id,
+                |targets|::profile_target_name(target),
+                work_budget,
+                identities,
+                declarations,
+                metadata,
+                tables,
+                vm,
+                stdout,
+                stderr
+            );
+            |storage|::set_private_fs_active(vm, false);
+            |stream_expectations|::psi(groups_streams, registration, captured, stdout, stderr)
+        }
+    }
+}
+
 machine run_roster<'a>(
     report: @mutable |outcomes|::Report,
     session: @|installed|::Session,
@@ -210,6 +257,7 @@ machine run_roster<'a>(
     vm: @mutable |storage|::InterpreterState,
     cursor: |roster|::Cursor
 ) -> GroupRunResult
+    reaches |vmem|::OsPageMemory
     terminates?
     crashes? Trap {
     transition |roster|::next(roster, cursor) {
@@ -240,12 +288,13 @@ machine run_roster<'a>(
                     match !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 {
                         true -> |diagnostic|::Failure::PsiFailed,
                         false -> {
-                            vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
-                            let captured: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
+                            let use_private_fs: bool8 = after.registration < session.groups.rows.length && session.groups.rows[after.registration].private_filesystem;
+                            run_one_psi_test(
+                                use_private_fs,
                                 @output[..artifact.written],
                                 artifact.fingerprint,
                                 artifact.entry_machine_id,
-                                |targets|::profile_target_name(target),
+                                target,
                                 work_budget,
                                 identities,
                                 declarations,
@@ -253,9 +302,10 @@ machine run_roster<'a>(
                                 tables,
                                 vm,
                                 stdout,
-                                stderr
-                            );
-                            |stream_expectations|::psi(groups_streams, after.registration, captured, stdout, stderr)
+                                stderr,
+                                groups_streams,
+                                after.registration
+                            )
                         }
                     }
                 }

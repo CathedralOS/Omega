@@ -7235,7 +7235,7 @@ public machine plan_target(
                         request.verbose,
                         inventory,
                         true,
-                        request.timings || request.timings_tsv || request.stats,
+                        request.timings,
                         "",
                         |targets|::profile_target_name(directory.target),
                         buffers

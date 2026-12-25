@@ -151,6 +151,8 @@ public data ActivationBuffers [linear] {
     pairs: |dynamic_buffer|::DynamicBuffer<Pair>;
     pending: |dynamic_buffer|::DynamicBuffer<u64>;
     native_rows: |dynamic_buffer|::DynamicBuffer<Native>;
+    service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>;
+    service_exclusion_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>;
     streams: |group_streams|::Expectations;
 }
 
@@ -201,8 +203,49 @@ public machine allocate_activation_buffers(
         native_rows: |dynamic_buffer|::DynamicBuffer<Native>
     ) -> ActivationBuffersOutcome
         reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<|paths|::PathSpan>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<Native>(move native_rows);
+                |dynamic_buffer|::release::<u64>(move pending);
+                |dynamic_buffer|::release::<Pair>(move pairs);
+                ActivationBuffersOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as service_audit_paths } -> allocate_exclusions(pairs, pending, native_rows, service_audit_paths)
+        }
+    }
+
+    machine allocate_exclusions(
+        pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
+        pending: |dynamic_buffer|::DynamicBuffer<u64>,
+        native_rows: |dynamic_buffer|::DynamicBuffer<Native>,
+        service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>
+    ) -> ActivationBuffersOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<|paths|::PathSpan>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
+                |dynamic_buffer|::release::<Native>(move native_rows);
+                |dynamic_buffer|::release::<u64>(move pending);
+                |dynamic_buffer|::release::<Pair>(move pairs);
+                ActivationBuffersOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as service_exclusion_paths } ->
+                allocate_expectations(pairs, pending, native_rows, service_audit_paths, service_exclusion_paths)
+        }
+    }
+
+    machine allocate_expectations(
+        pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
+        pending: |dynamic_buffer|::DynamicBuffer<u64>,
+        native_rows: |dynamic_buffer|::DynamicBuffer<Native>,
+        service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
+        service_exclusion_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>
+    ) -> ActivationBuffersOutcome
+        reaches |vm|::OsPageMemory {
         transition |group_streams|::allocate(16u64, 64u64) {
             |group_streams|::ExpectationsOutcome::Failed -> {
+                |dynamic_buffer|::release::<|paths|::PathSpan>(move service_exclusion_paths);
+                |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
                 |dynamic_buffer|::release::<Native>(move native_rows);
                 |dynamic_buffer|::release::<u64>(move pending);
                 |dynamic_buffer|::release::<Pair>(move pairs);
@@ -214,6 +257,8 @@ public machine allocate_activation_buffers(
                         pairs: move pairs,
                         pending: move pending,
                         native_rows: move native_rows,
+                        service_audit_paths: move service_audit_paths,
+                        service_exclusion_paths: move service_exclusion_paths,
                         streams: move expectations
                     }
                 }
@@ -225,11 +270,34 @@ public machine release_activation_buffers(
     buffers: ActivationBuffers
 )
     reaches |vm|::OsPageMemory {
-    let { pairs, pending, native_rows, streams } = move buffers;
+    let {
+        pairs,
+        pending,
+        native_rows,
+        service_audit_paths,
+        service_exclusion_paths,
+        streams
+    } = move buffers;
     |dynamic_buffer|::release::<Pair>(move pairs);
     |dynamic_buffer|::release::<u64>(move pending);
     |dynamic_buffer|::release::<Native>(move native_rows);
+    |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
+    |dynamic_buffer|::release::<|paths|::PathSpan>(move service_exclusion_paths);
     |group_streams|::release(move streams);
+}
+
+public machine service_audit_paths_slice(
+    buffers: @ActivationBuffers
+) -> @[|paths|::PathSpan]
+    reaches none {
+    |dynamic_buffer|::as_slice::<|paths|::PathSpan>(@buffers.service_audit_paths)
+}
+
+public machine service_exclusion_paths_slice(
+    buffers: @ActivationBuffers
+) -> @[|paths|::PathSpan]
+    reaches none {
+    |dynamic_buffer|::as_slice::<|paths|::PathSpan>(@buffers.service_exclusion_paths)
 }
 
 public machine pairs_slice(
@@ -509,6 +577,8 @@ public machine begin(
     |dynamic_buffer|::clear::<Pair>(@mutable buffers.pairs);
     |dynamic_buffer|::clear::<u64>(@mutable buffers.pending);
     |dynamic_buffer|::clear::<Native>(@mutable buffers.native_rows);
+    |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.service_audit_paths);
+    |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.service_exclusion_paths);
     |group_streams|::clear(@mutable buffers.streams);
     host.issued = 0;
     host.consumed = 0;
@@ -1209,6 +1279,7 @@ machine commit(
                     transition {
                         !(arguments in Arguments::Unsigned) || occurrence != origin || path.offset != prepared.offset || path.len != prepared.len ->
                             Result::Refused,
+                        !|dynamic_buffer|::push_in_place::<|paths|::PathSpan>(@mutable buffers.service_audit_paths, path) -> Result::Refused,
                         _ -> {
                             host.service_audits = host.service_audits +| 1;
                             Result::Unit
@@ -1224,6 +1295,7 @@ machine commit(
                     transition {
                         !(arguments in Arguments::Unsigned) || occurrence != origin || path.offset != prepared.offset || path.len != prepared.len ->
                             Result::Refused,
+                        !|dynamic_buffer|::push_in_place::<|paths|::PathSpan>(@mutable buffers.service_exclusion_paths, path) -> Result::Refused,
                         _ -> {
                             host.service_exclusions = host.service_exclusions +| 1;
                             Result::Unit
@@ -1413,6 +1485,10 @@ public machine finish(
             host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
             host.boundary_acceptances = 0;
             host.representation_selections = 0;
+            host.service_audits = 0;
+            host.service_exclusions = 0;
+            |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.service_audit_paths);
+            |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.service_exclusion_paths);
             host.option_count = 0;
             host.provider_count = 0;
             host.native_count = 0;

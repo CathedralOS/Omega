@@ -1,0 +1,90 @@
+use planning/private_fs_host.omg;
+use {backend_target}/target_profile.omg as targets;
+use {interpreter_host_filesystem}/private_filesystem.omg as pfs;
+use {omega_interpreter}/memory/storage.omg;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
+
+public trait PrivateFsHostTests {
+    machine run()
+        reaches |vmem|::OsPageMemory
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
+    satisfies PrivateFsHostTests::run
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    // Positive twin: supported POSIX target enables private filesystem, seeds
+    // non-empty and empty files, and distinguishes empty from absent.
+    check(|private_fs_host|::supported(|targets|::PROFILE_LINUX_X64));
+    check(|private_fs_host|::supported(|targets|::PROFILE_LINUX_ARM64));
+    check(|private_fs_host|::supported(|targets|::PROFILE_MACOS_ARM64));
+    check(|private_fs_host|::supported(|targets|::PROFILE_MACOS_X64));
+
+    // Negative twin: unsupported targets fail closed before VM launch.
+    check(!|private_fs_host|::supported(|targets|::PROFILE_LINUX_RISCV64));
+    check(!|private_fs_host|::supported(|targets|::PROFILE_UEFI_X64));
+    check(!|private_fs_host|::supported(|targets|::PROFILE_WASM32_FREESTANDING));
+    check(!|private_fs_host|::supported(|targets|::PROFILE_NONE));
+
+    transition |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+            mutable vm: |storage|::InterpreterState = move live_vm;
+            mutable host_slot: |private_fs_host|::PrivateFsHostSlot = |private_fs_host|::create_slot();
+            mutable output: [u8; 32];
+
+            // Negative twin: before enable, seeding refuses and reads report ENOENT error.
+            check(!|storage|::has_private_fs(@vm));
+            check(!|private_fs_host|::seed_file(@mutable host_slot, "work/input.txt", "hello"));
+            let before_enable: |pfs|::FixtureReadOutcome = |private_fs_host|::read_file(@host_slot, "work/input.txt", @mutable output[..]);
+            check(before_enable.status == |pfs|::FIXTURE_READ_ERROR && before_enable.errno == |pfs|::ENOENT);
+
+            // Negative twin: unsupported target fails closed and keeps private fs inactive.
+            check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable vm, |targets|::PROFILE_LINUX_RISCV64, true));
+            check(!|storage|::has_private_fs(@vm));
+            check(!|private_fs_host|::seed_file(@mutable host_slot, "work/input.txt", "hello"));
+
+            // Positive twin: Linux x86-64 private filesystem seeds and reads exact bytes.
+            check(|private_fs_host|::prepare_slot(@mutable host_slot, @mutable vm, |targets|::PROFILE_LINUX_X64, true));
+            check(|storage|::has_private_fs(@vm));
+            // Negative twin: absolute and escaping fixture paths fail closed.
+            check(!|private_fs_host|::seed_file(@mutable host_slot, "/work/input.txt", "bad"));
+            check(!|private_fs_host|::seed_file(@mutable host_slot, "../escape.txt", "bad"));
+            check(|private_fs_host|::seed_file(@mutable host_slot, "work/input.txt", "omega"));
+            check(|private_fs_host|::seed_file(@mutable host_slot, "work/empty.txt", ""));
+
+            let read_nonempty: |pfs|::FixtureReadOutcome = |private_fs_host|::read_file(@host_slot, "work/input.txt", @mutable output[..]);
+            check(read_nonempty.status == |pfs|::FIXTURE_READ_PRESENT && read_nonempty.length == 5u64 && output[0] == 111u8 && output[4] == 97u8);
+            let read_empty: |pfs|::FixtureReadOutcome = |private_fs_host|::read_file(@host_slot, "work/empty.txt", @mutable output[..]);
+            check(read_empty.status == |pfs|::FIXTURE_READ_PRESENT && read_empty.length == 0u64);
+            let read_missing: |pfs|::FixtureReadOutcome = |private_fs_host|::read_file(@host_slot, "work/missing.txt", @mutable output[..]);
+            check(read_missing.status == |pfs|::FIXTURE_READ_ABSENT);
+
+            // Negative twin: sibling test with `private_filesystem = false` disables
+            // custody so no prior files or active filesystem leak across groups.
+            check(|private_fs_host|::prepare_slot(@mutable host_slot, @mutable vm, |targets|::PROFILE_LINUX_X64, false));
+            check(!|storage|::has_private_fs(@vm));
+            check(!|private_fs_host|::seed_file(@mutable host_slot, "work/leak.txt", "bad"));
+            let after_disable: |pfs|::FixtureReadOutcome = |private_fs_host|::read_file(@host_slot, "work/input.txt", @mutable output[..]);
+            check(after_disable.status == |pfs|::FIXTURE_READ_ERROR && after_disable.errno == |pfs|::ENOENT);
+
+            |private_fs_host|::release_slot(move host_slot);
+            |storage|::release_interpreter_state(move vm);
+        }
+    }
+}

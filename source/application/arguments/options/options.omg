@@ -46,25 +46,12 @@ public machine trusted_artifact_digest_valid(
 }
 
 public machine validate_run_flag_combinations(
-    has_psi_work_budget: bool8,
-    has_allow_effects: bool8,
-    has_target: bool8,
-    has_tests: bool8,
-    has_contained: bool8,
-    has_sandbox: bool8,
-    has_case_file: bool8,
-    has_case_stdin: bool8,
-    is_saved_program: bool8
+    is_saved_psi: bool8,
+    has_build_dirs: bool8,
+    has_build_inputs: bool8,
+    has_trusted_artifact: bool8,
+    has_max_psi_input_bytes: bool8,
+    tests: bool8
 ) -> |val|::RunFlagValidation {
-    |val|::validate_run_flag_combinations(
-        has_psi_work_budget,
-        has_allow_effects,
-        has_target,
-        has_tests,
-        has_contained,
-        has_sandbox,
-        has_case_file,
-        has_case_stdin,
-        is_saved_program
-    )
+    |val|::validate_run_flag_combinations(is_saved_psi, has_build_dirs, has_build_inputs, has_trusted_artifact, has_max_psi_input_bytes, tests)
 }

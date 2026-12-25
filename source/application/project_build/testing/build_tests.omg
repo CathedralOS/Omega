@@ -13,6 +13,7 @@ use project_build/native/native_test.omg;
 use {application_source_to_native}/application_image.omg as executable;
 use {application_test_groups}/reporting/comparison_diagnostic.omg as diagnostic;
 use {application_test_groups}/planning/engine_plan.omg;
+use {application_test_groups}/planning/private_fs_host.omg;
 use {application_test_groups}/reporting/engine_results.omg as results;
 use {application_test_groups}/planning/entries.omg as test_entries;
 use {application_test_groups}/admission/native_admission.omg;
@@ -255,6 +256,8 @@ machine run_psi_capture(
     artifact: @[u8],
     fingerprint: [u8; 32],
     entry_machine_id: u64,
+    target: u8,
+    private_filesystem: bool8,
     target_name: @[u8],
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
@@ -269,23 +272,31 @@ machine run_psi_capture(
         |storage|::CreateStateOutcome::Failed -> |results|::Psi::Disabled,
         |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
             mutable vm: |storage|::InterpreterState = move live_vm;
-            vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
-            let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
-                artifact,
-                fingerprint,
-                entry_machine_id,
-                target_name,
-                work_budget,
-                @mutable execution.identities[..],
-                dec_scratch,
-                @mutable execution.metadata,
-                @mutable execution.tables,
-                @mutable vm,
-                psi_stdout,
-                psi_stderr
-            );
-            |storage|::release_interpreter_state(move vm);
-            |results|::Psi::Ran { capture: capture }
+            transition |private_fs_host|::prepare_vm(@mutable vm, target, private_filesystem) {
+                false -> {
+                    |storage|::release_interpreter_state(move vm);
+                    |results|::Psi::Disabled
+                },
+                true -> {
+                    vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+                    let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
+                        artifact,
+                        fingerprint,
+                        entry_machine_id,
+                        target_name,
+                        work_budget,
+                        @mutable execution.identities[..],
+                        dec_scratch,
+                        @mutable execution.metadata,
+                        @mutable execution.tables,
+                        @mutable vm,
+                        psi_stdout,
+                        psi_stderr
+                    );
+                    |storage|::release_interpreter_state(move vm);
+                    |results|::Psi::Ran { capture: capture }
+                }
+            }
         }
     }
 }
@@ -338,6 +349,7 @@ machine run_single_entry<'a>(
         true -> |outcomes|::Verdict::Failed { reason: |diagnostic|::Failure::PsiFailed },
         false -> {
             let host: u8 = |hosted|::HostTarget::profile();
+            let use_private_fs: bool8 = registration < execution.dependencies.groups.rows.length && execution.dependencies.groups.rows[registration].private_filesystem;
             let psi: |results|::Psi = match plan.psi {
                 false -> |results|::Psi::Disabled,
                 true ->
@@ -345,6 +357,8 @@ machine run_single_entry<'a>(
                         @artifact_buf[..published.written],
                         published.fingerprint,
                         published.entry_machine_id,
+                        target,
+                        use_private_fs,
                         |targets|::profile_target_name(target),
                         work_budget,
                         execution,

@@ -420,12 +420,14 @@ public machine admission_message(
 }
 
 // After returned_to has bounded each count, every local ticket must
-// name one of these four operations. Groups belong to the test runner.
+// name an admitted root operation. Groups belong to the test runner.
 // They neither bind an Application entry nor require a child package.
 machine local_tickets_accounted(
     roots: @|tickets|::Activation
 ) -> bool8 {
-    roots.service_count == 0 && roots.deferred_count == 0 && roots.option_count == 0 && roots.consumed -| roots.committed -| roots.provider_count -| roots.group_count -| roots.unsafe_enables == roots.native_count
+    let policy_tickets: u64 = roots.boundary_acceptances +| roots.representation_selections +| roots.service_audits +| roots.service_exclusions;
+    let accounted: u64 = roots.committed +| roots.provider_count +| roots.group_count +| roots.unsafe_enables +| roots.native_count +| policy_tickets;
+    roots.service_count == 0 && roots.deferred_count == 0 && roots.option_count == 0 && roots.consumed == accounted
 }
 
 // Authenticate the returned Application before acquiring children. Running

@@ -49,19 +49,13 @@ public data RunOptions [copy] {
     has_work_budget: bool8;
     work_budget: u64;
     target_arg_index: u64;
-    outputs_arg_index: u64;
     profile_arg_index: u64;
-    keep: bool8;
-    inputs_arg_index: u64;
-    input_file_count: u64;
     build_dir_mapping_count: u64;
     run_dir_mapping_count: u64;
     run_allow_program_launch: bool8;
 }
 
 public data RunUsageReason [copy] {
-    case DuplicateOutputs;
-    case MissingOutputsDirectory;
     case DuplicateHelp;
     case DuplicateTests;
     case TestsRequireSource;
@@ -70,11 +64,7 @@ public data RunUsageReason [copy] {
     case DuplicateTrustedArtifact;
     case DuplicateTarget;
     case DuplicateProfile;
-    case DuplicateKeep;
-    case DuplicateInputs;
     case TestSelectorsRequireTests;
-    case ConflictingInputSources;
-    case MissingOutputsForCases;
     case BuildDirsRequireSource;
     case ProfileRequiresSource;
     case InvalidDirectoryMapping;

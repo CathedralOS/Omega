@@ -55,19 +55,13 @@ machine run_usage_message(
     match reason {
         |args|::RunUsageReason::DuplicateHelp -> "duplicate --help",
         |args|::RunUsageReason::DuplicateTests -> "duplicate --tests",
-        |args|::RunUsageReason::TestsRequireSource -> "--tests requires Omega source and cannot be combined with runtime input cases",
+        |args|::RunUsageReason::TestsRequireSource -> "--tests requires Omega source",
         |args|::RunUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
         |args|::RunUsageReason::DuplicateWorkBudget -> "duplicate --psi-work-budget",
         |args|::RunUsageReason::DuplicateTrustedArtifact -> "duplicate --trusted-artifact",
-        |args|::RunUsageReason::DuplicateOutputs -> "duplicate --outputs",
-        |args|::RunUsageReason::MissingOutputsDirectory -> "--outputs requires a directory",
         |args|::RunUsageReason::DuplicateTarget -> "duplicate --target",
         |args|::RunUsageReason::DuplicateProfile -> "duplicate --profile",
-        |args|::RunUsageReason::DuplicateKeep -> "duplicate --keep",
-        |args|::RunUsageReason::DuplicateInputs -> "duplicate --inputs",
         |args|::RunUsageReason::TestSelectorsRequireTests -> "--group, --tag, and --exclude-tag require --tests",
-        |args|::RunUsageReason::ConflictingInputSources -> "choose either --inputs <dir> or --input <file>...",
-        |args|::RunUsageReason::MissingOutputsForCases -> "--inputs and --input require --outputs <dir>",
         |args|::RunUsageReason::BuildDirsRequireSource -> "--build-directories-* applies only to Omega source runs",
         |args|::RunUsageReason::ProfileRequiresSource -> "--profile applies only to Omega source runs",
         |args|::RunUsageReason::InvalidDirectoryMapping -> "directory mapping must be formatted as <host::/guest>",
@@ -590,7 +584,6 @@ machine build_usage_error(
             |err|::ErrorConsole::write_line("omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>"),
         |compile|::BuildRefusal::RequiresBuild -> |err|::ErrorConsole::write_line("native source compilation requires `omega build <root.omg>`"),
         |compile|::BuildRefusal::CheckOnly -> |err|::ErrorConsole::write_line("use omega --check to check source without building an artifact"),
-        |compile|::BuildRefusal::NoOptWithDisableOptimization -> |err|::ErrorConsole::write_line("--no-opt cannot be combined with --disable-optimization"),
         |compile|::BuildRefusal::CheckWithOptimizationRollback -> |err|::ErrorConsole::write_line("--check does not accept optimization rollback"),
         |compile|::BuildRefusal::MissingDisableOptimization -> |err|::ErrorConsole::write_line("--disable-optimization requires a value"),
         |compile|::BuildRefusal::InvalidDisableOptimization ->
@@ -617,8 +610,6 @@ machine build_usage_error(
         |compile|::BuildRefusal::InvalidBuildDirectoryMapping -> |err|::ErrorConsole::write_line("build directory mapping must be formatted as <host::/guest>"),
         |compile|::BuildRefusal::MissingGrantValue -> |err|::ErrorConsole::write_line("Build grant option requires a value"),
         |compile|::BuildRefusal::InvalidGrantService -> |err|::ErrorConsole::write_line("--allow requires Network or ProgramLaunch"),
-        |compile|::BuildRefusal::InvalidGrantCombination -> |err|::ErrorConsole::write_line("invalid Build grant option combination"),
-        |compile|::BuildRefusal::MissingAssumptionPath -> |err|::ErrorConsole::write_line("installation assumption option requires a review record path"),
-        |compile|::BuildRefusal::AssumptionsWithCheckOnly -> |err|::ErrorConsole::write_line("installation assumptions apply only to native compilation")
+        |compile|::BuildRefusal::InvalidGrantCombination -> |err|::ErrorConsole::write_line("invalid Build grant option combination")
     };
 }

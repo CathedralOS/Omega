@@ -4,6 +4,7 @@ use planning/adapter_plan_test.omg as adapters;
 use reporting/engine_results_test.omg as verdicts;
 use reporting/stream_expectations_test.omg as streams;
 use planning/preflight_test.omg as engines;
+use planning/private_fs_host_test.omg as private_fs_tests;
 use reporting/comparison_diagnostic_test.omg as comparison;
 use reporting/counts_test.omg as counts;
 use {omega}/build/dependency.omg;
@@ -59,6 +60,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/declaration-encoding" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/interpreter" }), @memory_services[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/interpreter/host/filesystem" }),
+        @memory_services[..]
+    );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/native-bindings" })
@@ -77,5 +83,6 @@ machine build(
     _ = builder.tests.group::<|adapters|::AdapterPlanTests::run>();
     _ = builder.tests.group::<|reports|::ReportTests::run>();
     _ = builder.tests.group::<|engines|::EnginePolicyTests::run>();
+    _ = builder.tests.group::<|private_fs_tests|::PrivateFsHostTests::run>();
     _ = builder.tests.group::<|verdicts|::EngineResultTests::run>();
 }

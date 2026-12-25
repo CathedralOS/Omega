@@ -1,0 +1,299 @@
+use product/build_policy.omg as policy;
+use host/dependencies/package_closure.omg as closure;
+use activation/receiver_inputs_test.omg as fixtures;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_package_review}/policy_and_preparations.omg as review_policy;
+use {compiler_build_model}/policy/behavior_exclusions.omg as exclusions;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
+
+public trait BuildPolicyTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        reaches |os_vm|::OsPageMemory
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ba1_09_exclude_service_physical_authority_and_crash_twins(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies BuildPolicyTests::run
+    reaches |os_vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    let pool: [u8; 25] = "ConsoleNetStackMotorCtrl!";
+    mutable existing: [|exclusions|::PublishedBehaviorExclusionSpan; 4];
+    mutable incoming: [|exclusions|::PublishedBehaviorExclusionSpan; 3];
+    mutable merged: [|exclusions|::PublishedBehaviorExclusionSpan; 8];
+    mutable evidence: [|exclusions|::ExecutableBehaviorEvidence; 3];
+
+    // 1. Positive twin: exclude_service ("Console"), exclude_physical_authority
+    // (HOST_NETWORK_STACK), and exclude_crash (Trap) all proved absent -> SATISFIED.
+    incoming[0] = |exclusions|::PublishedBehaviorExclusionSpan {
+        kind: |exclusions|::EXCLUSION_SERVICE,
+        tag: 0u8,
+        service_identity_start: 0u64,
+        service_identity_len: 7u64,
+        source_span: |exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 10u32, end_byte: 25u32 }
+    };
+    incoming[1] = |exclusions|::PublishedBehaviorExclusionSpan {
+        kind: |exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+        tag: |exclusions|::PHYSICAL_AUTH_HOST_NETWORK_STACK,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        source_span: |exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 30u32, end_byte: 50u32 }
+    };
+    incoming[2] = |exclusions|::PublishedBehaviorExclusionSpan {
+        kind: |exclusions|::EXCLUSION_CRASH_CAUSE,
+        tag: |exclusions|::CRASH_CAUSE_TRAP,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        source_span: |exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 55u32, end_byte: 70u32 }
+    };
+    evidence[0] = |exclusions|::ExecutableBehaviorEvidence {
+        kind: |exclusions|::EXCLUSION_SERVICE,
+        tag: 0u8,
+        service_identity_start: 0u64,
+        service_identity_len: 7u64,
+        state: |exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED,
+        source_site_id: 101u32
+    };
+    evidence[1] = |exclusions|::ExecutableBehaviorEvidence {
+        kind: |exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+        tag: |exclusions|::PHYSICAL_AUTH_HOST_NETWORK_STACK,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        state: |exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED,
+        source_site_id: 102u32
+    };
+    evidence[2] = |exclusions|::ExecutableBehaviorEvidence {
+        kind: |exclusions|::EXCLUSION_CRASH_CAUSE,
+        tag: |exclusions|::CRASH_CAUSE_TRAP,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        state: |exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED,
+        source_site_id: 103u32
+    };
+    let ok_res: |policy|::ExclusionEnforcement = |policy|::enforce_behavior_exclusions(
+        @pool[..],
+        @existing[..],
+        0u64,
+        @incoming[..],
+        @evidence[..],
+        true,
+        @mutable merged[..]
+    );
+    check(ok_res.status == |exclusions|::EXCLUSION_OUTCOME_SATISFIED && ok_res.merged_count == 3u64);
+
+    // 2. Negative twin (exclude_service): reachable excluded service -> PROHIBITED.
+    evidence[0].state = |exclusions|::BEHAVIOR_EVIDENCE_POSSIBLE;
+    let bad_service: |policy|::ExclusionEnforcement = |policy|::enforce_behavior_exclusions(
+        @pool[..],
+        @existing[..],
+        0u64,
+        @incoming[..],
+        @evidence[..],
+        true,
+        @mutable merged[..]
+    );
+    check(bad_service.status == |exclusions|::EXCLUSION_OUTCOME_PROHIBITED && bad_service.exclusion_index == 0u64 && bad_service.source_site_id == 101u32);
+    evidence[0].state = |exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED;
+
+    // 3. Negative twin (exclude_physical_authority): reachable network stack -> PROHIBITED.
+    evidence[1].state = |exclusions|::BEHAVIOR_EVIDENCE_POSSIBLE;
+    let bad_phys: |policy|::ExclusionEnforcement = |policy|::enforce_behavior_exclusions(
+        @pool[..],
+        @existing[..],
+        0u64,
+        @incoming[..],
+        @evidence[..],
+        true,
+        @mutable merged[..]
+    );
+    check(bad_phys.status == |exclusions|::EXCLUSION_OUTCOME_PROHIBITED && bad_phys.exclusion_index == 1u64 && bad_phys.source_site_id == 102u32);
+    evidence[1].state = |exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED;
+
+    // 4. Negative twin (exclude_crash): reachable Trap -> PROHIBITED; incomplete -> UNPROVED.
+    evidence[2].state = |exclusions|::BEHAVIOR_EVIDENCE_POSSIBLE;
+    let bad_crash: |policy|::ExclusionEnforcement = |policy|::enforce_behavior_exclusions(
+        @pool[..],
+        @existing[..],
+        0u64,
+        @incoming[..],
+        @evidence[..],
+        true,
+        @mutable merged[..]
+    );
+    check(bad_crash.status == |exclusions|::EXCLUSION_OUTCOME_PROHIBITED && bad_crash.exclusion_index == 2u64 && bad_crash.source_site_id == 103u32);
+    evidence[2].state = |exclusions|::BEHAVIOR_EVIDENCE_UNPROVED;
+    let unproved: |policy|::ExclusionEnforcement = |policy|::enforce_behavior_exclusions(
+        @pool[..],
+        @existing[..],
+        0u64,
+        @incoming[..],
+        @evidence[..],
+        true,
+        @mutable merged[..]
+    );
+    check(unproved.status == |exclusions|::EXCLUSION_OUTCOME_UNPROVED && unproved.exclusion_index == 2u64);
+
+    // 5. Negative twin: invalid physical authority tag fails closed.
+    incoming[1].tag = 99u8;
+    let invalid_tag: |policy|::ExclusionEnforcement = |policy|::enforce_behavior_exclusions(
+        @pool[..],
+        @existing[..],
+        0u64,
+        @incoming[..],
+        @evidence[..],
+        true,
+        @mutable merged[..]
+    );
+    check(invalid_tag.status == |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION);
+
+    // 6. Live `binding_tickets` executed `ServiceExclusion` positive + negative twins.
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 4u64, .. };
+    let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 1u64, record_type: 2u64 };
+    |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, receiver);
+    let prep_site: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 1u64, boundary_id: 4u64 };
+    let sel_site: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 2u64, boundary_id: 8u64 };
+    check(|tickets|::install_service_exclusion(@mutable host, @mutable buffers.session_buffers.activation, prep_site, sel_site, 1u32, "Console"));
+    check(|tickets|::dispatch(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        owner,
+        prep_site,
+        |tickets|::Arguments::Original { receiver: receiver }
+    ) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, sel_site, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+    check(host.service_exclusions == 1u64 && |tickets|::service_exclusion_paths_slice(@buffers.session_buffers.activation).length == 1u64);
+
+    mutable live_ev: [|exclusions|::ExecutableBehaviorEvidence; 1];
+    live_ev[0] = |exclusions|::ExecutableBehaviorEvidence {
+        kind: |exclusions|::EXCLUSION_SERVICE,
+        tag: 0u8,
+        service_identity_start: 0u64,
+        service_identity_len: 7u64,
+        state: |exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED,
+        source_site_id: 77u32
+    };
+    let live_ok: |exclusions|::BehaviorExclusionCheckResult = |policy|::enforce_executed_service_exclusions(
+        @host,
+        @buffers.session_buffers.activation,
+        @live_ev[..],
+        true,
+        @mutable merged[..]
+    );
+    check(live_ok.status == |exclusions|::EXCLUSION_OUTCOME_SATISFIED);
+    live_ev[0].state = |exclusions|::BEHAVIOR_EVIDENCE_POSSIBLE;
+    let live_bad: |exclusions|::BehaviorExclusionCheckResult = |policy|::enforce_executed_service_exclusions(
+        @host,
+        @buffers.session_buffers.activation,
+        @live_ev[..],
+        true,
+        @mutable merged[..]
+    );
+    check(live_bad.status == |exclusions|::EXCLUSION_OUTCOME_PROHIBITED && live_bad.source_site_id == 77u32);
+}
+
+public machine test_aud3_11_audit_service_root_positive_and_dependency_refusal_twins(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies BuildPolicyTests::run
+    reaches |os_vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5u64, .. };
+    let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 1u64, record_type: 2u64 };
+    |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, receiver);
+    let prep_site: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 1u64, boundary_id: 4u64 };
+    let sel_site: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 2u64, boundary_id: 8u64 };
+    check(|tickets|::install_service_audit(@mutable host, @mutable buffers.session_buffers.activation, prep_site, sel_site, 1u32, "MotorControl"));
+    check(|tickets|::dispatch(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        owner,
+        prep_site,
+        |tickets|::Arguments::Original { receiver: receiver }
+    ) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, sel_site, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+    check(host.service_audits == 1u64 && |tickets|::service_audit_paths_slice(@buffers.session_buffers.activation).length == 1u64);
+
+    let existing: [u64; 1] = [10u64];
+    mutable incoming: [|review_policy|::CriticalAuditRegistration; 1];
+    incoming[0] = |review_policy|::CriticalAuditRegistration {
+        service_identity_id: 42u64,
+        is_boundary_trait: true,
+        is_resolved: true,
+        is_root_activation: true
+    };
+    mutable out_ids: [u64; 4];
+
+    // Positive twin: root activation merges resolved boundary-trait service and classifies delta.
+    let root_ok: |review_policy|::AuditMergeResult = |policy|::enforce_root_audit_services(
+        true,
+        @host,
+        @buffers.session_buffers.activation,
+        @existing[..],
+        1u64,
+        @incoming[..],
+        @mutable out_ids[..]
+    );
+    check(root_ok.status == |review_policy|::AUDIT_MERGE_OK && root_ok.count == 2u64 && out_ids[0] == 10u64 && out_ids[1] == 42u64);
+    check(|policy|::classify_audit_delta(42u64, @out_ids[..], root_ok.count, true, false, false) == |review_policy|::AUDIT_DELTA_NEW);
+    check(|policy|::classify_audit_delta(99u64, @out_ids[..], root_ok.count, true, false, false) == |review_policy|::AUDIT_DELTA_NOT_CRITICAL);
+
+    // Negative twin 1: child/dependency activation calling `audit_service` fails closed (NOT_ROOT).
+    let dep_refused: |review_policy|::AuditMergeResult = |policy|::enforce_root_audit_services(
+        false,
+        @host,
+        @buffers.session_buffers.activation,
+        @existing[..],
+        1u64,
+        @incoming[..],
+        @mutable out_ids[..]
+    );
+    check(dep_refused.status == |review_policy|::AUDIT_MERGE_ERR_NOT_ROOT);
+
+    // Negative twin 2: non-boundary trait fails closed (NOT_BOUNDARY_TRAIT).
+    incoming[0].is_boundary_trait = false;
+    let non_boundary: |review_policy|::AuditMergeResult = |policy|::enforce_root_audit_services(
+        true,
+        @host,
+        @buffers.session_buffers.activation,
+        @existing[..],
+        1u64,
+        @incoming[..],
+        @mutable out_ids[..]
+    );
+    check(non_boundary.status == |review_policy|::AUDIT_MERGE_ERR_NOT_BOUNDARY_TRAIT);
+
+    // Negative twin 3: package_closure refuses a child package with executed `service_audits`.
+    buffers.session.host.registrations.owner.activation_id = 5u64;
+    buffers.session.host.roots = host;
+    mutable cl: |closure|::Closure;
+    |closure|::reset(@mutable cl);
+    |closure|::retain_requests(@mutable cl, @buffers.session.host, @buffers.session_buffers.activation, false);
+    check(cl.requires_admission && cl.admission_reason == |closure|::ADMISSION_CHILD_AUDIT_SERVICE);
+
+    // Positive twin 2: package_closure accepts root Application with executed `service_audits`.
+    |closure|::reset(@mutable cl);
+    |closure|::retain_requests(@mutable cl, @buffers.session.host, @buffers.session_buffers.activation, true);
+    check(!cl.requires_admission && cl.service_audits == 1u64);
+}

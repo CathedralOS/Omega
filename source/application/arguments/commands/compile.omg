@@ -187,8 +187,6 @@ data BuildValue [copy] {
     case WorkBudget;
     case BuildDirectoryMapping;
     case AllowService;
-    case BootstrapAssumptions;
-    case InterruptDeliveryAssumptions;
 }
 
 machine missing_build_value(
@@ -254,8 +252,6 @@ machine missing_build_value(
                             false -> |compile|::BuildRefusal::MissingBuildDirectoryMapping
                         },
                     BuildValue::AllowService -> |compile|::BuildRefusal::MissingGrantValue,
-                    BuildValue::BootstrapAssumptions -> |compile|::BuildRefusal::MissingAssumptionPath,
-                    BuildValue::InterruptDeliveryAssumptions -> |compile|::BuildRefusal::MissingAssumptionPath,
                     BuildValue::Report -> |compile|::BuildRefusal::MissingReport,
                     _ -> |compile|::BuildRefusal::MissingDirectory
                 }
@@ -278,8 +274,6 @@ machine accept_build_value(
         BuildValue::Profile -> |build_profile|::retain(@mutable inputs.profile, value),
         BuildValue::WorkBudget -> |policies|::option_value_admissible(value),
         BuildValue::BuildDirectoryMapping -> |policies|::option_value_admissible(value),
-        BuildValue::BootstrapAssumptions -> |policies|::option_value_admissible(value),
-        BuildValue::InterruptDeliveryAssumptions -> |policies|::option_value_admissible(value),
         _ -> |policies|::take_value_admissible(value)
     };
     transition {
@@ -405,12 +399,6 @@ machine accept_build_value(
                 BuildValue::Profile -> {
                     options.profile_arg_index = index;
                 },
-                BuildValue::BootstrapAssumptions -> {
-                    options.bootstrap_assumptions_arg_index = index;
-                },
-                BuildValue::InterruptDeliveryAssumptions -> {
-                    options.interrupt_delivery_assumptions_arg_index = index;
-                },
                 _ -> {}
             };
             BuildStep::Next
@@ -463,64 +451,55 @@ machine build_option(
     index: u64,
     options: @mutable |compile|::BuildOptions
 ) -> BuildStep {
-    transition {
-        |tokens|::bytes_equal(token, "--help") -> set_build_switch(@mutable options.help, token.length),
-        |tokens|::bytes_equal(token, "--offline") -> set_build_switch(@mutable options.offline, token.length),
-        |tokens|::bytes_equal(token, "--check") -> set_build_switch(@mutable options.check_only, token.length),
-        |tokens|::bytes_equal(token, "--floor-only") -> set_build_switch(@mutable options.floor_only, token.length),
-        |tokens|::bytes_equal(token, "--verify") -> set_build_switch(@mutable options.verify, token.length),
-        |tokens|::bytes_equal(token, "--tests") -> set_build_switch(@mutable options.tests, token.length),
-        |tokens|::bytes_equal(token, "--compare-tests") -> set_build_switch(@mutable options.compare_tests, token.length),
-        |tokens|::bytes_equal(token, "--timings") -> set_build_switch(@mutable options.timings, token.length),
-        |tokens|::bytes_equal(token, "--timings-tsv") -> set_build_switch(@mutable options.timings_tsv, token.length),
-        |tokens|::bytes_equal(token, "--stats") -> set_build_switch(@mutable options.stats, token.length),
-        |tokens|::bytes_equal(token, "--no-opt") -> set_build_switch(@mutable options.no_opt, token.length),
-        |tokens|::bytes_equal(token, "--dump-psi") -> set_build_switch(@mutable options.dump_psi, token.length),
-        |tokens|::bytes_equal(token, "--dump-checked") -> set_build_switch(@mutable options.dump_checked, token.length),
-        |tokens|::bytes_equal(token, "--dump-psi-opt") -> set_build_switch(@mutable options.dump_psi_opt, token.length),
-        |tokens|::bytes_equal(token, "--dump-published") -> set_build_switch(@mutable options.dump_published, token.length),
-        |tokens|::bytes_equal(token, "--every-validator") -> set_build_switch(@mutable options.every_validator, token.length),
-        |tokens|::bytes_equal(token, "--disable-optimization") -> BuildStep::Value { kind: BuildValue::DisableOptimization },
-        |tokens|::bytes_equal(token, "--validator") -> BuildStep::Value { kind: BuildValue::Validator },
-        !options.bare && |tokens|::bytes_equal(token, "--profile") -> build_value(BuildValue::Profile, options.profile_arg_index != 0, token.length),
-        |tokens|::bytes_equal(token, "--group") -> BuildStep::TestSelector { kind: |filters|::Kind::Group },
-        |tokens|::bytes_equal(token, "--tag") -> BuildStep::TestSelector { kind: |filters|::Kind::Tag },
-        |tokens|::bytes_equal(token, "--exclude-tag") -> BuildStep::TestSelector { kind: |filters|::Kind::ExcludeTag },
-        |tokens|::bytes_equal(token, "--psi-work-budget") -> build_value(BuildValue::WorkBudget, options.has_psi_work_budget, token.length),
-        |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
-            BuildStep::Value { kind: BuildValue::BuildDirectoryMapping },
-        |tokens|::bytes_equal(token, "--allow") -> BuildStep::Value { kind: BuildValue::AllowService },
-        |tokens|::bytes_equal(token, "--bootstrap-assumptions") ->
-            build_value(BuildValue::BootstrapAssumptions, options.bootstrap_assumptions_arg_index != 0, token.length),
-        |tokens|::bytes_equal(token, "--interrupt-delivery-assumptions") ->
-            build_value(BuildValue::InterruptDeliveryAssumptions, options.interrupt_delivery_assumptions_arg_index != 0, token.length),
-        |tokens|::bytes_equal(token, "--build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: false } },
-        |tokens|::bytes_equal(token, "--optional-build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: true } },
-        |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { kind: BuildValue::Target },
-        |tokens|::bytes_equal(token, "--report-file") -> build_value(BuildValue::Report, options.report_arg_index != 0, token.length),
-        |tokens|::bytes_equal(token, "--build-dir") -> build_value(BuildValue::Directory, options.directory_arg_index != 0, token.length),
-        |tokens|::bytes_equal(token, "--emit-psi") -> build_value(BuildValue::Psi, options.psi.path_index != 0, token.length),
-        |tokens|::bytes_equal(token, "--trusted-artifact") -> build_value(BuildValue::Trust, options.input.trusted, token.length),
-        |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> build_value(BuildValue::InputLimit, options.input.limited, token.length),
-        |tokens|::bytes_equal(token, "--max-psi-output-bytes") -> build_value(BuildValue::Quota, options.psi.limited, token.length),
-        !options.bare && |tokens|::bytes_equal(token, "--build-args") -> BuildStep::Section { short: false },
-        !options.bare && |tokens|::bytes_equal(token, "--") -> BuildStep::Section { short: true },
-        token.length > 0 && token[0] == 45u8 ->
+    transition |compile|::apply_build_switch(token, options) {
+        |compile|::BuildSwitchMatch::Applied -> BuildStep::Next,
+        |compile|::BuildSwitchMatch::Duplicate ->
             BuildStep::Stop {
                 command: |request|::Invocation::BuildUsage {
-                    reason: |compile|::BuildRefusal::UnknownOption { length: token.length }
+                    reason: |compile|::BuildRefusal::Duplicate { length: token.length }
                 }
             },
-        options.root_arg_index != 0 ->
-            BuildStep::Stop {
-                command: |request|::Invocation::BuildUsage {
-                    reason: |compile|::BuildRefusal::Extra { length: token.length }
+        |compile|::BuildSwitchMatch::Unrecognized -> {
+            transition {
+                |tokens|::bytes_equal(token, "--disable-optimization") -> BuildStep::Value { kind: BuildValue::DisableOptimization },
+                |tokens|::bytes_equal(token, "--validator") -> BuildStep::Value { kind: BuildValue::Validator },
+                !options.bare && |tokens|::bytes_equal(token, "--profile") -> build_value(BuildValue::Profile, options.profile_arg_index != 0, token.length),
+                |tokens|::bytes_equal(token, "--group") -> BuildStep::TestSelector { kind: |filters|::Kind::Group },
+                |tokens|::bytes_equal(token, "--tag") -> BuildStep::TestSelector { kind: |filters|::Kind::Tag },
+                |tokens|::bytes_equal(token, "--exclude-tag") -> BuildStep::TestSelector { kind: |filters|::Kind::ExcludeTag },
+                |tokens|::bytes_equal(token, "--psi-work-budget") -> build_value(BuildValue::WorkBudget, options.has_psi_work_budget, token.length),
+                |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
+                    BuildStep::Value { kind: BuildValue::BuildDirectoryMapping },
+                |tokens|::bytes_equal(token, "--allow") -> BuildStep::Value { kind: BuildValue::AllowService },
+                |tokens|::bytes_equal(token, "--build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: false } },
+                |tokens|::bytes_equal(token, "--optional-build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: true } },
+                |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { kind: BuildValue::Target },
+                |tokens|::bytes_equal(token, "--report-file") -> build_value(BuildValue::Report, options.report_arg_index != 0, token.length),
+                |tokens|::bytes_equal(token, "--build-dir") -> build_value(BuildValue::Directory, options.directory_arg_index != 0, token.length),
+                |tokens|::bytes_equal(token, "--emit-psi") -> build_value(BuildValue::Psi, options.psi.path_index != 0, token.length),
+                |tokens|::bytes_equal(token, "--trusted-artifact") -> build_value(BuildValue::Trust, options.input.trusted, token.length),
+                |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> build_value(BuildValue::InputLimit, options.input.limited, token.length),
+                |tokens|::bytes_equal(token, "--max-psi-output-bytes") -> build_value(BuildValue::Quota, options.psi.limited, token.length),
+                !options.bare && |tokens|::bytes_equal(token, "--build-args") -> BuildStep::Section { short: false },
+                !options.bare && |tokens|::bytes_equal(token, "--") -> BuildStep::Section { short: true },
+                token.length > 0 && token[0] == 45u8 ->
+                    BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage {
+                            reason: |compile|::BuildRefusal::UnknownOption { length: token.length }
+                        }
+                    },
+                options.root_arg_index != 0 ->
+                    BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage {
+                            reason: |compile|::BuildRefusal::Extra { length: token.length }
+                        }
+                    },
+                _ -> {
+                    options.root_arg_index = index;
+                    options.input.saved = |tokens|::has_psi_extension(token);
+                    BuildStep::Next
                 }
-            },
-        _ -> {
-            options.root_arg_index = index;
-            options.input.saved = |tokens|::has_psi_extension(token);
-            BuildStep::Next
+            }
         }
     }
 }
