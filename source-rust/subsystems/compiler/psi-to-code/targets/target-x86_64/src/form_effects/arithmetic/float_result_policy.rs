@@ -18,9 +18,9 @@ use selected_instructions::MachineTrapBehavior;
 pub fn clobbers(form: FloatResultPolicyForm) -> Vec<RegisterUnitId> {
     let cached = super::cached_units();
     if form.can_trap() {
-        cached.xmm3_cond_flags.to_vec()
+        cached.slice(cached.xmm3_cond_flags).to_vec()
     } else {
-        cached.xmm3_xmm4_cond_flags.to_vec()
+        cached.slice(cached.xmm3_xmm4_cond_flags).to_vec()
     }
 }
 

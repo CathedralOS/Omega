@@ -75,7 +75,7 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) structural_values: DensePlaceRows<TerminalStructuralValue>,
     pub(crate) linear_homes: DensePlaceRows<TerminalStructuralValue>,
     /// Strictly increasing entry argument indices. Owned arguments have no row.
-    pub(crate) borrowed_entry_storage: Box<[(u32, PlaceId, TerminalStructuralValue)]>,
+    pub(crate) borrowed_entry_storage: std::sync::Arc<[(u32, PlaceId, TerminalStructuralValue)]>,
     pub(crate) private_entry_ram: Vec<crate::storage::reference::placed::PrivateEntryRamAllocation>,
     pub(crate) aggregate_argument_backings: DensePlaceRows<AggregateBacking>,
 

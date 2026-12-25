@@ -720,37 +720,41 @@ fn declaration(
     })
 }
 
-// Cached views and unit slices for registers referenced across `encoded_effects`.
+// Pre-resolved views and unit slices for registers referenced across `encoded_effects`.
 struct MachineEffectUnits {
     sp_view: register_model::RegisterViewId,
     x30_view: register_model::RegisterViewId,
-    fpcr: Box<[register_model::RegisterUnitId]>,
-    nzcv: Box<[register_model::RegisterUnitId]>,
-    pc: Box<[register_model::RegisterUnitId]>,
-    sp: Box<[register_model::RegisterUnitId]>,
-    x30: Box<[register_model::RegisterUnitId]>,
-    q0: Box<[register_model::RegisterUnitId]>,
-    q1: Box<[register_model::RegisterUnitId]>,
-    q2: Box<[register_model::RegisterUnitId]>,
-    q3: Box<[register_model::RegisterUnitId]>,
-    q4: Box<[register_model::RegisterUnitId]>,
-    q28: Box<[register_model::RegisterUnitId]>,
-    q29: Box<[register_model::RegisterUnitId]>,
-    q30: Box<[register_model::RegisterUnitId]>,
-    q31: Box<[register_model::RegisterUnitId]>,
+    units: std::sync::Arc<[register_model::RegisterUnitId]>,
+    fpcr: crate::form_effects::UnitRange,
+    nzcv: crate::form_effects::UnitRange,
+    pc: crate::form_effects::UnitRange,
+    sp: crate::form_effects::UnitRange,
+    x30: crate::form_effects::UnitRange,
+    q0: crate::form_effects::UnitRange,
+    q1: crate::form_effects::UnitRange,
+    q2: crate::form_effects::UnitRange,
+    q3: crate::form_effects::UnitRange,
+    q4: crate::form_effects::UnitRange,
+    q28: crate::form_effects::UnitRange,
+    q29: crate::form_effects::UnitRange,
+    q30: crate::form_effects::UnitRange,
+    q31: crate::form_effects::UnitRange,
 }
 
 fn cached_effect_units() -> &'static MachineEffectUnits {
-    static CACHE: std::sync::OnceLock<MachineEffectUnits> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| {
+    static UNITS: std::sync::OnceLock<MachineEffectUnits> = std::sync::OnceLock::new();
+    UNITS.get_or_init(|| {
         let physical = crate::aarch64_physical_register_model_ref();
-        let unit_slice = |name: &str| {
-            physical
+        let mut pool = Vec::new();
+        let mut push_units = |name: &str| {
+            let source = &physical
                 .view_named(name)
                 .unwrap_or_else(|| panic!("canonical AArch64 model declares {name}"))
-                .units
-                .clone()
-                .into_boxed_slice()
+                .units;
+            let start = u16::try_from(pool.len()).expect("AArch64 unit pool start fits in u16");
+            let len = u16::try_from(source.len()).expect("AArch64 unit pool len fits in u16");
+            pool.extend_from_slice(source);
+            crate::form_effects::UnitRange::from_parts(start, len)
         };
         let view_id = |name: &str| {
             physical
@@ -758,23 +762,38 @@ fn cached_effect_units() -> &'static MachineEffectUnits {
                 .unwrap_or_else(|| panic!("canonical AArch64 model declares {name}"))
                 .id
         };
+        let fpcr = push_units("fpcr");
+        let nzcv = push_units("nzcv");
+        let pc = push_units("pc");
+        let sp = push_units("sp");
+        let x30 = push_units("x30");
+        let q0 = push_units("q0");
+        let q1 = push_units("q1");
+        let q2 = push_units("q2");
+        let q3 = push_units("q3");
+        let q4 = push_units("q4");
+        let q28 = push_units("q28");
+        let q29 = push_units("q29");
+        let q30 = push_units("q30");
+        let q31 = push_units("q31");
         MachineEffectUnits {
             sp_view: view_id("sp"),
             x30_view: view_id("x30"),
-            fpcr: unit_slice("fpcr"),
-            nzcv: unit_slice("nzcv"),
-            pc: unit_slice("pc"),
-            sp: unit_slice("sp"),
-            x30: unit_slice("x30"),
-            q0: unit_slice("q0"),
-            q1: unit_slice("q1"),
-            q2: unit_slice("q2"),
-            q3: unit_slice("q3"),
-            q4: unit_slice("q4"),
-            q28: unit_slice("q28"),
-            q29: unit_slice("q29"),
-            q30: unit_slice("q30"),
-            q31: unit_slice("q31"),
+            units: std::sync::Arc::from(pool),
+            fpcr,
+            nzcv,
+            pc,
+            sp,
+            x30,
+            q0,
+            q1,
+            q2,
+            q3,
+            q4,
+            q28,
+            q29,
+            q30,
+            q31,
         }
     })
 }
@@ -785,26 +804,26 @@ fn encoded_effects(
     has_dotprod: bool,
 ) -> Result<MachineEncodedEffects, Aarch64MachineEffectCatalogValidationError> {
     use MachineSemanticKind as S;
-    let cached = cached_effect_units();
+    let resolved = cached_effect_units();
     let units = |name: &str| -> Result<
         Vec<register_model::RegisterUnitId>,
         Aarch64MachineEffectCatalogValidationError,
     > {
-        let slice: &[register_model::RegisterUnitId] = match name {
-            "fpcr" => &cached.fpcr,
-            "nzcv" => &cached.nzcv,
-            "pc" => &cached.pc,
-            "sp" => &cached.sp,
-            "x30" => &cached.x30,
-            "q0" => &cached.q0,
-            "q1" => &cached.q1,
-            "q2" => &cached.q2,
-            "q3" => &cached.q3,
-            "q4" => &cached.q4,
-            "q28" => &cached.q28,
-            "q29" => &cached.q29,
-            "q30" => &cached.q30,
-            "q31" => &cached.q31,
+        let range = match name {
+            "fpcr" => resolved.fpcr,
+            "nzcv" => resolved.nzcv,
+            "pc" => resolved.pc,
+            "sp" => resolved.sp,
+            "x30" => resolved.x30,
+            "q0" => resolved.q0,
+            "q1" => resolved.q1,
+            "q2" => resolved.q2,
+            "q3" => resolved.q3,
+            "q4" => resolved.q4,
+            "q28" => resolved.q28,
+            "q29" => resolved.q29,
+            "q30" => resolved.q30,
+            "q31" => resolved.q31,
             _ => {
                 return crate::aarch64_physical_register_model_ref()
                     .view_named(name)
@@ -812,15 +831,15 @@ fn encoded_effects(
                     .ok_or(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch);
             }
         };
-        Ok(slice.to_vec())
+        Ok(range.slice(&resolved.units).to_vec())
     };
     let view = |name: &str| -> Result<
         register_model::RegisterViewId,
         Aarch64MachineEffectCatalogValidationError,
     > {
         match name {
-            "sp" => Ok(cached.sp_view),
-            "x30" => Ok(cached.x30_view),
+            "sp" => Ok(resolved.sp_view),
+            "x30" => Ok(resolved.x30_view),
             _ => crate::aarch64_physical_register_model_ref()
                 .view_named(name)
                 .map(|view| view.id)

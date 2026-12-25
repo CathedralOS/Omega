@@ -261,12 +261,12 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
         // `pushfq`/`pop` and `push`/`popfq` transit through an 8-byte stack slot.
         let stack_pointer = cached.rsp_view;
         encoded.implicit_unit_uses = if operation.produces_value() {
-            cached.rflags_rsp.to_vec()
+            cached.slice(cached.rflags_rsp).to_vec()
         } else {
-            cached.rsp.to_vec()
+            cached.slice(cached.rsp).to_vec()
         };
         if !operation.produces_value() {
-            encoded.implicit_unit_defs = cached.rflags.to_vec();
+            encoded.implicit_unit_defs = cached.slice(cached.rflags).to_vec();
         }
         encoded.memory = MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
             stack_pointer,
@@ -279,7 +279,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
     }
     if operation == Operation::TaskRegisterActivate {
         let stack_pointer = cached.rsp_view;
-        encoded.implicit_unit_uses = cached.rsp_control_flags.to_vec();
+        encoded.implicit_unit_uses = cached.slice(cached.rsp_control_flags).to_vec();
         encoded.memory = MachineEncodedMemoryEffect::TaskRegisterActivationV1 {
             table_pointer_operand: 0,
             task_pointer_operand: 1,
@@ -295,7 +295,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
     }
     if let Operation::SegmentReload(kind) = operation {
         let stack_pointer = cached.rsp_view;
-        encoded.implicit_unit_uses = cached.rsp_control_flags.to_vec();
+        encoded.implicit_unit_uses = cached.slice(cached.rsp_control_flags).to_vec();
         encoded.memory = MachineEncodedMemoryEffect::SegmentDescriptorReloadV1 {
             table_pointer_operand: 0,
             selector_operand: 1,
@@ -328,28 +328,28 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
         }
         // `fxsave`/`fxrstor` touch the 512-byte FXSAVE area (and restore clobbers all XMMs + MXCSR).
         Operation::FxState(FxStateOperation::Save) => {
-            encoded.implicit_unit_uses = cached.mxcsr.to_vec();
+            encoded.implicit_unit_uses = cached.slice(cached.mxcsr).to_vec();
             encoded.memory = MachineEncodedMemoryEffect::WriteFixedPointerV1 {
                 pointer_operand: 0,
                 byte_count: 512,
             };
         }
         Operation::FxState(FxStateOperation::Restore) => {
-            encoded.implicit_unit_defs = cached.mxcsr.to_vec();
+            encoded.implicit_unit_defs = cached.slice(cached.mxcsr).to_vec();
             encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
                 pointer_operand: 0,
                 byte_count: 512,
             };
         }
         Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn) => {
-            encoded.implicit_unit_uses = cached.rsp.to_vec();
-            encoded.implicit_unit_defs = cached.rflags_rsp.to_vec();
+            encoded.implicit_unit_uses = cached.slice(cached.rsp).to_vec();
+            encoded.implicit_unit_defs = cached.slice(cached.rflags_rsp).to_vec();
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
         // Full-context returns load 15 saved 8-byte GPRs (120 bytes) before `iretq`/`sysretq`.
         Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext) => {
-            encoded.implicit_unit_uses = cached.rsp.to_vec();
-            encoded.implicit_unit_defs = cached.rflags_rsp.to_vec();
+            encoded.implicit_unit_uses = cached.slice(cached.rsp).to_vec();
+            encoded.implicit_unit_defs = cached.slice(cached.rflags_rsp).to_vec();
             encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
                 pointer_operand: 5,
                 byte_count: 120,
@@ -357,12 +357,12 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
-            encoded.implicit_unit_defs = cached.rflags.to_vec();
+            encoded.implicit_unit_defs = cached.slice(cached.rflags).to_vec();
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext) => {
-            encoded.implicit_unit_uses = cached.rsp.to_vec();
-            encoded.implicit_unit_defs = cached.rflags_rsp.to_vec();
+            encoded.implicit_unit_uses = cached.slice(cached.rsp).to_vec();
+            encoded.implicit_unit_defs = cached.slice(cached.rflags_rsp).to_vec();
             encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
                 pointer_operand: 3,
                 byte_count: 120,
@@ -395,8 +395,8 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
         | Operation::SoftwareInterrupt(_) => {}
     }
     if matches!(operation, Operation::InterruptControl(_)) {
-        encoded.implicit_unit_uses = cached.control_flags.to_vec();
-        encoded.implicit_unit_defs = cached.control_flags.to_vec();
+        encoded.implicit_unit_uses = cached.slice(cached.control_flags).to_vec();
+        encoded.implicit_unit_defs = cached.slice(cached.control_flags).to_vec();
     }
     encoded
 }

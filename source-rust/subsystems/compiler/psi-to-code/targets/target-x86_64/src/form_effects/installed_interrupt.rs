@@ -89,9 +89,9 @@ pub fn effects(form: Form) -> MachineEncodedEffects {
         }
     };
     effects.implicit_unit_clobbers = match form {
-        Form::CpuCheck => cached.interrupt_cpu_check_clobbers.to_vec(),
-        Form::TaskCommit => cached.interrupt_task_commit_clobbers.to_vec(),
-        Form::TablePublication => cached.interrupt_table_pub_clobbers.to_vec(),
+        Form::CpuCheck => cached.slice(cached.interrupt_cpu_check_clobbers).to_vec(),
+        Form::TaskCommit => cached.slice(cached.interrupt_task_commit_clobbers).to_vec(),
+        Form::TablePublication => cached.slice(cached.interrupt_table_pub_clobbers).to_vec(),
     };
     if form == Form::TablePublication {
         effects.memory = MachineEncodedMemoryEffect::InstalledInterruptTablePublicationV1 {
@@ -100,7 +100,7 @@ pub fn effects(form: Form) -> MachineEncodedEffects {
         };
     } else {
         let stack_pointer = cached.rsp_view;
-        effects.implicit_unit_uses = cached.rsp_control_flags.to_vec();
+        effects.implicit_unit_uses = cached.slice(cached.rsp_control_flags).to_vec();
         effects.stack = MachineEncodedStackEffect::TemporaryBytesV1 {
             stack_pointer,
             byte_count: 8,

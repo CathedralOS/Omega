@@ -182,7 +182,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 .and_then(|supplies| supplies.native_code_layouts.clone()),
             values,
             free_scalar_slabs: Vec::new(),
-            borrowed_entry_storage: borrowed_entry_storage.into_boxed_slice(),
+            borrowed_entry_storage: std::sync::Arc::from(borrowed_entry_storage),
             structural_values,
             linear_homes: DensePlaceRows::new_local(local_account.as_ref()),
             aggregate_argument_backings: DensePlaceRows::new_local(local_account.as_ref()),

@@ -405,7 +405,10 @@ struct OriginalHome {
     root: TerminalOriginalStorageRoot,
     layout: OriginalHomeLayout,
     home: NativeHomeId,
-    cells: CoordinateEntryTable<Rc<Resident>>, // Resident scalar backings keyed by canonical path.
+    cells: CoordinateEntryTable<(
+        Rc<Resident>,
+        terminal_interpreter::TerminalScalarBackingHandle,
+    )>, // Resident scalar backings keyed by canonical path.
     references: CoordinateEntryTable<(usize, Option<NativePointerTarget>)>, // Pointer slot offsets and last-linked worker targets for post-call validation.
 }
 
@@ -414,12 +417,23 @@ impl OriginalHome {
         (self.root.namespace(), self.root.allocation())
     }
 
-    fn cell(&self, path: &[Path]) -> Option<&Rc<Resident>> {
+    fn cell(
+        &self,
+        path: &[Path],
+    ) -> Option<&(
+        Rc<Resident>,
+        terminal_interpreter::TerminalScalarBackingHandle,
+    )> {
         self.cells.get(path)
     }
 
-    fn insert_cell(&mut self, path: Vec<Path>, resident: Rc<Resident>) {
-        self.cells.insert(path, resident);
+    fn insert_cell(
+        &mut self,
+        path: Vec<Path>,
+        resident: Rc<Resident>,
+        handle: terminal_interpreter::TerminalScalarBackingHandle,
+    ) {
+        self.cells.insert(path, (resident, handle));
     }
 
     fn reference(&self, path: &[Path]) -> Option<(usize, Option<NativePointerTarget>)> {
@@ -660,7 +674,8 @@ impl NativeContext {
         established_here: &mut EstablishedScalarSet<'req>,
         value: &'req TerminalOriginalScalarValue,
         resident: bool,
-    ) -> Result<Option<Rc<dyn TerminalScalarBacking>>, TerminalEffectRejection> {
+    ) -> Result<Option<terminal_interpreter::TerminalScalarBackingHandle>, TerminalEffectRejection>
+    {
         let (offset, logical, stored) = match layout {
             Some(layout) => scalar_location(layout, value.path())?,
             None => {
@@ -683,13 +698,12 @@ impl NativeContext {
         if value.value().scalar_type() != logical {
             return Err(rejection("original scalar differs from native recipe"));
         }
-        if let Some(existing) = original.cell(value.path()) {
-            let backing: Rc<dyn TerminalScalarBacking> = existing.clone();
+        if let Some((existing, backing)) = original.cell(value.path()) {
             if existing.offset != offset
                 || existing.logical != logical
                 || existing.stored != stored
                 || match value.backing() {
-                    Some(actual) => !Rc::ptr_eq(actual, &backing),
+                    Some(actual) => !actual.ptr_eq(backing),
                     None => !established_here.contains(
                         original.root.namespace(),
                         original.root.allocation(),
@@ -702,7 +716,7 @@ impl NativeContext {
                     "original scalar no longer names the same resident home",
                 ));
             }
-            return Ok(Some(backing));
+            return Ok(Some(backing.clone()));
         }
         if value.backing().is_some() {
             return Err(rejection(
@@ -725,13 +739,16 @@ impl NativeContext {
             stored,
         });
         resident_cell.write(value.value())?;
-        original.insert_cell(value.path().to_vec(), resident_cell.clone());
+        let handle = terminal_interpreter::TerminalScalarBackingHandle::from_external_rc(
+            resident_cell.clone(),
+        );
+        original.insert_cell(value.path().to_vec(), resident_cell, handle.clone());
         established_here.insert(
             original.root.namespace(),
             original.root.allocation(),
             value.path(),
         );
-        Ok(Some(resident_cell as Rc<dyn TerminalScalarBacking>))
+        Ok(Some(handle))
     }
 
     pub(super) fn reference_slot(
@@ -824,7 +841,7 @@ impl NativeContext {
             let path = loan.scalar_path(&field.path).ok_or_else(|| {
                 rejection("native view scalar has no authenticated original path")
             })?;
-            let cell = original
+            let (cell, _) = original
                 .cell(&path)
                 .ok_or_else(|| rejection("native view includes an unestablished scalar"))?;
             if cell.logical != field.logical || cell.stored != field.stored {
@@ -893,7 +910,7 @@ impl NativeContext {
             let path = loan
                 .scalar_path(&[Path::FixedIndex(index as u64)])
                 .ok_or_else(|| rejection("native byte view includes an uncaptured byte"))?;
-            let cell = original
+            let (cell, _) = original
                 .cell(&path)
                 .ok_or_else(|| rejection("native byte view includes an unestablished byte"))?;
             if !matches!(cell.logical, ScalarType::Integer(integer) if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && integer.bits() == Some(8))

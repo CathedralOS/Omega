@@ -3,7 +3,7 @@
 use super::{BlockId, MachineId, TerminalExecution, TerminalInterpretError, cursor, malformed};
 use crate::embedding::program::AdmittedTerminalProgram;
 use crate::instructions::vm::{
-    CompiledBlock, CompiledMachine, CompiledOp, CompiledTerminator, FastEdge,
+    CompiledBlock, CompiledMachine, CompiledMachinePools, CompiledOp, CompiledTerminator, FastEdge,
 };
 use terminal_psi::{Block, Operation, OperationKind, TerminalMachine, Terminator};
 
@@ -17,7 +17,7 @@ pub(super) struct DispatchBlock<'program> {
 
 pub(super) struct DispatchOperation<'program> {
     pub(super) original: &'program Operation, // Always present; used for metering, error sites, and generic fallback.
-    pub(super) compiled: Option<&'program CompiledOp>, // Present on published programs for the fast dispatch path.
+    pub(super) compiled: Option<(&'program CompiledMachinePools, &'program CompiledOp)>, // Present on published programs for the fast dispatch path.
 }
 
 impl<'program> DispatchBlock<'program> {
@@ -59,7 +59,7 @@ impl<'program> DispatchBlock<'program> {
         let compiled = translation.blocks.get(index).ok_or(malformed())?;
         if translation.id != machine.id
             || block.id != expected
-            || compiled.ops.len() != block.operations.len()
+            || compiled.ops.len as usize != block.operations.len()
         {
             return Err(malformed());
         }
@@ -114,11 +114,11 @@ impl<'program> DispatchBlock<'program> {
         let Some(original) = self.block.operations.get(index) else {
             return Err(malformed());
         };
-        let compiled = if let Some((_, block)) = self.translation {
-            let Some(operation) = block.ops.get(index) else {
+        let compiled = if let Some((machine, block)) = self.translation {
+            let Some(operation) = block.ops.slice(&machine.pools.ops).get(index) else {
                 return Err(malformed());
             };
-            Some(operation)
+            Some((&machine.pools, operation))
         } else {
             None
         };
@@ -137,10 +137,14 @@ impl<'program> DispatchBlock<'program> {
 
     pub(super) fn terminator(
         &self,
-    ) -> (&'program Terminator, Option<&'program CompiledTerminator>) {
+    ) -> (
+        &'program Terminator,
+        Option<(&'program CompiledMachinePools, &'program CompiledTerminator)>,
+    ) {
         (
             &self.block.terminator,
-            self.translation.map(|(_, block)| &block.terminator),
+            self.translation
+                .map(|(machine, block)| (&machine.pools, &block.terminator)),
         )
     }
 }

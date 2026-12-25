@@ -173,52 +173,107 @@ enum Key {
     Internal(usize),
 }
 
-/// Terms with named binders. `term` resolves each name to its de Bruijn index.
-#[derive(Clone)]
-enum S {
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SchemeHandle(arena::Handle<SchemeNode>);
+
+#[derive(Default)]
+enum SchemeNode {
     Closed(TermHandle),
     /// A domain function of all parameters, applied to their actuals.
-    ParameterDomain(TermHandle, Vec<S>),
+    ParameterDomain(TermHandle, u32, u32),
     Var(Key),
     Universe(Level),
+    #[default]
     Empty,
-    Pi(Key, Box<S>, Box<S>),
-    Lam(Key, Box<S>, Box<S>),
-    Sigma(Key, Box<S>, Box<S>),
-    App(Box<S>, Box<S>),
-    Pair(Box<S>, Box<S>),
-    Boxed(Box<S>),
-    BoxIntro(Box<S>, Box<S>),
+    Pi(Key, SchemeHandle, SchemeHandle),
+    Lam(Key, SchemeHandle, SchemeHandle),
+    Sigma(Key, SchemeHandle, SchemeHandle),
+    App(SchemeHandle, SchemeHandle),
+    Pair(SchemeHandle, SchemeHandle),
+    Boxed(SchemeHandle),
+    BoxIntro(SchemeHandle, SchemeHandle),
 }
 
-fn app(function: S, argument: S) -> S {
-    S::App(Box::new(function), Box::new(argument))
-}
-fn pair(first: S, second: S) -> S {
-    S::Pair(Box::new(first), Box::new(second))
-}
-fn lam(key: Key, domain: S, body: S) -> S {
-    S::Lam(key, Box::new(domain), Box::new(body))
-}
-fn pi(key: Key, domain: S, codomain: S) -> S {
-    S::Pi(key, Box::new(domain), Box::new(codomain))
-}
-fn sigma(key: Key, domain: S, codomain: S) -> S {
-    S::Sigma(key, Box::new(domain), Box::new(codomain))
+#[derive(Default)]
+struct SchemeArena {
+    nodes: arena::Arena<SchemeNode>,
+    parameters: Vec<SchemeHandle>,
 }
 
-impl S {
-    fn term(
+impl SchemeArena {
+    fn push(&mut self, node: SchemeNode) -> SchemeHandle {
+        SchemeHandle(self.nodes.insert(node))
+    }
+
+    fn closed(&mut self, term: TermHandle) -> SchemeHandle {
+        self.push(SchemeNode::Closed(term))
+    }
+
+    fn var(&mut self, key: Key) -> SchemeHandle {
+        self.push(SchemeNode::Var(key))
+    }
+
+    fn universe(&mut self, level: Level) -> SchemeHandle {
+        self.push(SchemeNode::Universe(level))
+    }
+
+    fn empty(&mut self) -> SchemeHandle {
+        self.push(SchemeNode::Empty)
+    }
+
+    fn parameter_domain(
+        &mut self,
+        function: TermHandle,
+        arguments: impl IntoIterator<Item = SchemeHandle>,
+    ) -> SchemeHandle {
+        let start = u32::try_from(self.parameters.len()).expect("scheme parameter range fits");
+        self.parameters.extend(arguments);
+        let len = u32::try_from(self.parameters.len() - start as usize)
+            .expect("scheme parameter count fits");
+        self.push(SchemeNode::ParameterDomain(function, start, len))
+    }
+
+    fn app(&mut self, function: SchemeHandle, argument: SchemeHandle) -> SchemeHandle {
+        self.push(SchemeNode::App(function, argument))
+    }
+
+    fn pair(&mut self, first: SchemeHandle, second: SchemeHandle) -> SchemeHandle {
+        self.push(SchemeNode::Pair(first, second))
+    }
+
+    fn lam(&mut self, key: Key, domain: SchemeHandle, body: SchemeHandle) -> SchemeHandle {
+        self.push(SchemeNode::Lam(key, domain, body))
+    }
+
+    fn pi(&mut self, key: Key, domain: SchemeHandle, codomain: SchemeHandle) -> SchemeHandle {
+        self.push(SchemeNode::Pi(key, domain, codomain))
+    }
+
+    fn sigma(&mut self, key: Key, domain: SchemeHandle, codomain: SchemeHandle) -> SchemeHandle {
+        self.push(SchemeNode::Sigma(key, domain, codomain))
+    }
+
+    fn boxed(&mut self, inner: SchemeHandle) -> SchemeHandle {
+        self.push(SchemeNode::Boxed(inner))
+    }
+
+    fn box_intro(&mut self, ty_term: SchemeHandle, value_term: SchemeHandle) -> SchemeHandle {
+        self.push(SchemeNode::BoxIntro(ty_term, value_term))
+    }
+
+    fn lower(
         &self,
+        root: SchemeHandle,
         arena: &mut TermArena,
         scope: &mut Vec<Key>,
     ) -> Result<TermHandle, IndexedDataError> {
-        let node = match self {
-            Self::Closed(term) => return Ok(*term),
-            Self::ParameterDomain(function, parameters) => {
+        let node = match self.nodes.get(root.0) {
+            SchemeNode::Closed(term) => return Ok(*term),
+            SchemeNode::ParameterDomain(function, start, len) => {
                 let mut result = *function;
-                for parameter in parameters {
-                    let actual = parameter.term(arena, scope)?;
+                let end = (*start as usize) + (*len as usize);
+                for parameter in &self.parameters[*start as usize..end] {
+                    let actual = self.lower(*parameter, arena, scope)?;
                     let Term::Lambda { body, .. } = arena.get(result) else {
                         return Err(IndexedDataError::Malformed(
                             "a field domain is not a function of every parameter",
@@ -228,7 +283,7 @@ impl S {
                 }
                 return Ok(result);
             }
-            Self::Var(key) => Term::Variable(
+            SchemeNode::Var(key) => Term::Variable(
                 scope
                     .iter()
                     .rposition(|bound_key| bound_key == key)
@@ -237,22 +292,22 @@ impl S {
                         "a field is used outside the binders that bind it",
                     ))?,
             ),
-            Self::Universe(level) => Term::Sort(Sort::Type(level.clone())),
-            Self::Empty => Term::Empty,
-            Self::Pi(key, domain_term, body_term)
-            | Self::Lam(key, domain_term, body_term)
-            | Self::Sigma(key, domain_term, body_term) => {
-                let domain = domain_term.term(arena, scope)?;
+            SchemeNode::Universe(level) => Term::Sort(Sort::Type(level.clone())),
+            SchemeNode::Empty => Term::Empty,
+            SchemeNode::Pi(key, domain_term, body_term)
+            | SchemeNode::Lam(key, domain_term, body_term)
+            | SchemeNode::Sigma(key, domain_term, body_term) => {
+                let domain = self.lower(*domain_term, arena, scope)?;
                 scope.push(*key);
-                let body = body_term.term(arena, scope);
+                let body = self.lower(*body_term, arena, scope);
                 scope.pop();
                 let body = body?;
-                if let Self::Pi(..) = self {
+                if let SchemeNode::Pi(..) = self.nodes.get(root.0) {
                     Term::Pi {
                         domain,
                         codomain: body,
                     }
-                } else if let Self::Lam(..) = self {
+                } else if let SchemeNode::Lam(..) = self.nodes.get(root.0) {
                     Term::Lambda { domain, body }
                 } else {
                     Term::Sigma {
@@ -261,27 +316,31 @@ impl S {
                     }
                 }
             }
-            Self::App(function, argument) => Term::Apply {
-                function: function.term(arena, scope)?,
-                argument: argument.term(arena, scope)?,
+            SchemeNode::App(function, argument) => Term::Apply {
+                function: self.lower(*function, arena, scope)?,
+                argument: self.lower(*argument, arena, scope)?,
             },
-            Self::Pair(first, second) => Term::Pair {
-                first: first.term(arena, scope)?,
-                second: second.term(arena, scope)?,
+            SchemeNode::Pair(first, second) => Term::Pair {
+                first: self.lower(*first, arena, scope)?,
+                second: self.lower(*second, arena, scope)?,
             },
-            Self::Boxed(inner) => Term::Box {
-                ty: inner.term(arena, scope)?,
+            SchemeNode::Boxed(inner) => Term::Box {
+                ty: self.lower(*inner, arena, scope)?,
             },
-            Self::BoxIntro(ty_term, value_term) => Term::BoxIntro {
-                ty: ty_term.term(arena, scope)?,
-                value: value_term.term(arena, scope)?,
+            SchemeNode::BoxIntro(ty_term, value_term) => Term::BoxIntro {
+                ty: self.lower(*ty_term, arena, scope)?,
+                value: self.lower(*value_term, arena, scope)?,
             },
         };
         Ok(arena.insert(node))
     }
 
-    fn closed(&self, arena: &mut TermArena) -> Result<TermHandle, IndexedDataError> {
-        self.term(arena, &mut Vec::new())
+    fn lower_closed(
+        &self,
+        root: SchemeHandle,
+        arena: &mut TermArena,
+    ) -> Result<TermHandle, IndexedDataError> {
+        self.lower(root, arena, &mut Vec::new())
     }
 }
 
@@ -358,10 +417,12 @@ fn apply(arena: &mut TermArena, function: TermHandle, argument: TermHandle) -> T
     arena.insert(Term::Apply { function, argument })
 }
 
-/// Fresh binder names and the unit type used when a family has no indices.
+/// Fresh binder names, the flat scheme arena, and the unit type used when a
+/// family has no indices.
 #[derive(Default)]
 struct Terms {
     next: usize,
+    schemes: SchemeArena,
 }
 
 impl Terms {
@@ -370,21 +431,22 @@ impl Terms {
         self.next += 1;
         key
     }
-    fn unit_strict(&mut self) -> S {
+    fn unit_strict(&mut self) -> SchemeHandle {
         let key = self.fresh();
-        pi(key, S::Empty, S::Empty)
+        let empty = self.schemes.empty();
+        self.schemes.pi(key, empty, empty)
     }
-    fn unit(&mut self) -> S {
+    fn unit(&mut self) -> SchemeHandle {
         let unit_term = self.unit_strict();
-        S::Boxed(Box::new(unit_term))
+        self.schemes.boxed(unit_term)
     }
-    fn unit_value(&mut self) -> S {
+    fn unit_value(&mut self) -> SchemeHandle {
         let domain = self.unit_strict();
         let value = self.fresh();
-        S::BoxIntro(
-            Box::new(domain),
-            Box::new(lam(value, S::Empty, S::Var(value))),
-        )
+        let empty = self.schemes.empty();
+        let variable = self.schemes.var(value);
+        let identity = self.schemes.lam(value, empty, variable);
+        self.schemes.box_intro(domain, identity)
     }
 }
 
@@ -418,25 +480,26 @@ impl<'a> Builder<'a> {
             .iter()
             .filter(|field| !self.is_parameter(field.name))
     }
-    fn type_actual(&self, name: u32) -> S {
-        self.actuals
+    fn type_actual(&mut self, name: u32) -> SchemeHandle {
+        let actual = self
+            .actuals
             .iter()
             .find(|(parameter, _)| *parameter == name)
-            .map(|(_, actual)| S::Closed(*actual))
-            .unwrap_or(S::Var(Key::Named(name)))
+            .map(|(_, actual)| *actual);
+        match actual {
+            Some(term) => self.terms.schemes.closed(term),
+            None => self.terms.schemes.var(Key::Named(name)),
+        }
     }
-    fn domain(&self, field: &IndexedField) -> S {
+    fn domain(&mut self, field: &IndexedField) -> SchemeHandle {
         if self.data.parameters.is_empty() || self.is_parameter(field.name) {
-            S::Closed(field.domain)
+            self.terms.schemes.closed(field.domain)
         } else {
-            S::ParameterDomain(
-                field.domain,
-                self.data
-                    .parameters
-                    .iter()
-                    .map(|parameter| self.type_actual(parameter.name))
-                    .collect(),
-            )
+            let mut arguments = Vec::with_capacity(self.data.parameters.len());
+            for parameter in &self.data.parameters {
+                arguments.push(self.type_actual(parameter.name));
+            }
+            self.terms.schemes.parameter_domain(field.domain, arguments)
         }
     }
     fn field(&self, name: u32) -> Result<&'a IndexedField, IndexedDataError> {
@@ -448,7 +511,7 @@ impl<'a> Builder<'a> {
                 "an index names no shared field",
             ))
     }
-    fn index_type(&mut self) -> Result<S, IndexedDataError> {
+    fn index_type(&mut self) -> Result<SchemeHandle, IndexedDataError> {
         let mut fields = Vec::with_capacity(self.data.indices.len());
         for &name in &self.data.indices {
             fields.push(*self.field(name)?);
@@ -458,45 +521,65 @@ impl<'a> Builder<'a> {
         };
         let mut body = self.domain(&last);
         for field in fields.iter().rev() {
-            body = sigma(Key::Named(field.name), self.domain(field), body);
+            let field_domain = self.domain(field);
+            body = self
+                .terms
+                .schemes
+                .sigma(Key::Named(field.name), field_domain, body);
         }
         Ok(body)
     }
     /// `function` applied to the parameters and the shared value fields.
-    fn common_application(&self, mut function: S) -> S {
+    fn common_application(&mut self, mut function: SchemeHandle) -> SchemeHandle {
         for parameter in &self.data.parameters {
-            function = app(function, self.type_actual(parameter.name));
+            let actual = self.type_actual(parameter.name);
+            function = self.terms.schemes.app(function, actual);
         }
-        for field in self.value_fields() {
-            function = app(function, S::Var(Key::Named(field.name)));
+        let value_names: Vec<u32> = self.value_fields().map(|field| field.name).collect();
+        for name in value_names {
+            let variable = self.terms.schemes.var(Key::Named(name));
+            function = self.terms.schemes.app(function, variable);
         }
         function
     }
-    fn constraint_application(&self, case: usize) -> S {
-        let mut term = self.common_application(S::Closed(self.data.cases[case].constraints));
+    fn constraint_application(&mut self, case: usize) -> SchemeHandle {
+        let head = self.terms.schemes.closed(self.data.cases[case].constraints);
+        let mut term = self.common_application(head);
         for field in &self.data.cases[case].payload {
-            term = app(term, S::Var(Key::Named(field.name)));
+            let variable = self.terms.schemes.var(Key::Named(field.name));
+            term = self.terms.schemes.app(term, variable);
         }
         term
     }
     /// Child `child`'s index at the given payload values.
-    fn child_index(&self, case: usize, child: usize, payload: &[S]) -> S {
-        let mut term =
-            self.common_application(S::Closed(self.data.cases[case].child_indices[child]));
-        for value in payload {
-            term = app(term, value.clone());
+    fn child_index(&mut self, case: usize, child: usize, payload: &[SchemeHandle]) -> SchemeHandle {
+        let head = self
+            .terms
+            .schemes
+            .closed(self.data.cases[case].child_indices[child]);
+        let mut term = self.common_application(head);
+        for &value in payload {
+            term = self.terms.schemes.app(term, value);
         }
         term
     }
     /// The index tuple built from one value per index field.
-    fn index_value(&mut self, mut values: Vec<S>) -> S {
+    fn index_value(&mut self, mut values: Vec<SchemeHandle>) -> SchemeHandle {
         let Some(mut body) = values.pop() else {
             return self.terms.unit_value();
         };
         for value in values.into_iter().rev() {
-            body = pair(value, body);
+            body = self.terms.schemes.pair(value, body);
         }
         body
+    }
+    fn apply_uniform(&mut self, head: TermHandle, uniform_params: &[IndexedField]) -> SchemeHandle {
+        let mut term = self.terms.schemes.closed(head);
+        for param in uniform_params {
+            let variable = self.terms.schemes.var(Key::Named(param.name));
+            term = self.terms.schemes.app(term, variable);
+        }
+        term
     }
     fn index_positions(&self) -> Result<Vec<usize>, IndexedDataError> {
         self.data
@@ -548,13 +631,20 @@ impl IndexedData {
 
         let mut builder = Builder::new(&self, &[]);
         let mut index_body = builder.index_type()?;
-        let mut index_ty = S::Universe(index_level);
+        let mut index_ty = builder.terms.schemes.universe(index_level);
         for param in uniform_params.iter().rev() {
-            index_body = lam(Key::Named(param.name), S::Closed(param.domain), index_body);
-            index_ty = pi(Key::Named(param.name), S::Closed(param.domain), index_ty);
+            let domain = builder.terms.schemes.closed(param.domain);
+            index_body = builder
+                .terms
+                .schemes
+                .lam(Key::Named(param.name), domain, index_body);
+            index_ty = builder
+                .terms
+                .schemes
+                .pi(Key::Named(param.name), domain, index_ty);
         }
-        let index_decl_ty = index_ty.closed(arena)?;
-        let index_decl_body = index_body.closed(arena)?;
+        let index_decl_ty = builder.terms.schemes.lower_closed(index_ty, arena)?;
+        let index_decl_body = builder.terms.schemes.lower_closed(index_body, arena)?;
         let index_type_decl = declarations.len() as u32;
         declarations.push(Declaration::definition(
             self.level_arity,
@@ -573,66 +663,83 @@ impl IndexedData {
             levels: id_levels,
         });
 
-        let apply_uniform = |head: TermHandle| {
-            let mut term = S::Closed(head);
-            for param in &uniform_params {
-                term = app(term, S::Var(Key::Named(param.name)));
-            }
-            term
-        };
-
         let idx_binder = builder.terms.fresh();
-        let mut inductive_ty_s = pi(
-            idx_binder,
-            apply_uniform(idx_type_const),
-            S::Universe(family_level.clone()),
-        );
+        let idx_type_app = builder.apply_uniform(idx_type_const, &uniform_params);
+        let family_sort = builder.terms.schemes.universe(family_level.clone());
+        let mut inductive_ty_scheme =
+            builder
+                .terms
+                .schemes
+                .pi(idx_binder, idx_type_app, family_sort);
         for param in uniform_params.iter().rev() {
-            inductive_ty_s = pi(
-                Key::Named(param.name),
-                S::Closed(param.domain),
-                inductive_ty_s,
-            );
+            let domain = builder.terms.schemes.closed(param.domain);
+            inductive_ty_scheme =
+                builder
+                    .terms
+                    .schemes
+                    .pi(Key::Named(param.name), domain, inductive_ty_scheme);
         }
-        let inductive_ty = inductive_ty_s.closed(arena)?;
+        let inductive_ty = builder
+            .terms
+            .schemes
+            .lower_closed(inductive_ty_scheme, arena)?;
 
         let index_positions = builder.index_positions()?;
         let mut ctor_types = Vec::with_capacity(self.cases.len());
         for (case_idx, case) in self.cases.iter().enumerate() {
-            let payload_vars: Vec<S> = case
+            let payload_vars: Vec<SchemeHandle> = case
                 .payload
                 .iter()
-                .map(|field| S::Var(Key::Named(field.name)))
+                .map(|field| builder.terms.schemes.var(Key::Named(field.name)))
                 .collect();
-            let out_values: Vec<S> = index_positions
+            let out_values: Vec<SchemeHandle> = index_positions
                 .iter()
-                .map(|&field_index| S::Var(Key::Named(self.fields[field_index].name)))
+                .map(|&field_index| {
+                    builder
+                        .terms
+                        .schemes
+                        .var(Key::Named(self.fields[field_index].name))
+                })
                 .collect();
             let out_index = builder.index_value(out_values);
-            let mut ctor_s = app(apply_uniform(ind_const), out_index);
+            let ind_head = builder.apply_uniform(ind_const, &uniform_params);
+            let mut ctor_scheme = builder.terms.schemes.app(ind_head, out_index);
 
             for child in (0..case.child_indices.len()).rev() {
                 let child_idx = builder.child_index(case_idx, child, &payload_vars);
-                let child_ty = app(apply_uniform(ind_const), child_idx);
+                let child_head = builder.apply_uniform(ind_const, &uniform_params);
+                let child_ty = builder.terms.schemes.app(child_head, child_idx);
                 let binder = builder.terms.fresh();
-                ctor_s = pi(binder, child_ty, ctor_s);
+                ctor_scheme = builder.terms.schemes.pi(binder, child_ty, ctor_scheme);
             }
             let constraint_binder = builder.terms.fresh();
-            ctor_s = pi(
-                constraint_binder,
-                builder.constraint_application(case_idx),
-                ctor_s,
-            );
+            let constraint_app = builder.constraint_application(case_idx);
+            ctor_scheme = builder
+                .terms
+                .schemes
+                .pi(constraint_binder, constraint_app, ctor_scheme);
             for field in case.payload.iter().rev() {
-                ctor_s = pi(Key::Named(field.name), builder.domain(field), ctor_s);
+                let domain = builder.domain(field);
+                ctor_scheme = builder
+                    .terms
+                    .schemes
+                    .pi(Key::Named(field.name), domain, ctor_scheme);
             }
             for field in self.fields.iter().rev() {
-                ctor_s = pi(Key::Named(field.name), builder.domain(field), ctor_s);
+                let domain = builder.domain(field);
+                ctor_scheme = builder
+                    .terms
+                    .schemes
+                    .pi(Key::Named(field.name), domain, ctor_scheme);
             }
             for param in uniform_params.iter().rev() {
-                ctor_s = pi(Key::Named(param.name), S::Closed(param.domain), ctor_s);
+                let domain = builder.terms.schemes.closed(param.domain);
+                ctor_scheme = builder
+                    .terms
+                    .schemes
+                    .pi(Key::Named(param.name), domain, ctor_scheme);
             }
-            ctor_types.push(ctor_s.closed(arena)?);
+            ctor_types.push(builder.terms.schemes.lower_closed(ctor_scheme, arena)?);
         }
 
         let block = declare_inductive_family(
@@ -763,12 +870,13 @@ impl IndexedInstance<'_> {
 
         let actuals = self.actuals();
         let mut builder = self.builder(&actuals);
-        let index_values: Vec<S> = builder
+        let index_values: Vec<SchemeHandle> = builder
             .index_positions()?
             .into_iter()
-            .map(|field_index| S::Closed(arguments.fields[field_index]))
+            .map(|field_index| builder.terms.schemes.closed(arguments.fields[field_index]))
             .collect();
-        let index = builder.index_value(index_values).closed(arena)?;
+        let index_scheme = builder.index_value(index_values);
+        let index = builder.terms.schemes.lower_closed(index_scheme, arena)?;
 
         Ok(IndexedValue { index, value })
     }
@@ -806,35 +914,48 @@ impl IndexedInstance<'_> {
             .cases
             .get(case)
             .ok_or(IndexedDataError::Malformed("the lemma names no case"))?;
-        let payload = shape
+        let payload: Vec<SchemeHandle> = shape
             .payload
             .iter()
-            .map(|field| S::Var(Key::Named(field.name)))
-            .collect::<Vec<_>>();
-        let indices = builder
+            .map(|field| builder.terms.schemes.var(Key::Named(field.name)))
+            .collect();
+        let indices: Vec<SchemeHandle> = builder
             .index_positions()?
             .into_iter()
-            .map(|ordinal| S::Var(Key::Named(data.fields[ordinal].name)))
+            .map(|ordinal| {
+                builder
+                    .terms
+                    .schemes
+                    .var(Key::Named(data.fields[ordinal].name))
+            })
             .collect();
         let goal = builder.index_value(indices);
-        let mut result = app(S::Closed(invariant), goal);
+        let invariant_head = builder.terms.schemes.closed(invariant);
+        let mut result = builder.terms.schemes.app(invariant_head, goal);
         for child in (0..shape.child_indices.len()).rev() {
-            let premise = app(
-                S::Closed(invariant),
-                builder.child_index(case, child, &payload),
-            );
+            let child_idx = builder.child_index(case, child, &payload);
+            let premise = builder.terms.schemes.app(invariant_head, child_idx);
             let binder = builder.terms.fresh();
-            result = pi(binder, premise, result);
+            result = builder.terms.schemes.pi(binder, premise, result);
         }
         let binder = builder.terms.fresh();
-        result = pi(binder, builder.constraint_application(case), result);
+        let constraint_app = builder.constraint_application(case);
+        result = builder.terms.schemes.pi(binder, constraint_app, result);
         for field in shape.payload.iter().rev() {
-            result = pi(Key::Named(field.name), builder.domain(field), result);
+            let domain = builder.domain(field);
+            result = builder
+                .terms
+                .schemes
+                .pi(Key::Named(field.name), domain, result);
         }
         for field in data.fields.iter().rev() {
-            result = pi(Key::Named(field.name), builder.domain(field), result);
+            let domain = builder.domain(field);
+            result = builder
+                .terms
+                .schemes
+                .pi(Key::Named(field.name), domain, result);
         }
-        result.closed(arena)
+        builder.terms.schemes.lower_closed(result, arena)
     }
 
     /// Induction over `invariant` (a constant from `declare_invariant`),
@@ -884,12 +1005,12 @@ impl IndexedInstance<'_> {
         let mut minors = Vec::with_capacity(data.cases.len());
         for (case, &lemma) in lemmas.iter().enumerate() {
             let shape = &data.cases[case];
-            let payload_vars: Vec<S> = shape
+            let payload_vars: Vec<SchemeHandle> = shape
                 .payload
                 .iter()
-                .map(|field| S::Var(Key::Named(field.name)))
+                .map(|field| builder.terms.schemes.var(Key::Named(field.name)))
                 .collect();
-            let child_indices: Vec<S> = (0..shape.child_indices.len())
+            let child_indices: Vec<SchemeHandle> = (0..shape.child_indices.len())
                 .map(|child| builder.child_index(case, child, &payload_vars))
                 .collect();
             let constraint_key = builder.terms.fresh();
@@ -900,34 +1021,58 @@ impl IndexedInstance<'_> {
                 .map(|_| builder.terms.fresh())
                 .collect();
 
-            let mut body = S::Closed(lemma);
+            let mut body = builder.terms.schemes.closed(lemma);
             for field in &data.fields {
-                body = app(body, S::Var(Key::Named(field.name)));
+                let variable = builder.terms.schemes.var(Key::Named(field.name));
+                body = builder.terms.schemes.app(body, variable);
             }
             for field in &shape.payload {
-                body = app(body, S::Var(Key::Named(field.name)));
+                let variable = builder.terms.schemes.var(Key::Named(field.name));
+                body = builder.terms.schemes.app(body, variable);
             }
-            body = app(body, S::Var(constraint_key));
+            let constraint_var = builder.terms.schemes.var(constraint_key);
+            body = builder.terms.schemes.app(body, constraint_var);
             for &ih_key in &ih_keys {
-                body = app(body, S::Var(ih_key));
+                let variable = builder.terms.schemes.var(ih_key);
+                body = builder.terms.schemes.app(body, variable);
             }
 
+            let invariant_head = builder.terms.schemes.closed(invariant);
             for (child, &ih_key) in ih_keys.iter().enumerate().rev() {
-                let ih_ty = app(S::Closed(invariant), child_indices[child].clone());
-                body = lam(ih_key, ih_ty, body);
+                let ih_ty = builder
+                    .terms
+                    .schemes
+                    .app(invariant_head, child_indices[child]);
+                body = builder.terms.schemes.lam(ih_key, ih_ty, body);
             }
+            let ind_uniform_head = builder.terms.schemes.closed(ind_at_uniform);
             for (child, &child_key) in child_keys.iter().enumerate().rev() {
-                let child_ty = app(S::Closed(ind_at_uniform), child_indices[child].clone());
-                body = lam(child_key, child_ty, body);
+                let child_ty = builder
+                    .terms
+                    .schemes
+                    .app(ind_uniform_head, child_indices[child]);
+                body = builder.terms.schemes.lam(child_key, child_ty, body);
             }
-            body = lam(constraint_key, builder.constraint_application(case), body);
+            let constraint_app = builder.constraint_application(case);
+            body = builder
+                .terms
+                .schemes
+                .lam(constraint_key, constraint_app, body);
             for field in shape.payload.iter().rev() {
-                body = lam(Key::Named(field.name), builder.domain(field), body);
+                let domain = builder.domain(field);
+                body = builder
+                    .terms
+                    .schemes
+                    .lam(Key::Named(field.name), domain, body);
             }
             for field in data.fields.iter().rev() {
-                body = lam(Key::Named(field.name), builder.domain(field), body);
+                let domain = builder.domain(field);
+                body = builder
+                    .terms
+                    .schemes
+                    .lam(Key::Named(field.name), domain, body);
             }
-            minors.push(body.closed(arena)?);
+            minors.push(builder.terms.schemes.lower_closed(body, arena)?);
         }
 
         let rec_decl = self.declared.inductive + 1 + data.cases.len() as u32;

@@ -14,9 +14,9 @@ use selected_instructions::MachineTrapBehavior;
 pub fn effects(read: bool) -> MachineEncodedEffects {
     let units = crate::form_effects::cached_units();
     let clobbers = if read {
-        units.reg_access_read_clobbers.to_vec()
+        units.slice(units.reg_access_read_clobbers).to_vec()
     } else {
-        units.reg_access_write_clobbers.to_vec()
+        units.slice(units.reg_access_write_clobbers).to_vec()
     };
     MachineEncodedEffects {
         implicit_state: if read {

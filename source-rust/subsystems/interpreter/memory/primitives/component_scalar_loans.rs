@@ -4,7 +4,7 @@ use crate::boundary::effects::TerminalEffectRejection;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::scalar_operations::terminal_scalar_belongs_to_type;
-use crate::storage::scalar_storage::{ScalarCell, TerminalScalarBacking};
+use crate::storage::scalar_storage::{ScalarBackingInner, ScalarCell, TerminalScalarBackingHandle};
 use semantic_vocabulary::ScalarType;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -54,7 +54,7 @@ impl ScalarLoanScope {
         // caller's cell and every lent view read and write the same storage.
         if let ScalarCell::Local(value) = original {
             let scalar_type = value.scalar_type();
-            let backing = Rc::new(GuestScalarHome {
+            let backing = TerminalScalarBackingHandle::guest_home(GuestScalarHome {
                 value: RefCell::new(value.clone()),
                 scalar_type,
             });
@@ -73,12 +73,15 @@ impl ScalarLoanScope {
         if let Some(atom) = access.atomic {
             // One guest step is indivisible for a guest-owned cell. A host
             // backing can have concurrent writers outside that scheduler.
-            let home: &dyn std::any::Any = backing.as_ref();
-            if !home.is::<GuestScalarHome>()
-                && !home
-                    .downcast_ref::<ComponentScalarView>()
-                    .is_some_and(|parent| parent.access.atomic == Some(atom))
-            {
+            let is_atomic_guest = match backing.inner() {
+                ScalarBackingInner::GuestHome(_) => true,
+                ScalarBackingInner::ComponentView(parent) => parent.access.atomic == Some(atom),
+                ScalarBackingInner::CheckedReference(_)
+                | ScalarBackingInner::Overlay(_)
+                | ScalarBackingInner::Invocation(_)
+                | ScalarBackingInner::External(_) => false,
+            };
+            if !is_atomic_guest {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                     "component atomic loan requires the original guest cell",
                 ));
@@ -86,8 +89,8 @@ impl ScalarLoanScope {
         }
         Ok(ScalarCell::Resident {
             scalar_type: *scalar_type,
-            backing: Rc::new(ComponentScalarView {
-                original: Rc::clone(backing),
+            backing: TerminalScalarBackingHandle::component_view(ComponentScalarView {
+                original: backing.clone(),
                 lifetime: Rc::downgrade(&self.0),
                 access,
                 scalar_type: *scalar_type,
@@ -97,32 +100,34 @@ impl ScalarLoanScope {
 }
 
 pub(crate) fn is_guest_atomic_backing(
-    backing: &dyn TerminalScalarBacking,
+    backing: &TerminalScalarBackingHandle,
     scalar_type: ScalarType,
 ) -> bool {
-    let home: &dyn std::any::Any = backing;
-    home.is::<GuestScalarHome>()
-        || home
-            .downcast_ref::<ComponentScalarView>()
-            .is_some_and(|view| {
-                view.access
-                    .atomic
-                    .is_some_and(|atom| atom.scalar_type() == scalar_type)
-            })
+    match backing.inner() {
+        ScalarBackingInner::GuestHome(_) => true,
+        ScalarBackingInner::ComponentView(view) => view
+            .access
+            .atomic
+            .is_some_and(|atom| atom.scalar_type() == scalar_type),
+        ScalarBackingInner::CheckedReference(_)
+        | ScalarBackingInner::Overlay(_)
+        | ScalarBackingInner::Invocation(_)
+        | ScalarBackingInner::External(_) => false,
+    }
 }
 
 #[derive(Debug)]
-struct GuestScalarHome {
+pub(crate) struct GuestScalarHome {
     value: RefCell<TerminalScalarValue>,
     scalar_type: ScalarType,
 }
 
-impl TerminalScalarBacking for GuestScalarHome {
-    fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
+impl GuestScalarHome {
+    pub(crate) fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
         Ok(self.value.borrow().clone())
     }
 
-    fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
+    pub(crate) fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
         validate_scalar(self.scalar_type, &value)?;
         *self.value.borrow_mut() = value;
         Ok(())
@@ -130,8 +135,8 @@ impl TerminalScalarBacking for GuestScalarHome {
 }
 
 #[derive(Debug)]
-struct ComponentScalarView {
-    original: Rc<dyn TerminalScalarBacking>,
+pub(crate) struct ComponentScalarView {
+    original: TerminalScalarBackingHandle,
     lifetime: Weak<()>, // Fails closed once the lending `ScalarLoanScope` drops.
     access: ScalarLoanAccess,
     scalar_type: ScalarType,
@@ -156,17 +161,15 @@ impl ComponentScalarView {
             .upgrade()
             .ok_or_else(|| TerminalEffectRejection::new("component scalar loan has ended"))
     }
-}
 
-impl TerminalScalarBacking for ComponentScalarView {
-    fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
+    pub(crate) fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
         let _lifetime = self.live()?;
         let value = self.original.read()?;
         self.validate(&value)?;
         Ok(value)
     }
 
-    fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
+    pub(crate) fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
         let _lifetime = self.live()?;
         if !self.access.writable() {
             return Err(TerminalEffectRejection::new(
@@ -241,7 +244,7 @@ mod tests {
         assert_eq!(original.read().unwrap(), word(19));
         let mut external = ScalarCell::Resident {
             scalar_type: word(0).scalar_type(),
-            backing: Rc::new(
+            backing: crate::storage::scalar_storage::TerminalScalarBackingHandle::invocation(
                 crate::storage::scalar_storage::TerminalInvocationScalar::new(word(0)).unwrap(),
             ),
         };
@@ -321,7 +324,7 @@ mod tests {
         else {
             panic!("expected promoted guest scalar home");
         };
-        assert!(is_guest_atomic_backing(home_backing.as_ref(), u64_scalar));
+        assert!(is_guest_atomic_backing(home_backing, u64_scalar));
         let ScalarCell::Resident {
             backing: atomic_backing,
             ..
@@ -329,11 +332,8 @@ mod tests {
         else {
             panic!("expected resident component atomic view");
         };
-        assert!(is_guest_atomic_backing(atomic_backing.as_ref(), u64_scalar));
-        assert!(!is_guest_atomic_backing(
-            atomic_backing.as_ref(),
-            u32_scalar
-        ));
+        assert!(is_guest_atomic_backing(atomic_backing, u64_scalar));
+        assert!(!is_guest_atomic_backing(atomic_backing, u32_scalar));
         let ScalarCell::Resident {
             backing: plain_backing,
             ..
@@ -341,9 +341,10 @@ mod tests {
         else {
             panic!("expected resident component plain view");
         };
-        assert!(!is_guest_atomic_backing(plain_backing.as_ref(), u64_scalar));
-        let host_backing =
-            crate::storage::scalar_storage::TerminalInvocationScalar::new(word(0)).unwrap();
+        assert!(!is_guest_atomic_backing(plain_backing, u64_scalar));
+        let host_backing = crate::storage::scalar_storage::TerminalScalarBackingHandle::invocation(
+            crate::storage::scalar_storage::TerminalInvocationScalar::new(word(0)).unwrap(),
+        );
         assert!(!is_guest_atomic_backing(&host_backing, u64_scalar));
     }
 }

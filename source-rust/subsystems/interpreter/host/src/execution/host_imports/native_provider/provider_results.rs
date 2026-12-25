@@ -118,12 +118,12 @@ pub(super) fn complete(
         .map(|&index| &codec.fields[index])
         .map(|field| TerminalReferenceScalarBacking {
             path: field.path.clone(),
-            backing: Rc::new(Scalar {
+            backing: terminal_interpreter::TerminalScalarBackingHandle::external(Scalar {
                 lease: Rc::clone(&lease),
                 offset: field.offset,
                 stored: field.stored,
                 logical: field.logical,
-            }) as Rc<dyn TerminalScalarBacking>,
+            }),
         })
         .collect::<Vec<_>>();
     Ok(TerminalEffectResult::Reference(TerminalReferenceResult {

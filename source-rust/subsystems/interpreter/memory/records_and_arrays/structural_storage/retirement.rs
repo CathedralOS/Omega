@@ -993,7 +993,7 @@ impl TerminalExecution<'_> {
         for original in &self.private_entry_ram {
             retained.value(&original.allocation);
         }
-        for (_, _, value) in &self.borrowed_entry_storage {
+        for (_, _, value) in self.borrowed_entry_storage.iter() {
             retained.value(value);
         }
         if let Some(binding) = &self.returned_byte_sequence {

@@ -70,9 +70,6 @@
 35 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/operations/values.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/publication.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/selected_form_encoding.rs
-18 source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/form_effects/mod.rs
-14 source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/machine_effects/machine_effects.rs
-23 source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/form_effects/mod.rs
 2 source-rust/subsystems/compiler/psi-to-code/verification/component-description/verification.rs
 1 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/entries/static_interrupts/static_interrupts.rs
 1 source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/schemas.rs
@@ -89,7 +86,6 @@
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/kernel/kernel.rs
 5 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/predicate_denotation/value_equalities.rs
 7 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/proof.rs
-13 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/inductive/indexed_data.rs
 34 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/scheme_dsl.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/term.rs
 19 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/comparison.rs
@@ -108,7 +104,6 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/descriptor_lifetimes.rs
 7 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/lifetimes.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/loan_choices.rs
-20 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/locations.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/residences.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/invocation/private_parameters.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/terminal_flow.rs
@@ -136,7 +131,6 @@
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/structural_qualifications.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/owned_structure/owned_structure.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/supply/body_services.rs
-11 source-rust/subsystems/compiler/psi/semantics/src/supply/module_analyses/module_analyses.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/supply/packages/fields.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/supply/packages/returned.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/supply/packages/substitution/substitution.rs
@@ -198,8 +192,7 @@
 3 source-rust/subsystems/interpreter/instructions/activation/activation.rs
 3 source-rust/subsystems/interpreter/instructions/calls/component_scalar_arguments.rs
 1 source-rust/subsystems/interpreter/instructions/execution/capabilities/capabilities.rs
-6 source-rust/subsystems/interpreter/instructions/execution/runtime/state.rs
-23 source-rust/subsystems/interpreter/instructions/vm.rs
+5 source-rust/subsystems/interpreter/instructions/execution/runtime/state.rs
 1 source-rust/subsystems/interpreter/memory/mem_arena.rs
 3 source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/retirement.rs
 1 source-rust/subsystems/interpreter/memory/storage_access/storage_access.rs

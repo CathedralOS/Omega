@@ -375,10 +375,12 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                         ),
                         scalars: vec![TerminalReferenceScalarBacking {
                             path: Vec::new(),
-                            backing: Rc::new(ErrnoBacking {
-                                errno: Rc::clone(errno_cell),
-                                scalar_type,
-                            }),
+                            backing: terminal_interpreter::TerminalScalarBackingHandle::external(
+                                ErrnoBacking {
+                                    errno: Rc::clone(errno_cell),
+                                    scalar_type,
+                                },
+                            ),
                         }],
                     },
                     references: Vec::new(),

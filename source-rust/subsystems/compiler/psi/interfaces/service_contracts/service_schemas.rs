@@ -956,8 +956,8 @@ mod tests {
             let requirement_identity = surface.identities.intern(name);
             requirement_identities.push(requirement_identity);
             methods.push(ServiceMethod {
-                name: (*name).to_owned(),
-                requirement_owner: path.to_owned(),
+                name: Box::from(*name),
+                requirement_owner: Box::from(path),
                 requirement_identity,
                 ..ServiceMethod::default()
             });

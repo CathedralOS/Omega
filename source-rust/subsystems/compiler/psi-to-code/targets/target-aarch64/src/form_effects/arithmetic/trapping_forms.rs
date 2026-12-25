@@ -18,7 +18,10 @@ use semantic_vocabulary::IntegerSign;
 
 pub fn effects(reads: Vec<u16>, writes: Vec<u16>) -> MachineEncodedEffects {
     MachineEncodedEffects {
-        implicit_unit_clobbers: crate::form_effects::cached_units().nzcv_units.to_vec(),
+        implicit_unit_clobbers: {
+            let units = crate::form_effects::cached_units();
+            units.slice(units.nzcv_units).to_vec()
+        },
         trap: MachineEncodedTrapBehavior::TrappingIntegerV1,
         control: MachineEncodedControlEffect::FallThroughOrTrapV1,
         ..MachineEncodedEffects::fallthrough_v1(reads, writes)

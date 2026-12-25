@@ -12,6 +12,7 @@ use source_compiler::representations::declaration_selection::TestGroupConfigurat
 use terminal_interpreter::{
     TerminalAggregateValue, TerminalInvocationScalar, TerminalReferencePayload,
     TerminalReferenceResult, TerminalReferenceScalarBacking, TerminalScalarBacking,
+    TerminalScalarBackingHandle,
 };
 
 pub(super) struct RegisteredTestGroup {
@@ -31,7 +32,7 @@ pub(super) struct RegisteredTestGroup {
 impl RegisteredTestGroup {
     // Authenticate a mutable `TestGroup` borrow by checking that its `disabled`
     // field points to the exact scalar cell we lent when registering this group.
-    pub(super) fn owns_settings(&self, backing: &dyn TerminalScalarBacking) -> bool {
+    pub(super) fn owns_settings(&self, backing: &TerminalScalarBackingHandle) -> bool {
         self.disabled.shares_storage(backing)
     }
 
@@ -164,7 +165,7 @@ impl GroupShape {
             values.push((path.clone(), cell.read()?));
             scalars.push(TerminalReferenceScalarBacking {
                 path,
-                backing: std::rc::Rc::new(cell),
+                backing: TerminalScalarBackingHandle::invocation(cell),
             });
         }
         Ok(TerminalEffectResult::Reference(TerminalReferenceResult {

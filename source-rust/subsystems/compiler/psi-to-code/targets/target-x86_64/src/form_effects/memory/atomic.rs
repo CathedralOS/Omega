@@ -28,11 +28,11 @@ pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
         },
         trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
         implicit_unit_clobbers: if form.width == selected_instructions::AtomicWidth::Bits128 {
-            cached.wide_compare_exchange_clobbers.to_vec()
+            cached.slice(cached.wide_compare_exchange_clobbers).to_vec()
         } else if clobbers_rax {
-            cached.rax_cond_flags.to_vec()
+            cached.slice(cached.rax_cond_flags).to_vec()
         } else if writes_rflags(form.operation) {
-            cached.condition_flags.to_vec()
+            cached.slice(cached.condition_flags).to_vec()
         } else {
             Vec::new()
         },

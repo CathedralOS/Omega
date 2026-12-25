@@ -24,13 +24,13 @@ pub fn view_units(name: &str) -> Vec<RegisterUnitId> {
 }
 
 pub fn implicit_uses() -> Vec<RegisterUnitId> {
-    crate::form_effects::cached_units().fpcr_units.to_vec()
+    let units = crate::form_effects::cached_units();
+    units.slice(units.fpcr_units).to_vec()
 }
 
 pub fn clobbers() -> Vec<RegisterUnitId> {
-    crate::form_effects::cached_units()
-        .ieee_float_clobbers
-        .to_vec()
+    let units = crate::form_effects::cached_units();
+    units.slice(units.ieee_float_clobbers).to_vec()
 }
 
 pub fn effects(form: IeeeFloatArithmeticForm) -> MachineEncodedEffects {

@@ -24,14 +24,15 @@ impl CheckedMachine {
         {
             return None;
         }
-        for (block, lowered) in source.blocks.iter().zip(&code.blocks) {
-            if block.operations.len() != lowered.ops.len()
+        for (block, lowered) in source.blocks.iter().zip(code.blocks.iter()) {
+            let lowered_ops = lowered.ops.slice(&code.pools.ops);
+            if block.operations.len() != lowered_ops.len()
                 || !block
                     .operations
                     .iter()
-                    .zip(&lowered.ops)
-                    .all(|(op, fast)| operation(module, source, op, fast))
-                || !terminator(source, block, &lowered.terminator)
+                    .zip(lowered_ops)
+                    .all(|(op, fast)| operation(module, source, &code.pools, op, fast))
+                || !terminator(source, &code.pools, block, &lowered.terminator)
             {
                 return None;
             }
@@ -51,6 +52,7 @@ fn arguments(ids: &[ValueId], slots: &[usize]) -> bool {
 fn operation(
     module: &TerminalModule,
     machine: &TerminalMachine,
+    pools: &CompiledMachinePools,
     op: &Operation,
     fast: &CompiledOp,
 ) -> bool {
@@ -91,7 +93,7 @@ fn operation(
             };
             simple_call(*callee_idx, *callee)
                 && crash_continuations.is_empty()
-                && arguments(ids, args)
+                && arguments(ids, args.slice(&pools.slot_indices))
                 && match (&op.result, dst) {
                     (OperationResult::Unit, None) => true,
                     (OperationResult::Scalar(r), Some((slot, id))) => {
@@ -171,17 +173,25 @@ fn operation(
                 (OperationResult::Scalar(res), FastCallDestination::Scalar { slot, id }) => {
                     res.id == *id && ScalarSlots::dense_index(*id) == Some(*slot)
                 }
-                (OperationResult::Structural(res), FastCallDestination::Structural(expected)) => {
+                (
+                    OperationResult::Structural(res),
+                    FastCallDestination::Structural(result_index),
+                ) => {
+                    let Some(expected) = pools.structural_results.get(*result_index as usize)
+                    else {
+                        return false;
+                    };
                     res.place == expected.place
                         && res.structural_type == expected.structural_type
                         && res.multiplicity == expected.multiplicity
                 }
                 _ => false,
             };
+            let structural_args = structural_args.slice(&pools.structural_args);
             result_ok
                 && crash_continuations.is_empty()
                 && claim_transfers.is_empty()
-                && arguments(ids, scalar_args)
+                && arguments(ids, scalar_args.slice(&pools.slot_indices))
                 && structural_args.len() == structural_arguments.len()
                 && structural_args.len() == params.len()
                 && structural_arguments
@@ -194,7 +204,7 @@ fn operation(
                             && arg.place == fast_arg.place
                             && p.structural_type == fast_arg.expected_type
                             && p.qualifications.as_slice()
-                                == fast_arg.required_qualifications.as_ref()
+                                == fast_arg.required_qualifications.slice(&pools.domains)
                     })
         }
         F::FastEstablishScalarRecord {
@@ -449,6 +459,7 @@ fn operation(
 
 fn terminator(
     machine: &TerminalMachine,
+    pools: &CompiledMachinePools,
     block: &terminal_psi::Block,
     fast: &CompiledTerminator,
 ) -> bool {
@@ -457,7 +468,8 @@ fn terminator(
         return matches!(fast, F::Generic);
     }
     let cleanups_ok = |source: &[terminal_psi::TerminalAffineCleanupAction],
-                       lowered: &[FastCleanupAction]| {
+                       lowered: VmPoolRange| {
+        let lowered = lowered.slice(&pools.cleanups);
         source.len() == lowered.len()
             && source
                 .iter()
@@ -486,8 +498,8 @@ fn terminator(
                 .blocks
                 .get(fast.target_block_idx)
                 .is_some_and(|b| b.id == target)
-            && arguments(args, &fast.arg_slots)
-            && cleanups_ok(cleanups, &fast.cleanup_actions)
+            && arguments(args, fast.arg_slots.slice(&pools.slot_indices))
+            && cleanups_ok(cleanups, fast.cleanup_actions)
     };
     let arm_ok = |fast: &FastEdge, arm: &terminal_psi::SuccessorEdge| {
         edge_ok(
@@ -526,7 +538,7 @@ fn terminator(
                     ..
                 }
             ) if expected.scalar_type == *expected_type
-                && cleanups_ok(cleanup_actions, lowered_cleanups)
+                && cleanups_ok(cleanup_actions, *lowered_cleanups)
                 && ScalarSlots::dense_index(*value) == Some(*value_slot)
         ),
         F::FastReturnUnit {
@@ -539,7 +551,7 @@ fn terminator(
                 Terminator::ReturnUnit {
                     cleanup_actions, ..
                 }
-            ) if cleanups_ok(cleanup_actions, lowered_cleanups)
+            ) if cleanups_ok(cleanup_actions, *lowered_cleanups)
         ),
         F::FastReturnStructural {
             source,
@@ -561,9 +573,10 @@ fn terminator(
             ) if src == source
                 && returned_claims.is_empty()
                 && signature.structural_type == *expected_type
-                && signature.qualifications.as_slice() == expected_qualifications.as_ref()
+                && signature.qualifications.as_slice()
+                    == expected_qualifications.slice(&pools.domains)
                 && signature.multiplicity == *multiplicity
-                && cleanups_ok(cleanup_actions, lowered_cleanups)
+                && cleanups_ok(cleanup_actions, *lowered_cleanups)
         ),
     }
 }
@@ -585,9 +598,9 @@ impl crate::embedding::program::TerminalProgram<'_> {
                 out.push(';');
             }
             write!(out, "{}:{}", machine.id.get(), machine.entry_block_id.get()).unwrap();
-            for block in &machine.blocks {
+            for block in machine.blocks.iter() {
                 out.push('/');
-                for op in &block.ops {
+                for op in block.ops.slice(&machine.pools.ops) {
                     use CompiledOp as F;
                     match op {
                         F::Generic => out.push('g'),

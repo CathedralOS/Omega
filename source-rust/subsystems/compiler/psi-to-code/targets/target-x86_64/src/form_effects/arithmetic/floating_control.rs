@@ -20,12 +20,12 @@ pub fn effects(restore: bool) -> MachineEncodedEffects {
         external_operand_writes: Vec::new(),
         implicit_state: selected_instructions::ImplicitMachineState::None,
         implicit_unit_uses: if restore {
-            cached.rsp.to_vec()
+            cached.slice(cached.rsp).to_vec()
         } else {
-            cached.rsp_mxcsr.to_vec()
+            cached.slice(cached.rsp_mxcsr).to_vec()
         },
         implicit_unit_defs: if restore {
-            cached.mxcsr.to_vec()
+            cached.slice(cached.mxcsr).to_vec()
         } else {
             Vec::new()
         },

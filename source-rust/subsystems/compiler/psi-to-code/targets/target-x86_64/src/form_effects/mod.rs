@@ -12,71 +12,132 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissingRegister;
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UnitRange {
+    start: u16,
+    len: u16,
+}
+
+impl UnitRange {
+    #[inline]
+    pub(crate) const fn from_parts(start: u16, len: u16) -> Self {
+        Self { start, len }
+    }
+
+    #[inline]
+    pub(crate) fn slice(
+        self,
+        units: &[register_model::RegisterUnitId],
+    ) -> &[register_model::RegisterUnitId] {
+        let start = self.start as usize;
+        &units[start..start + self.len as usize]
+    }
+}
+
 pub(crate) struct FormEffectUnits {
     pub(crate) rsp_view: register_model::RegisterViewId,
-    pub(crate) condition_flags: Box<[register_model::RegisterUnitId]>,
-    pub(crate) control_flags: Box<[register_model::RegisterUnitId]>,
-    pub(crate) rflags: Box<[register_model::RegisterUnitId]>,
-    pub(crate) rip: Box<[register_model::RegisterUnitId]>,
-    pub(crate) rsp: Box<[register_model::RegisterUnitId]>,
-    pub(crate) mxcsr: Box<[register_model::RegisterUnitId]>,
-    pub(crate) rsp_rip: Box<[register_model::RegisterUnitId]>,
-    pub(crate) rsp_mxcsr: Box<[register_model::RegisterUnitId]>,
-    pub(crate) rflags_rsp: Box<[register_model::RegisterUnitId]>,
-    pub(crate) rsp_control_flags: Box<[register_model::RegisterUnitId]>,
-    pub(crate) rax_cond_flags: Box<[register_model::RegisterUnitId]>,
-    pub(crate) wide_compare_exchange_clobbers: Box<[register_model::RegisterUnitId]>,
-    pub(crate) xmm3_cond_flags: Box<[register_model::RegisterUnitId]>,
-    pub(crate) xmm3_xmm4_cond_flags: Box<[register_model::RegisterUnitId]>,
-    pub(crate) xmm4_xmm5: Box<[register_model::RegisterUnitId]>,
-    pub(crate) xmm4_xmm5_cond_flags: Box<[register_model::RegisterUnitId]>,
-    pub(crate) xmm3_xmm4_xmm5: Box<[register_model::RegisterUnitId]>,
-    pub(crate) hosted_exit_clobbers: Box<[register_model::RegisterUnitId]>,
-    pub(crate) hosted_io_clobbers: Box<[register_model::RegisterUnitId]>,
-    pub(crate) port_write_clobbers: Box<[register_model::RegisterUnitId]>,
-    pub(crate) interrupt_cpu_check_clobbers: Box<[register_model::RegisterUnitId]>,
-    pub(crate) interrupt_task_commit_clobbers: Box<[register_model::RegisterUnitId]>,
-    pub(crate) interrupt_table_pub_clobbers: Box<[register_model::RegisterUnitId]>,
+    units: std::sync::Arc<[register_model::RegisterUnitId]>,
+    pub(crate) condition_flags: UnitRange,
+    pub(crate) control_flags: UnitRange,
+    pub(crate) rflags: UnitRange,
+    pub(crate) rip: UnitRange,
+    pub(crate) rsp: UnitRange,
+    pub(crate) mxcsr: UnitRange,
+    pub(crate) rsp_rip: UnitRange,
+    pub(crate) rsp_mxcsr: UnitRange,
+    pub(crate) rflags_rsp: UnitRange,
+    pub(crate) rsp_control_flags: UnitRange,
+    pub(crate) rax_cond_flags: UnitRange,
+    pub(crate) wide_compare_exchange_clobbers: UnitRange,
+    pub(crate) xmm3_cond_flags: UnitRange,
+    pub(crate) xmm3_xmm4_cond_flags: UnitRange,
+    pub(crate) xmm4_xmm5: UnitRange,
+    pub(crate) xmm4_xmm5_cond_flags: UnitRange,
+    pub(crate) xmm3_xmm4_xmm5: UnitRange,
+    pub(crate) hosted_exit_clobbers: UnitRange,
+    pub(crate) hosted_io_clobbers: UnitRange,
+    pub(crate) port_write_clobbers: UnitRange,
+    pub(crate) interrupt_cpu_check_clobbers: UnitRange,
+    pub(crate) interrupt_task_commit_clobbers: UnitRange,
+    pub(crate) interrupt_table_pub_clobbers: UnitRange,
+}
+
+impl FormEffectUnits {
+    #[inline]
+    pub(crate) fn slice(&self, range: UnitRange) -> &[register_model::RegisterUnitId] {
+        range.slice(&self.units)
+    }
 }
 
 pub(crate) fn cached_units() -> &'static FormEffectUnits {
-    static CACHE: std::sync::OnceLock<FormEffectUnits> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| {
-        let unit_slice = |names: &[&str]| crate::register_model::units_of(names).into_boxed_slice();
+    static UNITS: std::sync::OnceLock<FormEffectUnits> = std::sync::OnceLock::new();
+    UNITS.get_or_init(|| {
+        let mut pool = Vec::new();
+        let mut push_units = |names: &[&str]| {
+            let source = crate::register_model::units_of(names);
+            let start = u16::try_from(pool.len()).expect("x86-64 unit pool start fits in u16");
+            let len = u16::try_from(source.len()).expect("x86-64 unit pool len fits in u16");
+            pool.extend_from_slice(&source);
+            UnitRange::from_parts(start, len)
+        };
+        let condition_flags = push_units(&["condition_flags"]);
+        let control_flags = push_units(&["control_flags"]);
+        let rflags = push_units(&["rflags"]);
+        let rip = push_units(&["rip"]);
+        let rsp = push_units(&["rsp"]);
+        let mxcsr = push_units(&["mxcsr"]);
+        let rsp_rip = push_units(&["rsp", "rip"]);
+        let rsp_mxcsr = push_units(&["rsp", "mxcsr"]);
+        let rflags_rsp = push_units(&["rflags", "rsp"]);
+        let rsp_control_flags = push_units(&["rsp", "control_flags"]);
+        let rax_cond_flags = push_units(&["rax", "condition_flags"]);
+        let wide_compare_exchange_clobbers = push_units(&["rax", "rdx", "condition_flags"]);
+        let xmm3_cond_flags = push_units(&["xmm3", "condition_flags"]);
+        let xmm3_xmm4_cond_flags = push_units(&["xmm3", "xmm4", "condition_flags"]);
+        let xmm4_xmm5 = push_units(&["xmm4", "xmm5"]);
+        let xmm4_xmm5_cond_flags = push_units(&["xmm4", "xmm5", "condition_flags"]);
+        let xmm3_xmm4_xmm5 = push_units(&["xmm3", "xmm4", "xmm5"]);
+        let hosted_exit_clobbers = push_units(&["rax", "rdi", "rcx", "r11", "rflags"]);
+        let hosted_io_clobbers = push_units(&["rax", "rdi", "rsi", "rdx", "rcx", "r11", "rflags"]);
+        let port_write_clobbers = push_units(&["rax", "rdx", "r10", "r11"]);
+        let interrupt_cpu_check_clobbers = push_units(&["r9", "r10", "r11", "condition_flags"]);
+        let interrupt_task_commit_clobbers = push_units(&[
+            "rax",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "condition_flags",
+            "control_flags",
+        ]);
+        let interrupt_table_pub_clobbers = push_units(&["rax"]);
         FormEffectUnits {
             rsp_view: crate::register_model::view_of("rsp").id,
-            condition_flags: unit_slice(&["condition_flags"]),
-            control_flags: unit_slice(&["control_flags"]),
-            rflags: unit_slice(&["rflags"]),
-            rip: unit_slice(&["rip"]),
-            rsp: unit_slice(&["rsp"]),
-            mxcsr: unit_slice(&["mxcsr"]),
-            rsp_rip: unit_slice(&["rsp", "rip"]),
-            rsp_mxcsr: unit_slice(&["rsp", "mxcsr"]),
-            rflags_rsp: unit_slice(&["rflags", "rsp"]),
-            rsp_control_flags: unit_slice(&["rsp", "control_flags"]),
-            rax_cond_flags: unit_slice(&["rax", "condition_flags"]),
-            wide_compare_exchange_clobbers: unit_slice(&["rax", "rdx", "condition_flags"]),
-            xmm3_cond_flags: unit_slice(&["xmm3", "condition_flags"]),
-            xmm3_xmm4_cond_flags: unit_slice(&["xmm3", "xmm4", "condition_flags"]),
-            xmm4_xmm5: unit_slice(&["xmm4", "xmm5"]),
-            xmm4_xmm5_cond_flags: unit_slice(&["xmm4", "xmm5", "condition_flags"]),
-            xmm3_xmm4_xmm5: unit_slice(&["xmm3", "xmm4", "xmm5"]),
-            hosted_exit_clobbers: unit_slice(&["rax", "rdi", "rcx", "r11", "rflags"]),
-            hosted_io_clobbers: unit_slice(&["rax", "rdi", "rsi", "rdx", "rcx", "r11", "rflags"]),
-            port_write_clobbers: unit_slice(&["rax", "rdx", "r10", "r11"]),
-            interrupt_cpu_check_clobbers: unit_slice(&["r9", "r10", "r11", "condition_flags"]),
-            interrupt_task_commit_clobbers: unit_slice(&[
-                "rax",
-                "rdx",
-                "r8",
-                "r9",
-                "r10",
-                "r11",
-                "condition_flags",
-                "control_flags",
-            ]),
-            interrupt_table_pub_clobbers: unit_slice(&["rax"]),
+            units: std::sync::Arc::from(pool),
+            condition_flags,
+            control_flags,
+            rflags,
+            rip,
+            rsp,
+            mxcsr,
+            rsp_rip,
+            rsp_mxcsr,
+            rflags_rsp,
+            rsp_control_flags,
+            rax_cond_flags,
+            wide_compare_exchange_clobbers,
+            xmm3_cond_flags,
+            xmm3_xmm4_cond_flags,
+            xmm4_xmm5,
+            xmm4_xmm5_cond_flags,
+            xmm3_xmm4_xmm5,
+            hosted_exit_clobbers,
+            hosted_io_clobbers,
+            port_write_clobbers,
+            interrupt_cpu_check_clobbers,
+            interrupt_task_commit_clobbers,
+            interrupt_table_pub_clobbers,
         }
     })
 }

@@ -261,7 +261,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             {
                 // Generic always falls through. Exclude it from both charge routes
                 // so it never enters the compiled dispatch table.
-                let compiled = compiled.filter(|operation| {
+                let compiled = compiled.filter(|(_, operation)| {
                     !matches!(operation, crate::instructions::vm::CompiledOp::Generic)
                 });
                 let direct_charge = compiled.is_some()
@@ -298,11 +298,12 @@ impl<'artifact> TerminalExecution<'artifact> {
                         return meter_status(error);
                     }
                 }
-                if let Some(compiled_op) = compiled
+                if let Some((pools, compiled_op)) = compiled
                     && self.call_observations.is_none()
                     && self.awaiting_effect.is_none()
                     && self.owned_step.is_none()
-                    && let Some(flow) = self.try_execute_compiled_op(compiled_op, &program)?
+                    && let Some(flow) =
+                        self.try_execute_compiled_op(compiled_op, pools, &program)?
                 {
                     match flow {
                         OperationFlow::Advance => {
@@ -748,12 +749,12 @@ impl<'artifact> TerminalExecution<'artifact> {
                 self.collect_retired_descriptor_storage(None);
             }
             let (terminator, compiled) = block.terminator();
-            if let Some(compiled) = compiled {
+            if let Some((pools, compiled)) = compiled {
                 let mut successor = None;
                 let fast_flow = match compiled {
                     crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
                         successor = Some(block.successor(edge)?);
-                        self.try_execute_fast_edge(edge, terminator, meter)?
+                        self.try_execute_fast_edge(edge, pools, terminator, meter)?
                     }
                     crate::instructions::vm::CompiledTerminator::FastConditional {
                         cond_slot,
@@ -765,7 +766,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         {
                             let selected = if *cond { when_true } else { when_false };
                             successor = Some(block.successor(selected)?);
-                            self.try_execute_fast_edge(selected, terminator, meter)?
+                            self.try_execute_fast_edge(selected, pools, terminator, meter)?
                         } else {
                             None
                         }
@@ -778,7 +779,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     } => self.try_execute_fast_return(
                         Some((*value_slot, *expected_type)),
                         *has_primitive_locals,
-                        cleanup_actions,
+                        cleanup_actions.slice(&pools.cleanups),
                         terminator,
                         meter,
                     )?,
@@ -788,7 +789,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     } => self.try_execute_fast_return(
                         None,
                         *has_primitive_locals,
-                        cleanup_actions,
+                        cleanup_actions.slice(&pools.cleanups),
                         terminator,
                         meter,
                     )?,
@@ -802,10 +803,10 @@ impl<'artifact> TerminalExecution<'artifact> {
                     } => self.try_execute_fast_return_structural(
                         *source,
                         *expected_type,
-                        expected_qualifications,
+                        expected_qualifications.slice(&pools.domains),
                         *multiplicity,
                         *has_primitive_locals,
-                        cleanup_actions,
+                        cleanup_actions.slice(&pools.cleanups),
                         terminator,
                         meter,
                     )?,

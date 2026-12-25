@@ -10,9 +10,12 @@ use crate::storage::byte_sequences::ByteSequenceView;
 use crate::storage::byte_sequences::storage::ByteSequenceStorage;
 use crate::storage::primitive_storage::encoding::unsigned_byte_scalar;
 use crate::storage::scalar_array::PackedScalarArrayValue;
-use crate::storage::scalar_storage::{ScalarCell, TerminalScalarBacking};
+#[cfg(test)]
+use crate::storage::scalar_storage::TerminalScalarBacking;
+use crate::storage::scalar_storage::{ScalarCell, TerminalScalarBackingHandle};
 use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralTypeId};
+#[cfg(test)]
 use std::rc::Rc;
 
 #[derive(Clone)]
@@ -206,7 +209,7 @@ impl StructuralByteArrayStorage {
     pub(crate) fn capture_scalar(
         &self,
         index: usize,
-    ) -> Result<(TerminalScalarValue, Option<Rc<dyn TerminalScalarBacking>>), TerminalInterpretError>
+    ) -> Result<(TerminalScalarValue, Option<TerminalScalarBackingHandle>), TerminalInterpretError>
     {
         match &self.backing {
             StructuralByteArrayBacking::Local(bytes) => Ok((
@@ -666,7 +669,7 @@ mod tests {
         };
         let mut owner = make(&[7, 23]);
         let original = Rc::new(OriginalByte(RefCell::new(unsigned_byte_scalar(7).unwrap())));
-        let backing: Rc<dyn TerminalScalarBacking> = original.clone();
+        let backing = TerminalScalarBackingHandle::from_external_rc(original.clone());
         let resident =
             ScalarCell::resident(unsigned_byte_scalar(7).unwrap(), backing.clone()).unwrap();
         owner.prepare_resident_install(0, &resident, None).unwrap();
@@ -684,10 +687,14 @@ mod tests {
             "staging cannot publish writes"
         );
         let replaced = prepared.commit().unwrap();
-        assert!(Rc::ptr_eq(
-            &replaced.capture_scalar(0).unwrap().1.unwrap(),
-            &backing
-        ));
+        assert!(
+            replaced
+                .capture_scalar(0)
+                .unwrap()
+                .1
+                .unwrap()
+                .ptr_eq(&backing)
+        );
         assert_eq!(
             original.0.borrow().clone(),
             unsigned_byte_scalar(31).unwrap()

@@ -529,21 +529,19 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 )?;
                 tables.knowledge.share_body();
                 tables.propositions.share_body();
-                if let Ok(mut guard) = sink.lock() {
-                    *guard = Some(super::PassOneBodyStorage {
-                        storage: storage.shared_plan(),
-                        facts: tables.knowledge.clone(),
-                        propositions: tables.propositions.clone(),
-                        places_len: tables.places.len(),
-                        values_len: tables.values.len(),
-                        edges_len: tables.edges.len(),
-                        invocations_len: tables.invocations.len(),
-                        obligations_len: tables.obligations.len(),
-                        layout_calls: Vec::new(),
-                        layout_returns: Vec::new(),
-                        content_returns: Vec::new(),
-                    });
-                }
+                *sink = Some(super::PassOneBodyStorage {
+                    storage: storage.shared_plan(),
+                    facts: tables.knowledge.clone(),
+                    propositions: tables.propositions.clone(),
+                    places_len: tables.places.len(),
+                    values_len: tables.values.len(),
+                    edges_len: tables.edges.len(),
+                    invocations_len: tables.invocations.len(),
+                    obligations_len: tables.obligations.len(),
+                    layout_calls: Vec::new(),
+                    layout_returns: Vec::new(),
+                    content_returns: Vec::new(),
+                });
                 super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
             } else {
                 form_body_facts(

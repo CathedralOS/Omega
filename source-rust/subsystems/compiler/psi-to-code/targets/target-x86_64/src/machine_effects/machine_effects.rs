@@ -53,54 +53,90 @@ pub use crate::constraint_keys::x86_64_selected_constraint_keys;
 
 pub(super) struct MachineEffectUnits {
     pub(super) rsp_view: register_model::RegisterViewId,
-    pub(super) condition_flags: Vec<register_model::RegisterUnitId>,
-    pub(super) control_flags: Vec<register_model::RegisterUnitId>,
-    pub(super) rip: Vec<register_model::RegisterUnitId>,
-    pub(super) rsp: Vec<register_model::RegisterUnitId>,
-    pub(super) rsp_rip: Vec<register_model::RegisterUnitId>,
-    pub(super) condition_flags_rip: Vec<register_model::RegisterUnitId>,
-    pub(super) mxcsr: Vec<register_model::RegisterUnitId>,
-    pub(super) rax: Vec<register_model::RegisterUnitId>,
-    pub(super) rdx_condition_flags: Vec<register_model::RegisterUnitId>,
-    pub(super) xmm0_1: Vec<register_model::RegisterUnitId>,
-    pub(super) xmm0_3: Vec<register_model::RegisterUnitId>,
-    pub(super) xmm0_4: Vec<register_model::RegisterUnitId>,
-    pub(super) xmm0_5: Vec<register_model::RegisterUnitId>,
-    pub(super) ymm0_3: Vec<register_model::RegisterUnitId>,
-    pub(super) ymm_high: Vec<register_model::RegisterUnitId>,
+    units: std::sync::Arc<[register_model::RegisterUnitId]>,
+    pub(super) condition_flags: crate::form_effects::UnitRange,
+    pub(super) control_flags: crate::form_effects::UnitRange,
+    pub(super) rip: crate::form_effects::UnitRange,
+    pub(super) rsp: crate::form_effects::UnitRange,
+    pub(super) rsp_rip: crate::form_effects::UnitRange,
+    pub(super) condition_flags_rip: crate::form_effects::UnitRange,
+    pub(super) mxcsr: crate::form_effects::UnitRange,
+    pub(super) rax: crate::form_effects::UnitRange,
+    pub(super) rdx_condition_flags: crate::form_effects::UnitRange,
+    pub(super) xmm0_1: crate::form_effects::UnitRange,
+    pub(super) xmm0_3: crate::form_effects::UnitRange,
+    pub(super) xmm0_4: crate::form_effects::UnitRange,
+    pub(super) xmm0_5: crate::form_effects::UnitRange,
+    pub(super) ymm0_3: crate::form_effects::UnitRange,
+    pub(super) ymm_high: crate::form_effects::UnitRange,
     pub(super) linux_syscall_key: register_model::RegisterConstraintKey,
     pub(super) sysv_foreign_key: register_model::RegisterConstraintKey,
     pub(super) ms_foreign_key: register_model::RegisterConstraintKey,
 }
 
+impl MachineEffectUnits {
+    #[inline]
+    pub(super) fn slice(
+        &self,
+        range: crate::form_effects::UnitRange,
+    ) -> &[register_model::RegisterUnitId] {
+        range.slice(&self.units)
+    }
+}
+
 pub(super) fn cached_units() -> &'static MachineEffectUnits {
     static UNITS: std::sync::OnceLock<MachineEffectUnits> = std::sync::OnceLock::new();
-    UNITS.get_or_init(|| MachineEffectUnits {
-        rsp_view: view_of("rsp").id,
-        condition_flags: units("condition_flags"),
-        control_flags: units("control_flags"),
-        rip: units("rip"),
-        rsp: units("rsp"),
-        rsp_rip: units_of(&["rsp", "rip"]),
-        condition_flags_rip: units_of(&["condition_flags", "rip"]),
-        mxcsr: units("mxcsr"),
-        rax: units("rax"),
-        rdx_condition_flags: units_of(&["rdx", "condition_flags"]),
-        xmm0_1: units_of(&["xmm0", "xmm1"]),
-        xmm0_3: units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]),
-        xmm0_4: units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"]),
-        xmm0_5: units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"]),
-        ymm0_3: units_of(&["ymm0", "ymm1", "ymm2", "ymm3"]),
-        ymm_high: crate::register_model::ymm_high_units(),
-        linux_syscall_key: *crate::x86_64_linux_system_call_keys()
-            .first()
-            .expect("x86-64 linux syscall roster is non-empty"),
-        sysv_foreign_key: *crate::x86_64_system_v_normalized_foreign_call_keys()
-            .first()
-            .expect("x86-64 system-v foreign call roster is non-empty"),
-        ms_foreign_key: *crate::x86_64_microsoft_normalized_foreign_call_keys()
-            .first()
-            .expect("x86-64 microsoft foreign call roster is non-empty"),
+    UNITS.get_or_init(|| {
+        let mut pool = Vec::new();
+        let mut push_vec = |source: Vec<register_model::RegisterUnitId>| {
+            let start = u16::try_from(pool.len()).expect("x86-64 unit pool start fits in u16");
+            let len = u16::try_from(source.len()).expect("x86-64 unit pool len fits in u16");
+            pool.extend_from_slice(&source);
+            crate::form_effects::UnitRange::from_parts(start, len)
+        };
+        let condition_flags = push_vec(units("condition_flags"));
+        let control_flags = push_vec(units("control_flags"));
+        let rip = push_vec(units("rip"));
+        let rsp = push_vec(units("rsp"));
+        let rsp_rip = push_vec(units_of(&["rsp", "rip"]));
+        let condition_flags_rip = push_vec(units_of(&["condition_flags", "rip"]));
+        let mxcsr = push_vec(units("mxcsr"));
+        let rax = push_vec(units("rax"));
+        let rdx_condition_flags = push_vec(units_of(&["rdx", "condition_flags"]));
+        let xmm0_1 = push_vec(units_of(&["xmm0", "xmm1"]));
+        let xmm0_3 = push_vec(units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]));
+        let xmm0_4 = push_vec(units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"]));
+        let xmm0_5 = push_vec(units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"]));
+        let ymm0_3 = push_vec(units_of(&["ymm0", "ymm1", "ymm2", "ymm3"]));
+        let ymm_high = push_vec(crate::register_model::ymm_high_units());
+        MachineEffectUnits {
+            rsp_view: view_of("rsp").id,
+            units: std::sync::Arc::from(pool),
+            condition_flags,
+            control_flags,
+            rip,
+            rsp,
+            rsp_rip,
+            condition_flags_rip,
+            mxcsr,
+            rax,
+            rdx_condition_flags,
+            xmm0_1,
+            xmm0_3,
+            xmm0_4,
+            xmm0_5,
+            ymm0_3,
+            ymm_high,
+            linux_syscall_key: *crate::x86_64_linux_system_call_keys()
+                .first()
+                .expect("x86-64 linux syscall roster is non-empty"),
+            sysv_foreign_key: *crate::x86_64_system_v_normalized_foreign_call_keys()
+                .first()
+                .expect("x86-64 system-v foreign call roster is non-empty"),
+            ms_foreign_key: *crate::x86_64_microsoft_normalized_foreign_call_keys()
+                .first()
+                .expect("x86-64 microsoft foreign call roster is non-empty"),
+        }
     })
 }
 
@@ -455,45 +491,46 @@ fn encoded_effects(
     let plain = MachineEncodedEffects::fallthrough_v1;
     let clobber_flags = |reads, writes| {
         let mut effects = plain(reads, writes);
-        effects.implicit_unit_clobbers = cached.condition_flags.clone();
+        effects.implicit_unit_clobbers = cached.slice(cached.condition_flags).to_vec();
         effects
     };
     Ok(match semantic {
-        Semantic::Crash => MachineEncodedEffects::crash_v1(&cached.rip),
-        Semantic::PrivilegedCrash => {
-            MachineEncodedEffects::privileged_stop_v1(&cached.rip, &cached.control_flags)
-        }
+        Semantic::Crash => MachineEncodedEffects::crash_v1(cached.slice(cached.rip)),
+        Semantic::PrivilegedCrash => MachineEncodedEffects::privileged_stop_v1(
+            cached.slice(cached.rip),
+            cached.slice(cached.control_flags),
+        ),
         Semantic::TrappingInteger(form) => TrappingShape::of(form).encoded_effects(),
         Semantic::NearestIeeeFloatArithmetic(form) => {
             crate::form_effects::ieee_float_arithmetic::effects(form)
         }
         Semantic::ScalarFloatBinaryReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_uses = cached.mxcsr.clone();
+            effects.implicit_unit_uses = cached.slice(cached.mxcsr).to_vec();
             effects
         }
         Semantic::ScalarFloatUnaryReg => {
             let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_uses = cached.mxcsr.clone();
+            effects.implicit_unit_uses = cached.slice(cached.mxcsr).to_vec();
             effects
         }
         Semantic::ScalarFloatCompareReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_uses = cached.mxcsr.clone();
-            effects.implicit_unit_clobbers = cached.condition_flags.clone();
+            effects.implicit_unit_uses = cached.slice(cached.mxcsr).to_vec();
+            effects.implicit_unit_clobbers = cached.slice(cached.condition_flags).to_vec();
             effects
         }
         Semantic::MaterializeScalarFloatImmediate => plain(vec![], vec![0]),
         Semantic::ScalarFloatCompareFlags => {
             let mut effects = plain(vec![0, 1], vec![]);
-            effects.implicit_unit_uses = cached.mxcsr.clone();
-            effects.implicit_unit_defs = cached.condition_flags.clone();
+            effects.implicit_unit_uses = cached.slice(cached.mxcsr).to_vec();
+            effects.implicit_unit_defs = cached.slice(cached.condition_flags).to_vec();
             effects
         }
         Semantic::CopyFloat64 => plain(vec![0], vec![1]),
         Semantic::VZeroUpper => {
             let mut effects = plain(vec![], vec![]);
-            effects.implicit_unit_clobbers = cached.ymm_high.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.ymm_high).to_vec();
             effects
         }
         Semantic::Vpternlogd128
@@ -511,18 +548,18 @@ fn encoded_effects(
         }
         Semantic::PackedHsumF32x8ToF32Reg => {
             let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_clobbers = cached.xmm0_1.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
             effects
         }
         Semantic::PackedConvertI32x8ToF32x8Reg => plain(vec![0], vec![1]),
         Semantic::PackedConvertF32x8ToI32x8SaturatingReg => {
             let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_clobbers = cached.ymm0_3.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.ymm0_3).to_vec();
             effects
         }
         Semantic::PackedMinF32x8Reg | Semantic::PackedMaxF32x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.ymm0_3.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.ymm0_3).to_vec();
             effects
         }
         Semantic::FloatResultPolicy(form) => {
@@ -579,7 +616,7 @@ fn encoded_effects(
                 vec![0]
             };
             let mut effects = plain(reads, vec![]);
-            effects.implicit_unit_defs = cached.condition_flags.clone();
+            effects.implicit_unit_defs = cached.slice(cached.condition_flags).to_vec();
             effects
         }
         Semantic::MaterializeBooleanEqual
@@ -589,7 +626,7 @@ fn encoded_effects(
         | Semantic::MaterializeBooleanU64LessOrEqual
         | Semantic::MaterializeBooleanI64LessOrEqual => {
             let mut effects = plain(vec![], vec![0]);
-            effects.implicit_unit_uses = cached.condition_flags.clone();
+            effects.implicit_unit_uses = cached.slice(cached.condition_flags).to_vec();
             effects
         }
         Semantic::CountOnesU64 | Semantic::CountOnesU32 => {
@@ -597,7 +634,7 @@ fn encoded_effects(
             let mut clobbers = units("rax");
             clobbers.extend(units("rcx"));
             clobbers.extend(units("rdx"));
-            clobbers.extend(cached.condition_flags.iter().copied());
+            clobbers.extend(cached.slice(cached.condition_flags).iter().copied());
             clobbers.sort_unstable();
             clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
@@ -840,18 +877,18 @@ fn encoded_effects(
         | Semantic::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
         Semantic::PackedUdotU8x16ToU32x4Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.xmm0_4.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_4).to_vec();
             effects
         }
         Semantic::PackedClmulStepU64x2Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.xmm0_1.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
             effects
         }
         Semantic::PackedConcatU8x8Reg => plain(vec![0, 1], vec![2]),
         Semantic::PackedShuffleGeneralI16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.rax.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.rax).to_vec();
             effects
         }
         Semantic::PackedClmulXorU64x2Reg
@@ -860,12 +897,12 @@ fn encoded_effects(
         | Semantic::PackedSdotAddI8x16ToI32x4Reg
         | Semantic::PackedUsdotAddU8I8x16ToI32x4Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
-            effects.implicit_unit_clobbers = cached.xmm0_5.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_5).to_vec();
             effects
         }
         Semantic::PackedBitSelectI16x8Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
-            effects.implicit_unit_clobbers = cached.xmm0_4.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_4).to_vec();
             effects
         }
         Semantic::PackedFmaF32x4Reg
@@ -876,7 +913,7 @@ fn encoded_effects(
         | Semantic::PackedMulSubI16x8Reg
         | Semantic::PackedWidenMulAddU8x8ToU16x8Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
-            effects.implicit_unit_clobbers = cached.xmm0_3.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_3).to_vec();
             effects
         }
         Semantic::PackedAbsDiffI16x8Reg
@@ -885,12 +922,12 @@ fn encoded_effects(
         | Semantic::PackedWidenAddHighU8x16ToI16x8Reg
         | Semantic::PackedWidenMulU8x8ToU16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.xmm0_3.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_3).to_vec();
             effects
         }
         Semantic::PackedMulHighRoundScaleI16x16Reg | Semantic::PackedAbsDiffI16x16Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.ymm0_3.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.ymm0_3).to_vec();
             effects
         }
         Semantic::PackedMulI16x8Reg
@@ -923,17 +960,17 @@ fn encoded_effects(
         | Semantic::PackedNarrowI32x4ToI16x4SaturatingReg => plain(vec![0], vec![1]),
         Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.xmm0_1.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
             effects
         }
         Semantic::PackedRoundingShiftRightArithmeticI32x4Reg | Semantic::PackedNegF32x4Reg => {
             let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_clobbers = cached.xmm0_1.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
             effects
         }
         Semantic::PackedBitSelectF32x4Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
-            effects.implicit_unit_clobbers = cached.xmm0_1.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_1).to_vec();
             effects
         }
         Semantic::PackedConvertF32x4ToI32x4SaturatingReg
@@ -945,7 +982,7 @@ fn encoded_effects(
         | Semantic::PackedReduceIntReg
         | Semantic::PackedReduceFloatReg => {
             let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_clobbers = cached.xmm0_3.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_3).to_vec();
             effects
         }
         Semantic::PackedMinF32x4Reg
@@ -956,7 +993,7 @@ fn encoded_effects(
         | Semantic::PackedCmpGtU16x8Reg
         | Semantic::PackedSubHalvingU16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.xmm0_3.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_3).to_vec();
             effects
         }
         Semantic::PackedShiftLeftUniformI16x8Reg
@@ -966,12 +1003,12 @@ fn encoded_effects(
         Semantic::PackedSseMaterializeZero => plain(vec![], vec![0]),
         Semantic::PackedShiftLanesI16x8Reg | Semantic::PackedShiftLanesU16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = cached.xmm0_5.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.xmm0_5).to_vec();
             effects
         }
         Semantic::ExactDivideU64 => {
             let mut effects = clobber_flags(vec![0, 1, 3], vec![2]);
-            effects.implicit_unit_clobbers = cached.rdx_condition_flags.clone();
+            effects.implicit_unit_clobbers = cached.slice(cached.rdx_condition_flags).to_vec();
             effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             effects
         }
@@ -1001,7 +1038,7 @@ fn encoded_effects(
                 effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             }
             if matches!(semantic, Semantic::SaturatingDivide(_)) {
-                effects.implicit_unit_clobbers = cached.rdx_condition_flags.clone();
+                effects.implicit_unit_clobbers = cached.slice(cached.rdx_condition_flags).to_vec();
             }
             effects
         }
@@ -1036,11 +1073,11 @@ fn encoded_effects(
         | Semantic::ConditionalBranchU64GreaterThan => {
             let mut effects = plain(vec![], vec![]);
             effects.implicit_unit_uses = if semantic == Semantic::Jump {
-                cached.rip.clone()
+                cached.slice(cached.rip).to_vec()
             } else {
-                cached.condition_flags_rip.clone()
+                cached.slice(cached.condition_flags_rip).to_vec()
             };
-            effects.implicit_unit_defs = cached.rip.clone();
+            effects.implicit_unit_defs = cached.slice(cached.rip).to_vec();
             effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             effects.control = if semantic == Semantic::Jump {
                 MachineEncodedControlEffect::UnconditionalRelativeBranchV1
@@ -1052,8 +1089,8 @@ fn encoded_effects(
         Semantic::ReturnScalar | Semantic::ReturnAggregate | Semantic::ReturnUnit => {
             let stack_pointer = cached.rsp_view;
             let mut effects = plain(vec![], vec![]);
-            effects.implicit_unit_uses = cached.rsp.clone();
-            effects.implicit_unit_defs = cached.rsp_rip.clone();
+            effects.implicit_unit_uses = cached.slice(cached.rsp).to_vec();
+            effects.implicit_unit_defs = cached.slice(cached.rsp_rip).to_vec();
             effects.memory = MachineEncodedMemoryEffect::ReadActivationStackV1 {
                 stack_pointer,
                 byte_count: 8,
@@ -1068,7 +1105,7 @@ fn encoded_effects(
         }
         Semantic::SelectI64 => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_uses = cached.condition_flags.clone();
+            effects.implicit_unit_uses = cached.slice(cached.condition_flags).to_vec();
             effects
         }
         // These forms need their declaration's exact memory or call context.

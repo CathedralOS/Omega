@@ -95,12 +95,20 @@ fn shared_high_universe_constraint_is_lifted_without_assuming_its_truth() {
     let (a_name, x_name, y_name) = (71, 72, 73);
     let a = Key::Named(a_name);
     let sort = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
-    let field = lam(a, S::Closed(sort), S::Var(a))
-        .closed(&mut arena)
-        .unwrap();
     let mut terms = Terms::default();
-    let unit = terms.unit().closed(&mut arena).unwrap();
-    let unit_value = terms.unit_value().closed(&mut arena).unwrap();
+    let field_node = {
+        let closed_sort = terms.schemes.closed(sort);
+        let var_a = terms.schemes.var(a);
+        terms.schemes.lam(a, closed_sort, var_a)
+    };
+    let field = terms.schemes.lower_closed(field_node, &mut arena).unwrap();
+    let unit_node = terms.unit();
+    let unit = terms.schemes.lower_closed(unit_node, &mut arena).unwrap();
+    let unit_value_node = terms.unit_value();
+    let unit_value = terms
+        .schemes
+        .lower_closed(unit_value_node, &mut arena)
+        .unwrap();
     let a_var = arena.insert(Term::Variable(2));
     let x_var = arena.insert(Term::Variable(1));
     let y_var = arena.insert(Term::Variable(0));
@@ -205,8 +213,14 @@ fn shared_high_universe_constraint_is_lifted_without_assuming_its_truth() {
     );
 
     // An unused high-universe parameter does not raise the inductive's universe.
-    let phantom = lam(a, S::Closed(sort), S::Closed(unit))
-        .closed(&mut arena)
+    let phantom_node = {
+        let closed_sort = terms.schemes.closed(sort);
+        let closed_unit = terms.schemes.closed(unit);
+        terms.schemes.lam(a, closed_sort, closed_unit)
+    };
+    let phantom = terms
+        .schemes
+        .lower_closed(phantom_node, &mut arena)
         .unwrap();
     let phantom = IndexedData {
         parameters: vec![parameter],
@@ -314,16 +328,32 @@ fn lifted_constructor_projection_and_induction_compute_at_a_generalized_level() 
     let zero = arena.insert(Term::TwoZero);
     let one = arena.insert(Term::TwoOne);
     let mut terms = Terms::default();
-    let unit = terms.unit().closed(&mut arena).unwrap();
-    let unit_value = terms.unit_value().closed(&mut arena).unwrap();
+    let unit_node = terms.unit();
+    let unit = terms.schemes.lower_closed(unit_node, &mut arena).unwrap();
+    let unit_value_node = terms.unit_value();
+    let unit_value = terms
+        .schemes
+        .lower_closed(unit_value_node, &mut arena)
+        .unwrap();
     let cases = [(81, carrier), (82, two)]
         .into_iter()
-        .map(|(name, domain)| IndexedCase {
-            payload: vec![IndexedField { name, domain }],
-            constraints: lam(Key::Named(name), S::Closed(domain), S::Closed(unit))
-                .closed(&mut arena)
-                .unwrap(),
-            child_indices: Vec::new(),
+        .map(|(name, domain)| {
+            let constraints_node = {
+                let closed_domain = terms.schemes.closed(domain);
+                let closed_unit = terms.schemes.closed(unit);
+                terms
+                    .schemes
+                    .lam(Key::Named(name), closed_domain, closed_unit)
+            };
+            let constraints = terms
+                .schemes
+                .lower_closed(constraints_node, &mut arena)
+                .unwrap();
+            IndexedCase {
+                payload: vec![IndexedField { name, domain }],
+                constraints,
+                child_indices: Vec::new(),
+            }
         })
         .collect::<Vec<_>>();
     let declared = IndexedData {
@@ -374,22 +404,22 @@ fn lifted_constructor_projection_and_induction_compute_at_a_generalized_level() 
     for (ordinal, case) in cases.iter().enumerate() {
         let field = case.payload[0];
         let value = if ordinal == 0 {
-            S::Closed(zero)
+            terms.schemes.closed(zero)
         } else {
-            S::Var(Key::Named(field.name))
+            terms.schemes.var(Key::Named(field.name))
         };
         let predicate = terms.fresh();
-        let body = lam(
-            Key::Named(field.name),
-            S::Closed(field.domain),
-            lam(
-                predicate,
-                S::Closed(unit),
-                pair(S::Closed(result_witness), value),
-            ),
-        )
-        .closed(&mut arena)
-        .unwrap();
+        let body_node = {
+            let closed_witness = terms.schemes.closed(result_witness);
+            let paired = terms.schemes.pair(closed_witness, value);
+            let closed_unit = terms.schemes.closed(unit);
+            let inner = terms.schemes.lam(predicate, closed_unit, paired);
+            let closed_domain = terms.schemes.closed(field.domain);
+            terms
+                .schemes
+                .lam(Key::Named(field.name), closed_domain, inner)
+        };
+        let body = terms.schemes.lower_closed(body_node, &mut arena).unwrap();
         let context = context(&declarations, 1);
         let ty = infer_type(&mut arena, &context, body, &mut Budget::default()).unwrap();
         let expected = instance.lemma_type(&mut arena, invariant, ordinal).unwrap();
@@ -547,10 +577,19 @@ fn two_indexed(arena: &mut TermArena) -> (Vec<Declaration>, IndexedData, TermHan
         codomain: empty,
     });
     let unit = arena.insert(Term::Box { ty: strict_unit });
-    let constraints = lam(x, S::Closed(two), S::Closed(unit))
-        .closed(arena)
-        .unwrap();
-    let child_index = lam(x, S::Closed(two), S::Var(x)).closed(arena).unwrap();
+    let mut terms = Terms::default();
+    let constraints_node = {
+        let closed_two = terms.schemes.closed(two);
+        let closed_unit = terms.schemes.closed(unit);
+        terms.schemes.lam(x, closed_two, closed_unit)
+    };
+    let constraints = terms.schemes.lower_closed(constraints_node, arena).unwrap();
+    let child_index_node = {
+        let closed_two = terms.schemes.closed(two);
+        let var_x = terms.schemes.var(x);
+        terms.schemes.lam(x, closed_two, var_x)
+    };
+    let child_index = terms.schemes.lower_closed(child_index_node, arena).unwrap();
     let cases = [0usize, 1]
         .into_iter()
         .map(|count| IndexedCase {

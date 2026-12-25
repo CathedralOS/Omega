@@ -42,9 +42,9 @@ pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
     // LL/SC retry loops clobber x16/x17 as scratch registers, and
     // compare-exchange forms additionally clobber NZCV.
     effects.implicit_unit_clobbers = match (retry, compares) {
-        (true, true) => units.atomic_retry_compare_clobbers.to_vec(),
-        (true, false) => units.atomic_retry_clobbers.to_vec(),
-        (false, true) => units.atomic_compare_clobbers.to_vec(),
+        (true, true) => units.slice(units.atomic_retry_compare_clobbers).to_vec(),
+        (true, false) => units.slice(units.atomic_retry_clobbers).to_vec(),
+        (false, true) => units.slice(units.atomic_compare_clobbers).to_vec(),
         (false, false) => Vec::new(),
     };
     effects

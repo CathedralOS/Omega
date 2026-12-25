@@ -248,8 +248,9 @@ fn array_with(
 fn resident_array() -> (PackedScalarArrayValue, std::rc::Rc<OriginalCell>) {
     let mut value = array_with(None);
     let home = original(7);
+    let handle = crate::TerminalScalarBackingHandle::from_external_rc(home.clone());
     value
-        .install_resident(0, ScalarCell::resident(byte(7), home.clone()).unwrap())
+        .install_resident(0, ScalarCell::resident(byte(7), handle).unwrap())
         .unwrap();
     (value, home)
 }
@@ -286,6 +287,7 @@ fn resident_mutation_detaches_local_cells_but_preserves_the_original_endpoint() 
 fn resident_installation_cannot_redirect_or_change_an_established_cell() {
     let mut value = array_with(None);
     let home = original(7);
+    let handle = crate::TerminalScalarBackingHandle::from_external_rc(home.clone());
     assert!(
         value
             .install_resident(0, ScalarCell::Local(byte(7)))
@@ -293,15 +295,29 @@ fn resident_installation_cannot_redirect_or_change_an_established_cell() {
     );
     assert!(
         value
-            .install_resident(0, ScalarCell::resident(byte(9), original(9)).unwrap())
+            .install_resident(
+                0,
+                ScalarCell::resident(
+                    byte(9),
+                    crate::TerminalScalarBackingHandle::from_external_rc(original(9)),
+                )
+                .unwrap(),
+            )
             .is_err()
     );
-    let resident = ScalarCell::resident(byte(7), home.clone()).unwrap();
+    let resident = ScalarCell::resident(byte(7), handle).unwrap();
     value.install_resident(0, resident.clone()).unwrap();
     value.install_resident(0, resident).unwrap();
     assert!(
         value
-            .install_resident(0, ScalarCell::resident(byte(7), original(7)).unwrap())
+            .install_resident(
+                0,
+                ScalarCell::resident(
+                    byte(7),
+                    crate::TerminalScalarBackingHandle::from_external_rc(original(7)),
+                )
+                .unwrap(),
+            )
             .is_err()
     );
     value.set_element(0, byte(31)).unwrap();
@@ -314,7 +330,8 @@ fn resident_preflight_funds_detachment_without_publishing_contents() {
     let mut value = array_with(Some(&account));
     let inspected = value.clone();
     let home = original(7);
-    let resident = ScalarCell::resident(byte(7), home.clone()).unwrap();
+    let handle = crate::TerminalScalarBackingHandle::from_external_rc(home.clone());
+    let resident = ScalarCell::resident(byte(7), handle).unwrap();
     value.prepare_resident_install(0, &resident).unwrap();
     assert_eq!(sponsor.live_storage_cells(), 4);
     assert!(matches!(value.cell(0), Some(ScalarCell::Local(_))));
@@ -393,8 +410,9 @@ fn portable_array_transfer_reuses_its_lease_and_runtime_snapshot_is_send() {
         "unique transfer retains its lease"
     );
     let home = original(7);
+    let handle = crate::TerminalScalarBackingHandle::from_external_rc(home.clone());
     runtime
-        .install_resident(0, ScalarCell::resident(byte(7), home.clone()).unwrap())
+        .install_resident(0, ScalarCell::resident(byte(7), handle).unwrap())
         .unwrap();
     home.value.replace(byte(59));
     runtime.storage_identity = Some(29);
