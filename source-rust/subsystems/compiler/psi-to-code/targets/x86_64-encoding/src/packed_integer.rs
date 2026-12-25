@@ -1616,8 +1616,7 @@ pub enum Instruction {
 }
 
 mod sse;
-mod vex_decode;
-mod vex_encode;
+mod vex;
 
 #[cfg(test)]
 #[path = "packed_integer_tests.rs"]
