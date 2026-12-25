@@ -536,6 +536,30 @@ impl DeclarationUsageAdvisories {
                         add_unreached_edges(owner_idx, symbol_id, start);
                     }
                 }
+                // Conformance selection rows (`Metric::base = seven;`) and quotient
+                // carrier/equivalence/relation declarations reference private targets
+                // without an expression-level symbol edge.
+                let symbol_edges = resolved
+                    .selected_machines
+                    .iter()
+                    .copied()
+                    .chain(resolved.quotient_carriers.iter().copied())
+                    .chain(resolved.quotient_equivalences.iter().copied())
+                    .chain(resolved.quotient_relations.iter().copied());
+                for (owner_sym, target_sym) in symbol_edges {
+                    let Some(target_start) = targets_unreached(target_sym.raw()) else {
+                        continue;
+                    };
+                    let owner_raw = owner_sym.raw();
+                    let start =
+                        sym_to_items.partition_point(|&(candidate, _)| candidate < owner_raw);
+                    for &(candidate, owner) in &sym_to_items[start..] {
+                        if candidate != owner_raw {
+                            break;
+                        }
+                        add_unreached_edges(owner, target_sym.raw(), target_start);
+                    }
+                }
                 for call in &prepared.closed_calls {
                     if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
                         call.target
@@ -1267,6 +1291,25 @@ machine main() -> u64 {
             advanced_warnings[0]
                 .message
                 .contains("unused machine `unused_sentinel`")
+        );
+
+        let selection_warnings = observe_product(
+            "\
+trait Metric {
+    machine base() -> u32 reaches none;
+    machine doubled() -> u32 reaches none { base() +% base() }
+}
+machine seven() -> u32 reaches none { 7u32 }
+First satisfies Metric { Metric::base = seven; }
+machine main() -> u32 { First::doubled() }",
+        );
+        assert!(
+            selection_warnings.is_empty(),
+            "conformance-selected private machine must not warn, got: {:?}",
+            selection_warnings
+                .iter()
+                .map(|w| &w.message)
+                .collect::<Vec<_>>()
         );
     }
 }
