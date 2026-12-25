@@ -1,5 +1,7 @@
 // Every stored field is checked, including constructors after a direct recursive
 // child. A type shared by a result and an input must be visited in both contexts.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -179,7 +181,8 @@ public machine occurrences(
     pool: @|types|::TypePool,
     owner: u32,
     field_type: u32
-) -> Occurrences {
+) -> Occurrences
+    reaches |vm|::OsPageMemory {
     transition leaf(|types|::type_kind(pool, field_type)) {
         true -> Occurrences { refusal: |ir|::LOWER_REFUSAL_NONE, .. },
         false -> inspect(pool, owner, field_type)
@@ -190,7 +193,8 @@ machine inspect(
     pool: @|types|::TypePool,
     owner: u32,
     field_type: u32
-) -> Occurrences {
+) -> Occurrences
+    reaches |vm|::OsPageMemory {
     mutable rows: [PendingRow; SMALL_PENDING_ROWS];
     mutable pending: Pending;
     let result: Occurrences = begin(pool, @mutable rows[..], @mutable pending, owner, field_type);
@@ -199,15 +203,31 @@ machine inspect(
         false -> result
     }
 
-    // Every type has a row for each role here, so this table cannot fill up.
+    // Allocate exact-sized `2 * pool.count` rows (capped at `LIMIT`) instead of a 1 MiB stack frame.
     machine inspect_all_types(
         pool: @|types|::TypePool,
         owner: u32,
         field_type: u32
-    ) -> Occurrences {
-        mutable rows: [PendingRow; LIMIT];
-        mutable pending: Pending;
-        begin(pool, @mutable rows[..], @mutable pending, owner, field_type)
+    ) -> Occurrences
+        reaches |vm|::OsPageMemory {
+        let pool_entries: u64 = match (pool.count as u64) <= |types|::MAX_TYPES {
+            true -> pool.count as u64,
+            false -> |types|::MAX_TYPES
+        };
+        let row_count: u64 = match pool_entries == 0u64 {
+            true -> 2u64,
+            false -> pool_entries * 2u64
+        };
+        match |dyn|::allocate_zeroed::<PendingRow>(row_count) {
+            |dyn|::CreateOutcome::Failed -> Occurrences { refusal: |ir|::LOWER_REFUSAL_CAPACITY, .. },
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable rows: |dyn|::DynamicBuffer<PendingRow> = move buffer;
+                mutable pending: Pending;
+                let outcome: Occurrences = begin(pool, |dyn|::as_mut_slice::<PendingRow>(@mutable rows), @mutable pending, owner, field_type);
+                |dyn|::release::<PendingRow>(move rows);
+                outcome
+            }
+        }
     }
 
     machine begin(
@@ -1214,7 +1234,8 @@ machine check_mutual_and_generic(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) {
+)
+    reaches |vm|::OsPageMemory {
     mutable params: [NonPosParamRow; SMALL_PARAM_ROWS];
     mutable heads: [DataHeadRow; SMALL_DATA_ROWS];
     mutable edges: [DataEdgeRow; SMALL_EDGE_ROWS];
@@ -1243,29 +1264,44 @@ machine check_mutual_and_generic(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram
-    ) {
+    )
+        reaches |vm|::OsPageMemory {
         mutable params: [NonPosParamRow; WIDE_PARAM_ROWS];
         mutable heads: [DataHeadRow; WIDE_DATA_ROWS];
         mutable edges: [DataEdgeRow; WIDE_EDGE_ROWS];
         mutable neg_edges: [NegEdgeRow; WIDE_EDGE_ROWS];
         mutable visited: [VisitRow; WIDE_DATA_ROWS];
-        mutable rows: [PendingRow; LIMIT];
-        mutable state: GraphState;
-        run_mutual_and_generic(
-            resolved,
-            typed,
-            program,
-            @mutable params[..],
-            @mutable heads[..],
-            @mutable edges[..],
-            @mutable neg_edges[..],
-            @mutable visited[..],
-            @mutable rows[..],
-            @mutable state
-        );
-        transition |ir|::is_ok(program) && (state.full || state.overflow) {
-            true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-            false -> {}
+        let pool_entries: u64 = match (typed.pool.count as u64) <= |types|::MAX_TYPES {
+            true -> typed.pool.count as u64,
+            false -> |types|::MAX_TYPES
+        };
+        let row_count: u64 = match pool_entries == 0u64 {
+            true -> 2u64,
+            false -> pool_entries * 2u64
+        };
+        match |dyn|::allocate_zeroed::<PendingRow>(row_count) {
+            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable rows: |dyn|::DynamicBuffer<PendingRow> = move buffer;
+                mutable state: GraphState;
+                run_mutual_and_generic(
+                    resolved,
+                    typed,
+                    program,
+                    @mutable params[..],
+                    @mutable heads[..],
+                    @mutable edges[..],
+                    @mutable neg_edges[..],
+                    @mutable visited[..],
+                    |dyn|::as_mut_slice::<PendingRow>(@mutable rows),
+                    @mutable state
+                );
+                |dyn|::release::<PendingRow>(move rows);
+                transition |ir|::is_ok(program) && (state.full || state.overflow) {
+                    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                    false -> {}
+                }
+            }
         }
     }
 }
@@ -1275,7 +1311,8 @@ public machine check(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) {
+)
+    reaches |vm|::OsPageMemory {
     let needs_cross: bool8 = fields(resolved, typed, program, 0, false);
     match |ir|::is_ok(program) && needs_cross {
         true -> check_mutual_and_generic(resolved, typed, program),
