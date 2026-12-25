@@ -384,6 +384,7 @@ fn is_provenance_transfer_host(inst: &SelectedInstruction) -> bool {
         && !matches!(
             inst.kind,
             SelectedInstructionKind::NormalizedForeignCall { .. }
+                | SelectedInstructionKind::FrameAddress { .. }
         )
 }
 
