@@ -407,6 +407,7 @@ data StepDerived [copy] {
 }
 
 machine check_derived_use(
+    program: @|lpir|::LoweredProgram,
     derived: @mutable [u32; 128],
     derived_count: u64,
     cur_id: u32,
@@ -418,9 +419,12 @@ machine check_derived_use(
     let a_in: bool8 = in_derived_list(derived, derived_count, 0u64, inst.arg_a);
     let b_in: bool8 = in_derived_list(derived, derived_count, 0u64, inst.arg_b);
     let imm_in: bool8 = inst.imm_u64 <= 4294967295u64 && in_derived_list(derived, derived_count, 0u64, inst.imm_u64 as u32);
-    let propagates: bool8 = (op == |lpir|::OP_FIELD_READ && a_in) || (op == |lpir|::OP_INDEX_READ && a_in && !b_in) || (op == |lpir|::OP_BORROW && a_in)
-        || (op == |lpir|::OP_COLLECTION_WINDOW && a_in && !b_in && !imm_in);
-    let terminal_safe: bool8 = (op == |lpir|::OP_FIELD_WRITE && a_in && !b_in) || ((op == |lpir|::OP_INDEX_WRITE || op == |lpir|::OP_BYTE_WORD_WRITE)
+    let plain_read: bool8 = (op == |lpir|::OP_FIELD_READ && a_in && |value_storage|::reference_free(program, @program.types, inst.type_id as u32))
+        || (op == |lpir|::OP_INDEX_READ && a_in && !b_in && |value_storage|::reference_free(program, @program.types, inst.type_id as u32)) || (op == |lpir|::OP_BYTE_WORD_READ
+        && a_in && !b_in);
+    let propagates: bool8 = !plain_read && ((op == |lpir|::OP_FIELD_READ && a_in) || (op == |lpir|::OP_INDEX_READ && a_in && !b_in) || (op == |lpir|::OP_BORROW
+        && a_in) || (op == |lpir|::OP_COLLECTION_WINDOW && a_in && !b_in && !imm_in));
+    let terminal_safe: bool8 = plain_read || (op == |lpir|::OP_FIELD_WRITE && a_in && !b_in) || ((op == |lpir|::OP_INDEX_WRITE || op == |lpir|::OP_BYTE_WORD_WRITE)
         && a_in && !b_in && !imm_in) || ((op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_STORAGE_ALIGNMENT
         || op == |lpir|::OP_BYTE_PREDICATE) && a_in);
     transition {
@@ -471,7 +475,7 @@ machine scan_current_block_for_death(
                 !uses_derived -> scan_current_block_for_death(program, slot + 1u64, end, loan_id, storage_id, store_id, inst_id, derived, derived_count),
                 cur_id <= store_id || cur_id >= inst_id -> BlockDeathResult { .. },
                 _ -> {
-                    let step: StepDerived = check_derived_use(derived, derived_count, cur_id, inst);
+                    let step: StepDerived = check_derived_use(program, derived, derived_count, cur_id, inst);
                     match step.ok {
                         true -> scan_current_block_for_death(program, slot + 1u64, end, loan_id, storage_id, store_id, inst_id, derived, step.next_count),
                         false -> BlockDeathResult { .. }
@@ -578,7 +582,7 @@ machine scan_temp_block_for_death(
                 !uses_derived -> scan_temp_block_for_death(program, slot + 1u64, end, inst_id, derived, derived_count),
                 cur_id >= inst_id -> BlockDeathResult { .. },
                 _ -> {
-                    let step: StepDerived = check_derived_use(derived, derived_count, cur_id, inst);
+                    let step: StepDerived = check_derived_use(program, derived, derived_count, cur_id, inst);
                     match step.ok {
                         true -> scan_temp_block_for_death(program, slot + 1u64, end, inst_id, derived, step.next_count),
                         false -> BlockDeathResult { .. }

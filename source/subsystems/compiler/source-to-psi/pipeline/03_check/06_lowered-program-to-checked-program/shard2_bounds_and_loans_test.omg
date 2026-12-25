@@ -3908,3 +3908,152 @@ public machine test_sub_const_width_soundness_twins()
     require_ok(run_sub_const_width_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
     require_ok(run_sub_const_width_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// 9. borrow_checks::check_derived_use: reference_free OP_INDEX_READ / OP_BYTE_WORD_READ
+//    from a temporary OP_BORROW terminates the loan (shift_right_words pattern);
+//    reading a reference-bearing element keeps the loan live and refuses.
+//    mode 0: pos (u64 element read via temp borrow, then written back, then reborrowed)
+//    mode 1: neg (ref-bearing struct element read via temp borrow, then reborrowed)
+machine build_temp_loan_plain_read_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let ref_u8_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        |types|::TYPE_U8,
+        |types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let elem_ty: u32 = match mode == 1u8 {
+        true -> ref_u8_ty,
+        false -> |types|::TYPE_U64
+    };
+    let arr_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, elem_ty, |types|::FixedArrayLength::Literal { value: 4u64 });
+    let mut_arr_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    let shared_arr_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr_ty, |types|::REF_ACCESS_SHARED, 0u32);
+    let words_loc: u32 = |ir|::append_local(program, 1u32, mut_arr_ty, true, false);
+    let b0: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    let p_words: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_arr_ty, words_loc, 0u32, 0u64);
+    let c0: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let c1: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let v_tmp: u32 = |ir|::append_inst(program, b0, |ir|::OP_BORROW, shared_arr_ty, p_words, 0u32, 1u64);
+    let v_val: u32 = |ir|::append_inst(program, b0, |ir|::OP_INDEX_READ, elem_ty, v_tmp, c0, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_INDEX_WRITE, elem_ty, p_words, c1, v_val as u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_BORROW, mut_arr_ty, p_words, 0u32, 2u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32,
+        return_type: |types|::TYPE_UNIT,
+        block_start: 0u32,
+        entry_block: b0,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+machine run_temp_loan_plain_read_mode(
+    mode: u8
+) -> u8
+    crashes? Trap {
+    mutable p: |ir|::LoweredProgram;
+    build_temp_loan_plain_read_program(@mutable p, mode);
+    mutable v: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p, @mutable v);
+    match |checks|::is_ok(@v) {
+        true -> |checks|::CHECK_REFUSAL_NONE,
+        false -> v.refusal.kind
+    }
+}
+
+public machine test_temp_loan_plain_read_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    require_ok(run_temp_loan_plain_read_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
+    require_ok(run_temp_loan_plain_read_mode(1u8) == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+// 10. format/printer/scan.omg check_paren_word / check_bracket_word / check_unary_word / check_attr_word:
+//     transition word.length { 4 -> load_u32_le(word, 0), 3 -> neg }
+//     mode 0: pos (word.length == 4, load_u32_le(word, 0))
+//     mode 1: neg (word.length == 3, load_u32_le(word, 0))
+machine build_switch_len_word_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
+    let word_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    let b_read: u32 = |ir|::append_block(program);
+    let b_abort: u32 = |ir|::append_block(program);
+
+    let want_len: u64 = match mode == 1u8 {
+        true -> 3u64,
+        false -> 4u64
+    };
+    |ir|::begin_block_insts(program, b0);
+    let p_word: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_ty, word_loc, 0u32, 0u64);
+    let v_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, p_word, 0u32, 0u64);
+    let c_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, want_len);
+    let v_eq: u32 = |ir|::append_inst(program, b0, |ir|::OP_EQ, |types|::TYPE_BOOL, v_len, c_len, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_eq, 0u32, b_read, b_abort);
+
+    |ir|::begin_block_insts(program, b_read);
+    let c0: u32 = |ir|::append_inst(program, b_read, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let v_u32: u32 = |ir|::append_inst(program, b_read, |ir|::OP_BYTE_WORD_READ, |types|::TYPE_U32, p_word, c0, 0u64);
+    |ir|::set_block_terminator(program, b_read, |ir|::TERM_RETURN, v_u32, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_abort);
+    let v_z: u32 = |ir|::append_inst(program, b_abort, |ir|::OP_CONST_UINT, |types|::TYPE_U32, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_abort, |ir|::TERM_RETURN, v_z, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32,
+        return_type: |types|::TYPE_U32,
+        block_start: 0u32,
+        entry_block: b0,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+machine run_switch_len_word_mode(
+    mode: u8
+) -> u8
+    crashes? Trap {
+    mutable p: |ir|::LoweredProgram;
+    build_switch_len_word_program(@mutable p, mode);
+    mutable v: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p, @mutable v);
+    match |checks|::is_ok(@v) {
+        true -> |checks|::CHECK_REFUSAL_NONE,
+        false -> v.refusal.kind
+    }
+}
+
+public machine test_switch_len_word_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    require_ok(run_switch_len_word_mode(0u8) == |checks|::CHECK_REFUSAL_NONE);
+    require_ok(run_switch_len_word_mode(1u8) == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
