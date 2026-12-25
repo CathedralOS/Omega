@@ -105,7 +105,7 @@ machine emit_projection(
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         _ -> {
                             workspace.val_remap[slot] = result.id;
-                            workspace.val_types[slot] = scalar;
+                            workspace.val_types[slot] = |value_bindings|::pack_scalar_type(scalar);
                             |block_state|::block_state_with_op_and_value(
                                 state,
                                 |block_state|::increment_u64_clamped(state.next_op_id),
@@ -162,7 +162,7 @@ machine emit_projection(
                         true -> state.next_value_id,
                         false -> {
                             workspace.val_remap[slot] = result.id;
-                            workspace.val_types[slot] = scalar;
+                            workspace.val_types[slot] = |value_bindings|::pack_scalar_type(scalar);
                             |block_state|::increment_u64_clamped(state.next_value_id)
                         }
                     };

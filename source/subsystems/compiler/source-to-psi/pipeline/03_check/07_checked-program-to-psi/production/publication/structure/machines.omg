@@ -44,12 +44,16 @@ machine translate_program(
         numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
+            let prev_dirty_locals: u64 = clamp_limit(workspace.dirty_local_count, |lowered_ir|::MAX_LOWERED_LOCALS);
             reset_translation_scratch(workspace);
             let inst_limit: u64 = clamp_limit(program.inst_count as u64, |lowered_ir|::MAX_LOWERED_INSTS);
             let local_limit: u64 = clamp_limit(program.local_count as u64, |lowered_ir|::MAX_LOWERED_LOCALS);
             let type_limit: u64 = clamp_limit(typed.pool.count as u64, |typed_table|::MAX_TYPES);
             workspace.dirty_inst_count = inst_limit;
-            workspace.dirty_local_count = local_limit;
+            workspace.dirty_local_count = match local_limit > prev_dirty_locals {
+                true -> local_limit,
+                false -> prev_dirty_locals
+            };
             workspace.dirty_type_count = type_limit;
             workspace.dirty_machine_count = count;
             let selected: bool8 = |place_uses|::mark_value_uses(
@@ -63,7 +67,7 @@ machine translate_program(
             );
             let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable workspace.callbacks, 0) {
                 true -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, workspace)
+                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, prev_dirty_locals, workspace)
             };
             let used_places: u64 = clamp_limit(workspace.input.structural_place_count, |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
             match used_places > workspace.dirty_place_count {
@@ -73,12 +77,25 @@ machine translate_program(
                 false -> {}
             };
             let bcount: u64 = workspace.input.boundary_machine_count;
-            transition {
-                status != |publisher|::CANONICAL_PUB_OK -> status,
-                bcount > workspace.boundaries.applications.length -> |publisher|::CANONICAL_PUB_CAPACITY,
-                !|call_arguments|::bind_requirements_with_boundaries(program, typed, numbering, @workspace.boundaries.applications[..bcount], @mutable workspace.input, @workspace.callers[..count]) ->
-                    |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-                _ -> |publisher|::CANONICAL_PUB_OK
+            transition status != |publisher|::CANONICAL_PUB_OK {
+                true -> status,
+                false -> {
+                    transition bcount > workspace.boundaries.applications.length {
+                        true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                        false ->
+                            match |call_arguments|::bind_requirements_with_boundaries(
+                                    program,
+                                    typed,
+                                    numbering,
+                                    @workspace.boundaries.applications[..bcount],
+                                    @mutable workspace.input,
+                                    @workspace.callers[..count]
+                                ) {
+                                true -> |publisher|::CANONICAL_PUB_OK,
+                                false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
+                            }
+                    }
+                }
             }
         }
     }
@@ -97,22 +114,113 @@ machine translate_program(
     machine reset_translation_scratch(
         workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
     ) {
-        |storage|::reset_ids(@mutable workspace.storage_types, workspace.dirty_type_count);
+        match workspace.dirty_type_count > 0u64 {
+            true -> |storage|::reset_ids(@mutable workspace.storage_types, workspace.dirty_type_count),
+            false -> {}
+        };
         let prev_insts: u64 = clamp_limit(workspace.dirty_inst_count, |lowered_ir|::MAX_LOWERED_INSTS);
-        |value_bindings|::reset_bindings(
-            @mutable workspace.value_places[..prev_insts],
-            @mutable workspace.val_remap[..prev_insts],
-            @mutable workspace.val_types[..prev_insts],
-            0
-        );
-        clear_bools(@mutable workspace.needs_value[..prev_insts], 0);
+        match prev_insts > 0u64 {
+            true -> {
+                match workspace.value_places_dirty {
+                    true -> {
+                        clear_inst_scratch_with_places(
+                            @mutable workspace.value_places[..prev_insts],
+                            @mutable workspace.val_remap[..prev_insts],
+                            @mutable workspace.val_types[..prev_insts],
+                            @mutable workspace.needs_value[..prev_insts],
+                            0u64
+                        );
+                        workspace.value_places_dirty = false;
+                    },
+                    false ->
+                        clear_inst_scratch_scalar(
+                            @mutable workspace.val_remap[..prev_insts],
+                            @mutable workspace.val_types[..prev_insts],
+                            @mutable workspace.needs_value[..prev_insts],
+                            0u64
+                        )
+                }
+            },
+            false -> {}
+        };
         let prev_places: u64 = clamp_limit(workspace.dirty_place_count, |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
-        clear_bools(@mutable workspace.changed_homes[..prev_places], 0);
+        match prev_places > 0u64 {
+            true -> clear_bools(@mutable workspace.changed_homes[..prev_places], 0),
+            false -> {}
+        };
         let prev_locals: u64 = clamp_limit(workspace.dirty_local_count, |lowered_ir|::MAX_LOWERED_LOCALS);
-        clear_u32s(@mutable workspace.last_storage_use[..prev_locals], 0);
+        match prev_locals > 0u64 {
+            true -> clear_u32s(@mutable workspace.last_storage_use[..prev_locals], 0),
+            false -> {}
+        };
         let prev_machines: u64 = clamp_limit(workspace.dirty_machine_count, |canonical_publish|::CANONICAL_MAX_MACHINES);
-        clear_callers(@mutable workspace.callers[..prev_machines], 0);
+        match prev_machines > 0u64 {
+            true -> clear_callers(@mutable workspace.callers[..prev_machines], 0),
+            false -> {}
+        };
         workspace.dirty_place_count = 0;
+
+        machine clear_inst_scratch_with_places(
+            places: @mutable [|projection|::Place],
+            remap: @mutable [u64],
+            value_types: @mutable [u16],
+            needed: @mutable [bool8],
+            index: u64
+        )
+            requires places.length == remap.length && places.length == value_types.length && places.length == needed.length && index <= places.length
+            terminates by places.length - index {
+            transition index < places.length {
+                true -> {
+                    places[index] = |projection|::Place { .. };
+                    remap[index] = 0u64;
+                    value_types[index] = 0u16;
+                    needed[index] = false;
+                    clear_inst_scratch_with_places(places, remap, value_types, needed, index + 1u64)
+                },
+                false -> {}
+            }
+        }
+
+        machine clear_inst_scratch_scalar(
+            remap: @mutable [u64],
+            value_types: @mutable [u16],
+            needed: @mutable [bool8],
+            index: u64
+        )
+            requires remap.length == value_types.length
+                && remap.length == needed.length
+                && remap.length <= |lowered_ir|::MAX_LOWERED_INSTS
+                && index <= remap.length
+            terminates by remap.length - index {
+            transition index + 3u64 < remap.length && index + 3u64 < value_types.length && index + 3u64 < needed.length {
+                true -> {
+                    remap[index] = 0u64;
+                    remap[index + 1u64] = 0u64;
+                    remap[index + 2u64] = 0u64;
+                    remap[index + 3u64] = 0u64;
+                    value_types[index] = 0u16;
+                    value_types[index + 1u64] = 0u16;
+                    value_types[index + 2u64] = 0u16;
+                    value_types[index + 3u64] = 0u16;
+                    needed[index] = false;
+                    needed[index + 1u64] = false;
+                    needed[index + 2u64] = false;
+                    needed[index + 3u64] = false;
+                    clear_inst_scratch_scalar(remap, value_types, needed, index + 4u64)
+                },
+                false -> {
+                    transition index < remap.length {
+                        true -> {
+                            remap[index] = 0u64;
+                            value_types[index] = 0u16;
+                            needed[index] = false;
+                            clear_inst_scratch_scalar(remap, value_types, needed, index + 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
 
         machine clear_bools(
             slots: @mutable [bool8],
@@ -178,6 +286,37 @@ public machine begin_local_bindings(
     )
 }
 
+machine begin_local_bindings_bounded(
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    first: u64,
+    count: u64,
+    dirty_high_water: u64
+) -> u64
+    requires first <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - first {
+    let end: u64 = first + count;
+    workspace.local_start = first;
+    workspace.local_end = end;
+    match first < dirty_high_water && count > 0u64 {
+        true -> {
+            let clear_end: u64 = match end <= dirty_high_water {
+                true -> end,
+                false -> dirty_high_water
+            };
+            |value_bindings|::reset_bindings(
+                @mutable workspace.local_places[first..clear_end],
+                @mutable workspace.local_val[first..clear_end],
+                @mutable workspace.local_types[first..clear_end],
+                0
+            );
+        },
+        false -> {}
+    };
+    match end > dirty_high_water {
+        true -> end,
+        false -> dirty_high_water
+    }
+}
+
 machine translate_machines(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
@@ -187,6 +326,7 @@ machine translate_machines(
     numbering: |machine_order|::Numbering,
     ordinal: u64,
     limit: u64,
+    local_high_water: u64,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> u8
     requires ordinal <= limit && limit <= |lowered_ir|::MAX_LOWERED_MACHINES && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
@@ -249,11 +389,12 @@ machine translate_machines(
                             let locals_valid: bool8 = local_start <= |lowered_ir|::MAX_LOWERED_LOCALS && local_count <= |lowered_ir|::MAX_LOWERED_LOCALS - local_start
                                 && param_start <= |lowered_ir|::MAX_LOWERED_LOCALS && param_count <= |lowered_ir|::MAX_LOWERED_LOCALS - param_start
                                 && (param_count == 0u64 || (param_start >= local_start && (param_start - local_start) <= local_count && param_count <= local_count - (param_start - local_start)));
+                            let next_local_hw: u64 = match locals_valid {
+                                true -> begin_local_bindings_bounded(workspace, local_start, local_count, local_high_water),
+                                false -> local_high_water
+                            };
                             let params_error: u8 = match locals_valid {
-                                true -> {
-                                    begin_local_bindings(workspace, local_start, local_count);
-                                    emit_params(resolved, typed, program, machine_slot, param_start, 0, param_count, first_param, first_storage, workspace)
-                                },
+                                true -> emit_params(resolved, typed, program, machine_slot, param_start, 0, param_count, first_param, first_storage, workspace),
                                 false -> |publisher|::CANONICAL_PUB_CAPACITY
                             };
                             let result_place: u64 = match shape.storage != 0 && params_error == |publisher|::CANONICAL_PUB_OK {
@@ -328,6 +469,7 @@ machine translate_machines(
                                                         next_edge_id: 1u64,
                                                         crash_mask: 0u8
                                                     };
+                                                    let initial_boundary_count: u64 = workspace.input.boundary_machine_count;
                                                     let final_state: |block_state|::MachineBlockState = |blocks|::translate_machine_blocks(
                                                         resolved,
                                                         typed,
@@ -421,7 +563,8 @@ machine translate_machines(
                                                             workspace.callers[ordinal] = |call_arguments|::Caller {
                                                                 first: initial_state.first_op,
                                                                 end: workspace.input.op_count,
-                                                                next_obligation: final_state.next_obligation_id
+                                                                next_obligation: final_state.next_obligation_id,
+                                                                has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
                                                             };
                                                             workspace.input.machine_count = machine_id;
                                                             translate_machines(
@@ -433,6 +576,7 @@ machine translate_machines(
                                                                 numbering,
                                                                 ordinal + 1u64,
                                                                 limit,
+                                                                next_local_hw,
                                                                 workspace
                                                             )
                                                         }
@@ -490,7 +634,7 @@ machine emit_params(
                     };
                     workspace.input.param_count = at + 1;
                     workspace.local_val[slot] = value;
-                    workspace.local_types[slot] = scalar;
+                    workspace.local_types[slot] = |value_bindings|::pack_scalar_type(scalar);
                     |publisher|::CANONICAL_PUB_OK
                 }
             };

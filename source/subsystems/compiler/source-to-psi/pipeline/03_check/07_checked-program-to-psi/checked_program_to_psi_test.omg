@@ -59,18 +59,6 @@ machine s07_make_publication(
     }
 }
 
-machine s07_make_name_pool(
-) -> |declarations|::NamePool
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |declarations|::name_pool_create() {
-        |declarations|::NamePoolCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |declarations|::NamePoolCreateOutcome::Ok { pool as owned } -> move owned
-    }
-}
-
 machine s07_set_pub_kind(
     pub_t: @mutable |declarations|::Publication,
     slot: u64,

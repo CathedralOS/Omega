@@ -43,17 +43,42 @@ machine proved_arithmetic(
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     slot: u64
 ) -> bool8
-    requires slot <= |lowered_ir|::MAX_LOWERED_INSTS
-    terminates by |lowered_ir|::MAX_LOWERED_INSTS - slot {
-    transition {
-        slot == program.inst_count as u64 -> true,
-        slot >= |lowered_ir|::MAX_LOWERED_INSTS -> false,
-        _ -> {
-            let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
-            transition {
-                |lowered_ir|::needs_exact_arithmetic_proof(instruction) && (slot >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, slot)) ->
-                    false,
-                _ -> proved_arithmetic(program, verdict, slot + 1)
+    requires slot <= |lowered_ir|::MAX_LOWERED_INSTS {
+    let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
+    let inst_count: u64 = program.inst_count as u64;
+    let limit: u64 = match inst_count <= |lowered_ir|::MAX_LOWERED_INSTS {
+        true -> inst_count,
+        false -> |lowered_ir|::MAX_LOWERED_INSTS
+    };
+    let scan_limit: u64 = match limit <= insts.length {
+        true -> limit,
+        false -> insts.length
+    };
+    transition slot > scan_limit {
+        true -> false,
+        false -> scan(insts, verdict, slot, scan_limit, limit == inst_count)
+    }
+
+    machine scan(
+        insts: @[|lowered_ir|::LoweredInst],
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        cursor: u64,
+        limit: u64,
+        within_capacity: bool8
+    ) -> bool8
+        requires cursor <= limit && limit <= insts.length
+        terminates by limit - cursor {
+        transition {
+            cursor == limit -> within_capacity,
+            insts[cursor].imm_u64 != 0u64 -> scan(insts, verdict, cursor + 1u64, limit, within_capacity),
+            _ -> {
+                let opcode: u8 = insts[cursor].op;
+                let exact_arith: bool8 = opcode == |lowered_ir|::OP_ADD || opcode == |lowered_ir|::OP_SUB || opcode == |lowered_ir|::OP_MUL || opcode == |lowered_ir|::OP_DIV
+                    || opcode == |lowered_ir|::OP_MOD || opcode == |lowered_ir|::OP_SHL || opcode == |lowered_ir|::OP_SHR;
+                transition exact_arith && (cursor >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, cursor)) {
+                    true -> false,
+                    false -> scan(insts, verdict, cursor + 1u64, limit, within_capacity)
+                }
             }
         }
     }
@@ -170,7 +195,7 @@ machine emit_integer_site(
             };
             workspace.input.op_count = target + 1;
             workspace.val_remap[slot] = state.next_value_id;
-            workspace.val_types[slot] = ty;
+            workspace.val_types[slot] = |value_bindings|::pack_scalar_type(ty);
             mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
                 state,
                 |block_state|::increment_u64_clamped(state.next_op_id),
@@ -290,7 +315,7 @@ machine emit_exact_cast(
                     };
                     workspace.input.op_count = target + 1;
                     workspace.val_remap[slot] = state.next_value_id;
-                    workspace.val_types[slot] = target_type;
+                    workspace.val_types[slot] = |value_bindings|::pack_scalar_type(target_type);
                     mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
                         state,
                         |block_state|::increment_u64_clamped(state.next_op_id),
@@ -435,7 +460,7 @@ machine emit_inequality(
                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 false -> {
                     workspace.val_remap[slot] = value;
-                    workspace.val_types[slot] = carrier;
+                    workspace.val_types[slot] = |value_bindings|::pack_scalar_type(carrier);
                     next
                 }
             }
@@ -521,7 +546,7 @@ public machine emit_logical(
             workspace.input.blocks.params[param] = |scalar_body|::ScalarValue { id: next.next_value_id, scalar_type: carrier };
             workspace.input.blocks.param_count = param + 1;
             workspace.val_remap[slot] = next.next_value_id;
-            workspace.val_types[slot] = carrier;
+            workspace.val_types[slot] = |value_bindings|::pack_scalar_type(carrier);
             next.next_value_id = next.next_value_id +| 1;
             next.next_edge_id = state.next_edge_id +| 2;
             next.segment_op = workspace.input.op_count;

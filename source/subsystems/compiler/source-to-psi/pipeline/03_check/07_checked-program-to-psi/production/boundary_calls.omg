@@ -600,7 +600,7 @@ public machine emit(
     result: |scalar|::ScalarValue,
     shape: |machine_results|::Shape,
     values: @[u64],
-    carriers: @[|scalar|::ScalarType],
+    carriers: @[u16],
     places: @[|projection|::Place],
     map: @|storage|::TypeMap,
     moves: @|checked_verdict|::SparseU32MoveTable,

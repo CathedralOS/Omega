@@ -5,6 +5,7 @@
 use production/values/returned_borrow.omg;
 use production/values/field_projection.omg as projection;
 use production/storage_types.omg as storage;
+use production/publication/values/value_bindings.omg;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
@@ -120,7 +121,7 @@ public machine read(
     block: u64,
     values: @mutable [|projection|::Place],
     remap: @[u64],
-    carriers: @[|scalar|::ScalarType],
+    carriers: @[u16],
     op: u64,
     value: u64,
     input: @mutable |codec|::CanonicalPublishInput
@@ -169,8 +170,10 @@ public machine read(
                                     let source: u32 = |ir|::insts_at(program, origin).type_id as u32;
                                     let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
                                     let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id as u32);
-                                    transition |storage|::fixed_integer(typed, source) && from.width == to.width && |scalar|::same_type(from, carriers[origin])
-                                            && publish(input, op, value, remap[origin], from, to) {
+                                    transition |storage|::fixed_integer(typed, source) && from.width == to.width && |scalar|::same_type(
+                                            from,
+                                            |value_bindings|::unpack_scalar_type(carriers[origin])
+                                        ) && publish(input, op, value, remap[origin], from, to) {
                                         true -> ReadResult { value: value +| 1, next_op: op +| 5, .. },
                                         false -> refused
                                     }

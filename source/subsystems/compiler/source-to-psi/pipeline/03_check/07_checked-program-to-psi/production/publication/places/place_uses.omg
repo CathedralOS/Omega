@@ -1,4 +1,5 @@
 use publish_canonical_psiart.omg as publisher;
+use production/publication/values/value_bindings.omg;
 use production/publication/structure/block_state.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;
@@ -108,132 +109,268 @@ machine mark_value_uses(
     index: u64,
     has_callback: bool8
 ) -> bool8
-    requires index <= |lowered_ir|::MAX_LOWERED_INSTS
-    terminates by |lowered_ir|::MAX_LOWERED_INSTS - index {
-    transition {
-        index >= |lowered_ir|::MAX_LOWERED_INSTS -> has_callback,
-        index >= (program.inst_count as u64) && index >= (program.arg_count as u64) && index >= (program.block_count as u64) -> has_callback,
-        _ -> {
-            match index < (program.arg_count as u64) && index < program.args.length {
-                true -> mark(needed, |lowered_ir|::args_at(program, index)),
-                false -> {}
-            };
-            match index < (program.inst_count as u64) {
-                true -> {
-                    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, index);
-                    match ((instruction.op == |lowered_ir|::OP_BORROW || instruction.op == |lowered_ir|::OP_COLLECTION_WINDOW || storage_query(instruction.op))
-                            && instruction.arg_a > 0 && instruction.arg_a as u64 <= index) {
-                        true -> {
-                            let source: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, (instruction.arg_a as u64) - 1);
-                            let base: u64 = source.arg_a as u64;
-                            match storage_query(instruction.op) {
-                                true -> {
-                                    mark(needed, instruction.arg_a);
-                                    match source.op == |lowered_ir|::OP_DEREF {
-                                        true -> mark(needed, source.arg_a),
-                                        false -> {}
-                                    };
-                                },
-                                false -> {}
-                            };
-                            match (source.op == |lowered_ir|::OP_LOAD_LOCAL) {
-                                true -> record_storage_use(last_storage_use, source.arg_a, (index + 1) as u32),
-                                false ->
-                                    match ((source.op == |lowered_ir|::OP_INDEX_READ || source.op == |lowered_ir|::OP_FIELD_READ) && base > 0
-                                            && base < instruction.arg_a as u64 && base <= program.insts.length) {
-                                        true -> {
-                                            let array: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, base - 1);
-                                            match array.op == |lowered_ir|::OP_LOAD_LOCAL {
-                                                true -> record_storage_use(last_storage_use, array.arg_a, (index + 1) as u32),
-                                                false -> {}
-                                            }
-                                        },
-                                        false -> {}
-                                    }
-                            }
-                        },
-                        false -> mark_other_instruction(resolved, typed, program, needed, last_storage_use, index, instruction)
+    requires index <= |lowered_ir|::MAX_LOWERED_INSTS {
+    let args: @[u32] = |lowered_ir|::args_slice(program);
+    let blocks: @[|lowered_ir|::LoweredBlock] = |lowered_ir|::blocks_slice(program);
+    let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
+    let arg_limit: u64 = min_three(program.arg_count as u64, args.length, |lowered_ir|::MAX_LOWERED_INSTS);
+    let block_limit: u64 = min_three(program.block_count as u64, blocks.length, |lowered_ir|::MAX_LOWERED_INSTS);
+    let inst_limit: u64 = min_three(program.inst_count as u64, insts.length, |lowered_ir|::MAX_LOWERED_INSTS);
+    match index < arg_limit {
+        true -> mark_args(args, needed, index, arg_limit),
+        false -> {}
+    };
+    match index < block_limit {
+        true -> mark_blocks(blocks, needed, index, block_limit),
+        false -> {}
+    };
+    match index < inst_limit {
+        true -> mark_insts(resolved, typed, insts, needed, last_storage_use, index, inst_limit, has_callback),
+        false -> has_callback
+    }
+
+    machine min_two(
+        left: u64,
+        right: u64
+    ) -> u64
+        ensures result <= left && result <= right {
+        match left <= right {
+            true -> left,
+            false -> right
+        }
+    }
+
+    machine min_three(
+        first: u64,
+        second: u64,
+        third: u64
+    ) -> u64
+        ensures result <= first && result <= second && result <= third {
+        min_two(min_two(first, second), third)
+    }
+
+    machine mark_args(
+        args: @[u32],
+        needed: @mutable [bool8],
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit && limit <= args.length
+        terminates by limit - cursor {
+        transition cursor < limit {
+            true -> {
+                mark(needed, args[cursor]);
+                mark_args(args, needed, cursor + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine mark_blocks(
+        blocks: @[|lowered_ir|::LoweredBlock],
+        needed: @mutable [bool8],
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit && limit <=
+        blocks.length
+        terminates by limit - cursor {
+        transition cursor < limit {
+            true -> {
+                let term_kind: u8 = blocks[cursor].terminator_kind;
+                match term_kind == |lowered_ir|::TERM_RETURN || term_kind == |lowered_ir|::TERM_JUMP {
+                    true -> mark(needed, blocks[cursor].term_val_a),
+                    false -> {}
+                };
+                mark_blocks(blocks, needed, cursor + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine mark_insts(
+        resolved: @|resolved_table|::Publication,
+        typed: @|typed_table|::LoweredTypes,
+        insts: @[|lowered_ir|::LoweredInst],
+        needed: @mutable [bool8],
+        last_storage_use: @mutable [u32],
+        cursor: u64,
+        limit: u64,
+        has_callback: bool8
+    ) -> bool8
+        requires cursor <= limit && limit <= insts.length && limit <= |lowered_ir|::MAX_LOWERED_INSTS
+        terminates by limit - cursor {
+        transition cursor >= limit {
+            true -> has_callback,
+            false -> {
+                let opcode: u8 = insts[cursor].op;
+                let selected: bool8 = opcode == |lowered_ir|::OP_MACHINE_VALUE;
+                _ = mark_opcode_use(resolved, typed, insts, needed, last_storage_use, cursor, opcode);
+                mark_insts(resolved, typed, insts, needed, last_storage_use, cursor + 1u64, limit, has_callback || selected)
+            }
+        }
+    }
+
+    machine mark_opcode_use(
+        resolved: @|resolved_table|::Publication,
+        typed: @|typed_table|::LoweredTypes,
+        insts: @[|lowered_ir|::LoweredInst],
+        needed: @mutable [bool8],
+        last_storage_use: @mutable [u32],
+        cursor: u64,
+        opcode: u8
+    ) -> bool8
+        requires cursor < insts.length && cursor < |lowered_ir|::MAX_LOWERED_INSTS {
+        match opcode {
+            |lowered_ir|::OP_BORROW -> {
+                mark_borrow_or_query(insts, needed, last_storage_use, cursor, opcode);
+                true
+            },
+            |lowered_ir|::OP_COLLECTION_WINDOW -> {
+                mark_borrow_or_query(insts, needed, last_storage_use, cursor, opcode);
+                true
+            },
+            |lowered_ir|::OP_STORAGE_ALIGNMENT -> {
+                mark_borrow_or_query(insts, needed, last_storage_use, cursor, opcode);
+                true
+            },
+            |lowered_ir|::OP_STORAGE_ADDRESS -> {
+                mark_borrow_or_query(insts, needed, last_storage_use, cursor, opcode);
+                true
+            },
+            |lowered_ir|::OP_DEREF -> {
+                mark(needed, insts[cursor].arg_a);
+                true
+            },
+            |lowered_ir|::OP_CAST -> {
+                match |projection|::nominal(@typed.pool, insts[cursor].type_id as u32) {
+                    true -> mark(needed, insts[cursor].arg_a),
+                    false -> {}
+                };
+                true
+            },
+            |lowered_ir|::OP_CASE_TEST -> {
+                match copyable_array_case_subject(resolved, typed, insts, cursor, insts[cursor]) {
+                    true -> mark(needed, insts[cursor].arg_a),
+                    false -> {}
+                };
+                true
+            },
+            |lowered_ir|::OP_STORE_LOCAL -> {
+                mark(needed, insts[cursor].arg_b);
+                true
+            },
+            |lowered_ir|::OP_FIELD_WRITE -> {
+                mark(needed, insts[cursor].arg_b);
+                true
+            },
+            |lowered_ir|::OP_INDEX_WRITE -> {
+                mark_index_write(insts, needed, last_storage_use, cursor);
+                true
+            },
+            _ -> false
+        }
+    }
+
+    machine mark_borrow_or_query(
+        insts: @[|lowered_ir|::LoweredInst],
+        needed: @mutable [bool8],
+        last_storage_use: @mutable [u32],
+        cursor: u64,
+        opcode: u8
+    )
+        requires cursor < insts.length && cursor < |lowered_ir|::MAX_LOWERED_INSTS {
+        let arg_a: u32 = insts[cursor].arg_a;
+        let arg_id: u64 = arg_a as u64;
+        let source_slot: u64 = arg_id -| 1u64;
+        transition arg_id > 0u64 && arg_id <= cursor && source_slot < insts.length {
+            true -> {
+                let source: |lowered_ir|::LoweredInst = insts[source_slot];
+                let base: u64 = source.arg_a as u64;
+                let base_slot: u64 = base -| 1u64;
+                match storage_query(opcode) {
+                    true -> {
+                        mark(needed, arg_a);
+                        match source.op == |lowered_ir|::OP_DEREF {
+                            true -> mark(needed, source.arg_a),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                transition source.op == |lowered_ir|::OP_LOAD_LOCAL {
+                    true -> record_storage_use(last_storage_use, source.arg_a, (cursor + 1u64) as u32),
+                    false -> {
+                        transition (source.op == |lowered_ir|::OP_INDEX_READ || source.op == |lowered_ir|::OP_FIELD_READ) && base > 0u64 && base < arg_id
+                                && base_slot < insts.length {
+                            true -> {
+                                let array: |lowered_ir|::LoweredInst = insts[base_slot];
+                                match array.op == |lowered_ir|::OP_LOAD_LOCAL {
+                                    true -> record_storage_use(last_storage_use, array.arg_a, (cursor + 1u64) as u32),
+                                    false -> {}
+                                }
+                            },
+                            false -> {}
+                        }
                     }
-                },
-                false -> {}
-            };
-            match index < (program.block_count as u64) && index < program.blocks.length && (|lowered_ir|::blocks_at(program, index).terminator_kind == |lowered_ir|::TERM_RETURN
-                    || |lowered_ir|::blocks_at(program, index).terminator_kind == |lowered_ir|::TERM_JUMP) {
-                true -> mark(needed, |lowered_ir|::blocks_at(program, index).term_val_a),
-                false -> {}
-            };
-            let selected: bool8 = index < program.inst_count as u64 && |lowered_ir|::insts_at(program, index).op == |lowered_ir|::OP_MACHINE_VALUE;
-            mark_value_uses(resolved, typed, program, needed, last_storage_use, index + 1, has_callback || selected)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine mark_index_write(
+        insts: @[|lowered_ir|::LoweredInst],
+        needed: @mutable [bool8],
+        last_storage_use: @mutable [u32],
+        cursor: u64
+    )
+        requires cursor < insts.length && cursor < |lowered_ir|::MAX_LOWERED_INSTS {
+        let instruction: |lowered_ir|::LoweredInst = insts[cursor];
+        match instruction.imm_u64 <= 4294967295u64 {
+            true -> mark(needed, instruction.imm_u64 as u32),
+            false -> {}
+        };
+        let source_id: u64 = instruction.arg_a as u64;
+        let source_slot: u64 = source_id -| 1u64;
+        transition source_id > 0u64 && source_id <= cursor && source_slot < insts.length {
+            true -> {
+                let source: |lowered_ir|::LoweredInst = insts[source_slot];
+                match source.op == |lowered_ir|::OP_LOAD_LOCAL {
+                    true -> record_storage_use(last_storage_use, source.arg_a, (cursor + 1u64) as u32),
+                    false -> {}
+                }
+            },
+            false -> {}
         }
     }
 
     machine copyable_array_case_subject(
         resolved: @|resolved_table|::Publication,
         typed: @|typed_table|::LoweredTypes,
-        program: @|lowered_ir|::LoweredProgram,
+        insts: @[|lowered_ir|::LoweredInst],
         index: u64,
         instruction: |lowered_ir|::LoweredInst
     ) -> bool8
         requires index < |lowered_ir|::MAX_LOWERED_INSTS {
         let subject_id: u64 = instruction.arg_a as u64;
-        transition instruction.op == |lowered_ir|::OP_CASE_TEST && subject_id > 0u64 && subject_id <= index && subject_id <= program.insts.length {
+        transition instruction.op == |lowered_ir|::OP_CASE_TEST && subject_id > 0u64 && subject_id <= index && subject_id <= insts.length {
             false -> false,
             true -> {
-                let subject: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, subject_id - 1u64);
+                let subject: |lowered_ir|::LoweredInst = insts[subject_id - 1u64];
                 let source_id: u64 = subject.arg_a as u64;
                 let element_type: u32 = subject.type_id as u32;
-                transition subject.op == |lowered_ir|::OP_INDEX_READ && source_id > 0u64 && source_id < subject_id && source_id <= program.insts.length
+                transition subject.op == |lowered_ir|::OP_INDEX_READ && source_id > 0u64 && source_id < subject_id && source_id <= insts.length
                         && |projection|::nominal(@typed.pool, element_type) {
                     false -> false,
                     true -> {
-                        let collection: u32 = |typed_table|::reference_carrier(@typed.pool, |lowered_ir|::insts_at(program, source_id - 1u64).type_id as u32);
+                        let collection: u32 = |typed_table|::reference_carrier(@typed.pool, insts[source_id - 1u64].type_id as u32);
                         let owner: u64 = |typed_table|::type_data_a(@typed.pool, element_type) as u64;
                         |typed_table|::type_kind(@typed.pool, collection) == |typed_table|::TY_KIND_ARRAY && owner > 0u64 && owner <= resolved.multiplicity.length
                             && |resolved_table|::multiplicity_at(resolved, owner - 1u64) == |semantics|::MULTIPLICITY_UNRESTRICTED
                     }
                 }
             }
-        }
-    }
-
-    machine mark_other_instruction(
-        resolved: @|resolved_table|::Publication,
-        typed: @|typed_table|::LoweredTypes,
-        program: @|lowered_ir|::LoweredProgram,
-        needed: @mutable [bool8],
-        last_storage_use: @mutable [u32],
-        index: u64,
-        instruction: |lowered_ir|::LoweredInst
-    )
-        requires index < |lowered_ir|::MAX_LOWERED_INSTS {
-        let is_nominal_cast: bool8 = instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(@typed.pool, instruction.type_id as u32);
-        let is_array_case_subject: bool8 = copyable_array_case_subject(resolved, typed, program, index, instruction);
-        match instruction.op == |lowered_ir|::OP_DEREF || is_nominal_cast || is_array_case_subject {
-            true -> mark(needed, instruction.arg_a),
-            false ->
-                match instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE {
-                    true -> mark(needed, instruction.arg_b),
-                    false ->
-                        match instruction.op == |lowered_ir|::OP_INDEX_WRITE {
-                            true -> {
-                                match instruction.imm_u64 <= 4294967295 {
-                                    true -> mark(needed, instruction.imm_u64 as u32),
-                                    false -> {}
-                                };
-                                match instruction.arg_a > 0 && instruction.arg_a as u64 <= index && (instruction.arg_a as u64) - 1 < program.insts.length {
-                                    true -> {
-                                        let source: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, (instruction.arg_a as u64) - 1);
-                                        match source.op == |lowered_ir|::OP_LOAD_LOCAL {
-                                            true -> record_storage_use(last_storage_use, source.arg_a, (index + 1) as u32),
-                                            false -> {}
-                                        }
-                                    },
-                                    false -> {}
-                                }
-                            },
-                            false -> {}
-                        }
-                }
         }
     }
 
@@ -353,7 +490,8 @@ machine element_value(
     let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id as u32);
     transition {
         id == 0 || id > slot || id > program.insts.length || id > workspace.val_remap.length || id > workspace.val_types.length -> 0,
-        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || !|scalar_body|::same_type(scalar, workspace.val_types[id - 1]) -> 0,
+        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || !|scalar_body|::same_type(scalar, |value_bindings|::unpack_scalar_type(workspace.val_types[id - 1])) ->
+            0,
         _ -> workspace.val_remap[id - 1]
     }
 }

@@ -14,7 +14,7 @@ use {psi_artifact_codec}/publication/providers/provider_surface.omg as surface;
 
 public data Workspace {
     // Selection index to published boundary ID, zero for uncalled selections.
-    boundaries: [u32; |symbols|::MAX_SYMBOLS];
+    boundaries: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
     declaration: |surface|::Declaration;
     encoded: [u8; |codec|::CANONICAL_MAX_NAMES];
 }

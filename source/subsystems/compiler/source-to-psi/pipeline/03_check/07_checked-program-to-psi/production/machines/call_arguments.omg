@@ -1,4 +1,5 @@
 // Checked signatures select the lanes. Never recover argument types from wire widths.
+use production/publication/values/value_bindings.omg;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use production/machines/machine_order.omg;
@@ -56,7 +57,7 @@ public machine append(
     typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     values: @[u64],
-    carriers: @[|scalar|::ScalarType],
+    carriers: @[u16],
     places: @[|projection|::Place],
     moves: @|checked_verdict|::SparseU32MoveTable,
     input: @mutable |codec|::CanonicalPublishInput,
@@ -89,7 +90,8 @@ public machine append(
                     append(typed, program, values, carriers, places, moves, input, rows, index + 1),
                 !|types|::accepts_call_argument(typed, ty, |ir|::insts_at(program, slot).type_id as u32) -> false,
                 declare && (!|codec|::has_room(input, order, input.boundary_param_order.length) || order >= input.boundary_param_order.length) -> false,
-                primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
+                primitive && (!|scalar|::same_type(carrier, |value_bindings|::unpack_scalar_type(carriers[slot])) || !scalar_argument(carrier, values[slot], declare, input)) ->
+                    false,
                 !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < |checked_verdict|::MAX_CHECKED_VALUES && (|checked_verdict|::moved_into_argument_in(moves, slot) as u64) == source +| 1, input) ->
                     false,
                 _ -> {
@@ -294,7 +296,7 @@ public machine direct(
     result: |scalar|::ScalarValue,
     storage_id: u64,
     values: @[u64],
-    carriers: @[|scalar|::ScalarType],
+    carriers: @[u16],
     places: @[|projection|::Place],
     moves: @|checked_verdict|::SparseU32MoveTable,
     input: @mutable |codec|::CanonicalPublishInput
@@ -339,6 +341,7 @@ public data Caller [copy] {
     first: u64;
     end: u64;
     next_obligation: u64;
+    has_calls: bool8;
 }
 
 public machine bind_requirements(
@@ -450,7 +453,7 @@ machine bind_requirements_inner(
                 let caller: Caller = callers[index];
                 transition {
                     caller.first > caller.end || caller.end > input.op_count || caller.end > input.ops.length || caller.next_obligation == 0 -> false,
-                    !operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, caller.first, caller.end, caller.next_obligation) ->
+                    caller.has_calls && !operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, caller.first, caller.end, caller.next_obligation) ->
                         false,
                     _ -> bodies(selections, boundary_apps, boundary_app_count, numbering, applications, input, callers, index + 1)
                 }
@@ -474,45 +477,51 @@ machine bind_requirements_inner(
         transition slot == end {
             true -> true,
             false -> {
-                let operation: |scalar|::ScalarOperation = input.ops[slot];
-                let direct_id: u64 = |codec|::direct_call_callee(input, operation);
-                let boundary_id: u64 = match direct_id == 0u64 && operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count
-                        && operation.constant < input.struct_ops.length && input.struct_ops[operation.constant].op_tag == |wire|::OP_BOUNDARY_CALL {
-                    true -> input.struct_ops[operation.constant].id_a,
-                    false -> 0u64
-                };
-                let id: u64 = match direct_id != 0u64 {
-                    true -> direct_id,
-                    false -> boundary_callee(selections, boundary_apps, boundary_app_count, numbering, applications, boundary_id)
-                };
-                transition {
-                    id == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
-                    id > input.machine_count || id > input.machines.length || input.machines[id - 1].id != id -> false,
-                    _ -> {
-                        // Scalar calls read the callee's crash mask at encoding time.
-                        // Structural calls store it on the call, even if the callee
-                        // has no requirements. Boundary calls have their own contract.
-                        match direct_id != 0 && operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_ops.length {
-                            true -> {
-                                input.struct_ops[operation.constant].sub_tag = input.machines[id - 1].promises.crash_mask;
-                            },
-                            false -> {}
+                let op_kind: u8 = input.ops[slot].kind;
+                transition op_kind != |scalar|::SCALAR_CALL && op_kind != |scalar|::UNIT_CALL && op_kind != |codec|::OP_STRUCTURAL_DISPATCH {
+                    true -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
+                    false -> {
+                        let operation: |scalar|::ScalarOperation = input.ops[slot];
+                        let direct_id: u64 = |codec|::direct_call_callee(input, operation);
+                        let boundary_id: u64 = match direct_id == 0u64 && op_kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count
+                                && operation.constant < input.struct_ops.length && input.struct_ops[operation.constant].op_tag == |wire|::OP_BOUNDARY_CALL {
+                            true -> input.struct_ops[operation.constant].id_a,
+                            false -> 0u64
                         };
-                        let req_first: u32 = input.machines[id - 1].first_contract_require;
-                        let req_count: u32 = input.machines[id - 1].contract_require_count;
-                        let count: u64 = req_count as u64;
-                        match boundary_id != 0u64 && count != 0u64 && boundary_id <= input.boundary_machine_count && boundary_id <= input.boundary_machines.length {
-                            true -> {
-                                input.boundary_machines[boundary_id - 1].scalar_require_first = req_first;
-                                input.boundary_machines[boundary_id - 1].scalar_require_count = req_count;
-                            },
-                            false -> {}
+                        let id: u64 = match direct_id != 0u64 {
+                            true -> direct_id,
+                            false -> boundary_callee(selections, boundary_apps, boundary_app_count, numbering, applications, boundary_id)
                         };
                         transition {
-                            count == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
-                            count > 18446744073709551615u64 - next -> false,
-                            !attach(input, slot, operation, next, count) -> false,
-                            _ -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next + count)
+                            id == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
+                            id > input.machine_count || id > input.machines.length || input.machines[id - 1].id != id -> false,
+                            _ -> {
+                                // Scalar calls read the callee's crash mask at encoding time.
+                                // Structural calls store it on the call, even if the callee
+                                // has no requirements. Boundary calls have their own contract.
+                                match direct_id != 0 && op_kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_ops.length {
+                                    true -> {
+                                        input.struct_ops[operation.constant].sub_tag = input.machines[id - 1].promises.crash_mask;
+                                    },
+                                    false -> {}
+                                };
+                                let req_first: u32 = input.machines[id - 1].first_contract_require;
+                                let req_count: u32 = input.machines[id - 1].contract_require_count;
+                                let count: u64 = req_count as u64;
+                                match boundary_id != 0u64 && count != 0u64 && boundary_id <= input.boundary_machine_count && boundary_id <= input.boundary_machines.length {
+                                    true -> {
+                                        input.boundary_machines[boundary_id - 1].scalar_require_first = req_first;
+                                        input.boundary_machines[boundary_id - 1].scalar_require_count = req_count;
+                                    },
+                                    false -> {}
+                                };
+                                transition {
+                                    count == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
+                                    count > 18446744073709551615u64 - next -> false,
+                                    !attach(input, slot, operation, next, count) -> false,
+                                    _ -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next + count)
+                                }
+                            }
                         }
                     }
                 }

@@ -1,3 +1,4 @@
+use production/publication/values/value_bindings.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/structure/block_state.omg;
 use production/publication/places/place_uses.omg;
@@ -90,7 +91,7 @@ machine scalar_home(
         base.op != |lowered_ir|::OP_LOAD_LOCAL && base.op != |lowered_ir|::OP_PARAM -> invalid,
         base.arg_a == 0 || local < first || local - first >= count || local >= program.locals.length || local >= program.local_count as u64 || local >= workspace.local_places.length || local >= workspace.local_val.length ->
             invalid,
-        |lowered_ir|::locals_at(program, local).type_id != ty || base.type_id != ty || value == 0 || !|scalar_body|::same_type(carrier, workspace.val_types[source - 1]) ->
+        |lowered_ir|::locals_at(program, local).type_id != ty || base.type_id != ty || value == 0 || !|scalar_body|::same_type(carrier, |value_bindings|::unpack_scalar_type(workspace.val_types[source - 1])) ->
             invalid,
         access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_OWNED && !|lowered_ir|::locals_at(program, local).is_mutable -> invalid,
         _ -> {
@@ -165,7 +166,7 @@ machine read_scalar_home(
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             workspace.val_remap[slot] = state.next_value_id;
-            workspace.val_types[slot] = carrier;
+            workspace.val_types[slot] = |value_bindings|::pack_scalar_type(carrier);
             |block_state|::block_state_with_op_and_value(state, state.next_op_id +| 1, state.next_value_id +| 1)
         }
     }

@@ -84,7 +84,7 @@ machine emit_selected_element(
                                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                 _ -> {
                                     workspace.val_remap[slot] = result.id;
-                                    workspace.val_types[slot] = result.scalar_type;
+                                    workspace.val_types[slot] = |value_bindings|::pack_scalar_type(result.scalar_type);
                                     // An immediately following loan selects the same cell,
                                     // including the checked selector and its obligation.
                                     match path.count == 1 && segment < workspace.input.path_segs.length && |place_uses|::writable_record_root(
@@ -163,7 +163,7 @@ machine emit_array_access(
             };
             let fixed: bool8 = index.op == |lowered_ir|::OP_CONST_UINT || index.op == |lowered_ir|::OP_CONST_INT || index.op == |lowered_ir|::OP_CONST_INTEGER128;
             let selector: u64 = workspace.val_remap[right - 1];
-            let ty: |scalar_body|::ScalarType = workspace.val_types[right - 1];
+            let ty: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(workspace.val_types[right - 1]);
             let fact: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, selector, @workspace.input, @workspace.changed_homes[..], state.first_op);
             let path: |canonical_publish|::ArrayIndex = match fixed {
                 true -> |canonical_publish|::ArrayIndex::Fixed { offset: index.imm_u64 },
@@ -365,7 +365,7 @@ machine emit_measured_scalar(
             };
             workspace.input.op_count = target + 1;
             workspace.val_remap[slot] = result.id;
-            workspace.val_types[slot] = result.scalar_type;
+            workspace.val_types[slot] = |value_bindings|::pack_scalar_type(result.scalar_type);
             |block_state|::block_state_with_op_and_value(
                 state,
                 |block_state|::increment_u64_clamped(state.next_op_id),
