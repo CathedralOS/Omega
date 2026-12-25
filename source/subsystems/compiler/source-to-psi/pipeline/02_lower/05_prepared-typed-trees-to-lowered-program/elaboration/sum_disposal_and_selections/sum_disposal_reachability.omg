@@ -244,6 +244,39 @@ public machine propagate_case_cleanup_types_csr(
         }
     }
 
+    machine count_array_degree(
+        decl: StructuralTypeSummary,
+        type_count: u64,
+        deg: @mutable [u64],
+        after_fields: u64,
+        cap: u64
+    ) -> u64
+        requires type_count <= deg.length {
+        match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.array_element_type != 0u32 && after_fields <= cap {
+            false -> after_fields,
+            true -> {
+                let elem_slot: u64 = (decl.array_element_type - 1u32) as u64;
+                match elem_slot < type_count {
+                    false -> after_fields,
+                    true -> {
+                        let cur_d: u64 = deg[elem_slot];
+                        match cur_d < cap && after_fields < cap {
+                            true -> {
+                                deg[elem_slot] = cur_d + 1u64;
+                                after_fields + 1u64
+                            },
+                            false ->
+                                match cap < 18446744073709551615u64 {
+                                    true -> cap + 1u64,
+                                    false -> cap
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine count_reverse_degrees(
         ts: @[StructuralTypeSummary],
         fs: @[StructuralFieldEdge],
@@ -263,29 +296,7 @@ public machine propagate_case_cleanup_types_csr(
                     false -> {
                         let decl: StructuralTypeSummary = ts[parent_slot];
                         let after_fields: u64 = count_field_degrees(fs, ts.length, deg, decl.field_start as u64, decl.field_count as u64, total, cap);
-                        let after_array: u64 = match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.array_element_type != 0u32 && after_fields <= cap {
-                            false -> after_fields,
-                            true -> {
-                                let elem_slot: u64 = (decl.array_element_type - 1u32) as u64;
-                                match elem_slot < ts.length {
-                                    false -> after_fields,
-                                    true -> {
-                                        let cur_d: u64 = deg[elem_slot];
-                                        match cur_d < cap && after_fields < cap {
-                                            true -> {
-                                                deg[elem_slot] = cur_d + 1u64;
-                                                after_fields + 1u64
-                                            },
-                                            false ->
-                                                match cap < 18446744073709551615u64 {
-                                                    true -> cap + 1u64,
-                                                    false -> cap
-                                                }
-                                        }
-                                    }
-                                }
-                            }
-                        };
+                        let after_array: u64 = count_array_degree(decl, ts.length, deg, after_fields, cap);
                         count_reverse_degrees(ts, fs, flags, deg, parent_slot + 1u64, after_array, cap)
                     }
                 }
