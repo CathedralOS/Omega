@@ -503,32 +503,7 @@ impl<'a> ImmediateConstants<'a> {
         operation: &legalized_operations::LegalizedScalarInstruction,
         architecture: target::Architecture,
     ) -> Option<FoldedBitwiseAndMask<'a>> {
-        let LegalizedScalarInstructionKind::BitwiseAnd { left, right } = operation.kind else {
-            return None;
-        };
-        let result = operation.result?;
-        fixed_integer_word(result.scalar_type)?;
-        for (constant_value, other) in [(right, left), (left, right)] {
-            let Some(entry) = self.entry(constant_value) else {
-                continue;
-            };
-            if entry.scalar_type != result.scalar_type {
-                continue;
-            }
-            let Some(mask) = decode_integer_constant_bits(entry.constant) else {
-                continue;
-            };
-            let Some(width) = bitwise_and_mask_width(mask, architecture) else {
-                continue;
-            };
-            return Some(FoldedBitwiseAndMask {
-                other,
-                constant: constant_value,
-                width,
-                folded_constant: entry.folded_for(operation.operation),
-            });
-        }
-        None
+        match_bitwise_and_mask(operation, &self.constants, architecture)
     }
 
     fn bitwise_logical_immediate(
@@ -536,47 +511,7 @@ impl<'a> ImmediateConstants<'a> {
         operation: &legalized_operations::LegalizedScalarInstruction,
         architecture: target::Architecture,
     ) -> Option<FoldedBitwiseLogicalImmediate<'a>> {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-        )]
-        let (left, right, make_kind): (_, _, fn(u64) -> SelectedInstructionKind) = match operation
-            .kind
-        {
-            LegalizedScalarInstructionKind::BitwiseAnd { left, right } => (left, right, |mask| {
-                SelectedInstructionKind::BitwiseAndI64Immediate { mask }
-            }),
-            LegalizedScalarInstructionKind::BitwiseOr { left, right } => (left, right, |mask| {
-                SelectedInstructionKind::BitwiseOrI64Immediate { mask }
-            }),
-            LegalizedScalarInstructionKind::BitwiseXor { left, right } => (left, right, |mask| {
-                SelectedInstructionKind::BitwiseXorI64Immediate { mask }
-            }),
-            _ => return None,
-        };
-        let result = operation.result?;
-        fixed_integer_word(result.scalar_type)?;
-        for (constant_value, other) in [(right, left), (left, right)] {
-            let Some(entry) = self.entry(constant_value) else {
-                continue;
-            };
-            if entry.scalar_type != result.scalar_type {
-                continue;
-            }
-            let Some(mask) = decode_integer_constant_bits(entry.constant) else {
-                continue;
-            };
-            if !bitwise_logical_immediate_supported(mask, architecture) {
-                continue;
-            }
-            return Some(FoldedBitwiseLogicalImmediate {
-                other,
-                constant: constant_value,
-                kind: make_kind(mask),
-                folded_constant: entry.folded_for(operation.operation),
-            });
-        }
-        None
+        match_bitwise_logical_immediate(operation, &self.constants, architecture)
     }
 
     fn shift_immediate(
@@ -1070,62 +1005,113 @@ fn selected_constant_for(
     {
         return Some(constant);
     }
+    if let Some(folded) = match_bitwise_and_mask(instruction, constants, capabilities.architecture)
+    {
+        return Some(folded.constant);
+    }
+    if let Some(folded) =
+        match_bitwise_logical_immediate(instruction, constants, capabilities.architecture)
+    {
+        return Some(folded.constant);
+    }
     let result = instruction.result?;
     let value_integer = fixed_integer_word(result.scalar_type)?;
-    let lookup = |value: semantic_vocabulary::ValueId| constants.get(value);
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
     match instruction.kind {
-        LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
-            for candidate in [right, left] {
-                let Some(entry) = lookup(candidate) else {
-                    continue;
-                };
-                if entry.scalar_type != result.scalar_type {
-                    continue;
-                }
-                let Some(mask) = decode_integer_constant_bits(entry.constant) else {
-                    continue;
-                };
-                if bitwise_and_mask_width(mask, capabilities.architecture).is_some()
-                    || bitwise_logical_immediate_supported(mask, capabilities.architecture)
-                {
-                    return Some(candidate);
-                }
-            }
-            None
-        }
-        LegalizedScalarInstructionKind::BitwiseOr { left, right }
-        | LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
-            for candidate in [right, left] {
-                let Some(entry) = lookup(candidate) else {
-                    continue;
-                };
-                if entry.scalar_type != result.scalar_type {
-                    continue;
-                }
-                let Some(mask) = decode_integer_constant_bits(entry.constant) else {
-                    continue;
-                };
-                if bitwise_logical_immediate_supported(mask, capabilities.architecture) {
-                    return Some(candidate);
-                }
-            }
-            None
-        }
         LegalizedScalarInstructionKind::WrappingShiftLeft { count, .. }
         | LegalizedScalarInstructionKind::WrappingShiftRight { count, .. }
         | LegalizedScalarInstructionKind::ExactShiftLeft { count, .. }
         | LegalizedScalarInstructionKind::ExactShiftRight { count, .. } => {
-            let entry = lookup(count)?;
+            let entry = constants.get(count)?;
             fixed_integer_word(entry.scalar_type)?;
             decode_shift_constant(&instruction.kind, value_integer.bits(), entry.constant)?;
             Some(count)
         }
         _ => None,
     }
+}
+
+fn match_bitwise_and_mask<'a>(
+    operation: &legalized_operations::LegalizedScalarInstruction,
+    constants: &ConstantTable<'a>,
+    architecture: target::Architecture,
+) -> Option<FoldedBitwiseAndMask<'a>> {
+    let LegalizedScalarInstructionKind::BitwiseAnd { left, right } = operation.kind else {
+        return None;
+    };
+    let result = operation.result?;
+    fixed_integer_word(result.scalar_type)?;
+    for (constant_value, other) in [(right, left), (left, right)] {
+        let Some(entry) = constants.get(constant_value) else {
+            continue;
+        };
+        if entry.scalar_type != result.scalar_type {
+            continue;
+        }
+        let Some(mask) = decode_integer_constant_bits(entry.constant) else {
+            continue;
+        };
+        let Some(width) = bitwise_and_mask_width(mask, architecture) else {
+            continue;
+        };
+        return Some(FoldedBitwiseAndMask {
+            other,
+            constant: constant_value,
+            width,
+            folded_constant: entry.folded_for(operation.operation),
+        });
+    }
+    None
+}
+
+fn match_bitwise_logical_immediate<'a>(
+    operation: &legalized_operations::LegalizedScalarInstruction,
+    constants: &ConstantTable<'a>,
+    architecture: target::Architecture,
+) -> Option<FoldedBitwiseLogicalImmediate<'a>> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
+    let (left, right, make_kind): (_, _, fn(u64) -> SelectedInstructionKind) = match operation.kind
+    {
+        LegalizedScalarInstructionKind::BitwiseAnd { left, right } => (left, right, |mask| {
+            SelectedInstructionKind::BitwiseAndI64Immediate { mask }
+        }),
+        LegalizedScalarInstructionKind::BitwiseOr { left, right } => (left, right, |mask| {
+            SelectedInstructionKind::BitwiseOrI64Immediate { mask }
+        }),
+        LegalizedScalarInstructionKind::BitwiseXor { left, right } => (left, right, |mask| {
+            SelectedInstructionKind::BitwiseXorI64Immediate { mask }
+        }),
+        _ => return None,
+    };
+    let result = operation.result?;
+    fixed_integer_word(result.scalar_type)?;
+    for (constant_value, other) in [(right, left), (left, right)] {
+        let Some(entry) = constants.get(constant_value) else {
+            continue;
+        };
+        if entry.scalar_type != result.scalar_type {
+            continue;
+        }
+        let Some(mask) = decode_integer_constant_bits(entry.constant) else {
+            continue;
+        };
+        if !bitwise_logical_immediate_supported(mask, architecture) {
+            continue;
+        }
+        return Some(FoldedBitwiseLogicalImmediate {
+            other,
+            constant: constant_value,
+            kind: make_kind(mask),
+            folded_constant: entry.folded_for(operation.operation),
+        });
+    }
+    None
 }
 
 pub(crate) fn visit_path_runtime_indices(

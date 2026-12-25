@@ -5385,7 +5385,7 @@ fn forward_fixed_views_preserves_foreign_call_defining_copy_and_early_clobber() 
                         stack: target_vocabulary::NativeBindingStack::Hosted,
                         locator,
                         receipt: [1; 32],
-                        requirement_identity: "TestForeign::copy".to_owned(),
+                        requirement_identity: "TestForeign::copy".into(),
                     },
                 },
                 scalar_arguments: Vec::new(),

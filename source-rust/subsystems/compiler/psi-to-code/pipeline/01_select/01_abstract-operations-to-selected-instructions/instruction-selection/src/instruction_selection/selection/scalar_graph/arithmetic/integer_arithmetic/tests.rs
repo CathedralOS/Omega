@@ -4265,3 +4265,100 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
         "constant serving as branch-suffix BooleanGuard operand must not be folded away"
     );
 }
+
+#[test]
+fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
+    let u32_ty = semantic_vocabulary::ClosedScalarType::Integer(
+        semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+    );
+    let b1 = BlockId::new(1).unwrap();
+    let v_left = ValueId::new(1).unwrap();
+    let v_right = ValueId::new(2).unwrap();
+    let v_res = ValueId::new(3).unwrap();
+
+    let u32_call_plan = calling_conventions::evaluate_call_plan(
+        calling_conventions::CallingPolicy::native_for_target(target::NativeTarget::macos_arm64()),
+        &calling_conventions::CallSignature {
+            parameters: Vec::new(),
+            result: Some(calling_conventions::ValueShape::integer(4, 4)),
+        },
+    )
+    .unwrap();
+
+    for (architecture, right_mask) in [
+        (target::Architecture::Aarch64, 0xFFFF_FFFEu128),
+        (target::Architecture::X86_64, 0x7FFF_FFFEu128),
+    ] {
+        let func = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: u32_call_plan.clone(),
+            structural: None,
+            parameters: Vec::new(),
+            entry_block: b1,
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: std::sync::Arc::new([]),
+                instructions: vec![
+                    inst(
+                        1,
+                        Some(def(1, u32_ty)),
+                        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
+                    ),
+                    inst(
+                        2,
+                        Some(def(2, u32_ty)),
+                        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(
+                            right_mask,
+                        )),
+                    ),
+                    inst(
+                        3,
+                        Some(def(3, u32_ty)),
+                        LegalizedScalarInstructionKind::BitwiseAnd {
+                            left: v_left,
+                            right: v_right,
+                        },
+                    ),
+                ],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Value {
+                        value: v_res,
+                        scalar_type: u32_ty,
+                    },
+                    work: Vec::new(),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                }),
+            }],
+        };
+        let caps = ImmediateCapabilities {
+            architecture,
+            add_i64_immediate: true,
+            subtract_i64_immediate: true,
+            compare_i64_immediate: true,
+        };
+        let required = value_transport::required_values(&func, &[], Default::default());
+        let imm = ImmediateConstants::analyze(&func, caps, &[3], &[], &required, None);
+
+        // `emit` tries `bitwise_and_mask` before `bitwise_logical_immediate`, so `v_left` (1)
+        // is folded as the mask and `v_right` (logical immediate only) must remain materialized.
+        assert!(
+            imm.is_folded_constant(&func.blocks[0].instructions[0]),
+            "left mask constant should be folded for {architecture:?}"
+        );
+        assert!(
+            !imm.is_folded_constant(&func.blocks[0].instructions[1]),
+            "right logical-immediate-only constant must stay materialized for {architecture:?}"
+        );
+        let folded = imm
+            .bitwise_and_mask(&func.blocks[0].instructions[2], architecture)
+            .expect("bitwise_and_mask should match left constant");
+        assert_eq!(folded.constant, v_left);
+        assert_eq!(folded.other, v_right);
+        assert!(folded.folded_constant.is_some());
+    }
+}
