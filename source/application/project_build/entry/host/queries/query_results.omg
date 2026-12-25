@@ -48,7 +48,7 @@ public machine project(
         call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0 || call.result_scalar != 0 -> false,
         result_type == 0 || result_type != call.result_type -> false,
         _ -> {
-            let index: u64 = find(records, result_type, 0);
+            let index: u64 = find_sorted(records, result_type, 0, records.length);
             transition index < records.length {
                 false -> false,
                 true -> {
@@ -108,12 +108,30 @@ machine find(
     id: u64,
     index: u64
 ) -> u64
-    requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
-        index == rows.length -> index,
-        rows[index].header.type_id == id -> index,
-        _ -> find(rows, id, index + 1)
+    requires index <= rows.length {
+    find_sorted(rows, id, index, rows.length)
+}
+
+machine find_sorted(
+    rows: @[|catalog|::StructuralRow],
+    id: u64,
+    first: u64,
+    end: u64
+) -> u64
+    requires first <= end && end <= rows.length
+    terminates by end - first {
+    transition first == end {
+        true -> rows.length,
+        false -> {
+            let middle: u64 = first + (end - first) / 2;
+            transition {
+                middle < first || middle >= end -> rows.length,
+                end - (middle + 1) >= end - first || middle - first >= end - first -> rows.length,
+                rows[middle].header.type_id < id -> find_sorted(rows, id, middle + 1, end),
+                rows[middle].header.type_id > id -> find_sorted(rows, id, first, middle),
+                _ -> middle
+            }
+        }
     }
 }
 

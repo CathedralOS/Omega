@@ -15,6 +15,7 @@ use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 
 // These limits bound retained coordinates, independent of the number of
 // files that can be resolved and typed together in one frontend batch.
@@ -55,7 +56,7 @@ machine equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    |views|::view_bytes_equal(left, |views|::FieldSpan { offset: 0, length: left.length }, right)
+    |slice_ops|::bytes_equal(left, right)
 }
 
 // Only new coordinates reach insertion. Product overlap is checked
@@ -432,7 +433,9 @@ machine find_authored_slot(
                         true -> {
                             let row: |sp|::ConsumedSourceUnitRow = work.rows[row_idx];
                             let name: |views|::FieldSpan = authored_name(row, @work.segments[..], work.used);
-                            match row.kind == |sp|::UNIT_KIND_PACKAGE_AUTHORED && |views|::view_bytes_equal(@work.names[..], name, path) {
+                            let name_matches: bool8 = row.kind == |sp|::UNIT_KIND_PACKAGE_AUTHORED && name.offset <= work.names.length && name.length <= work.names.length - name.offset
+                                && equal(@work.names[name.offset..name.offset + name.length], path);
+                            match name_matches {
                                 true -> row_idx,
                                 false -> find_authored_slot(work, slots, mask, path, (position + 1) & mask, steps_left - 1)
                             }

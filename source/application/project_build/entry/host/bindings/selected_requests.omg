@@ -229,6 +229,22 @@ machine response(
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
     reaches |os_vm|::OsPageMemory {
+    response_checked(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, false, vm)
+}
+
+machine response_checked(
+    companion: @|source|::Companions,
+    host: @mutable |dependencies|::Host,
+    buffers: @mutable |tickets|::ActivationBuffers,
+    artifact: @[u8],
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    types: @[|records|::StructuralRow],
+    providers_sorted: bool8,
+    groups_sorted: bool8,
+    vm: @|storage|::InterpreterState
+) -> |requests|::Response
+    reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     let count: u64 = companion.count;
     let selections: u64 = companion.providers.count;
@@ -236,7 +252,7 @@ machine response(
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |binding_response|::refuse(),
         count > companion.calls.length || selections > companion.providers.rows.length -> |binding_response|::refuse(),
         companion.groups.count > companion.groups.rows.length -> |binding_response|::refuse(),
-        companion.groups.count > 0 && |groups|::contains (@companion.groups.rows[..companion.groups.count], call.site, 0) -> {
+        companion.groups.count > 0 && |groups|::contains_checked(@companion.groups.rows[..companion.groups.count], groups_sorted, call.site) -> {
             host.last_serial = call.serial;
             |group_response|::respond(@mutable host.roots, buffers, host.registrations.owner.activation_id, vm)
         },
@@ -609,6 +625,7 @@ machine drive_verified(
     buffers: @mutable |tickets|::ActivationBuffers,
     binding: @[u8; 32],
     providers_sorted: bool8,
+    groups_sorted: bool8,
     artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -633,7 +650,7 @@ machine drive_verified(
                 false -> {
                     let reply: |requests|::Response = match vm.waiting.call.aggregate {
                         true -> |binding_response|::refuse(),
-                        false -> response(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, vm)
+                        false -> response_checked(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, groups_sorted, vm)
                     };
                     let next: |engine|::RecordStart = |engine|::resume_verified_response(artifact, calls, binding, reply, tables, catalog_bufs, vm);
                     drive_verified(
@@ -642,6 +659,7 @@ machine drive_verified(
                         buffers,
                         binding,
                         providers_sorted,
+                        groups_sorted,
                         artifact,
                         semantic,
                         identities,
@@ -663,6 +681,7 @@ public machine drive_session(
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
     providers_sorted: bool8,
+    groups_sorted: bool8,
     request_binding_ready: @mutable bool8,
     request_binding: @mutable [u8; 32],
     artifact: @[u8],
@@ -688,7 +707,7 @@ public machine drive_session(
                         true -> {
                             let reply: |requests|::Response = match vm.waiting.call.aggregate {
                                 true -> |binding_response|::refuse(),
-                                false -> response(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, vm)
+                                false -> response_checked(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, groups_sorted, vm)
                             };
                             let next: |engine|::RecordStart = |engine|::resume_verified_response(
                                 artifact,
@@ -705,6 +724,7 @@ public machine drive_session(
                                 buffers,
                                 @saved_binding,
                                 providers_sorted,
+                                groups_sorted,
                                 artifact,
                                 semantic,
                                 identities,
@@ -734,7 +754,19 @@ public machine drive_session(
                                     $request_binding_ready = true;
                                     let reply: |requests|::Response = match vm.waiting.call.aggregate {
                                         true -> |binding_response|::refuse(),
-                                        false -> response(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, vm)
+                                        false ->
+                                            response_checked(
+                                                companion,
+                                                host,
+                                                buffers,
+                                                artifact,
+                                                semantic,
+                                                identities,
+                                                types,
+                                                providers_sorted,
+                                                groups_sorted,
+                                                vm
+                                            )
                                     };
                                     let next: |engine|::RecordStart = |engine|::resume_verified_response(
                                         artifact,
@@ -751,6 +783,7 @@ public machine drive_session(
                                         buffers,
                                         @binding,
                                         providers_sorted,
+                                        groups_sorted,
                                         artifact,
                                         semantic,
                                         identities,
@@ -792,6 +825,7 @@ public machine drive(
         companion,
         host,
         buffers,
+        false,
         false,
         @mutable binding_ready,
         @mutable binding_bytes,

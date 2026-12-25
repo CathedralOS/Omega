@@ -119,6 +119,73 @@ machine install(
     }
 }
 
+machine site_order_less(
+    left_machine: u64,
+    left_operation: u64,
+    right_machine: u64,
+    right_operation: u64
+) -> bool8 {
+    left_machine < right_machine || (left_machine == right_machine && left_operation < right_operation)
+}
+
+machine site_order_le(
+    left_machine: u64,
+    left_operation: u64,
+    right_machine: u64,
+    right_operation: u64
+) -> bool8 {
+    left_machine < right_machine || (left_machine == right_machine && left_operation <= right_operation)
+}
+
+machine find_group_upper_bound(
+    rows: @[|groups|::Binding],
+    site: |requests|::Site,
+    first: u64,
+    end: u64
+) -> u64
+    requires first <= end && end <= rows.length
+    terminates by end - first {
+    transition first == end {
+        true -> first,
+        false -> {
+            let middle: u64 = first + (end - first) / 2;
+            transition {
+                middle < first || middle >= end -> first,
+                end - (middle + 1) >= end - first || middle - first >= end - first -> first,
+                site_order_le(rows[middle].prepare.machine_id, rows[middle].prepare.operation_id, site.machine_id, site.operation_id) ->
+                    find_group_upper_bound(rows, site, middle + 1, end),
+                _ -> find_group_upper_bound(rows, site, first, middle)
+            }
+        }
+    }
+}
+
+machine contains_checked(
+    rows: @[|groups|::Binding],
+    sorted: bool8,
+    site: |requests|::Site
+) -> bool8 {
+    transition sorted {
+        false -> contains (rows, site, 0),
+        true -> {
+            let upper: u64 = find_group_upper_bound(rows, site, 0, rows.length);
+            transition upper == 0 || upper > rows.length {
+                true -> false,
+                false -> {
+                    let row: |groups|::Binding = rows[upper - 1];
+                    transition {
+                        row.prepare.machine_id == site.machine_id && row.prepare.operation_id == site.operation_id ->
+                            row.prepare.boundary_id == site.boundary_id,
+                        row.registration.machine_id == site.machine_id && row.registration.operation_id == site.operation_id ->
+                            row.registration.boundary_id == site.boundary_id,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine contains(
     rows: @[|groups|::Binding],
     site: |requests|::Site,

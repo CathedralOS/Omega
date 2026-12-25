@@ -93,6 +93,7 @@ public data Host {
     artifact_names: [u8; ARTIFACT_NAME_BYTES];
     validation_count: u64;
     validations: [Validation; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    sites_sorted: bool8;
     site_count: u64;
     sites: [Site; |publish|::CANONICAL_MAX_STRUCT_OPS];
     registrations: |registrations|::Registrations;
@@ -108,6 +109,36 @@ public data Host {
     remapped_grants: [|sets|::RemappedProgramGrant; MAX_DELEGATED_PROGRAMS];
     used: u64;
     text: [u8; |storage|::MAX_BYTE_ARENA];
+}
+
+machine find_site_sorted(
+    sites: @[Site],
+    call: |requests|::Site,
+    first: u64,
+    end: u64
+) -> Source
+    requires first <= end && end <= sites.length
+    terminates by end - first {
+    transition first == end {
+        true -> Source::Unknown,
+        false -> {
+            let middle: u64 = first + (end - first) / 2;
+            transition {
+                middle < first || middle >= end -> Source::Unknown,
+                end - (middle + 1) >= end - first || middle - first >= end - first -> Source::Unknown,
+                _ -> {
+                    let row: Site = sites[middle];
+                    transition {
+                        row.call.machine_id < call.machine_id || (row.call.machine_id == call.machine_id && row.call.operation_id < call.operation_id) ->
+                            find_site_sorted(sites, call, middle + 1, end),
+                        row.call.machine_id > call.machine_id || row.call.operation_id > call.operation_id -> find_site_sorted(sites, call, first, middle),
+                        row.call.boundary_id != call.boundary_id -> Source::Unknown,
+                        _ -> row.source
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine source_at(
@@ -294,7 +325,10 @@ machine issue(
         host.receiver_type == 0 || plan.type_id != host.receiver_type || plan.access != |tags|::ACCESS_SHARED_BORROW -> 0,
         slot >= host.dependencies.length || host.site_count > host.sites.length -> 0,
         _ -> {
-            let source: Source = source_at(@host.sites[..host.site_count], call.site, 0, Source::Unknown);
+            let source: Source = match host.sites_sorted {
+                true -> find_site_sorted(@host.sites[..host.site_count], call.site, 0, host.site_count),
+                false -> source_at(@host.sites[..host.site_count], call.site, 0, Source::Unknown)
+            };
             let git: bool8 = source in Source::Git;
             let options: u64 = match git {
                 true -> 5,

@@ -22,6 +22,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use activation/returned_product.omg as product;
 use activation/returned_tests.omg as tests;
 use activation/returned_native.omg as native;
@@ -422,6 +423,7 @@ machine advance(
                 @mutable session.host,
                 @mutable buffers.activation,
                 session.providers_sorted,
+                session.groups_sorted,
                 @mutable session.request_binding_ready,
                 @mutable session.request_binding,
                 artifact,
@@ -501,8 +503,8 @@ machine same_product(
     text: @[u8]
 ) -> bool8 {
     transition {
-        length == 0 || length != session.query_length || length > text.length || variant != session.query_variant -> false,
-        _ -> |views|::view_bytes_equal(@session.query_name[..], |views|::FieldSpan { offset: 0, length: length }, @text[..length])
+        length == 0 || length != session.query_length || length > text.length || length > session.query_name.length || variant != session.query_variant -> false,
+        _ -> |slice_ops|::bytes_equal(@session.query_name[..length], @text[..length])
     }
 }
 

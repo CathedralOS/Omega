@@ -92,7 +92,8 @@ machine empty_directories(
     transition |catalog|::find_field(semantic, identities, records, receiver, "directories") {
         |catalog|::NamedField::Found { value } ->
             match value.field_type {
-                |fields|::FieldType::Structural { type_id } -> value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && empty_record(records, type_id, 0),
+                |fields|::FieldType::Structural { type_id } ->
+                    value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && empty_record(records, type_id, 0, records.length),
                 _ -> false
             },
         _ -> false
@@ -101,14 +102,23 @@ machine empty_directories(
     machine empty_record(
         rows: @[|catalog|::StructuralRow],
         id: u64,
-        index: u64
+        first: u64,
+        end: u64
     ) -> bool8
-        requires index <= rows.length
-        terminates by rows.length - index {
-        transition {
-            index == rows.length || id == 0 -> false,
-            rows[index].header.type_id != id -> empty_record(rows, id, index + 1),
-            _ -> rows[index].header.shape.shape_tag == |types|::TAG_RECORD_PACKED && rows[index].field_count == 0 && rows[index].clause_count == 0
+        requires first <= end && end <= rows.length
+        terminates by end - first {
+        transition first == end || id == 0 {
+            true -> false,
+            false -> {
+                let middle: u64 = first + (end - first) / 2;
+                transition {
+                    middle < first || middle >= end -> false,
+                    end - (middle + 1) >= end - first || middle - first >= end - first -> false,
+                    rows[middle].header.type_id < id -> empty_record(rows, id, middle + 1, end),
+                    rows[middle].header.type_id > id -> empty_record(rows, id, first, middle),
+                    _ -> rows[middle].header.shape.shape_tag == |types|::TAG_RECORD_PACKED && rows[middle].field_count == 0 && rows[middle].clause_count == 0
+                }
+            }
         }
     }
 }

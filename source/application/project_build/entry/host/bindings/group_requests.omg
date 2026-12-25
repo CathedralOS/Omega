@@ -32,12 +32,33 @@ machine lookup(
     rows: @[|records|::StructuralRow],
     id: u64,
     end: u64
-) -> |records|::StructuralRow
-    terminates by end {
-    transition {
-        id == 0 || end == 0 || end > rows.length -> |records|::StructuralRow { .. },
-        rows[end - 1].header.type_id == id -> rows[end - 1],
-        _ -> lookup(rows, id, end - 1)
+) -> |records|::StructuralRow {
+    transition id == 0 || end == 0 || end > rows.length {
+        true -> |records|::StructuralRow { .. },
+        false -> lookup_sorted(rows, id, 0, end)
+    }
+
+    machine lookup_sorted(
+        rows: @[|records|::StructuralRow],
+        target_id: u64,
+        first: u64,
+        limit: u64
+    ) -> |records|::StructuralRow
+        requires first <= limit && limit <= rows.length
+        terminates by limit - first {
+        transition first == limit {
+            true -> |records|::StructuralRow { .. },
+            false -> {
+                let middle: u64 = first + (limit - first) / 2;
+                transition {
+                    middle < first || middle >= limit -> |records|::StructuralRow { .. },
+                    limit - (middle + 1) >= limit - first || middle - first >= limit - first -> |records|::StructuralRow { .. },
+                    rows[middle].header.type_id < target_id -> lookup_sorted(rows, target_id, middle + 1, limit),
+                    rows[middle].header.type_id > target_id -> lookup_sorted(rows, target_id, first, middle),
+                    _ -> rows[middle]
+                }
+            }
+        }
     }
 }
 
