@@ -4211,3 +4211,28 @@ machine scalar_join_stop_bounded(
         }
     }
 }
+
+// Public bridge for index bounds: proves `val <= collection.length` from
+// call-result order (`ResultOrder`), scalar result bounds, or entry guards.
+public machine value_bounded_by_collection_length(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    val: u32,
+    collection_val: u32,
+    coll_local: u32,
+    extent: |checks|::Interval
+) -> bool8 {
+    let val_u: u32 = |bounds|::unique_immutable_init(program, val);
+    transition val_u == 0u32 {
+        true -> false,
+        false ->
+            (coll_local != 0u32 && (result_order(program, facts, machine_idx, 0u32, val_u, coll_local).bounded || scalar_result_bounded(
+                program,
+                facts,
+                machine_idx,
+                val_u,
+                coll_local
+            ))) || guard_bounds_stop_length(program, facts, machine_idx, val_u, collection_val, coll_local, extent)
+    }
+}

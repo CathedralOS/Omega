@@ -9855,6 +9855,7 @@ machine maybe_append_guard(
 machine run_transitive_field_guard_window_case(
     mode: u32
 ) -> u8
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable program: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
@@ -9985,6 +9986,7 @@ machine run_transitive_field_guard_window_case(
 
 public machine test_transitive_field_guard_window_twins()
     satisfies Shard3ArithAndResultsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(run_transitive_field_guard_window_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_transitive_field_guard_window_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -9998,13 +10000,14 @@ public machine test_transitive_field_guard_window_twins()
 // Twin 3: `borrow_preserves_opaque_owner` (`as_page_mut_slice`/`as_chunk_mut_slice`).
 // mode 0 = callee only reads `inner.count` (no runtime writes) -> OK
 // mode 1 = callee writes `inner.count = 0` -> REFUSED DOMAIN_RESTORATION
-machine run_opaque_borrow_preserve_case(
+machine run_opaque_borrow_preserve_case_build(
+    program: @mutable |lpir|::LoweredProgram,
     mode: u32
-) -> u8 {
-    mutable program: |lpir|::LoweredProgram;
+)
+    reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
-    program.progress[0u64].may_diverge = true;
-    program.progress[1u64].may_diverge = true;
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let inner_sym: u32 = 11u32;
     let outer_sym: u32 = 12u32;
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
@@ -10023,42 +10026,33 @@ machine run_opaque_borrow_preserve_case(
         |lowered_types|::REF_ACCESS_MUTABLE,
         0u32
     );
-    program.types.sym_types[(inner_sym -| 1u32) as u64] = match inner_ty <= 65535u32 {
-        true -> inner_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[(outer_sym -| 1u32) as u64] = match outer_ty <= 65535u32 {
-        true -> outer_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[0u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[1u64] = match inner_ty <= 65535u32 {
-        true -> inner_ty as u16,
-        false -> 0u16
-    };
-    program.fields[0u64] = |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64, .. };
-    program.fields[1u64] = |lpir|::SourceField { symbol: 2u32, type_id: inner_ty, .. };
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (inner_sym -| 1u32) as u64, inner_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (outer_sym -| 1u32) as u64, outer_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, inner_ty);
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 2u32, type_id: inner_ty,.. });
     program.field_count = 2u64;
-    |lpir|::set_record_at(@mutable program, (inner_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
-    |lpir|::set_record_at(@mutable program, (outer_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+    |lpir|::set_record_at(program, (inner_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lpir|::set_record_at(program, (outer_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 1u32, count: 1u32 });
     // Opaque FieldBound on `Outer` (`depth == 0 && alternative == 0`)
-    _ = |lpir|::append_field_bound(@mutable program, |lpir|::FieldBound { owner: outer_sym,.. });
+    _ = |lpir|::append_field_bound(program, |lpir|::FieldBound { owner: outer_sym,.. });
 
     // Machine 1: callee(inner: @mutable Inner) -> u64
-    let p_in: u32 = |lpir|::append_local(@mutable program, 1u32, ref_mut_inner, true, false);
-    let b0: u32 = |lpir|::append_block(@mutable program);
-    let vin: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, ref_mut_inner, p_in, 0u32, 0u64);
-    let cnt: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vin, 0u32, 0u64);
+    let p_in: u32 = |lpir|::append_local(program, 1u32, ref_mut_inner, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    let vin: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, ref_mut_inner, p_in, 0u32, 0u64);
+    let cnt: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vin, 0u32, 0u64);
     match mode == 1u32 {
         true -> {
-            let z: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-            _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vin, z, 0u64);
+            let z: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vin, z, 0u64);
         },
         false -> {}
     };
-    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, cnt, 0u32, 0u32, 0u32);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_RETURN, cnt, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1203u32,
             spec_id: 1203u32,
@@ -10075,18 +10069,18 @@ machine run_opaque_borrow_preserve_case(
     );
 
     // Machine 2: caller(outer: @mutable Outer) -> u64 { callee(@mutable outer.inner) }
-    let p_out: u32 = |lpir|::append_local(@mutable program, 2u32, ref_mut_outer, true, false);
-    let b1: u32 = |lpir|::append_block(@mutable program);
-    let vout: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_PARAM, ref_mut_outer, p_out, 0u32, 0u64);
-    let sub: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_FIELD_READ, inner_ty, vout, 0u32, 0u64);
-    let bor: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_BORROW, ref_mut_inner, sub, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
+    let p_out: u32 = |lpir|::append_local(program, 2u32, ref_mut_outer, true, false);
+    let b1: u32 = |lpir|::append_block(program);
+    let vout: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_PARAM, ref_mut_outer, p_out, 0u32, 0u64);
+    let sub: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_READ, inner_ty, vout, 0u32, 0u64);
+    let bor: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_BORROW, ref_mut_inner, sub, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
     let arg_start: u32 = 0u32;
-    program.args[0u64] = bor;
+    _ = |lpir|::set_args_at(program, 0u64, bor);
     program.arg_count = 1u32;
-    let res: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 1203u32, arg_start, 1u64);
-    |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    let res: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 1203u32, arg_start, 1u64);
+    |lpir|::set_block_terminator(program, b1, |lpir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1204u32,
             spec_id: 1204u32,
@@ -10101,15 +10095,34 @@ machine run_opaque_borrow_preserve_case(
             ..
         }
     );
+}
 
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
+machine run_opaque_borrow_preserve_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_opaque_borrow_preserve_case_build(@mutable program, mode);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
-    verdict.refusal.kind
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
 }
 
 public machine test_opaque_borrow_preserve_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     require_ok(run_opaque_borrow_preserve_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_opaque_borrow_preserve_case(1u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
@@ -10119,13 +10132,14 @@ public machine test_opaque_borrow_preserve_twins()
 // mode 0 = `if new_len < buf.length { buf.length = new_len; }` (OK)
 // mode 1 = `if new_len <= next_hw && next_hw <= buf.run.count { buf.high_water = next_hw; buf.length = new_len; }` (OK)
 // mode 2 = write `buf.high_water = next_hw; buf.length = new_len;` WITHOUT `next_hw <= buf.run.count` (REFUSED DOMAIN_RESTORATION)
-machine run_field_write_ordered_branch_case(
+machine run_field_write_ordered_branch_case_build(
+    program: @mutable |lpir|::LoweredProgram,
     mode: u32
-) -> u8 {
-    mutable program: |lpir|::LoweredProgram;
+)
+    reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
-    program.progress[0u64].may_diverge = true;
-    program.progress[1u64].may_diverge = true;
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let run_sym: u32 = 15u32;
     let buf_sym: u32 = 16u32;
     let run_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, run_sym, 0u32, 0u32);
@@ -10137,86 +10151,77 @@ machine run_field_write_ordered_branch_case(
         |lowered_types|::REF_ACCESS_MUTABLE,
         0u32
     );
-    program.types.sym_types[(run_sym -| 1u32) as u64] = match run_ty <= 65535u32 {
-        true -> run_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[(buf_sym -| 1u32) as u64] = match buf_ty <= 65535u32 {
-        true -> buf_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[0u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[1u64] = match run_ty <= 65535u32 {
-        true -> run_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[2u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[3u64] = |lowered_types|::TYPE_U64 as u16;
-    program.fields[0u64] = |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64, .. }; // run.count (0)
-    program.fields[1u64] = |lpir|::SourceField { symbol: 2u32, type_id: run_ty, .. }; // buf.run (0)
-    program.fields[2u64] = |lpir|::SourceField { symbol: 3u32, type_id: |lowered_types|::TYPE_U64, .. }; // buf.length (1)
-    program.fields[3u64] = |lpir|::SourceField { symbol: 4u32, type_id: |lowered_types|::TYPE_U64, .. }; // buf.high_water (2)
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (run_sym -| 1u32) as u64, run_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (buf_sym -| 1u32) as u64, buf_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, run_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 2u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 3u64, |lowered_types|::TYPE_U64);
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. }); // run.count (0)
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 2u32, type_id: run_ty,.. }); // buf.run (0)
+    _ = |lpir|::set_fields_at(program, 2u64, |lpir|::SourceField { symbol: 3u32, type_id: |lowered_types|::TYPE_U64,.. }); // buf.length (1)
+    _ = |lpir|::set_fields_at(program, 3u64, |lpir|::SourceField { symbol: 4u32, type_id: |lowered_types|::TYPE_U64,.. }); // buf.high_water (2)
     program.field_count = 4u64;
-    |lpir|::set_record_at(@mutable program, (run_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
-    |lpir|::set_record_at(@mutable program, (buf_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 1u32, count: 3u32 });
+    |lpir|::set_record_at(program, (run_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lpir|::set_record_at(program, (buf_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 1u32, count: 3u32 });
     // buf.length (1) <= buf.high_water (2) -> ordered_field = 3
     mutable fb1: |lpir|::FieldBound = |lpir|::FieldBound { owner: buf_sym, depth: 1u64, ordered_field: 3u64, .. };
     fb1.offsets[0] = 1u32;
-    _ = |lpir|::append_field_bound(@mutable program, fb1);
+    _ = |lpir|::append_field_bound(program, fb1);
     // buf.high_water (2) <= buf.run (0).count (0) -> ordered_field = 1 | (1 << 16) = 65537
     mutable fb2: |lpir|::FieldBound = |lpir|::FieldBound { owner: buf_sym, depth: 1u64, ordered_field: 65537u64, .. };
     fb2.offsets[0] = 2u32;
-    _ = |lpir|::append_field_bound(@mutable program, fb2);
+    _ = |lpir|::append_field_bound(program, fb2);
 
-    let p_buf: u32 = |lpir|::append_local(@mutable program, 1u32, ref_mut_buf, true, false);
-    let p_new: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
-    let p_hw: u32 = |lpir|::append_local(@mutable program, 3u32, |lowered_types|::TYPE_U64, true, false);
-    let b0: u32 = |lpir|::append_block(@mutable program);
-    let b1: u32 = |lpir|::append_block(@mutable program);
-    let b2: u32 = |lpir|::append_block(@mutable program);
+    let p_buf: u32 = |lpir|::append_local(program, 1u32, ref_mut_buf, true, false);
+    let p_new: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let p_hw: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    let b1: u32 = |lpir|::append_block(program);
+    let b2: u32 = |lpir|::append_block(program);
 
-    let vbuf: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, ref_mut_buf, p_buf, 0u32, 0u64);
-    let vnew: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_new, 0u32, 0u64);
-    let vhw: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_hw, 0u32, 0u64);
+    let vbuf: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, ref_mut_buf, p_buf, 0u32, 0u64);
+    let vnew: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_new, 0u32, 0u64);
+    let vhw: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_hw, 0u32, 0u64);
     match mode == 0u32 {
         true -> {
-            let cur_len: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vbuf, 1u32, 0u64);
-            let cond: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, vnew, cur_len, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_BRANCH, cond, 0u32, b1, b2);
-            let vbuf1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_buf, p_buf, 0u32, 0u64);
-            let vnew1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_new, 0u32, 0u64);
-            _ = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vbuf1, vnew1, 1u64);
-            let u1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, u1, 0u32, 0u32, 0u32);
-            let u2: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b2, |lpir|::TERM_RETURN, u2, 0u32, 0u32, 0u32);
+            let cur_len: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vbuf, 1u32, 0u64);
+            let cond: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, vnew, cur_len, 0u64);
+            |lpir|::set_block_terminator(program, b0, |lpir|::TERM_BRANCH, cond, 0u32, b1, b2);
+            let vbuf1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_buf, p_buf, 0u32, 0u64);
+            let vnew1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_new, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vbuf1, vnew1, 1u64);
+            let u1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b1, |lpir|::TERM_RETURN, u1, 0u32, 0u32, 0u32);
+            let u2: u32 = |lpir|::append_inst(program, b2, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b2, |lpir|::TERM_RETURN, u2, 0u32, 0u32, 0u32);
         },
         false -> {
-            let c1: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, vnew, vhw, 0u64);
+            let c1: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, vnew, vhw, 0u64);
             let cond: u32 = match mode == 1u32 {
                 true -> {
-                    let run_v: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, run_ty, vbuf, 0u32, 0u64);
-                    let cap_v: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, run_v, 0u32, 0u64);
-                    let c2: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, vhw, cap_v, 0u64);
-                    |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOG_AND, |lowered_types|::TYPE_BOOL, c1, c2, 0u64)
+                    let run_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, run_ty, vbuf, 0u32, 0u64);
+                    let cap_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, run_v, 0u32, 0u64);
+                    let c2: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, vhw, cap_v, 0u64);
+                    |lpir|::append_inst(program, b0, |lpir|::OP_LOG_AND, |lowered_types|::TYPE_BOOL, c1, c2, 0u64)
                 },
                 false -> c1
             };
-            |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_BRANCH, cond, 0u32, b1, b2);
-            let vbuf1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_buf, p_buf, 0u32, 0u64);
-            let vhw1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_hw, 0u32, 0u64);
-            _ = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vbuf1, vhw1, 2u64);
-            let vbuf2: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_buf, p_buf, 0u32, 0u64);
-            let vnew2: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_new, 0u32, 0u64);
-            _ = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vbuf2, vnew2, 1u64);
-            let u1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, u1, 0u32, 0u32, 0u32);
-            let u2: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
-            |lpir|::set_block_terminator(@mutable program, b2, |lpir|::TERM_RETURN, u2, 0u32, 0u32, 0u32);
+            |lpir|::set_block_terminator(program, b0, |lpir|::TERM_BRANCH, cond, 0u32, b1, b2);
+            let vbuf1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_buf, p_buf, 0u32, 0u64);
+            let vhw1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_hw, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vbuf1, vhw1, 2u64);
+            let vbuf2: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_buf, p_buf, 0u32, 0u64);
+            let vnew2: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_new, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vbuf2, vnew2, 1u64);
+            let u1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b1, |lpir|::TERM_RETURN, u1, 0u32, 0u32, 0u32);
+            let u2: u32 = |lpir|::append_inst(program, b2, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b2, |lpir|::TERM_RETURN, u2, 0u32, 0u32, 0u32);
         }
     };
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1205u32,
             spec_id: 1205u32,
@@ -10231,14 +10236,33 @@ machine run_field_write_ordered_branch_case(
             ..
         }
     );
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
+}
+
+machine run_field_write_ordered_branch_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_field_write_ordered_branch_case_build(@mutable program, mode);
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
-    verdict.refusal.kind
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
 }
 
 public machine test_field_write_ordered_branch_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     require_ok(run_field_write_ordered_branch_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_field_write_ordered_branch_case(1u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_field_write_ordered_branch_case(2u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
@@ -10248,52 +10272,44 @@ public machine test_field_write_ordered_branch_twins()
 // (`zero_dirty_in_place`).
 // mode 0 = callee preserves field 1 (`position: 1, source_position: 1`) -> OK
 // mode 1 = callee preserves field 0 (`position: 0, source_position: 0`) -> REFUSED DOMAIN_RESTORATION
-machine run_zero_dirty_preserving_call_case(
+machine run_zero_dirty_preserving_call_case_build(
+    program: @mutable |lpir|::LoweredProgram,
     mode: u32
-) -> u8 {
-    mutable program: |lpir|::LoweredProgram;
+)
+    reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
-    program.progress[0u64].may_diverge = true;
-    program.progress[1u64].may_diverge = true;
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let run_sym: u32 = 17u32;
     let buf_sym: u32 = 18u32;
     let run_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, run_sym, 0u32, 0u32);
     let buf_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, buf_sym, 0u32, 0u32);
-    program.types.sym_types[(run_sym -| 1u32) as u64] = match run_ty <= 65535u32 {
-        true -> run_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[(buf_sym -| 1u32) as u64] = match buf_ty <= 65535u32 {
-        true -> buf_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[0u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[1u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[2u64] = match run_ty <= 65535u32 {
-        true -> run_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[3u64] = |lowered_types|::TYPE_U64 as u16;
-    program.fields[0u64] = |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64, .. }; // run.base (0)
-    program.fields[1u64] = |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64, .. }; // run.count (1)
-    program.fields[2u64] = |lpir|::SourceField { symbol: 3u32, type_id: run_ty, .. }; // buf.run (0)
-    program.fields[3u64] = |lpir|::SourceField { symbol: 4u32, type_id: |lowered_types|::TYPE_U64, .. }; // buf.high_water (1)
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (run_sym -| 1u32) as u64, run_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (buf_sym -| 1u32) as u64, buf_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 2u64, run_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 3u64, |lowered_types|::TYPE_U64);
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. }); // run.base (0)
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64,.. }); // run.count (1)
+    _ = |lpir|::set_fields_at(program, 2u64, |lpir|::SourceField { symbol: 3u32, type_id: run_ty,.. }); // buf.run (0)
+    _ = |lpir|::set_fields_at(program, 3u64, |lpir|::SourceField { symbol: 4u32, type_id: |lowered_types|::TYPE_U64,.. }); // buf.high_water (1)
     program.field_count = 4u64;
-    |lpir|::set_record_at(@mutable program, (run_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
-    |lpir|::set_record_at(@mutable program, (buf_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+    |lpir|::set_record_at(program, (run_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(program, (buf_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
     // buf.high_water (1) <= buf.run (0).count (1) -> ordered_field = 1 | (2 << 16) = 131073
     mutable fb: |lpir|::FieldBound = |lpir|::FieldBound { owner: buf_sym, depth: 1u64, ordered_field: 131073u64, .. };
     fb.offsets[0] = 1u32;
-    _ = |lpir|::append_field_bound(@mutable program, fb);
+    _ = |lpir|::append_field_bound(program, fb);
 
     // Machine 1: zero_subrange(r: Run) -> Run { r } with ResultFieldIdentity
-    let p_r: u32 = |lpir|::append_local(@mutable program, 1u32, run_ty, true, false);
-    let b0: u32 = |lpir|::append_block(@mutable program);
-    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, run_ty, p_r, 0u32, 0u64);
-    let r_load: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, run_ty, p_r, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, r_load, 0u32, 0u32, 0u32);
+    let p_r: u32 = |lpir|::append_local(program, 1u32, run_ty, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    _ = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, run_ty, p_r, 0u32, 0u64);
+    let r_load: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_LOAD_LOCAL, run_ty, p_r, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_RETURN, r_load, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1206u32,
             spec_id: 1206u32,
@@ -10312,33 +10328,37 @@ machine run_zero_dirty_preserving_call_case(
         true -> 1u32,
         false -> 0u32
     };
-    program.result_field_identities[0u64] = |lpir|::ResultFieldIdentity {
-        owner: 0u64,
-        parameter: p_r,
-        position: preserved_field,
-        source_has_field: true,
-        source_position: preserved_field,
-        result_is_length: false
-    };
+    _ = |lpir|::set_result_field_identities_at(
+        program,
+        0u64,
+        |lpir|::ResultFieldIdentity {
+            owner: 0u64,
+            parameter: p_r,
+            position: preserved_field,
+            source_has_field: true,
+            source_position: preserved_field,
+            result_is_length: false
+        }
+    );
     program.result_field_identity_count = 1u64;
 
     // Machine 2: rebuild(old: Buf) -> Buf { Buf { run: zero_subrange(old.run), high_water: old.high_water } }
-    let p_old: u32 = |lpir|::append_local(@mutable program, 2u32, buf_ty, true, false);
-    let b1: u32 = |lpir|::append_block(@mutable program);
-    let vold: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_PARAM, buf_ty, p_old, 0u32, 0u64);
-    let old_run: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_FIELD_READ, run_ty, vold, 0u32, 0u64);
-    let old_hw: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vold, 1u32, 0u64);
+    let p_old: u32 = |lpir|::append_local(program, 2u32, buf_ty, true, false);
+    let b1: u32 = |lpir|::append_block(program);
+    let vold: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_PARAM, buf_ty, p_old, 0u32, 0u64);
+    let old_run: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_READ, run_ty, vold, 0u32, 0u64);
+    let old_hw: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vold, 1u32, 0u64);
     let c_arg: u32 = 0u32;
-    program.args[0u64] = old_run;
-    let new_run: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CALL, run_ty, 1206u32, c_arg, 1u64);
+    _ = |lpir|::set_args_at(program, 0u64, old_run);
+    let new_run: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CALL, run_ty, 1206u32, c_arg, 1u64);
     let s_arg: u32 = 1u32;
-    program.args[1u64] = new_run;
-    program.args[2u64] = old_hw;
+    _ = |lpir|::set_args_at(program, 1u64, new_run);
+    _ = |lpir|::set_args_at(program, 2u64, old_hw);
     program.arg_count = 3u32;
-    let built: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_STRUCT_INIT, buf_ty, s_arg, 2u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, built, 0u32, 0u32, 0u32);
+    let built: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_STRUCT_INIT, buf_ty, s_arg, 2u32, 0u64);
+    |lpir|::set_block_terminator(program, b1, |lpir|::TERM_RETURN, built, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1207u32,
             spec_id: 1207u32,
@@ -10353,15 +10373,34 @@ machine run_zero_dirty_preserving_call_case(
             ..
         }
     );
+}
 
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
+machine run_zero_dirty_preserving_call_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_zero_dirty_preserving_call_case_build(@mutable program, mode);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
-    verdict.refusal.kind
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
 }
 
 public machine test_zero_dirty_preserving_call_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     require_ok(run_zero_dirty_preserving_call_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_zero_dirty_preserving_call_case(1u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
@@ -10370,14 +10409,15 @@ public machine test_zero_dirty_preserving_call_twins()
 // (`standalone.omg:363` fixed array `sources.members: [u64; 16]`).
 // mode 0 = `range.end <= subj.member_count` && `subj.member_count <= 16` (OK)
 // mode 1 = `range.end <= subj.member_count` && `subj.member_count <= 17` (REFUSED INDEX_OUT_OF_BOUNDS)
-machine run_fixed_array_pfb_window_case(
+machine run_fixed_array_pfb_window_case_build(
+    program: @mutable |lpir|::LoweredProgram,
     mode: u32
-) -> u8 {
-    mutable program: |lpir|::LoweredProgram;
+)
+    reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
-    program.progress[0u64].may_diverge = true;
-    program.progress[1u64].may_diverge = true;
-    program.types.pool.lengths[0u64] = |lowered_types|::FixedArrayLength::Literal { value: 16u64 };
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    _ = |lowered_types|::set_pool_length_at(@mutable program.types.pool, 0u64, |lowered_types|::FixedArrayLength::Literal { value: 16u64 });
     program.types.pool.length_count = 1u32;
     let arr16_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_ARRAY, |lowered_types|::TYPE_U64, 1u32, 0u32);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
@@ -10401,42 +10441,30 @@ machine run_fixed_array_pfb_window_case(
         |lowered_types|::REF_ACCESS_SHARED,
         0u32
     );
-    program.types.sym_types[(range_sym -| 1u32) as u64] = match range_ty <= 65535u32 {
-        true -> range_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[(subj_sym -| 1u32) as u64] = match subj_ty <= 65535u32 {
-        true -> subj_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[(srcs_sym -| 1u32) as u64] = match srcs_ty <= 65535u32 {
-        true -> srcs_ty as u16,
-        false -> 0u16
-    };
-    program.fields[0u64] = |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64, .. };
-    program.fields[1u64] = |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64, .. };
-    program.fields[2u64] = |lpir|::SourceField { symbol: 3u32, type_id: |lowered_types|::TYPE_U64, .. };
-    program.types.sym_types[0u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[1u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[2u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[3u64] = match arr16_ty <= 65535u32 {
-        true -> arr16_ty as u16,
-        false -> 0u16
-    };
-    program.fields[3u64] = |lpir|::SourceField { symbol: 4u32, type_id: arr16_ty, .. };
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (range_sym -| 1u32) as u64, range_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (subj_sym -| 1u32) as u64, subj_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (srcs_sym -| 1u32) as u64, srcs_ty);
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 2u64, |lpir|::SourceField { symbol: 3u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 2u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 3u64, arr16_ty);
+    _ = |lpir|::set_fields_at(program, 3u64, |lpir|::SourceField { symbol: 4u32, type_id: arr16_ty,.. });
     program.field_count = 4u64;
-    |lpir|::set_record_at(@mutable program, (range_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
-    |lpir|::set_record_at(@mutable program, (subj_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 1u32 });
-    |lpir|::set_record_at(@mutable program, (srcs_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 3u32, count: 1u32 });
+    |lpir|::set_record_at(program, (range_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(program, (subj_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 1u32 });
+    |lpir|::set_record_at(program, (srcs_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 3u32, count: 1u32 });
 
-    let p_range: u32 = |lpir|::append_local(@mutable program, 1u32, range_ty, true, false);
-    let p_subj: u32 = |lpir|::append_local(@mutable program, 2u32, subj_ty, true, false);
-    let p_srcs: u32 = |lpir|::append_local(@mutable program, 3u32, ref_srcs, true, false);
-    let b0: u32 = |lpir|::append_block(@mutable program);
-    let rv: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, range_ty, p_range, 0u32, 0u64);
-    let sv: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, ref_srcs, p_srcs, 0u32, 0u64);
-    let first_v: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, rv, 0u32, 0u64);
-    let end_v: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, rv, 1u32, 0u64);
+    let p_range: u32 = |lpir|::append_local(program, 1u32, range_ty, true, false);
+    let p_subj: u32 = |lpir|::append_local(program, 2u32, subj_ty, true, false);
+    let p_srcs: u32 = |lpir|::append_local(program, 3u32, ref_srcs, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    let rv: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, range_ty, p_range, 0u32, 0u64);
+    let sv: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, ref_srcs, p_srcs, 0u32, 0u64);
+    let first_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, rv, 0u32, 0u64);
+    let end_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, rv, 1u32, 0u64);
     let ref_arr16: u32 = |fixture_types|::intern_type(
         @mutable program.types.pool,
         |lowered_types|::TY_KIND_REFERENCE,
@@ -10444,13 +10472,13 @@ machine run_fixed_array_pfb_window_case(
         |lowered_types|::REF_ACCESS_SHARED,
         0u32
     );
-    let arr_v: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, arr16_ty, sv, 0u32, 0u64);
-    let bor_arr: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_BORROW, ref_arr16, arr_v, |lowered_types|::REF_ACCESS_SHARED, 0u64);
-    let win_v: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_COLLECTION_WINDOW, ref_slice, bor_arr, first_v, end_v as u64);
-    let wlen: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, win_v, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, wlen, 0u32, 0u32, 0u32);
+    let arr_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, arr16_ty, sv, 0u32, 0u64);
+    let bor_arr: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_BORROW, ref_arr16, arr_v, |lowered_types|::REF_ACCESS_SHARED, 0u64);
+    let win_v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_COLLECTION_WINDOW, ref_slice, bor_arr, first_v, end_v as u64);
+    let wlen: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, win_v, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_RETURN, wlen, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1208u32,
             spec_id: 1208u32,
@@ -10466,7 +10494,7 @@ machine run_fixed_array_pfb_window_case(
         }
     );
     _ = |lpir|::append_guard(
-        @mutable program,
+        program,
         |lpir|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -10479,7 +10507,7 @@ machine run_fixed_array_pfb_window_case(
         0u32
     );
     _ = |lpir|::append_guard(
-        @mutable program,
+        program,
         |lpir|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -10503,16 +10531,35 @@ machine run_fixed_array_pfb_window_case(
         ..
     };
     pfb.offsets[0] = 0u32;
-    _ = |lpir|::append_param_field_bound(@mutable program, pfb);
+    _ = |lpir|::append_param_field_bound(program, pfb);
+}
 
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
+machine run_fixed_array_pfb_window_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_fixed_array_pfb_window_case_build(@mutable program, mode);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
-    verdict.refusal.kind
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
 }
 
 public machine test_fixed_array_pfb_window_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     require_ok(run_fixed_array_pfb_window_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_fixed_array_pfb_window_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -10521,14 +10568,15 @@ public machine test_fixed_array_pfb_window_twins()
 // `callee_preserves_direct_field` (`DynamicBuffer::as_mut_slice`).
 // mode 0 = `as_mut_slice(@mutable buf.run)` preserves `run.count` -> window `[0..active]` OK
 // mode 1 = callee writes `run.count = 0` before slicing -> window `[0..active]` REFUSED INDEX_OUT_OF_BOUNDS
-machine run_mut_slice_ordered_window_case(
+machine run_mut_slice_ordered_window_case_build(
+    program: @mutable |lpir|::LoweredProgram,
     mode: u32
-) -> u8 {
-    mutable program: |lpir|::LoweredProgram;
+)
+    reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
-    program.progress[0u64].may_diverge = true;
-    program.progress[1u64].may_diverge = true;
-    program.types.pool.lengths[0u64] = |lowered_types|::FixedArrayLength::Literal { value: 1024u64 };
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    _ = |lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    _ = |lowered_types|::set_pool_length_at(@mutable program.types.pool, 0u64, |lowered_types|::FixedArrayLength::Literal { value: 1024u64 });
     program.types.pool.length_count = 1u32;
     let arr1024_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_ARRAY, |lowered_types|::TYPE_U64, 1u32, 0u32);
 
@@ -10558,31 +10606,19 @@ machine run_mut_slice_ordered_window_case(
         |lowered_types|::REF_ACCESS_MUTABLE,
         0u32
     );
-    program.types.sym_types[(run_sym -| 1u32) as u64] = match run_ty <= 65535u32 {
-        true -> run_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[(buf_sym -| 1u32) as u64] = match buf_ty <= 65535u32 {
-        true -> buf_ty as u16,
-        false -> 0u16
-    };
-    program.fields[0u64] = |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64, .. }; // run.count (0)
-    program.types.sym_types[0u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[1u64] = match arr1024_ty <= 65535u32 {
-        true -> arr1024_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[2u64] = match run_ty <= 65535u32 {
-        true -> run_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[3u64] = |lowered_types|::TYPE_U64 as u16;
-    program.fields[1u64] = |lpir|::SourceField { symbol: 2u32, type_id: arr1024_ty, .. }; // run.backing (1)
-    program.fields[2u64] = |lpir|::SourceField { symbol: 3u32, type_id: run_ty, .. }; // buf.run (0)
-    program.fields[3u64] = |lpir|::SourceField { symbol: 4u32, type_id: |lowered_types|::TYPE_U64, .. }; // buf.length (1)
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (run_sym -| 1u32) as u64, run_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (buf_sym -| 1u32) as u64, buf_ty);
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. }); // run.count (0)
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, arr1024_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 2u64, run_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 3u64, |lowered_types|::TYPE_U64);
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 2u32, type_id: arr1024_ty,.. }); // run.backing (1)
+    _ = |lpir|::set_fields_at(program, 2u64, |lpir|::SourceField { symbol: 3u32, type_id: run_ty,.. }); // buf.run (0)
+    _ = |lpir|::set_fields_at(program, 3u64, |lpir|::SourceField { symbol: 4u32, type_id: |lowered_types|::TYPE_U64,.. }); // buf.length (1)
     program.field_count = 4u64;
-    |lpir|::set_record_at(@mutable program, (run_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
-    |lpir|::set_record_at(@mutable program, (buf_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+    |lpir|::set_record_at(program, (run_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(program, (buf_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
     // run.count (0) <= 1024
     mutable fb_run: |lpir|::FieldBound = |lpir|::FieldBound {
         owner: run_sym,
@@ -10592,33 +10628,33 @@ machine run_mut_slice_ordered_window_case(
         ..
     };
     fb_run.offsets[0] = 0u32;
-    _ = |lpir|::append_field_bound(@mutable program, fb_run);
+    _ = |lpir|::append_field_bound(program, fb_run);
     // buf.length (1) <= buf.run (0).count (0) -> ordered_field = 1 | (1 << 16) = 65537
     mutable fb: |lpir|::FieldBound = |lpir|::FieldBound { owner: buf_sym, depth: 1u64, ordered_field: 65537u64, .. };
     fb.offsets[0] = 1u32;
-    _ = |lpir|::append_field_bound(@mutable program, fb);
+    _ = |lpir|::append_field_bound(program, fb);
 
     // Machine 1: pages_as_mut_slice(r: @mutable Run) -> @mutable [u64] (ensures result.length == r.count)
-    let p_r: u32 = |lpir|::append_local(@mutable program, 1u32, ref_mut_run, true, false);
-    let b0: u32 = |lpir|::append_block(@mutable program);
-    let vr: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, ref_mut_run, p_r, 0u32, 0u64);
+    let p_r: u32 = |lpir|::append_local(program, 1u32, ref_mut_run, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    let vr: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, ref_mut_run, p_r, 0u32, 0u64);
     match mode == 1u32 {
         true -> {
-            let z0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-            _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vr, z0, 0u64);
+            let z0: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vr, z0, 0u64);
         },
         false -> {}
     };
-    let b_ret: u32 = |lpir|::append_block(@mutable program);
-    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_JUMP, 0u32, 0u32, b_ret, 0u32);
-    let vr2: u32 = |lpir|::append_inst(@mutable program, b_ret, |lpir|::OP_LOAD_LOCAL, ref_mut_run, p_r, 0u32, 0u64);
-    let rc: u32 = |lpir|::append_inst(@mutable program, b_ret, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vr2, 0u32, 0u64);
-    let sl: u32 = |lpir|::append_inst(@mutable program, b_ret, |lpir|::OP_FIELD_READ, arr1024_ty, vr2, 1u32, 0u64);
-    let z_ret: u32 = |lpir|::append_inst(@mutable program, b_ret, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-    let sw: u32 = |lpir|::append_inst(@mutable program, b_ret, |lpir|::OP_COLLECTION_WINDOW, ref_mut_slice, sl, z_ret, rc as u64);
-    |lpir|::set_block_terminator(@mutable program, b_ret, |lpir|::TERM_RETURN, sw, 0u32, 0u32, 0u32);
+    let b_ret: u32 = |lpir|::append_block(program);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_JUMP, 0u32, 0u32, b_ret, 0u32);
+    let vr2: u32 = |lpir|::append_inst(program, b_ret, |lpir|::OP_LOAD_LOCAL, ref_mut_run, p_r, 0u32, 0u64);
+    let rc: u32 = |lpir|::append_inst(program, b_ret, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vr2, 0u32, 0u64);
+    let sl: u32 = |lpir|::append_inst(program, b_ret, |lpir|::OP_FIELD_READ, arr1024_ty, vr2, 1u32, 0u64);
+    let z_ret: u32 = |lpir|::append_inst(program, b_ret, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let sw: u32 = |lpir|::append_inst(program, b_ret, |lpir|::OP_COLLECTION_WINDOW, ref_mut_slice, sl, z_ret, rc as u64);
+    |lpir|::set_block_terminator(program, b_ret, |lpir|::TERM_RETURN, sw, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1211u32,
             spec_id: 1211u32,
@@ -10633,39 +10669,43 @@ machine run_mut_slice_ordered_window_case(
             ..
         }
     );
-    program.result_field_identities[0u64] = |lpir|::ResultFieldIdentity {
-        owner: 0u64,
-        parameter: p_r,
-        position: 0u32,
-        source_has_field: true,
-        source_position: 0u32,
-        result_is_length: true
-    };
+    _ = |lpir|::set_result_field_identities_at(
+        program,
+        0u64,
+        |lpir|::ResultFieldIdentity {
+            owner: 0u64,
+            parameter: p_r,
+            position: 0u32,
+            source_has_field: true,
+            source_position: 0u32,
+            result_is_length: true
+        }
+    );
     program.result_field_identity_count = 1u64;
 
     // Machine 2: db_as_mut_slice(b: @mutable Buf) -> u64 {
     //   let active = b.length; let full = pages_as_mut_slice(@mutable b.run); full[0..active].length
     // }
-    let p_b: u32 = |lpir|::append_local(@mutable program, 2u32, ref_mut_buf, true, false);
-    let l_full: u32 = |lpir|::append_local(@mutable program, 3u32, ref_mut_slice, false, false);
-    let b1: u32 = |lpir|::append_block(@mutable program);
-    let vb: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_PARAM, ref_mut_buf, p_b, 0u32, 0u64);
-    let active: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vb, 1u32, 0u64);
-    let vb2: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_buf, p_b, 0u32, 0u64);
-    let brun: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_FIELD_READ, run_ty, vb2, 0u32, 0u64);
-    let mrun: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_BORROW, ref_mut_run, brun, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
+    let p_b: u32 = |lpir|::append_local(program, 2u32, ref_mut_buf, true, false);
+    let l_full: u32 = |lpir|::append_local(program, 3u32, ref_mut_slice, false, false);
+    let b1: u32 = |lpir|::append_block(program);
+    let vb: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_PARAM, ref_mut_buf, p_b, 0u32, 0u64);
+    let active: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vb, 1u32, 0u64);
+    let vb2: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_buf, p_b, 0u32, 0u64);
+    let brun: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_READ, run_ty, vb2, 0u32, 0u64);
+    let mrun: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_BORROW, ref_mut_run, brun, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
     let a1: u32 = 0u32;
-    program.args[0u64] = mrun;
+    _ = |lpir|::set_args_at(program, 0u64, mrun);
     program.arg_count = 1u32;
-    let full: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CALL, ref_mut_slice, 1211u32, a1, 1u64);
-    _ = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_STORE_LOCAL, ref_mut_slice, l_full, full, 0u64);
-    let full_ld: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_slice, l_full, 0u32, 0u64);
-    let z1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
-    let win: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_COLLECTION_WINDOW, ref_mut_slice, full_ld, z1, active as u64);
-    let wlen: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, win, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, wlen, 0u32, 0u32, 0u32);
+    let full: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CALL, ref_mut_slice, 1211u32, a1, 1u64);
+    _ = |lpir|::append_inst(program, b1, |lpir|::OP_STORE_LOCAL, ref_mut_slice, l_full, full, 0u64);
+    let full_ld: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, ref_mut_slice, l_full, 0u32, 0u64);
+    let z1: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let win: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_COLLECTION_WINDOW, ref_mut_slice, full_ld, z1, active as u64);
+    let wlen: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, win, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b1, |lpir|::TERM_RETURN, wlen, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1212u32,
             spec_id: 1212u32,
@@ -10680,15 +10720,34 @@ machine run_mut_slice_ordered_window_case(
             ..
         }
     );
+}
 
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
+machine run_mut_slice_ordered_window_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_mut_slice_ordered_window_case_build(@mutable program, mode);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
-    verdict.refusal.kind
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
 }
 
 public machine test_mut_slice_ordered_window_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     require_ok(run_mut_slice_ordered_window_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_mut_slice_ordered_window_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
@@ -10700,21 +10759,22 @@ public machine test_mut_slice_ordered_window_twins()
 // Twin 6B-1: `embed_equations::proves_u64_mul_fits` (`retire_plain`/`adopt_zeroed_page`/`chunk_bytes`).
 // mode 0 = `EMBED_REL_LE` proves `count * stride <= u64::MAX` -> exact `OP_MUL` OK
 // mode 1 = `EMBED_REL_LE` only proves `count * stride <= 2^64` (off by +1) -> REFUSED ARITHMETIC_OVERFLOW
-machine run_embed_u64_mul_fits_case(
+machine run_embed_u64_mul_fits_case_build(
+    program: @mutable |lpir|::LoweredProgram,
     mode: u32
-) -> u8 {
-    mutable program: |lpir|::LoweredProgram;
+)
+    reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
-    program.progress[0u64].may_diverge = true;
-    let p_count: u32 = |lpir|::append_local(@mutable program, 1u32, |lowered_types|::TYPE_U64, true, false);
-    let p_stride: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
-    let b0: u32 = |lpir|::append_block(@mutable program);
-    let vc: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_count, 0u32, 0u64);
-    let vs: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_stride, 0u32, 0u64);
-    let prod: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_MUL, |lowered_types|::TYPE_U64, vc, vs, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, prod, 0u32, 0u32, 0u32);
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    let p_count: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
+    let p_stride: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    let vc: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_count, 0u32, 0u64);
+    let vs: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_stride, 0u32, 0u64);
+    let prod: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_MUL, |lowered_types|::TYPE_U64, vc, vs, 0u64);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_RETURN, prod, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1220u32,
             spec_id: 1220u32,
@@ -10766,17 +10826,36 @@ machine run_embed_u64_mul_fits_case(
         first: |lpir|::EmbedAtom { .. },
         second: |lpir|::EmbedAtom { .. }
     };
-    program.embed_equations[0u64] = eq;
+    _ = |lpir|::set_embed_equations_at(program, 0u64, eq);
     program.embed_equation_count = 1u64;
+}
 
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
+machine run_embed_u64_mul_fits_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_embed_u64_mul_fits_case_build(@mutable program, mode);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
-    verdict.refusal.kind
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
 }
 
 public machine test_embed_u64_mul_fits_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     require_ok(run_embed_u64_mul_fits_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_embed_u64_mul_fits_case(1u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -10785,27 +10864,25 @@ public machine test_embed_u64_mul_fits_twins()
 // `embed_equations::proves_no_wrap` (`empty_at_address`/`adopt_zeroed`/`split2`).
 // mode 0 = `EMBED_REL_EQ` proves `new_base + new_len == base + len` && `NoWrap(base, len)` -> OK
 // mode 1 = `EMBED_REL_EQ` proves `new_base + new_len == base + len + 1` -> REFUSED DOMAIN_RESTORATION
-machine run_embed_no_wrap_struct_init_case(
+machine run_embed_no_wrap_struct_init_case_build(
+    program: @mutable |lpir|::LoweredProgram,
     mode: u32
-) -> u8 {
-    mutable program: |lpir|::LoweredProgram;
+)
+    reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
-    program.progress[0u64].may_diverge = true;
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let reg_sym: u32 = 28u32;
     let reg_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, reg_sym, 0u32, 0u32);
-    program.types.sym_types[(reg_sym -| 1u32) as u64] = match reg_ty <= 65535u32 {
-        true -> reg_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[0u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[1u64] = |lowered_types|::TYPE_U64 as u16;
-    program.fields[0u64] = |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64, .. }; // base (0)
-    program.fields[1u64] = |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64, .. }; // len (1)
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (reg_sym -| 1u32) as u64, reg_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. }); // base (0)
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64,.. }); // len (1)
     program.field_count = 2u64;
-    |lpir|::set_record_at(@mutable program, (reg_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(program, (reg_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
     // Guard 1 (slot 0): record invariant `NoWrap(base: field 1, len: field 2, strict_u64: false)`
     _ = |lpir|::append_guard(
-        @mutable program,
+        program,
         |lpir|::EntryGuard {
             machine_id: 0u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -10817,24 +10894,24 @@ machine run_embed_no_wrap_struct_init_case(
         },
         0u32
     );
-    _ = |lpir|::append_field_bound(@mutable program, |lpir|::FieldBound { owner: reg_sym, alternative: 1u32,.. });
+    _ = |lpir|::append_field_bound(program, |lpir|::FieldBound { owner: reg_sym, alternative: 1u32,.. });
 
-    let p_base: u32 = |lpir|::append_local(@mutable program, 1u32, |lowered_types|::TYPE_U64, true, false);
-    let p_len: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
-    let p_nb: u32 = |lpir|::append_local(@mutable program, 3u32, |lowered_types|::TYPE_U64, true, false);
-    let p_nl: u32 = |lpir|::append_local(@mutable program, 4u32, |lowered_types|::TYPE_U64, true, false);
-    let b0: u32 = |lpir|::append_block(@mutable program);
-    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_base, 0u32, 0u64);
-    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_len, 0u32, 0u64);
-    let vnb: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_nb, 0u32, 0u64);
-    let vnl: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_nl, 0u32, 0u64);
-    program.args[0u64] = vnb;
-    program.args[1u64] = vnl;
+    let p_base: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
+    let p_len: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let p_nb: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_U64, true, false);
+    let p_nl: u32 = |lpir|::append_local(program, 4u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    _ = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_base, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_len, 0u32, 0u64);
+    let vnb: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_nb, 0u32, 0u64);
+    let vnl: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_nl, 0u32, 0u64);
+    _ = |lpir|::set_args_at(program, 0u64, vnb);
+    _ = |lpir|::set_args_at(program, 1u64, vnl);
     program.arg_count = 2u32;
-    let built: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STRUCT_INIT, reg_ty, 0u32, 2u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, built, 0u32, 0u32, 0u32);
+    let built: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_STRUCT_INIT, reg_ty, 0u32, 2u32, 0u64);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_RETURN, built, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1221u32,
             spec_id: 1221u32,
@@ -10851,7 +10928,7 @@ machine run_embed_no_wrap_struct_init_case(
     );
     // Entry guard: NoWrap(p_base, p_len, false)
     _ = |lpir|::append_guard(
-        @mutable program,
+        program,
         |lpir|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -10900,17 +10977,36 @@ machine run_embed_no_wrap_struct_init_case(
         first: |lpir|::EmbedAtom { .. },
         second: |lpir|::EmbedAtom { .. }
     };
-    program.embed_equations[0u64] = eq;
+    _ = |lpir|::set_embed_equations_at(program, 0u64, eq);
     program.embed_equation_count = 1u64;
+}
 
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
+machine run_embed_no_wrap_struct_init_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_embed_no_wrap_struct_init_case_build(@mutable program, mode);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
-    verdict.refusal.kind
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
 }
 
 public machine test_embed_no_wrap_struct_init_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     require_ok(run_embed_no_wrap_struct_init_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_embed_no_wrap_struct_init_case(1u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
@@ -10919,38 +11015,36 @@ public machine test_embed_no_wrap_struct_init_twins()
 // (`SlabChunk::retire_chunk`).
 // mode 0 = `EMBED_REL_EQ` proves `out_len == chunk.byte_length` -> `ResultFieldIdentity` OK
 // mode 1 = `EMBED_REL_EQ` proves `out_len == chunk.byte_length + 1` -> REFUSED POSTCONDITION
-machine run_embed_result_field_identity_case(
+machine run_embed_result_field_identity_case_build(
+    program: @mutable |lpir|::LoweredProgram,
     mode: u32
-) -> u8 {
-    mutable program: |lpir|::LoweredProgram;
+)
+    reaches |vm|::OsPageMemory {
     |fixture_types|::seed(@mutable program.types);
-    program.progress[0u64].may_diverge = true;
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
     let reg_sym: u32 = 29u32;
     let reg_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, reg_sym, 0u32, 0u32);
-    program.types.sym_types[(reg_sym -| 1u32) as u64] = match reg_ty <= 65535u32 {
-        true -> reg_ty as u16,
-        false -> 0u16
-    };
-    program.types.sym_types[0u64] = |lowered_types|::TYPE_U64 as u16;
-    program.types.sym_types[1u64] = |lowered_types|::TYPE_U64 as u16;
-    program.fields[0u64] = |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64, .. }; // base (0)
-    program.fields[1u64] = |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64, .. }; // length (1)
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (reg_sym -| 1u32) as u64, reg_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: |lowered_types|::TYPE_U64,.. }); // base (0)
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64,.. }); // length (1)
     program.field_count = 2u64;
-    |lpir|::set_record_at(@mutable program, (reg_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(program, (reg_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
 
-    let p_in: u32 = |lpir|::append_local(@mutable program, 1u32, reg_ty, true, false);
-    let p_out_len: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
-    let b0: u32 = |lpir|::append_block(@mutable program);
-    let vin: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, reg_ty, p_in, 0u32, 0u64);
-    let vbase: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vin, 0u32, 0u64);
-    let vlen: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_out_len, 0u32, 0u64);
-    program.args[0u64] = vbase;
-    program.args[1u64] = vlen;
+    let p_in: u32 = |lpir|::append_local(program, 1u32, reg_ty, true, false);
+    let p_out_len: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    let vin: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, reg_ty, p_in, 0u32, 0u64);
+    let vbase: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, vin, 0u32, 0u64);
+    let vlen: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_out_len, 0u32, 0u64);
+    _ = |lpir|::set_args_at(program, 0u64, vbase);
+    _ = |lpir|::set_args_at(program, 1u64, vlen);
     program.arg_count = 2u32;
-    let built: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STRUCT_INIT, reg_ty, 0u32, 2u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, built, 0u32, 0u32, 0u32);
+    let built: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_STRUCT_INIT, reg_ty, 0u32, 2u32, 0u64);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_RETURN, built, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
-        @mutable program,
+        program,
         |lpir|::LoweredMachine {
             sym_id: 1222u32,
             spec_id: 1222u32,
@@ -10966,14 +11060,18 @@ machine run_embed_result_field_identity_case(
         }
     );
     // ensures result.length (1) == p_in.length (1)
-    program.result_field_identities[0u64] = |lpir|::ResultFieldIdentity {
-        owner: 0u64,
-        parameter: p_in,
-        position: 1u32,
-        source_has_field: true,
-        source_position: 1u32,
-        result_is_length: false
-    };
+    _ = |lpir|::set_result_field_identities_at(
+        program,
+        0u64,
+        |lpir|::ResultFieldIdentity {
+            owner: 0u64,
+            parameter: p_in,
+            position: 1u32,
+            source_has_field: true,
+            source_position: 1u32,
+            result_is_length: false
+        }
+    );
     program.result_field_identity_count = 1u64;
     // EmbedEquation: p_out_len - p_in.length - (0 or 1) == 0
     mutable eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
@@ -11002,17 +11100,450 @@ machine run_embed_result_field_identity_case(
         first: |lpir|::EmbedAtom { .. },
         second: |lpir|::EmbedAtom { .. }
     };
-    program.embed_equations[0u64] = eq;
+    _ = |lpir|::set_embed_equations_at(program, 0u64, eq);
     program.embed_equation_count = 1u64;
+}
 
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
+machine run_embed_result_field_identity_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_embed_result_field_identity_case_build(@mutable program, mode);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
-    verdict.refusal.kind
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
 }
 
 public machine test_embed_result_field_identity_twins()
     satisfies Shard3ArithAndResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     require_ok(run_embed_result_field_identity_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
     require_ok(run_embed_result_field_identity_case(1u32) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+// ---------------------------------------------------------------------------
+// Pass 7 Stage 06 index / subtraction / disjunctive-add positive + negative twins
+// ---------------------------------------------------------------------------
+
+// Twin 7-1: `subtraction::sub_upper_matches` unsigned exact sub-minuend upper bound (`find_subslice`).
+// mode 0 = `!(needle_len == 0 || needle_len > hay_len - start)` -> `hay_len - needle_len` OK
+// mode 1 = `!(needle_len == 0 || needle_len > start)` (unrelated) -> `hay_len - needle_len` REFUSED ARITHMETIC_OVERFLOW
+machine run_sub_branch_minuend_case_build(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u32
+)
+    reaches |vm|::OsPageMemory {
+    |fixture_types|::seed(@mutable program.types);
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    let p_hay: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
+    let p_start: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let p_need: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    let vhay: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_hay, 0u32, 0u64);
+    let vstart: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_start, 0u32, 0u64);
+    let vneed: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_need, 0u32, 0u64);
+    let z0: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let c1: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, vneed, z0, 0u64);
+    let bound_v: u32 = match mode == 0u32 {
+        true -> |lpir|::append_inst(program, b0, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, vhay, vstart, 0u64),
+        false -> vstart
+    };
+    let c2: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_GT, |lowered_types|::TYPE_BOOL, vneed, bound_v, 0u64);
+    let cond: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_LOG_OR, |lowered_types|::TYPE_BOOL, c1, c2, 0u64);
+    let b_t: u32 = |lpir|::append_block(program);
+    let r_t: u32 = |lpir|::append_inst(program, b_t, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_hay, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b_t, |lpir|::TERM_RETURN, r_t, 0u32, 0u32, 0u32);
+    let b_f: u32 = |lpir|::append_block(program);
+    let vhay2: u32 = |lpir|::append_inst(program, b_f, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_hay, 0u32, 0u64);
+    let vneed2: u32 = |lpir|::append_inst(program, b_f, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_need, 0u32, 0u64);
+    let diff: u32 = |lpir|::append_inst(program, b_f, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, vhay2, vneed2, 0u64);
+    |lpir|::set_block_terminator(program, b_f, |lpir|::TERM_RETURN, diff, 0u32, 0u32, 0u32);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_BRANCH, cond, 0u32, b_t, b_f);
+    _ = |lpir|::append_machine(
+        program,
+        |lpir|::LoweredMachine {
+            sym_id: 1230u32,
+            spec_id: 1230u32,
+            param_start: 0u32,
+            param_count: 3u32,
+            local_start: 0u32,
+            local_count: 3u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    match mode == 0u32 {
+        true -> {
+            _ = |lpir|::append_comparison(
+                program,
+                |lpir|::ParameterComparison {
+                    owner: 0u64,
+                    carrier: |lowered_types|::TYPE_U64,
+                    left: p_start,
+                    right: p_hay,
+                    relation: |lpir|::ParameterRelation::LessOrEqual,
+                    ..
+                },
+                0u32
+            );
+        },
+        false -> {}
+    };
+}
+
+machine run_sub_branch_minuend_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_sub_branch_minuend_case_build(@mutable program, mode);
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
+}
+
+public machine test_sub_branch_minuend_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    require_ok(run_sub_branch_minuend_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_sub_branch_minuend_case(1u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+// Twin 7-2: `check_instruction::disjunctive_u64_add_fits` (`parse_check_overflow`/`parse_decimal_count_loop`).
+// mode 0 = `!(acc == 1844674407370955161 && digit > 5)` -> `acc * 10 + digit` OK
+// mode 1 = `!(acc == 1844674407370955161 && digit > 6)` -> `acc * 10 + digit` REFUSED ARITHMETIC_OVERFLOW
+machine run_disjunctive_u64_add_case_build(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u32
+)
+    reaches |vm|::OsPageMemory {
+    |fixture_types|::seed(@mutable program.types);
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    let p_acc: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
+    let p_dig: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    _ = |lpir|::set_local_entry_range(program, (p_acc -| 1u32) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1844674407370955161i128 });
+    _ = |lpir|::set_local_entry_range(program, (p_dig -| 1u32) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 9i128 });
+    let b0: u32 = |lpir|::append_block(program);
+    let vacc: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_acc, 0u32, 0u64);
+    let vdig: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_dig, 0u32, 0u64);
+    let c_max_a: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1844674407370955161u64);
+    let c_max_d: u32 = |lpir|::append_inst(
+        program,
+        b0,
+        |lpir|::OP_CONST_UINT,
+        |lowered_types|::TYPE_U64,
+        0u32,
+        0u32,
+        match mode == 0u32 {
+            true -> 5u64,
+            false -> 6u64
+        }
+    );
+    let eq_a: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, vacc, c_max_a, 0u64);
+    let gt_d: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_GT, |lowered_types|::TYPE_BOOL, vdig, c_max_d, 0u64);
+    let cond: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_LOG_AND, |lowered_types|::TYPE_BOOL, eq_a, gt_d, 0u64);
+    let b_t: u32 = |lpir|::append_block(program);
+    let z0: u32 = |lpir|::append_inst(program, b_t, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b_t, |lpir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
+    let b_f: u32 = |lpir|::append_block(program);
+    let vacc2: u32 = |lpir|::append_inst(program, b_f, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_acc, 0u32, 0u64);
+    let vdig2: u32 = |lpir|::append_inst(program, b_f, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_dig, 0u32, 0u64);
+    let c10: u32 = |lpir|::append_inst(program, b_f, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 10u64);
+    let mul10: u32 = |lpir|::append_inst(program, b_f, |lpir|::OP_MUL, |lowered_types|::TYPE_U64, vacc2, c10, 0u64);
+    let sum: u32 = |lpir|::append_inst(program, b_f, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, mul10, vdig2, 0u64);
+    |lpir|::set_block_terminator(program, b_f, |lpir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_BRANCH, cond, 0u32, b_t, b_f);
+    _ = |lpir|::append_machine(
+        program,
+        |lpir|::LoweredMachine {
+            sym_id: 1231u32,
+            spec_id: 1231u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+}
+
+machine run_disjunctive_u64_add_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_disjunctive_u64_add_case_build(@mutable program, mode);
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
+}
+
+public machine test_disjunctive_u64_add_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    require_ok(run_disjunctive_u64_add_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_disjunctive_u64_add_case(1u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+// Twin 7-3: `index_bounds::guard_field_bound_below_extent` (`Ring8<u64>::slots[index]`).
+// mode 0 = `index < ring.count` && `FieldBound(Ring8.count <= 8)` -> `ring.slots[index]` OK
+// mode 1 = `index < ring.count` && `FieldBound(Ring8.count <= 9)` -> REFUSED INDEX_OUT_OF_BOUNDS
+machine run_guard_field_bound_index_case_build(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u32
+)
+    reaches |vm|::OsPageMemory {
+    |fixture_types|::seed(@mutable program.types);
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    _ = |lowered_types|::set_pool_length_at(@mutable program.types.pool, 0u64, |lowered_types|::FixedArrayLength::Literal { value: 8u64 });
+    program.types.pool.length_count = 1u32;
+    let arr8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_ARRAY, |lowered_types|::TYPE_U64, 1u32, 0u32);
+    let ring_sym: u32 = 30u32;
+    _ = |lowered_types|::set_data_parameters(
+        @mutable program.types,
+        (ring_sym -| 1u32) as u64,
+        |lowered_types|::DataParameters { lifetimes: 1u32, arguments: 0u32 }
+    );
+    let ring_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, ring_sym, 0u32, 0u32);
+    let ref_ring: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        ring_ty,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    _ = |lowered_types|::set_sym_type(@mutable program.types, (ring_sym -| 1u32) as u64, ring_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, arr8_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, |lowered_types|::TYPE_U64);
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 1u32, type_id: arr8_ty,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 2u32, type_id: |lowered_types|::TYPE_U64,.. });
+    program.field_count = 2u64;
+    |lpir|::set_record_at(program, (ring_sym -| 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    mutable fb: |lpir|::FieldBound = |lpir|::FieldBound {
+        owner: ring_sym,
+        depth: 1u64,
+        upper: true,
+        endpoint: match mode == 0u32 {
+            true -> 8u64,
+            false -> 9u64
+        },
+        ..
+    };
+    fb.offsets[0] = 1u32;
+    _ = |lpir|::append_field_bound(program, fb);
+
+    let p_ring: u32 = |lpir|::append_local(program, 1u32, ref_ring, true, false);
+    let p_idx: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    let vr: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, ref_ring, p_ring, 0u32, 0u64);
+    let vi: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_idx, 0u32, 0u64);
+    let vslots: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_FIELD_READ, arr8_ty, vr, 0u32, 0u64);
+    let elem: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_INDEX_READ, |lowered_types|::TYPE_U64, vslots, vi, 0u64);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_RETURN, elem, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        program,
+        |lpir|::LoweredMachine {
+            sym_id: 1232u32,
+            spec_id: 1232u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |lpir|::append_guard(
+        program,
+        |lpir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::LengthBound {
+                value: |lpir|::GuardSubject { local: p_idx, field: 0u32, is_length: false },
+                collection: |lpir|::GuardSubject { local: p_ring, field: 2u32, is_length: false },
+                strict: true
+            }
+        },
+        0u32
+    );
+}
+
+machine run_guard_field_bound_index_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_guard_field_bound_index_case_build(@mutable program, mode);
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
+}
+
+public machine test_guard_field_bound_index_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    require_ok(run_guard_field_bound_index_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_guard_field_bound_index_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+// Twin 7-4: `index_bounds::branch_peer_or_sub_below_length` (`object_bounds`: `slice < entry && entry <= source.length`).
+// mode 0 = `slice < entry` && `entry <= source.length` -> `source[slice]` OK
+// mode 1 = `slice <= entry` (non-strict!) && `entry <= source.length` -> `source[slice]` REFUSED INDEX_OUT_OF_BOUNDS
+machine run_branch_peer_result_index_case_build(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u32
+)
+    reaches |vm|::OsPageMemory {
+    |fixture_types|::seed(@mutable program.types);
+    _ = |lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { may_diverge: true,.. });
+    let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+    let ref_slice: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        slice_ty,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let p_src: u32 = |lpir|::append_local(program, 1u32, ref_slice, true, false);
+    let p_sl: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let p_en: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_U64, true, false);
+    let b0: u32 = |lpir|::append_block(program);
+    _ = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, ref_slice, p_src, 0u32, 0u64);
+    let vsl: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_sl, 0u32, 0u64);
+    let ven: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, p_en, 0u32, 0u64);
+    let cond: u32 = |lpir|::append_inst(
+        program,
+        b0,
+        match mode == 0u32 {
+            true -> |lpir|::OP_LT,
+            false -> |lpir|::OP_LE
+        },
+        |lowered_types|::TYPE_BOOL,
+        vsl,
+        ven,
+        0u64
+    );
+    let b_t: u32 = |lpir|::append_block(program);
+    let vsrc2: u32 = |lpir|::append_inst(program, b_t, |lpir|::OP_LOAD_LOCAL, ref_slice, p_src, 0u32, 0u64);
+    let vsl2: u32 = |lpir|::append_inst(program, b_t, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_sl, 0u32, 0u64);
+    let ch: u32 = |lpir|::append_inst(program, b_t, |lpir|::OP_INDEX_READ, |lowered_types|::TYPE_U8, vsrc2, vsl2, 0u64);
+    |lpir|::set_block_terminator(program, b_t, |lpir|::TERM_RETURN, ch, 0u32, 0u32, 0u32);
+    let b_f: u32 = |lpir|::append_block(program);
+    let z0: u32 = |lpir|::append_inst(program, b_f, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U8, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b_f, |lpir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
+    |lpir|::set_block_terminator(program, b0, |lpir|::TERM_BRANCH, cond, 0u32, b_t, b_f);
+    _ = |lpir|::append_machine(
+        program,
+        |lpir|::LoweredMachine {
+            sym_id: 1233u32,
+            spec_id: 1233u32,
+            param_start: 0u32,
+            param_count: 3u32,
+            local_start: 0u32,
+            local_count: 3u32,
+            return_type: |lowered_types|::TYPE_U8,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 3u32,
+            ..
+        }
+    );
+    _ = |lpir|::append_guard(
+        program,
+        |lpir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::Ordered {
+                lower: |lpir|::GuardSubject { local: p_en, field: 0u32, is_length: false },
+                upper: |lpir|::GuardSubject { local: p_src, field: 0u32, is_length: true },
+                upper_prefix: 0u32
+            }
+        },
+        0u32
+    );
+}
+
+machine run_branch_peer_result_index_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram = s06_test_make_program();
+    run_branch_peer_result_index_case_build(@mutable program, mode);
+    mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |cverdict|::VerdictCreateOutcome::Failed -> {
+            |lpir|::lowered_program_release(move program);
+            crash Trap;
+        }
+    };
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
+}
+
+public machine test_branch_peer_result_index_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    require_ok(run_branch_peer_result_index_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_branch_peer_result_index_case(1u32) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }

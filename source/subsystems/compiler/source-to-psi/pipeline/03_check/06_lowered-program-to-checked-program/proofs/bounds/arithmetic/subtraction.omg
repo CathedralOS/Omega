@@ -958,7 +958,7 @@ machine arm_dominator_proves_le(
             let left_op: |bounds|::Operand = |bounds|::operand(program, facts, verdict, upper_raw);
             let right_op: |bounds|::Operand = |bounds|::operand(program, facts, verdict, cur);
             direct_value_at_most_upper(program, facts, verdict, carrier, cur, upper_raw, upper_init, upper_local, upper_subject, branches, arm_dom, history)
-                || scan_structural_le_branches(program, facts, history, carrier, cur, upper_raw, branches, arm_dom, 0u64) || !|bounds|::relative(
+                || scan_structural_le_branches(program, facts, verdict, history, carrier, cur, upper_raw, branches, arm_dom, 0u64) || !|bounds|::relative(
                 branches,
                 @arm_dom.positive,
                 @arm_dom.negative,
@@ -1442,9 +1442,45 @@ machine same_sub_expr(
     same_expr_worklist(program, facts, history, @mutable lhs_stack, @mutable rhs_stack, 1u64, 16u64)
 }
 
+machine sub_upper_matches(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    carrier: u32,
+    candidate: u32,
+    need_hi: u32
+) -> bool8 {
+    transition same_sub_expr(program, facts, history, candidate, need_hi) {
+        true -> true,
+        false -> {
+            let raw: u32 = |bounds|::unique_immutable_init(program, candidate);
+            let rid: u64 = raw as u64;
+            transition rid == 0u64 || rid > program.insts.length || (rid - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
+                    verdict,
+                    rid - 1u64
+                ) {
+                true -> false,
+                false -> {
+                    let row: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
+                    let unsigned_ty: bool8 = carrier == |types|::TYPE_U8 || carrier == |types|::TYPE_U16 || carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64;
+                    unsigned_ty && row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && row.type_id == carrier && same_sub_expr(
+                        program,
+                        facts,
+                        history,
+                        row.arg_a,
+                        need_hi
+                    )
+                }
+            }
+        }
+    }
+}
+
 machine cmp_proves_le(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
     history: @|projection|::History,
     carrier: u32,
     op: u8,
@@ -1468,8 +1504,23 @@ machine cmp_proves_le(
                         || op == |ir|::OP_GE)));
                     let rhs_le_lhs: bool8 = same_ty && ((yes && (op == |ir|::OP_GE || op == |ir|::OP_GT || op == |ir|::OP_EQ)) || (no && (op == |ir|::OP_LT
                         || op == |ir|::OP_LE)));
-                    (lhs_le_rhs && same_sub_expr(program, facts, history, lhs, need_lo) && same_sub_expr(program, facts, history, rhs, need_hi))
-                        || (rhs_le_lhs && same_sub_expr(program, facts, history, rhs, need_lo) && same_sub_expr(program, facts, history, lhs, need_hi))
+                    (lhs_le_rhs && same_sub_expr(program, facts, history, lhs, need_lo) && sub_upper_matches(
+                        program,
+                        facts,
+                        verdict,
+                        history,
+                        carrier,
+                        rhs,
+                        need_hi
+                    )) || (rhs_le_lhs && same_sub_expr(program, facts, history, rhs, need_lo) && sub_upper_matches(
+                        program,
+                        facts,
+                        verdict,
+                        history,
+                        carrier,
+                        lhs,
+                        need_hi
+                    ))
                 }
             }
         }
@@ -1479,6 +1530,7 @@ machine cmp_proves_le(
 machine structural_le_worklist(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
     history: @|projection|::History,
     carrier: u32,
     need_lo: u32,
@@ -1497,17 +1549,17 @@ machine structural_le_worklist(
             let raw: u32 = |bounds|::unique_immutable_init(program, ids[next_count]);
             let rid: u64 = raw as u64;
             transition rid == 0u64 || rid > program.insts.length {
-                true -> structural_le_worklist(program, facts, history, carrier, need_lo, need_hi, ids, yes, next_count, fuel - 1u64),
+                true -> structural_le_worklist(program, facts, verdict, history, carrier, need_lo, need_hi, ids, yes, next_count, fuel - 1u64),
                 false -> {
                     let row: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
                     transition {
-                        cmp_proves_le(program, facts, history, carrier, row.op, row.arg_a, row.arg_b, yes, !yes, need_lo, need_hi) -> true,
+                        cmp_proves_le(program, facts, verdict, history, carrier, row.op, row.arg_a, row.arg_b, yes, !yes, need_lo, need_hi) -> true,
                         ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
                             ids[next_count] = row.arg_a;
                             ids[next_count + 1u64] = row.arg_b;
-                            structural_le_worklist(program, facts, history, carrier, need_lo, need_hi, ids, yes, next_count + 2u64, fuel - 1u64)
+                            structural_le_worklist(program, facts, verdict, history, carrier, need_lo, need_hi, ids, yes, next_count + 2u64, fuel - 1u64)
                         },
-                        _ -> structural_le_worklist(program, facts, history, carrier, need_lo, need_hi, ids, yes, next_count, fuel - 1u64)
+                        _ -> structural_le_worklist(program, facts, verdict, history, carrier, need_lo, need_hi, ids, yes, next_count, fuel - 1u64)
                     }
                 }
             }
@@ -1518,6 +1570,7 @@ machine structural_le_worklist(
 machine scan_structural_le_branches(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
     history: @|projection|::History,
     carrier: u32,
     need_lo: u32,
@@ -1534,19 +1587,19 @@ machine scan_structural_le_branches(
             let b: |bounds|::Branch = branches[slot];
             let yes: bool8 = |bounds|::has_block(@dominators.positive, slot);
             let no: bool8 = |bounds|::has_block(@dominators.negative, slot);
-            let direct: bool8 = cmp_proves_le(program, facts, history, carrier, b.op, b.left_value, b.right_value, yes, no, need_lo, need_hi);
+            let direct: bool8 = cmp_proves_le(program, facts, verdict, history, carrier, b.op, b.left_value, b.right_value, yes, no, need_lo, need_hi);
             let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |ir|::OP_LOG_AND) || (no && b.op == |ir|::OP_LOG_OR)) {
                 true -> {
                     mutable ids: [u32; 16];
                     ids[0] = b.left_value;
                     ids[1] = b.right_value;
-                    structural_le_worklist(program, facts, history, carrier, need_lo, need_hi, @mutable ids, yes, 2u64, 32u64)
+                    structural_le_worklist(program, facts, verdict, history, carrier, need_lo, need_hi, @mutable ids, yes, 2u64, 32u64)
                 },
                 false -> false
             };
             transition direct || unpacked {
                 true -> true,
-                false -> scan_structural_le_branches(program, facts, history, carrier, need_lo, need_hi, branches, dominators, slot + 1u64)
+                false -> scan_structural_le_branches(program, facts, verdict, history, carrier, need_lo, need_hi, branches, dominators, slot + 1u64)
             }
         }
     }
@@ -1680,7 +1733,7 @@ machine branch_proves_structural_le(
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators
 ) -> bool8 {
-    let direct: bool8 = scan_structural_le_branches(program, facts, history, inst.type_id as u32, inst.arg_b, inst.arg_a, branches, dominators, 0u64);
+    let direct: bool8 = scan_structural_le_branches(program, facts, verdict, history, inst.type_id as u32, inst.arg_b, inst.arg_a, branches, dominators, 0u64);
     match direct {
         true -> true,
         false -> {
