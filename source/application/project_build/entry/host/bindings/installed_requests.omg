@@ -4,6 +4,7 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_host_results}/group_streams.omg;
 use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/provider_bindings.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
@@ -35,6 +36,9 @@ public data Session {
     native: |returned_native|::Executed;
     // The interpreter indexes every published operation in order. The
     // dependency adapter only indexes actual registration calls.
+    providers_sorted: bool8;
+    request_binding_ready: bool8;
+    request_binding: [u8; 32];
     call_count: u64;
     calls: [|requests|::Site; |publish|::BUILD_MAX_CALL_SITES];
 }
@@ -106,6 +110,8 @@ public machine clear(
     reaches none {
     session.program = |loading|::TerminalPsiIdentity { .. };
     session.work_budget = 0;
+    session.providers_sorted = false;
+    session.request_binding_ready = false;
     session.call_count = 0;
     |returned_groups|::clear(@mutable session.groups, @mutable buffers.groups_streams);
     |returned_providers|::clear(@mutable session.providers);
@@ -216,8 +222,32 @@ public machine install_reason(
             session.last_activation = last + 1;
             session.host.registrations.owner.activation_id = last + 1;
             session.host.site_count = rows.registrations;
+            session.providers_sorted = providers_select_sorted(@companion.providers, 0);
             session.call_count = count + (roots + providers + group_count) * 2;
             0u8
+        }
+    }
+}
+
+machine providers_select_sorted(
+    providers: @|provider_bindings|::Bindings,
+    index: u64
+) -> bool8
+    requires index <= providers.count && providers.count <= providers.rows.length
+    terminates by providers.count - index {
+    transition {
+        providers.count <= 1 || index >= providers.count - 1 -> true,
+        _ -> {
+            let current_row: |provider_bindings|::Binding = providers.rows[index];
+            let next_row: |provider_bindings|::Binding = providers.rows[index + 1];
+            let current_machine: u64 = current_row.select.machine_id;
+            let current_op: u64 = current_row.select.operation_id;
+            let next_machine: u64 = next_row.select.machine_id;
+            let next_op: u64 = next_row.select.operation_id;
+            transition current_machine < next_machine || (current_machine == next_machine && current_op < next_op) {
+                false -> false,
+                true -> providers_select_sorted(providers, index + 1)
+            }
         }
     }
 }

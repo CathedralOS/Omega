@@ -490,6 +490,63 @@ machine check_assumption_file(
     }
 }
 
+machine apply_rollback_scope(
+    request: |compile|::ProjectBuildRequest,
+    parsed: |opt_req|::OptimizationRollbackBuildResult,
+    has_override: @mutable bool8,
+    effective_mask: @mutable u128
+) -> bool8
+    reaches |process|::StandardError {
+    let scope: u8 = match request.mode {
+        |compile|::ProjectBuildModeKind::Check -> |opt_req|::ROLLBACK_SCOPE_CHECK,
+        |compile|::ProjectBuildModeKind::EmitPsi -> |opt_req|::ROLLBACK_SCOPE_PSI,
+        |compile|::ProjectBuildModeKind::Build -> |opt_req|::ROLLBACK_SCOPE_NATIVE
+    };
+    let scoped: |opt_req|::RollbackScopeValidationResult = |opt_req|::rollback_scope_validate(scope, parsed.rollback);
+    transition scoped.status != |opt_req|::ROLLBACK_SCOPE_OK {
+        true -> {
+            |err|::ErrorConsole::write_line("error: --disable-optimization rule is invalid for the selected output mode");
+            false
+        },
+        false ->
+            match request.mode in |compile|::ProjectBuildModeKind::EmitPsi {
+                true -> {
+                    |err|::ErrorConsole::write_line("omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler");
+                    false
+                },
+                false -> {
+                    $has_override = true;
+                    $effective_mask = |opt_req|::OPT_ALL_MASK & (parsed.rollback.requested_disabled.mask ^ |opt_req|::OPT_ALL_MASK);
+                    true
+                }
+            }
+    }
+}
+
+machine report_unknown_opt_rule(
+    name_pool: @[u8],
+    starts: @[u64],
+    ends: @[u64],
+    loaded_used: u64,
+    bad_index: u64,
+    count: u64
+)
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("error: unknown optimization rule `");
+    match bad_index < count && bad_index < starts.length && bad_index < ends.length {
+        true -> {
+            let slice: u64 = starts[bad_index];
+            let entry: u64 = ends[bad_index];
+            match slice <= entry && entry <= loaded_used && entry <= name_pool.length {
+                true -> |err|::ErrorConsole::write(@name_pool[slice..entry]),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    |err|::ErrorConsole::write_line("` for --disable-optimization");
+}
+
 machine resolve_disabled_optimizations(
     request: |compile|::ProjectBuildRequest,
     argument: @mutable [u8],
@@ -497,103 +554,66 @@ machine resolve_disabled_optimizations(
     effective_mask: @mutable u128
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError {
-    transition request.no_opt {
-        true -> {
+    transition {
+        request.no_opt -> {
             $has_override = true;
             $effective_mask = 0u128;
             true
         },
-        false -> {
-            transition request.disabled_opt_count == 0u64 && !request.disabled_opt_overflow {
-                true -> {
-                    $has_override = false;
-                    $effective_mask = |opt_req|::OPT_ALL_MASK;
-                    true
-                },
-                false -> {
-                    transition request.disabled_opt_overflow || request.disabled_opt_count > |compile|::MAX_DISABLED_OPT_ARGS {
-                        true -> {
-                            |err|::ErrorConsole::write_line("error: too many --disable-optimization flags (maximum 32)");
-                            false
-                        },
-                        false -> {
-                            mutable name_pool: [u8; 4096];
-                            mutable starts: [u64; 32];
-                            mutable ends: [u64; 32];
-                            let loaded_used: u64 = read_disabled_opt_names(
-                                @request.disabled_opt_arg_indices[..],
-                                request.disabled_opt_count,
-                                argument,
-                                @mutable name_pool[..],
-                                @mutable starts[..],
-                                @mutable ends[..],
-                                0u64,
-                                0u64
-                            );
-                            transition loaded_used == 18446744073709551615u64 || loaded_used > name_pool.length {
-                                true -> {
-                                    |err|::ErrorConsole::write_line("error: could not read --disable-optimization rule name");
-                                    false
-                                },
-                                false -> {
-                                    let parsed: |opt_req|::OptimizationRollbackBuildResult = |opt_req|::rollback_from_exact_names(
-                                        @name_pool[..loaded_used],
-                                        @starts[..request.disabled_opt_count],
-                                        @ends[..request.disabled_opt_count]
-                                    );
-                                    transition parsed.status {
-                                        1u8 -> {
-                                            |err|::ErrorConsole::write("error: unknown optimization rule `");
-                                            match parsed.bad_index < request.disabled_opt_count {
-                                                true -> {
-                                                    let slice: u64 = starts[parsed.bad_index];
-                                                    let entry: u64 = ends[parsed.bad_index];
-                                                    match slice <= entry && entry <= loaded_used {
-                                                        true -> |err|::ErrorConsole::write(@name_pool[slice..entry]),
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
-                                            |err|::ErrorConsole::write_line("` for --disable-optimization");
-                                            false
-                                        },
-                                        2u8 -> {
-                                            |err|::ErrorConsole::write_line("error: duplicate optimization rule for --disable-optimization");
-                                            false
-                                        },
-                                        _ -> {
-                                            let scope: u8 = match request.mode {
-                                                |compile|::ProjectBuildModeKind::Check -> |opt_req|::ROLLBACK_SCOPE_CHECK,
-                                                |compile|::ProjectBuildModeKind::EmitPsi -> |opt_req|::ROLLBACK_SCOPE_PSI,
-                                                |compile|::ProjectBuildModeKind::Build -> |opt_req|::ROLLBACK_SCOPE_NATIVE
-                                            };
-                                            let scoped: |opt_req|::RollbackScopeValidationResult = |opt_req|::rollback_scope_validate(scope, parsed.rollback);
-                                            transition scoped.status != |opt_req|::ROLLBACK_SCOPE_OK {
-                                                true -> {
-                                                    |err|::ErrorConsole::write_line("error: --disable-optimization rule is invalid for the selected output mode");
-                                                    false
-                                                },
-                                                false -> {
-                                                    match request.mode in |compile|::ProjectBuildModeKind::EmitPsi {
-                                                        true -> {
-                                                            |err|::ErrorConsole::write_line("omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler");
-                                                            false
-                                                        },
-                                                        false -> {
-                                                            $has_override = true;
-                                                            $effective_mask = |opt_req|::OPT_ALL_MASK & (parsed.rollback.requested_disabled.mask ^ |opt_req|::OPT_ALL_MASK);
-                                                            true
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        request.disabled_opt_count == 0u64 && !request.disabled_opt_overflow -> {
+            $has_override = false;
+            $effective_mask = |opt_req|::OPT_ALL_MASK;
+            true
+        },
+        request.disabled_opt_overflow || request.disabled_opt_count > |compile|::MAX_DISABLED_OPT_ARGS -> {
+            |err|::ErrorConsole::write_line("error: too many --disable-optimization flags (maximum 32)");
+            false
+        },
+        _ -> parse_disabled_opts(request, argument, has_override, effective_mask)
+    }
+
+    machine parse_disabled_opts(
+        request: |compile|::ProjectBuildRequest,
+        argument: @mutable [u8],
+        has_override: @mutable bool8,
+        effective_mask: @mutable u128
+    ) -> bool8
+        requires request.disabled_opt_count <= 32u64
+        reaches |process|::ProcessArguments + |process|::StandardError {
+        mutable name_pool: [u8; 4096];
+        mutable starts: [u64; 32];
+        mutable ends: [u64; 32];
+        let loaded_used: u64 = read_disabled_opt_names(
+            @request.disabled_opt_arg_indices[..],
+            request.disabled_opt_count,
+            argument,
+            @mutable name_pool[..],
+            @mutable starts[..],
+            @mutable ends[..],
+            0u64,
+            0u64
+        );
+        transition loaded_used == 18446744073709551615u64 || loaded_used > name_pool.length {
+            true -> {
+                |err|::ErrorConsole::write_line("error: could not read --disable-optimization rule name");
+                false
+            },
+            false -> {
+                let parsed: |opt_req|::OptimizationRollbackBuildResult = |opt_req|::rollback_from_exact_names(
+                    @name_pool[..loaded_used],
+                    @starts[..request.disabled_opt_count],
+                    @ends[..request.disabled_opt_count]
+                );
+                transition parsed.status {
+                    1u8 -> {
+                        report_unknown_opt_rule(@name_pool[..], @starts[..], @ends[..], loaded_used, parsed.bad_index, request.disabled_opt_count);
+                        false
+                    },
+                    2u8 -> {
+                        |err|::ErrorConsole::write_line("error: duplicate optimization rule for --disable-optimization");
+                        false
+                    },
+                    _ -> apply_rollback_scope(request, parsed, has_override, effective_mask)
                 }
             }
         }
@@ -652,10 +672,52 @@ machine resolve_disabled_optimizations(
     }
 }
 
+machine ticks_to_ms(
+    delta: u64,
+    freq: u64
+) -> u64 {
+    transition freq > 0u64 {
+        true -> {
+            let milliseconds: u128 = ((delta as u128) * 1000u128) / (freq as u128);
+            match milliseconds <= 18446744073709551615u128 {
+                true -> milliseconds as u64,
+                false -> 18446744073709551615u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine write_stage_timing_text(
+    label: @[u8],
+    delta: u64,
+    freq: u64
+)
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("stage ");
+    |err|::ErrorConsole::write(label);
+    |err|::ErrorConsole::write(": ");
+    write_u64_stderr(ticks_to_ms(delta, freq));
+    |err|::ErrorConsole::write_line(" ms");
+}
+
+machine write_stage_timing_tsv(
+    label: @[u8],
+    delta: u64,
+    freq: u64
+)
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write(label);
+    |err|::ErrorConsole::write("\t");
+    write_u64_stderr(ticks_to_ms(delta, freq));
+    |err|::ErrorConsole::write_line("");
+}
+
 machine emit_compile_observations(
     request: |compile|::ProjectBuildRequest,
     ok: bool8,
-    start_ticks: u64
+    start_ticks: u64,
+    timings: @|build|::StageTimings
 )
     reaches |process|::StandardError + |time_host|::TimeHost {
     match request.timings || request.timings_tsv || request.stats {
@@ -666,18 +728,19 @@ machine emit_compile_observations(
                 true -> end_ticks - start_ticks,
                 false -> 0u64
             };
-            let elapsed_ms: u64 = match freq > 0u64 {
-                true -> {
-                    let milliseconds: u128 = ((delta as u128) * 1000u128) / (freq as u128);
-                    match milliseconds <= 18446744073709551615u128 {
-                        true -> milliseconds as u64,
-                        false -> 18446744073709551615u64
-                    }
-                },
-                false -> 0u64
-            };
+            let elapsed_ms: u64 = ticks_to_ms(delta, freq);
             match request.timings || request.stats {
                 true -> {
+                    match timings.enabled {
+                        true -> {
+                            write_stage_timing_text("open_root_build", timings.open_root_build_ticks, freq);
+                            write_stage_timing_text("run_root_build", timings.run_root_build_ticks, freq);
+                            write_stage_timing_text("dependency_acquire", timings.dependency_acquire_ticks, freq);
+                            write_stage_timing_text("product_prepare", timings.product_prepare_ticks, freq);
+                            write_stage_timing_text("native_emit", timings.native_emit_ticks, freq);
+                        },
+                        false -> {}
+                    };
                     |err|::ErrorConsole::write("elapsed: ");
                     write_u64_stderr(elapsed_ms);
                     |err|::ErrorConsole::write_line(" ms");
@@ -687,6 +750,16 @@ machine emit_compile_observations(
             match request.timings_tsv {
                 true -> {
                     |err|::ErrorConsole::write_line("stage\tmilliseconds");
+                    match timings.enabled {
+                        true -> {
+                            write_stage_timing_tsv("open_root_build", timings.open_root_build_ticks, freq);
+                            write_stage_timing_tsv("run_root_build", timings.run_root_build_ticks, freq);
+                            write_stage_timing_tsv("dependency_acquire", timings.dependency_acquire_ticks, freq);
+                            write_stage_timing_tsv("product_prepare", timings.product_prepare_ticks, freq);
+                            write_stage_timing_tsv("native_emit", timings.native_emit_ticks, freq);
+                        },
+                        false -> {}
+                    };
                     |err|::ErrorConsole::write("total\t");
                     write_u64_stderr(elapsed_ms);
                     |err|::ErrorConsole::write_line("");
@@ -782,8 +855,9 @@ public machine run_build(
                             false
                         },
                         _ -> {
-                            let ok: bool8 = blocks? open_project(request, targets, inputs, argument);
-                            emit_compile_observations(request, ok, start_ticks);
+                            mutable stage_timings: |build|::StageTimings = |build|::StageTimings { .. };
+                            let ok: bool8 = blocks? open_project(request, targets, inputs, argument, @mutable stage_timings);
+                            emit_compile_observations(request, ok, start_ticks, @stage_timings);
                             ok
                         }
                     }
@@ -903,7 +977,8 @@ machine open_project(
     request: |compile|::ProjectBuildRequest,
     targets: |compile|::RequestedTargets,
     inputs: @|capture|::Inventory,
-    argument: @mutable [u8]
+    argument: @mutable [u8],
+    out_timings: @mutable |build|::StageTimings
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -937,7 +1012,7 @@ machine open_project(
                     transition specified {
                         |argv|::ArgumentRead::Ok { length as used } -> {
                             transition used <= directory.length && (used > 0 || destination == 0) {
-                                true -> blocks? execute_targets(entry, @directory[..used], targets, request, inputs),
+                                true -> blocks? execute_targets(entry, @directory[..used], targets, request, inputs, out_timings),
                                 false -> {
                                     report_internal_error("destination directory path exceeds hosted argument buffer");
                                     false
@@ -972,7 +1047,8 @@ machine execute_targets(
     directory: @[u8],
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
-    inputs: @|capture|::Inventory
+    inputs: @|capture|::Inventory,
+    out_timings: @mutable |build|::StageTimings
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -992,7 +1068,8 @@ machine execute_targets(
                 targets,
                 request,
                 inputs,
-                |vm_pages|::as_mut_slice::<BatchWorkspace>(@mutable storage)
+                |vm_pages|::as_mut_slice::<BatchWorkspace>(@mutable storage),
+                out_timings
             );
             |vm_pages|::release_plain::<BatchWorkspace>(move storage);
             ok
@@ -1006,7 +1083,8 @@ machine execute_targets_with_storage(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    slots: @mutable [BatchWorkspace]
+    slots: @mutable [BatchWorkspace],
+    out_timings: @mutable |build|::StageTimings
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1021,6 +1099,17 @@ machine execute_targets_with_storage(
         |build|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable buffers: |build|::BuildBuffers = move owned_buffers;
             let ran: bool8 = blocks? prepare_targets(entry, directory, targets, request, inputs, slots, @mutable buffers);
+            match slots.length > 0 {
+                true -> {
+                    out_timings.enabled = slots[0].project.timings.enabled;
+                    out_timings.open_root_build_ticks = slots[0].project.timings.open_root_build_ticks;
+                    out_timings.run_root_build_ticks = slots[0].project.timings.run_root_build_ticks;
+                    out_timings.dependency_acquire_ticks = slots[0].project.timings.dependency_acquire_ticks;
+                    out_timings.product_prepare_ticks = slots[0].project.timings.product_prepare_ticks;
+                    out_timings.native_emit_ticks = slots[0].project.timings.native_emit_ticks;
+                },
+                false -> {}
+            };
             |build|::release_build_buffers(move buffers);
             ran
         }
@@ -1631,6 +1720,12 @@ machine compile_batch_with_subject(
         false -> false,
         true -> {
             let workspace: @mutable |frontend|::Stage06Workspace = @mutable workspaces[0];
+            let timings_enabled: bool8 = request.timings || request.timings_tsv || request.stats;
+            project.timings = |build|::StageTimings { enabled: timings_enabled, .. };
+            let open_t0: u64 = match timings_enabled {
+                true -> |time_host|::TimeHost::monotonic_ticks(),
+                false -> 0u64
+            };
             let loaded: bool8 = match result {
                 |staged|::Preparation::Ready { root_end as _, name_start, end } ->
                     match name_start <= end && end <= path.length {
@@ -1645,7 +1740,7 @@ machine compile_batch_with_subject(
                                         request.verbose,
                                         request.mode in |compile|::ProjectBuildModeKind::Check,
                                         false,
-                                        request.timings || request.timings_tsv || request.stats,
+                                        timings_enabled,
                                         "",
                                         |profile|::profile_target_name(rows[0].target),
                                         project,
@@ -1658,6 +1753,16 @@ machine compile_batch_with_subject(
                         false -> false
                     },
                 _ -> false
+            };
+            let open_t1: u64 = match timings_enabled {
+                true -> |time_host|::TimeHost::monotonic_ticks(),
+                false -> 0u64
+            };
+            match timings_enabled && open_t1 >= open_t0 {
+                true -> {
+                    project.timings.open_root_build_ticks = open_t1 - open_t0;
+                },
+                false -> {}
             };
             project.loaded = loaded;
             mutable argument_scratch: [u8; 4096];

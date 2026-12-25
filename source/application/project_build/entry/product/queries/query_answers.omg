@@ -350,6 +350,16 @@ public machine selected(
     alias: @[u8],
     product: @|symbols|::ResolvedSyntaxSideTable
 ) -> u32 {
+    selected_in_scope(query, names, alias, product, |symbols|::ROOT_SYMBOL)
+}
+
+public machine selected_in_scope(
+    query: @|queries|::Query,
+    names: @|facts|::NamePool,
+    alias: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    module_scope: u32
+) -> u32 {
     let path: @[u8] = |facts|::path(names, query.operand.subject.name);
     let local: @[u8] = |imports|::member(path, alias);
     let kind: u8 = match query.operation {
@@ -359,8 +369,9 @@ public machine selected(
         _ -> 0
     };
     transition {
-        !|symbols|::is_ok(product) || kind == 0 || local.length == 0 || query.operand.subject.applied || query.operand.provider.name != 0 -> 0,
-        _ -> candidate(product, local, kind, product.symbol_count as u64, 0)
+        !|symbols|::is_ok(product) || kind == 0 || local.length == 0 || module_scope == |symbols|::SYMBOL_NONE || query.operand.subject.applied || query.operand.provider.name != 0 ->
+            0,
+        _ -> candidate_in_scope(product, local, kind, module_scope, product.symbol_count as u64, 0)
     }
 }
 
@@ -371,6 +382,22 @@ public machine describe(
     alias: @[u8],
     member: @|custody|::SourceFile,
     product: @|symbols|::ResolvedSyntaxSideTable,
+    declarations: @[Declaration],
+    identities: @[u8],
+    source_pool: @[u8],
+    payload: @mutable [u8]
+) -> Answer {
+    describe_in_scope(query, names, build, alias, member, product, |symbols|::ROOT_SYMBOL, declarations, identities, source_pool, payload)
+}
+
+public machine describe_in_scope(
+    query: @|queries|::Query,
+    names: @|facts|::NamePool,
+    build: @|custody|::SourceFile,
+    alias: @[u8],
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    module_scope: u32,
     declarations: @[Declaration],
     identities: @[u8],
     source_pool: @[u8],
@@ -394,7 +421,7 @@ public machine describe(
         !|bytes|::bytes_equal(path, @source[written.start..written.end]) -> Answer::Refused,
         declarations.length > |symbols|::MAX_SYMBOLS -> Answer::Refused,
         _ -> {
-            let id: u32 = selected(query, names, alias, product);
+            let id: u32 = selected_in_scope(query, names, alias, product, module_scope);
             let selection: Member = resolve(product, declarations, id, member, text(source_pool, member.source));
             transition selection.owner.symbol != 0 {
                 true -> construct(query.operation, selection, member, identities, source_pool, payload),

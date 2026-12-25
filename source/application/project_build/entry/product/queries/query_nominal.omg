@@ -103,13 +103,17 @@ machine filename(
     product: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32
 ) -> u32 {
+    let active: u32 = product.active_module;
+    let active_slot: u64 = (active as u64) -| 1;
+    let active_ok: bool8 = active != 0 && active <= product.symbol_count && active_slot < |symbols|::MAX_SYMBOLS && (active == |symbols|::ROOT_SYMBOL
+        || product.symbol_kind[active_slot] == |symbols|::KIND_MODULE);
     let slot: u64 = (scope as u64) -| 1;
     let count: u64 = product.file_alias_count;
     transition {
-        !product.has_file_selection || product.active_module != |symbols|::ROOT_SYMBOL -> 0,
+        !product.has_file_selection || !active_ok -> 0,
         scope == 0 || scope > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
         product.module_contract[slot] || product.module_is_foundation[slot] || product.module_in_build_scope[slot] -> 0,
-        scope == |symbols|::ROOT_SYMBOL -> product.module_filename[slot],
+        scope == active -> product.module_filename[slot],
         product.symbol_kind[slot] != |symbols|::KIND_MODULE || count > product.file_aliases.length -> 0,
         !imported(@product.file_aliases[..count], file.source_id.index, scope, 0) -> 0,
         _ -> product.module_filename[slot]
@@ -235,6 +239,34 @@ machine fixed_array(
     let start: u64 = writer.length;
     unwrap_array(file, reference, generation, qualified, tables, product, typed, expected, output, writer, @mutable lengths[..], 0, start)
 
+    machine finish_array_leaf(
+        file: @|custody|::SourceFile,
+        element_type: |syntax|::PageHandle,
+        generation: u32,
+        qualified: bool8,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typing|::TypedSyntaxSideTable,
+        elem_ty: u32,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer,
+        lengths: @[u64],
+        depth: u64,
+        start: u64
+    ) -> ParamResult
+        requires depth < lengths.length {
+        let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
+        let elem: ParamResult = non_array_parameter(file, element_type, generation, qualified, tables, product, typed, elem_ty, output, writer);
+        close_arrays(output, writer, @lengths[..depth + 1], depth + 1);
+        transition elem.span.len == 0 || !writer.ok {
+            true -> ParamResult { span: empty, err: elem.err },
+            false -> ParamResult {
+                    span: |records|::ByteSpan { start: start, len: writer.length -| start },
+                    err: 0u8
+                }
+        }
+    }
+
     machine unwrap_array(
         file: @|custody|::SourceFile,
         reference: |syntax|::PageHandle,
@@ -260,64 +292,60 @@ machine fixed_array(
             index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected -> ParamResult { span: empty, err: 4u8 },
             _ ->
                 match tables.type_references.nodes[index] {
-                    |types|::TypeReferenceNode::FixedArray { element_type, length } ->
-                        match length {
-                            |types|::FixedArrayLength::Literal { value } -> {
-                                let matches_length: bool8 = match |typing|::array_length(@typed.pool, expected) {
-                                    |typing|::FixedArrayLength::Literal { value as actual } -> actual == value,
-                                    _ -> false
-                                };
-                                match !matches_length {
-                                    true -> ParamResult { span: empty, err: 4u8 },
-                                    false -> {
-                                        let elem_ty: u32 = |typing|::type_data_a(@typed.pool, expected);
-                                        lengths[depth] = value;
-                                        |encoding|::append(output, writer, "array(");
-                                        transition |typing|::type_kind(@typed.pool, elem_ty) == |typing|::TY_KIND_ARRAY {
-                                            true ->
-                                                unwrap_array(
-                                                    file,
-                                                    element_type,
-                                                    generation,
-                                                    qualified,
-                                                    tables,
-                                                    product,
-                                                    typed,
-                                                    elem_ty,
-                                                    output,
-                                                    writer,
-                                                    lengths,
-                                                    depth + 1,
-                                                    start
-                                                ),
-                                            false -> {
-                                                let elem: ParamResult = non_array_parameter(
-                                                    file,
-                                                    element_type,
-                                                    generation,
-                                                    qualified,
-                                                    tables,
-                                                    product,
-                                                    typed,
-                                                    elem_ty,
-                                                    output,
-                                                    writer
-                                                );
-                                                close_arrays(output, writer, @lengths[..depth + 1], depth + 1);
-                                                transition elem.span.len == 0 || !writer.ok {
-                                                    true -> ParamResult { span: empty, err: elem.err },
-                                                    false -> ParamResult {
-                                                            span: |records|::ByteSpan { start: start, len: writer.length -| start },
-                                                            err: 0u8
-                                                        }
-                                                }
-                                            }
-                                        }
-                                    }
+                    |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
+                        let literal_len: u64 = match length {
+                            |types|::FixedArrayLength::Literal { value } -> value,
+                            _ -> 0u64
+                        };
+                        let is_literal: bool8 = length in |types|::FixedArrayLength::Literal;
+                        let matches_length: bool8 = match |typing|::array_length(@typed.pool, expected) {
+                            |typing|::FixedArrayLength::Literal { value as actual } -> is_literal && actual == literal_len,
+                            _ -> false
+                        };
+                        transition {
+                            !is_literal -> ParamResult { span: empty, err: 3u8 },
+                            !matches_length -> ParamResult { span: empty, err: 4u8 },
+                            _ -> {
+                                let elem_ty: u32 = |typing|::type_data_a(@typed.pool, expected);
+                                lengths[depth] = literal_len;
+                                |encoding|::append(output, writer, "array(");
+                                transition |typing|::type_kind(@typed.pool, elem_ty) == |typing|::TY_KIND_ARRAY {
+                                    true ->
+                                        unwrap_array(
+                                            file,
+                                            element_type,
+                                            generation,
+                                            qualified,
+                                            tables,
+                                            product,
+                                            typed,
+                                            elem_ty,
+                                            output,
+                                            writer,
+                                            lengths,
+                                            depth + 1,
+                                            start
+                                        ),
+                                    false ->
+                                        finish_array_leaf(
+                                            file,
+                                            element_type,
+                                            generation,
+                                            qualified,
+                                            tables,
+                                            product,
+                                            typed,
+                                            elem_ty,
+                                            output,
+                                            writer,
+                                            @lengths[..],
+                                            depth,
+                                            start
+                                        )
                                 }
-                            },
-                            _ -> ParamResult { span: empty, err: 3u8 }
-                        },
+                            }
+                        }
+                    },
                     _ -> ParamResult { span: empty, err: 3u8 }
                 }
         }
