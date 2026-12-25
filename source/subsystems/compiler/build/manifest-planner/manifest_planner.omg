@@ -1821,43 +1821,57 @@ machine store_dependency(
                                 result == |reach|::REACH_ERR_CAPACITY_EXCEEDED || checked_count > svc_mut.length - start || checked_count > 0x7FFF_FFFF_FFFF_FFFFu64 - start ->
                                     PLAN_ERR_CAPACITY_EXCEEDED,
                                 result != |reach|::REACH_OK -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
-                                _ -> {
-                                    let status: u8 = copy_services_in_place(plan, plan_buffers, pool, start, checked_count, 0);
-                                    transition {
-                                        status != PLAN_OK -> status,
-                                        plan.path_dependency_count >= 0x7FFF_FFFF_FFFF_FFFFu64 || plan.bundled_dependency_count >= 0x7FFF_FFFF_FFFF_FFFFu64 ->
-                                            PLAN_ERR_CAPACITY_EXCEEDED,
-                                        _ -> {
-                                            let resolved_mut: @mutable [ResolvedDependencyPlan] = |dynamic_buffer|::as_mut_slice::<ResolvedDependencyPlan>(@mutable plan_buffers.resolved_dependencies);
-                                            transition index < resolved_mut.length {
-                                                false -> PLAN_ERR_CAPACITY_EXCEEDED,
-                                                true -> {
-                                                    resolved_mut[index] = ResolvedDependencyPlan {
-                                                        source_kind: row.source_kind,
-                                                        purpose: row.purpose,
-                                                        normalized_locator: source.span,
-                                                        alias: name.span,
-                                                        package_digest: |dep_graph|::PackageKeyDigest { .. },
-                                                        service_start: start,
-                                                        service_count: checked_count
-                                                    };
-                                                    plan.dependency_count = index + 1;
-                                                    match row.source_kind == DEP_SOURCE_PATH {
-                                                        true -> {
-                                                            plan.path_dependency_count = plan.path_dependency_count + 1;
-                                                        },
-                                                        false -> {
-                                                            plan.bundled_dependency_count = plan.bundled_dependency_count + 1;
-                                                        }
-                                                    };
-                                                    PLAN_OK
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                _ -> finish_dependency_entry(plan, plan_buffers, pool, index, row, source.span, name.span, start, checked_count)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_dependency_entry(
+        plan: @mutable ValidatedBuildPlan,
+        plan_buffers: @mutable DynamicPlanBuffers,
+        pool: @[u8],
+        index: u64,
+        row: ManifestDependencyRow,
+        source_span: ManifestTextSpan,
+        name_span: ManifestTextSpan,
+        start: u64,
+        checked_count: u64
+    ) -> u8
+        requires start <= 0x7FFF_FFFF_FFFF_FFFFu64
+        requires checked_count <= 0x7FFF_FFFF_FFFF_FFFFu64 - start
+        reaches |vm|::OsPageMemory {
+        let status: u8 = copy_services_in_place(plan, plan_buffers, pool, start, checked_count, 0);
+        transition {
+            status != PLAN_OK -> status,
+            plan.path_dependency_count >= 0x7FFF_FFFF_FFFF_FFFFu64 || plan.bundled_dependency_count >= 0x7FFF_FFFF_FFFF_FFFFu64 -> PLAN_ERR_CAPACITY_EXCEEDED,
+            _ -> {
+                let resolved_mut: @mutable [ResolvedDependencyPlan] = |dynamic_buffer|::as_mut_slice::<ResolvedDependencyPlan>(@mutable plan_buffers.resolved_dependencies);
+                transition index < resolved_mut.length {
+                    false -> PLAN_ERR_CAPACITY_EXCEEDED,
+                    true -> {
+                        resolved_mut[index] = ResolvedDependencyPlan {
+                            source_kind: row.source_kind,
+                            purpose: row.purpose,
+                            normalized_locator: source_span,
+                            alias: name_span,
+                            package_digest: |dep_graph|::PackageKeyDigest { .. },
+                            service_start: start,
+                            service_count: checked_count
+                        };
+                        plan.dependency_count = index + 1;
+                        match row.source_kind == DEP_SOURCE_PATH {
+                            true -> {
+                                plan.path_dependency_count = plan.path_dependency_count + 1;
+                            },
+                            false -> {
+                                plan.bundled_dependency_count = plan.bundled_dependency_count + 1;
+                            }
+                        };
+                        PLAN_OK
                     }
                 }
             }
@@ -1889,26 +1903,21 @@ machine copy_services_in_place(
                     let service: |reach|::ServiceByteSpan = svc_view[slot];
                     let offset: u64 = service.offset;
                     let length: u64 = service.length;
-                    transition length == 0u64 || offset > pool.length {
+                    transition length == 0u64 || offset > pool.length || length > pool.length - offset {
                         true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                         false -> {
-                            transition length > pool.length - offset {
-                                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
-                                false -> {
-                                    let end: u64 = offset + length;
-                                    let stored: TextAppendResult = append_plan_text(plan, plan_buffers, @pool[offset..end]);
-                                    transition stored.ok {
+                            let end: u64 = offset + length;
+                            let stored: TextAppendResult = append_plan_text(plan, plan_buffers, @pool[offset..end]);
+                            transition stored.ok {
+                                false -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                true -> {
+                                    let svc_mut: @mutable [|reach|::ServiceByteSpan] = |dynamic_buffer|::as_mut_slice::<|reach|::ServiceByteSpan>(@mutable plan_buffers.services);
+                                    transition slot < svc_mut.length && slot < 0x7FFF_FFFF_FFFF_FFFFu64 {
                                         false -> PLAN_ERR_CAPACITY_EXCEEDED,
                                         true -> {
-                                            let svc_mut: @mutable [|reach|::ServiceByteSpan] = |dynamic_buffer|::as_mut_slice::<|reach|::ServiceByteSpan>(@mutable plan_buffers.services);
-                                            transition slot < svc_mut.length && slot < 0x7FFF_FFFF_FFFF_FFFFu64 {
-                                                false -> PLAN_ERR_CAPACITY_EXCEEDED,
-                                                true -> {
-                                                    svc_mut[slot] = |reach|::ServiceByteSpan { offset: stored.span.offset, length: stored.span.length };
-                                                    plan.service_count = slot + 1;
-                                                    copy_services_in_place(plan, plan_buffers, pool, start, count, index + 1)
-                                                }
-                                            }
+                                            svc_mut[slot] = |reach|::ServiceByteSpan { offset: stored.span.offset, length: stored.span.length };
+                                            plan.service_count = slot + 1;
+                                            copy_services_in_place(plan, plan_buffers, pool, start, count, index + 1)
                                         }
                                     }
                                 }
@@ -3189,33 +3198,44 @@ public machine plan_build_manifest(
                 transition product_valid_status != PLAN_OK {
                     true -> fail_plan(out_plan, product_valid_status),
                     false -> {
-                        let package_root_status: u8 = match manifest.has_package_root {
-                            false -> PLAN_OK,
-                            true ->
-                                match span_is_valid(manifest.text_len, manifest.package_root) {
-                                    false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
-                                    true -> {
-                                        let root_bytes: @[u8] = @manifest_text[manifest.package_root.offset..manifest.package_root.offset + manifest.package_root.length];
-                                        match |build_decls|::source_snapshot_relative_is_canonical(root_bytes, false) && |portable_paths|::validate_canonical_relative_path(root_bytes) == |portable_paths|::PATH_OK {
-                                            false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
-                                            true -> {
-                                                let stored_root: TextAppendResult = append_plan_text(out_plan, plan_buffers, root_bytes);
-                                                match stored_root.ok {
-                                                    true -> {
-                                                        out_plan.has_package_root = true;
-                                                        out_plan.package_root = stored_root.span;
-                                                        PLAN_OK
-                                                    },
-                                                    false -> PLAN_ERR_CAPACITY_EXCEEDED
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        };
+                        let package_root_status: u8 = validate_and_store_package_root(manifest, manifest_text, out_plan, plan_buffers);
                         transition package_root_status != PLAN_OK {
                             true -> fail_plan(out_plan, package_root_status),
                             false -> continue_targets_and_settings(manifest, manifest_buffers, manifest_relative_path, request, out_plan, plan_buffers)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_and_store_package_root(
+        manifest: @ParsedBuildManifest,
+        manifest_text: @[u8],
+        out_plan: @mutable ValidatedBuildPlan,
+        plan_buffers: @mutable DynamicPlanBuffers
+    ) -> u8
+        reaches |vm|::OsPageMemory {
+        transition manifest.has_package_root {
+            false -> PLAN_OK,
+            true -> {
+                transition span_is_valid(manifest.text_len, manifest.package_root) && manifest.package_root.offset <= manifest_text.length && manifest.package_root.length <= manifest_text.length - manifest.package_root.offset {
+                    false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
+                    true -> {
+                        let root_bytes: @[u8] = @manifest_text[manifest.package_root.offset..manifest.package_root.offset + manifest.package_root.length];
+                        transition |build_decls|::source_snapshot_relative_is_canonical(root_bytes, false) && |portable_paths|::validate_canonical_relative_path(root_bytes) == |portable_paths|::PATH_OK {
+                            false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
+                            true -> {
+                                let stored_root: TextAppendResult = append_plan_text(out_plan, plan_buffers, root_bytes);
+                                match stored_root.ok {
+                                    true -> {
+                                        out_plan.has_package_root = true;
+                                        out_plan.package_root = stored_root.span;
+                                        PLAN_OK
+                                    },
+                                    false -> PLAN_ERR_CAPACITY_EXCEEDED
+                                }
+                            }
                         }
                     }
                 }

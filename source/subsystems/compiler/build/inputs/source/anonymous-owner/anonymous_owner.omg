@@ -48,15 +48,9 @@ public data OwnerDigestResult [copy] {
 
 // Core and the admitted toolchain sources contribute a set of revisions.
 // Repeated imports and selection order must leave the owner unchanged.
-public const MAX_SEMANTIC_INPUTS: u64 = 256;
+// Callers supply slice-backed storage to `retain_revision_in_slice`.
 
-public data SemanticInputs {
-    rows: [[u8; 32]; MAX_SEMANTIC_INPUTS];
-    count: u64;
-}
-
-/// Unbounded slice-backed counterpart of `retain_revision`: lifts the
-/// `MAX_SEMANTIC_INPUTS = 256` cap and locates the sorted insertion/dedup
+/// Unbounded slice-backed revision retention: locates the sorted insertion/dedup
 /// position via O(log N) binary search.
 public machine retain_revision_in_slice(
     rows: @mutable [[u8; 32]],
@@ -137,13 +131,6 @@ public machine retain_revision_in_slice(
             false -> {}
         }
     }
-}
-
-public machine retain_revision(
-    inputs: @mutable SemanticInputs,
-    revision: [u8; 32]
-) -> bool8 {
-    retain_revision_in_slice(@mutable inputs.rows[..], @mutable inputs.count, revision)
 }
 
 machine is_zero_digest(

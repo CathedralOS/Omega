@@ -66,11 +66,14 @@ public machine retain_dynamic(
         !|tickets|::returned_to(host, owner) -> false,
         host.root_count > host.roots.length || host.committed > host.executed.length -> false,
         !|dynamic_buffer|::resize_zeroed_in_place::<|tickets|::Request>(@mutable output.rows, host.committed) -> false,
-        !collect_dynamic(host, bytes, starts, lengths, count, byte_len, output, 0u64) -> {
-            clear_dynamic(output);
-            false
-        },
-        _ -> true
+        _ ->
+            match collect_dynamic(host, bytes, starts, lengths, count, byte_len, output, 0u64) {
+                true -> true,
+                false -> {
+                    clear_dynamic(output);
+                    false
+                }
+            }
     }
 
     machine collect_dynamic(

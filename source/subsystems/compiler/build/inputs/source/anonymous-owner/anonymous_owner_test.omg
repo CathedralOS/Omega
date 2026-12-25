@@ -57,14 +57,14 @@ machine bytes_eq(
 public machine test_revisions_are_an_ordered_set()
     satisfies AnonymousOwnerTests::run
     crashes? Trap {
-    mutable inputs: |ao|::SemanticInputs;
-    inputs.count = 0;
+    mutable revision_rows: [[u8; 32]; 8];
+    mutable revision_count: u64 = 0u64;
     let first: [u8; 32] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     let last: [u8; 32] = "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ";
-    require_true(|ao|::retain_revision(@mutable inputs, last));
-    require_true(|ao|::retain_revision(@mutable inputs, first));
-    require_true(|ao|::retain_revision(@mutable inputs, last));
-    require_true(inputs.count == 2 && bytes_eq(@inputs.rows[0][..], @first[..]) && bytes_eq(@inputs.rows[1][..], @last[..]));
+    require_true(|ao|::retain_revision_in_slice(@mutable revision_rows[..], @mutable revision_count, last));
+    require_true(|ao|::retain_revision_in_slice(@mutable revision_rows[..], @mutable revision_count, first));
+    require_true(|ao|::retain_revision_in_slice(@mutable revision_rows[..], @mutable revision_count, last));
+    require_true(revision_count == 2 && bytes_eq(@revision_rows[0][..], @first[..]) && bytes_eq(@revision_rows[1][..], @last[..]));
 }
 
 public machine test_anonymous_owner_domains_and_edge_binding()
@@ -219,11 +219,12 @@ public machine test_selected_files_share_parents_and_keep_source_modes()
 public machine test_wired_anonymous_owner_entrypoints()
     satisfies AnonymousOwnerTests::run
     crashes? Trap {
-    mutable inputs: |ao|::SemanticInputs;
+    mutable revision_rows: [[u8; 32]; 8];
+    mutable revision_count: u64 = 0u64;
     mutable rev: [u8; 32];
     rev[0u64] = 7u8;
-    require_true(|ao|::retain_revision(@mutable inputs, rev));
-    require_true(inputs.count == 1u64);
+    require_true(|ao|::retain_revision_in_slice(@mutable revision_rows[..], @mutable revision_count, rev));
+    require_true(revision_count == 1u64);
 
     require_true(|ao|::require_canonical_mode(292u32, 292u32));
     require_true(!|ao|::require_canonical_mode(511u32, 292u32));

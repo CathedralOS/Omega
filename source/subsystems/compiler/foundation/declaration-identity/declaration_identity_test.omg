@@ -258,8 +258,11 @@ public machine decl_id_core_decls_and_retained_symbol_names()
 public machine decl_id_fnv_span_decl_hash_table()
     satisfies DeclIdTests::run
     crashes? Trap {
-    mutable table: |fnv|::SpanDeclHashTable;
-    |fnv|::span_decl_table_init(@mutable table, 16u64);
+    mutable table: |fnv|::SpanDeclTableView;
+    mutable buckets: [|fnv|::SpanDeclBucket; 1024];
+    mutable dirty_buckets: [u32; 1024];
+    mutable saved: [|fnv|::SpanDeclBucket; 1024];
+    require_true(|fnv|::span_decl_table_init_slices(@mutable table, @mutable buckets[..], 16u64));
     require_true(table.occupied_count == 0u64 && table.capacity == 16u64);
 
     let k1: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(10u32, 4u32, 1u32);
@@ -268,36 +271,67 @@ public machine decl_id_fnv_span_decl_hash_table()
     require_true(k2.span_start == 20u32 && k2.span_len == 8u32 && k2.parent_decl == 1u32);
 
     // Zero value is rejected as empty-bucket sentinel.
-    let r_zero: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert(@mutable table, k1, 0u32);
+    let r_zero: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(
+        @mutable table,
+        @mutable buckets[..],
+        @mutable dirty_buckets[..],
+        @mutable saved[..],
+        k1,
+        0u32
+    );
     require_true(!r_zero.ok && table.occupied_count == 0u64);
 
-    let r1: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert(@mutable table, k1, 7u32);
-    let r2: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert(@mutable table, k2, 11u32);
+    let r1: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(
+        @mutable table,
+        @mutable buckets[..],
+        @mutable dirty_buckets[..],
+        @mutable saved[..],
+        k1,
+        7u32
+    );
+    let r2: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(
+        @mutable table,
+        @mutable buckets[..],
+        @mutable dirty_buckets[..],
+        @mutable saved[..],
+        k2,
+        11u32
+    );
     require_true(r1.ok && !r1.had_previous && r2.ok && !r2.had_previous && table.occupied_count == 2u64);
-    let g1: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get(@table, k1);
-    let g2: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get(@table, k2);
-    let gm: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get(@table, k_missing);
+    let g1: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(@table, @buckets[..], k1);
+    let g2: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(@table, @buckets[..], k2);
+    let gm: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(@table, @buckets[..], k_missing);
     require_true(g1.found && g1.value == 7u32 && g2.found && g2.value == 11u32 && !gm.found);
 
     // Overwrite updates value without growing occupied_count.
-    let r_over: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert(@mutable table, k1, 42u32);
+    let r_over: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(
+        @mutable table,
+        @mutable buckets[..],
+        @mutable dirty_buckets[..],
+        @mutable saved[..],
+        k1,
+        42u32
+    );
     require_true(r_over.ok && r_over.had_previous && r_over.previous_value == 7u32 && table.occupied_count == 2u64);
-    let g1_after: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get(@table, k1);
+    let g1_after: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(@table, @buckets[..], k1);
     require_true(g1_after.found && g1_after.value == 42u32);
 
     // Growth across 16 -> 32 -> 64 -> 128 -> 256 -> 512 -> 1024 (600 distinct entries).
-    |fnv|::span_decl_table_init(@mutable table, 16u64);
-    require_true(fill_entries(@mutable table, 1u32, 601u32));
+    require_true(|fnv|::span_decl_table_init_slices(@mutable table, @mutable buckets[..], 16u64));
+    require_true(fill_entries(@mutable table, @mutable buckets[..], @mutable dirty_buckets[..], @mutable saved[..], 1u32, 601u32));
     require_true(table.occupied_count == 600u64 && table.capacity == 1024u64 && table.capacity * 7u64 >= table.occupied_count * 10u64);
-    require_true(verify_entries(@table, 1u32, 601u32));
+    require_true(verify_entries(@table, @buckets[..], 1u32, 601u32));
 
     // O(dirty) reset clears 24 entries while preserving 1024-bucket capacity across cycles.
-    |fnv|::span_decl_table_reset(@mutable table);
+    |fnv|::span_decl_table_reset_slices(@mutable table, @mutable buckets[..], @dirty_buckets[..]);
     require_true(table.occupied_count == 0u64 && table.dirty_count == 0u64 && table.capacity == 1024u64);
-    require_true(run_dirty_cycles(@mutable table, 0u32, 8u32));
+    require_true(run_dirty_cycles(@mutable table, @mutable buckets[..], @mutable dirty_buckets[..], @mutable saved[..], 0u32, 8u32));
 
     machine fill_entries(
-        table: @mutable |fnv|::SpanDeclHashTable,
+        table: @mutable |fnv|::SpanDeclTableView,
+        buckets: @mutable [|fnv|::SpanDeclBucket],
+        dirty_buckets: @mutable [u32],
+        saved: @mutable [|fnv|::SpanDeclBucket],
         idx: u32,
         limit: u32
     ) -> bool8
@@ -307,9 +341,9 @@ public machine decl_id_fnv_span_decl_hash_table()
             true -> true,
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(idx * 8u32, (idx % 31u32) + 1u32, idx % 17u32);
-                let res: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert(table, key, idx);
+                let res: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(table, buckets, dirty_buckets, saved, key, idx);
                 transition res.ok {
-                    true -> fill_entries(table, idx + 1u32, limit),
+                    true -> fill_entries(table, buckets, dirty_buckets, saved, idx + 1u32, limit),
                     false -> false
                 }
             }
@@ -317,7 +351,8 @@ public machine decl_id_fnv_span_decl_hash_table()
     }
 
     machine verify_entries(
-        table: @|fnv|::SpanDeclHashTable,
+        table: @|fnv|::SpanDeclTableView,
+        buckets: @[|fnv|::SpanDeclBucket],
         idx: u32,
         limit: u32
     ) -> bool8
@@ -327,9 +362,9 @@ public machine decl_id_fnv_span_decl_hash_table()
             true -> true,
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(idx * 8u32, (idx % 31u32) + 1u32, idx % 17u32);
-                let got: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get(table, key);
+                let got: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(table, buckets, key);
                 transition got.found && got.value == idx {
-                    true -> verify_entries(table, idx + 1u32, limit),
+                    true -> verify_entries(table, buckets, idx + 1u32, limit),
                     false -> false
                 }
             }
@@ -337,7 +372,10 @@ public machine decl_id_fnv_span_decl_hash_table()
     }
 
     machine insert_cycle(
-        table: @mutable |fnv|::SpanDeclHashTable,
+        table: @mutable |fnv|::SpanDeclTableView,
+        buckets: @mutable [|fnv|::SpanDeclBucket],
+        dirty_buckets: @mutable [u32],
+        saved: @mutable [|fnv|::SpanDeclBucket],
         cycle: u32,
         offset: u32
     ) -> bool8
@@ -347,9 +385,9 @@ public machine decl_id_fnv_span_decl_hash_table()
             true -> true,
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(cycle * 1000u32 + offset * 4u32, 4u32, cycle);
-                let res: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert(table, key, offset);
+                let res: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(table, buckets, dirty_buckets, saved, key, offset);
                 transition res.ok {
-                    true -> insert_cycle(table, cycle, offset + 1u32),
+                    true -> insert_cycle(table, buckets, dirty_buckets, saved, cycle, offset + 1u32),
                     false -> false
                 }
             }
@@ -357,7 +395,8 @@ public machine decl_id_fnv_span_decl_hash_table()
     }
 
     machine check_cycle(
-        table: @|fnv|::SpanDeclHashTable,
+        table: @|fnv|::SpanDeclTableView,
+        buckets: @[|fnv|::SpanDeclBucket],
         cycle: u32,
         offset: u32,
         expect_found: bool8
@@ -368,13 +407,13 @@ public machine decl_id_fnv_span_decl_hash_table()
             true -> true,
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(cycle * 1000u32 + offset * 4u32, 4u32, cycle);
-                let got: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get(table, key);
+                let got: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(table, buckets, key);
                 let ok: bool8 = match expect_found {
                     true -> got.found && got.value == offset,
                     false -> !got.found
                 };
                 transition ok {
-                    true -> check_cycle(table, cycle, offset + 1u32, expect_found),
+                    true -> check_cycle(table, buckets, cycle, offset + 1u32, expect_found),
                     false -> false
                 }
             }
@@ -382,7 +421,10 @@ public machine decl_id_fnv_span_decl_hash_table()
     }
 
     machine run_dirty_cycles(
-        table: @mutable |fnv|::SpanDeclHashTable,
+        table: @mutable |fnv|::SpanDeclTableView,
+        buckets: @mutable [|fnv|::SpanDeclBucket],
+        dirty_buckets: @mutable [u32],
+        saved: @mutable [|fnv|::SpanDeclBucket],
         cycle: u32,
         total: u32
     ) -> bool8
@@ -391,18 +433,19 @@ public machine decl_id_fnv_span_decl_hash_table()
         transition cycle == total {
             true -> true,
             false -> {
-                let ok_ins: bool8 = insert_cycle(table, cycle, 1u32);
+                let ok_ins: bool8 = insert_cycle(table, buckets, dirty_buckets, saved, cycle, 1u32);
                 let ok_counts: bool8 = ok_ins && table.occupied_count == 24u64 && table.dirty_count == 24u64;
-                let ok_found: bool8 = ok_counts && check_cycle(table, cycle, 1u32, true);
-                |fnv|::span_decl_table_reset(table);
+                let ok_found: bool8 = ok_counts && check_cycle(table, buckets, cycle, 1u32, true);
+                |fnv|::span_decl_table_reset_slices(table, buckets, @($dirty_buckets));
                 let ok_cleared: bool8 = ok_found && table.occupied_count == 0u64 && table.dirty_count == 0u64 && table.capacity == 1024u64 && check_cycle(
                     table,
+                    buckets,
                     cycle,
                     1u32,
                     false
                 );
                 transition ok_cleared {
-                    true -> run_dirty_cycles(table, cycle + 1u32, total),
+                    true -> run_dirty_cycles(table, buckets, dirty_buckets, saved, cycle + 1u32, total),
                     false -> false
                 }
             }
