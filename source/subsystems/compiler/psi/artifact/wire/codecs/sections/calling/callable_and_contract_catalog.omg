@@ -665,13 +665,14 @@ machine decode_correlated_branch_steps(
 
 machine decode_correlated_branch_witness(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    prop: @mutable |tables|::PropositionScratch
 ) -> u8 {
-    let root_status: u8 = |propositions|::decode_scalar_term(reader, bytes);
+    let root_status: u8 = |propositions|::decode_scalar_term_with_scratch(reader, bytes, @mutable prop.scalar_stack);
     match root_status != |codec|::CODEC_OK {
         true -> root_status,
         false -> {
-            let target_status: u8 = |propositions|::decode_scalar_term(reader, bytes);
+            let target_status: u8 = |propositions|::decode_scalar_term_with_scratch(reader, bytes, @mutable prop.scalar_stack);
             match target_status != |codec|::CODEC_OK {
                 true -> target_status,
                 false -> {
@@ -695,41 +696,54 @@ data ProofRuleRead [copy] {
 
 machine decode_proof_rule(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    prop: @mutable |tables|::PropositionScratch
 ) -> ProofRuleRead {
-    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let rule: |rules|::ProofRuleLayout = |rules|::proof_rule_layout(tag.value);
-    transition {
-        tag.status != |codec|::CODEC_OK -> ProofRuleRead { status: tag.status, .. },
-        rule.payload == |rules|::PAYLOAD_JUDGMENT -> {
-            let judgment: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            let status: u8 = match judgment.status != |codec|::CODEC_OK || |rules|::is_valid_primitive_judgment_tag(judgment.value) {
-                true -> judgment.status,
-                false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING
-            };
-            ProofRuleRead {
-                status: status,
-                tag: tag.value,
-                children: rule.fixed_children,
-                index: judgment.value as u64
-            }
-        },
-        rule.payload == |rules|::PAYLOAD_INDEX -> {
-            let index: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-            ProofRuleRead {
-                status: index.status,
-                tag: tag.value,
-                children: rule.fixed_children,
-                index: index.value
-            }
-        },
-        _ -> {
-            let arity: |wire|::ReadU64Result = decode_proof_payload(reader, bytes, rule.payload, rule.fixed_children);
-            ProofRuleRead {
-                status: arity.status,
-                tag: tag.value,
-                children: arity.value,
-                index: 0
+    let tag_offset: u64 = reader.offset;
+    transition tag_offset >= bytes.length {
+        true -> ProofRuleRead { status: |codec|::CODEC_ERR_UNEXPECTED_END, .. },
+        false -> {
+            let tag_value: u8 = bytes[tag_offset];
+            reader.offset = tag_offset + 1u64;
+            let rule: |rules|::ProofRuleLayout = |rules|::proof_rule_layout(tag_value);
+            transition {
+                rule.payload == |rules|::PAYLOAD_NONE -> ProofRuleRead {
+                        status: |codec|::CODEC_OK,
+                        tag: tag_value,
+                        children: rule.fixed_children,
+                        index: 0
+                    },
+                rule.payload == |rules|::PAYLOAD_INDEX -> {
+                    let index: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+                    ProofRuleRead {
+                        status: index.status,
+                        tag: tag_value,
+                        children: rule.fixed_children,
+                        index: index.value
+                    }
+                },
+                rule.payload == |rules|::PAYLOAD_JUDGMENT -> {
+                    let judgment: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    let status: u8 = match judgment.status != |codec|::CODEC_OK || |rules|::is_valid_primitive_judgment_tag(judgment.value) {
+                        true -> judgment.status,
+                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING
+                    };
+                    ProofRuleRead {
+                        status: status,
+                        tag: tag_value,
+                        children: rule.fixed_children,
+                        index: judgment.value as u64
+                    }
+                },
+                _ -> {
+                    let arity: |wire|::ReadU64Result = decode_proof_payload(reader, bytes, rule.payload, rule.fixed_children, prop);
+                    ProofRuleRead {
+                        status: arity.status,
+                        tag: tag_value,
+                        children: arity.value,
+                        index: 0
+                    }
+                }
             }
         }
     }
@@ -739,7 +753,8 @@ machine decode_proof_payload(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     kind: u8,
-    fixed: u64
+    fixed: u64,
+    prop: @mutable |tables|::PropositionScratch
 ) -> |wire|::ReadU64Result {
     transition {
         kind == |rules|::PAYLOAD_CHILD_COUNT -> {
@@ -764,9 +779,10 @@ machine decode_proof_payload(
         _ -> {
             let status: u8 = match {
                 kind == |rules|::PAYLOAD_NONE -> |codec|::CODEC_OK,
-                kind == |rules|::PAYLOAD_ADDEND -> |propositions|::decode_integer_math_term(reader, bytes),
-                kind == |rules|::PAYLOAD_AFFINE || kind == |rules|::PAYLOAD_CAST -> decode_bound_witness(reader, bytes, kind == |rules|::PAYLOAD_AFFINE),
-                kind == |rules|::PAYLOAD_CORRELATED -> decode_correlated_witness(reader, bytes),
+                kind == |rules|::PAYLOAD_ADDEND ->
+                    |propositions|::decode_integer_math_term_with_scratch(reader, bytes, @mutable prop.math_stack, @mutable prop.scalar_stack),
+                kind == |rules|::PAYLOAD_AFFINE || kind == |rules|::PAYLOAD_CAST -> decode_bound_witness(reader, bytes, kind == |rules|::PAYLOAD_AFFINE, prop),
+                kind == |rules|::PAYLOAD_CORRELATED -> decode_correlated_witness(reader, bytes, prop),
                 _ -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING
             };
             |wire|::ReadU64Result { status: status, value: fixed }
@@ -779,11 +795,12 @@ machine decode_proof_payload(
 machine decode_bound_witness(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    affine: bool8
+    affine: bool8,
+    prop: @mutable |tables|::PropositionScratch
 ) -> u8 {
-    let root: u8 = |propositions|::decode_scalar_term(reader, bytes);
+    let root: u8 = |propositions|::decode_scalar_term_with_scratch(reader, bytes, @mutable prop.scalar_stack);
     let target: u8 = match root == |codec|::CODEC_OK {
-        true -> |propositions|::decode_scalar_term(reader, bytes),
+        true -> |propositions|::decode_scalar_term_with_scratch(reader, bytes, @mutable prop.scalar_stack),
         false -> root
     };
     transition target == |codec|::CODEC_OK {
@@ -810,11 +827,12 @@ machine decode_bound_witness(
 
 machine decode_correlated_witness(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    prop: @mutable |tables|::PropositionScratch
 ) -> u8 {
-    let dividend: u8 = decode_correlated_branch_witness(reader, bytes);
+    let dividend: u8 = decode_correlated_branch_witness(reader, bytes, prop);
     let divisor: u8 = match dividend == |codec|::CODEC_OK {
-        true -> decode_correlated_branch_witness(reader, bytes),
+        true -> decode_correlated_branch_witness(reader, bytes, prop),
         false -> dividend
     };
     let indices: u8 = match divisor == |codec|::CODEC_OK {
@@ -822,7 +840,7 @@ machine decode_correlated_witness(
         false -> divisor
     };
     match indices == |codec|::CODEC_OK {
-        true -> |tables|::read(reader, bytes, |tables|::Mode::Framed).status,
+        true -> |tables|::read_framed_with_scratch(reader, bytes, prop).status,
         false -> indices
     }
 }
@@ -834,10 +852,20 @@ public data ProofScope [copy] {
     axioms: u64;
 }
 
+// Reusable scratch for framed proof-evidence decoding (`check_steps == false`).
+// Omits the 24 KiB `Statement[256]` replay table and is reused across all seals
+// in an evidence section or proof-evidence list without re-zeroing.
+public data ProofFramedScratch {
+    table: |term_table|::TermTableStack;
+    scopes: [ProofScope; 256];
+    prop: |tables|::PropositionScratch;
+}
+
 data ProofStack {
     table: |term_table|::TermTableStack;
     scopes: [ProofScope; 256];
     statements: [|propositions|::Statement; 256];
+    prop: |tables|::PropositionScratch;
     check_steps: bool8;
 }
 
@@ -907,6 +935,61 @@ machine invalid_envelope(
     ProofEnvelope { status: status, .. }
 }
 
+machine decode_proof_node_rows_framed(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable ProofFramedScratch,
+    remaining_rows: u32
+) -> ProofEnvelope
+    terminates by remaining_rows {
+    transition remaining_rows == 0u32 {
+        true -> invalid_envelope(|codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE),
+        false -> {
+            let rule: ProofRuleRead = decode_proof_rule(reader, bytes, @mutable scratch.prop);
+            let start: u64 = reader.offset;
+            let conclusion_status: u8 = match rule.status == |codec|::CODEC_OK {
+                true -> |tables|::read_framed_with_scratch(reader, bytes, @mutable scratch.prop).status,
+                false -> rule.status
+            };
+            let end: u64 = reader.offset;
+            let top: u64 = scratch.table.len;
+            let premises: u8 = match {
+                conclusion_status != |codec|::CODEC_OK -> conclusion_status,
+                rule.children == 0u64 -> |codec|::CODEC_OK,
+                rule.children == 1u64 -> |term_table|::term_table_take_one(@mutable scratch.table, reader, bytes).status,
+                rule.children == 2u64 -> |term_table|::term_table_take_two(@mutable scratch.table, reader, bytes).status,
+                _ -> |term_table|::term_table_take_n(@mutable scratch.table, reader, bytes, rule.children)
+            };
+            let base: u64 = scratch.table.len;
+            transition {
+                premises != |codec|::CODEC_OK -> invalid_envelope(premises),
+                base > top || top > scratch.scopes.length || base >= scratch.scopes.length -> invalid_envelope(|codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE),
+                _ -> {
+                    let required: ProofScope = premise_scope(@scratch.scopes[base..top], rule.tag, 0, citation_scope(rule));
+                    scratch.scopes[base] = required;
+                    let pushed: u8 = |term_table|::term_table_push_row(@mutable scratch.table);
+                    transition {
+                        pushed != |codec|::CODEC_OK -> invalid_envelope(pushed),
+                        remaining_rows > 1u32 -> decode_proof_node_rows_framed(reader, bytes, scratch, remaining_rows - 1u32),
+                        _ -> {
+                            let status: u8 = |term_table|::term_table_finish_single_root(@scratch.table);
+                            match status == |codec|::CODEC_OK {
+                                true -> ProofEnvelope {
+                                        status: status,
+                                        conclusion_start: start,
+                                        conclusion_end: end,
+                                        required: required
+                                    },
+                                false -> invalid_envelope(status)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine decode_proof_node_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -917,10 +1000,10 @@ machine decode_proof_node_rows(
     transition remaining_rows == 0u32 {
         true -> invalid_envelope(|codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE),
         false -> {
-            let rule: ProofRuleRead = decode_proof_rule(reader, bytes);
+            let rule: ProofRuleRead = decode_proof_rule(reader, bytes, @mutable stack.prop);
             let start: u64 = reader.offset;
             let conclusion: |propositions|::Statement = match rule.status == |codec|::CODEC_OK {
-                true -> |tables|::read(reader, bytes, |tables|::Mode::Framed),
+                true -> |tables|::read_framed_with_scratch(reader, bytes, @mutable stack.prop),
                 false -> |propositions|::Statement { status: rule.status, .. }
             };
             let end: u64 = reader.offset;
@@ -968,12 +1051,10 @@ machine decode_proof_node_rows(
     }
 }
 
-// Receipt checks canonical framing and scope without replay. Only a
-// producer validating the local proof it will seal checks rule steps.
-public machine decode_proof_evidence_envelope(
+public machine decode_proof_evidence_envelope_framed(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    check_steps: bool8
+    scratch: @mutable ProofFramedScratch
 ) -> ProofEnvelope {
     let identity_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match identity_result.status != |codec|::CODEC_OK {
@@ -984,18 +1065,55 @@ public machine decode_proof_evidence_envelope(
                 marker_result.status != |codec|::CODEC_OK -> invalid_envelope(marker_result.status),
                 !|proof_system|::accepts(marker_result.value) -> invalid_envelope(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
                 _ -> {
-                    let begin_result: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 1u64);
-                    match begin_result.status != |codec|::CODEC_OK {
-                        true -> invalid_envelope(begin_result.status),
-                        false -> {
-                            mutable stack: ProofStack;
-                            stack.check_steps = check_steps;
-                            stack.table = begin_result.stack;
-                            decode_proof_node_rows(reader, bytes, @mutable stack, begin_result.stack.row_count)
-                        }
+                    let begin_status: u8 = |term_table|::term_table_begin_into(@mutable scratch.table, reader, bytes, 1u64);
+                    match begin_status != |codec|::CODEC_OK {
+                        true -> invalid_envelope(begin_status),
+                        false -> decode_proof_node_rows_framed(reader, bytes, scratch, scratch.table.row_count)
                     }
                 }
             }
+        }
+    }
+}
+
+machine decode_proof_evidence_envelope_checked(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> ProofEnvelope {
+    let identity_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    match identity_result.status != |codec|::CODEC_OK {
+        true -> invalid_envelope(identity_result.status),
+        false -> {
+            let marker_result: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
+            transition {
+                marker_result.status != |codec|::CODEC_OK -> invalid_envelope(marker_result.status),
+                !|proof_system|::accepts(marker_result.value) -> invalid_envelope(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
+                _ -> {
+                    mutable stack: ProofStack;
+                    stack.check_steps = true;
+                    let begin_status: u8 = |term_table|::term_table_begin_into(@mutable stack.table, reader, bytes, 1u64);
+                    match begin_status != |codec|::CODEC_OK {
+                        true -> invalid_envelope(begin_status),
+                        false -> decode_proof_node_rows(reader, bytes, @mutable stack, stack.table.row_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Receipt checks canonical framing and scope without replay. Only a
+// producer validating the local proof it will seal checks rule steps.
+public machine decode_proof_evidence_envelope(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    check_steps: bool8
+) -> ProofEnvelope {
+    match check_steps {
+        true -> decode_proof_evidence_envelope_checked(reader, bytes),
+        false -> {
+            mutable scratch: ProofFramedScratch;
+            decode_proof_evidence_envelope_framed(reader, bytes, @mutable scratch)
         }
     }
 }
@@ -3923,7 +4041,10 @@ public machine decode_proof_evidence_list(
     // Each envelope starts with a nonzero ID and proof system marker.
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 10);
     let status: u8 = match count.status == |codec|::CODEC_OK {
-        true -> decode_proof_envelopes(reader, bytes, count.value),
+        true -> {
+            mutable scratch: ProofFramedScratch;
+            decode_proof_envelopes(reader, bytes, @mutable scratch, count.value)
+        },
         false -> count.status
     };
     match status == |codec|::CODEC_OK {
@@ -3935,16 +4056,17 @@ public machine decode_proof_evidence_list(
 machine decode_proof_envelopes(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scratch: @mutable ProofFramedScratch,
     remaining_evidence: u64
 ) -> u8
     terminates by remaining_evidence {
     match remaining_evidence == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let envelope: ProofEnvelope = decode_proof_evidence_envelope(reader, bytes, false);
+            let envelope: ProofEnvelope = decode_proof_evidence_envelope_framed(reader, bytes, scratch);
             match envelope.status != |codec|::CODEC_OK {
                 true -> envelope.status,
-                false -> decode_proof_envelopes(reader, bytes, remaining_evidence - 1u64)
+                false -> decode_proof_envelopes(reader, bytes, scratch, remaining_evidence - 1u64)
             }
         }
     }

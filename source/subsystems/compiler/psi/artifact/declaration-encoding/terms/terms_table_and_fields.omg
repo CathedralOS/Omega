@@ -46,6 +46,32 @@ public data TakeTwoHandlesResult [copy] {
     right: u32;
 }
 
+// Initializes a caller-owned `TermTableStack` in place without zeroing
+// the unread tail of `handles[len..]` or returning the 1 KiB struct by value.
+public machine term_table_begin_into(
+    st: @mutable TermTableStack,
+    rd: @mutable |w|::WireReader,
+    input: @[u8],
+    minimum_row_bytes: u64
+) -> u8
+    requires minimum_row_bytes >= 1u64 {
+    st.row_count = 0u32;
+    st.current_row = 0u32;
+    st.len = 0u64;
+    let count: |w|::ReadU64Result = |w|::read_bounded_count(rd, input, minimum_row_bytes);
+    match count.status != |err|::CODEC_OK {
+        true -> count.status,
+        false ->
+            match count.value > |w|::U32_MAX_U64 {
+                true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                false -> {
+                    st.row_count = count.value as u32;
+                    |err|::CODEC_OK
+                }
+            }
+    }
+}
+
 public machine term_table_begin(
     rd: @mutable |w|::WireReader,
     input: @[u8],
@@ -108,25 +134,16 @@ public machine term_table_take_n(
     ) -> u8
         requires position <= count
         terminates by count - position {
-        match position == count {
+        transition position == count {
             true -> |err|::CODEC_OK,
             false -> {
                 let handle: |w|::ReadU32Result = |w|::read_u32(reader, buffer);
-                match handle.status != |err|::CODEC_OK {
-                    true -> handle.status,
-                    false ->
-                        match handle.value >= state.current_row {
-                            true -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
-                            false ->
-                                match enough && right <= TERM_STACK_CAP && position < TERM_STACK_CAP - right {
-                                    false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                                    true ->
-                                        match state.handles[right + position] == handle.value {
-                                            false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                                            true -> check_handles(state, reader, buffer, enough, right, position + 1u64, count)
-                                        }
-                                }
-                        }
+                transition {
+                    handle.status != |err|::CODEC_OK -> handle.status,
+                    handle.value >= state.current_row -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                    !(enough && right <= TERM_STACK_CAP && position < TERM_STACK_CAP - right) -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                    state.handles[right + position] != handle.value -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                    _ -> check_handles(state, reader, buffer, enough, right, position + 1u64, count)
                 }
             }
         }
@@ -138,11 +155,17 @@ public machine term_table_take_one(
     rd: @mutable |w|::WireReader,
     input: @[u8]
 ) -> TakeOneHandleResult {
-    let status: u8 = term_table_take_n(st, rd, input, 1);
+    let cur_len: u64 = st.len;
+    let handle: |w|::ReadU32Result = |w|::read_u32(rd, input);
     transition {
-        status != |err|::CODEC_OK -> TakeOneHandleResult { status: status, .. },
-        st.len >= TERM_STACK_CAP -> TakeOneHandleResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
-        _ -> TakeOneHandleResult { status: status, child: st.handles[st.len] }
+        handle.status != |err|::CODEC_OK -> TakeOneHandleResult { status: handle.status, .. },
+        handle.value >= st.current_row -> TakeOneHandleResult { status: |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF, .. },
+        cur_len == 0u64 || cur_len > TERM_STACK_CAP -> TakeOneHandleResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
+        st.handles[cur_len - 1u64] != handle.value -> TakeOneHandleResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
+        _ -> {
+            st.len = cur_len - 1u64;
+            TakeOneHandleResult { status: |err|::CODEC_OK, child: handle.value }
+        }
     }
 }
 
@@ -151,16 +174,29 @@ public machine term_table_take_two(
     rd: @mutable |w|::WireReader,
     input: @[u8]
 ) -> TakeTwoHandlesResult {
-    // take_n consumes the checked suffix without overwriting its handles.
-    let status: u8 = term_table_take_n(st, rd, input, 2);
+    let cur_len: u64 = st.len;
+    let left_handle: |w|::ReadU32Result = |w|::read_u32(rd, input);
     transition {
-        status != |err|::CODEC_OK -> TakeTwoHandlesResult { status: status, .. },
-        st.len >= TERM_STACK_CAP - 1 -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
-        _ -> TakeTwoHandlesResult {
-                status: status,
-                left: st.handles[st.len],
-                right: st.handles[st.len + 1]
+        left_handle.status != |err|::CODEC_OK -> TakeTwoHandlesResult { status: left_handle.status, .. },
+        left_handle.value >= st.current_row -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF, .. },
+        cur_len < 2u64 || cur_len > TERM_STACK_CAP -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
+        st.handles[cur_len - 2u64] != left_handle.value -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
+        _ -> {
+            let right_handle: |w|::ReadU32Result = |w|::read_u32(rd, input);
+            transition {
+                right_handle.status != |err|::CODEC_OK -> TakeTwoHandlesResult { status: right_handle.status, .. },
+                right_handle.value >= st.current_row -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF, .. },
+                st.handles[cur_len - 1u64] != right_handle.value -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
+                _ -> {
+                    st.len = cur_len - 2u64;
+                    TakeTwoHandlesResult {
+                        status: |err|::CODEC_OK,
+                        left: left_handle.value,
+                        right: right_handle.value
+                    }
+                }
             }
+        }
     }
 }
 

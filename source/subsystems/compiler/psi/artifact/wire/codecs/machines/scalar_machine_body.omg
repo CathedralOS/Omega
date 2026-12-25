@@ -2163,8 +2163,49 @@ machine read_body_after_formations(
             mutable peek: |cursor|::Cursor = $cursor_position;
             let _entry_peek: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable peek);
             let block_count_peek: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable peek);
-            match block_count_peek.ok && (block_count_peek.value as u64) <= MAX_BLOCKS_PER_MACHINE {
-                true ->
+            match {
+                block_count_peek.ok && block_count_peek.value <= 16u32 ->
+                    read_body_blocks_tiny(
+                        bytes,
+                        qualifications,
+                        identities,
+                        cursor_position,
+                        machine_id,
+                        decl_start,
+                        decl_end,
+                        parameter_types,
+                        parameters,
+                        operations,
+                        sites,
+                        exit_edges,
+                        arguments,
+                        table,
+                        block_rows,
+                        block_params,
+                        block_literals,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        domain_rows,
+                        selection_rows,
+                        route_rows,
+                        heads,
+                        native_admission,
+                        records,
+                        contract,
+                        bindings,
+                        arrays,
+                        locals,
+                        definitions,
+                        @tail_edges[..],
+                        @tail_callees[..],
+                        tail_count,
+                        tail_owner_edge,
+                        @runtime_ids[..],
+                        runtime_count,
+                        body
+                    ),
+                block_count_peek.ok && (block_count_peek.value as u64) <= MAX_BLOCKS_PER_MACHINE ->
                     read_body_blocks_small(
                         bytes,
                         qualifications,
@@ -2205,7 +2246,7 @@ machine read_body_after_formations(
                         runtime_count,
                         body
                     ),
-                false ->
+                _ ->
                     read_body_blocks_large(
                         bytes,
                         qualifications,
@@ -2249,6 +2290,90 @@ machine read_body_after_formations(
             };
         }
     }
+}
+
+machine read_body_blocks_tiny(
+    bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
+    identities: @[|names|::IdentitySlot],
+    cursor_position: @mutable |cursor|::Cursor,
+    machine_id: u64,
+    decl_start: u64,
+    decl_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [ScalarValue],
+    operations: @mutable [ScalarOperation],
+    sites: @[CallSite],
+    exit_edges: @[u64],
+    arguments: @mutable [u64],
+    table: @mutable ScalarBlocks,
+    block_rows: @mutable [ScalarBlock],
+    block_params: @mutable [ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    rt_rows: @mutable [RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    domain_rows: @mutable [|obligations|::Obligation],
+    selection_rows: @mutable [|callbacks|::Selection],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    heads: @mutable [u64],
+    native_admission: bool8,
+    records: @[|record_types|::StructuralRow],
+    contract: ContractSpans,
+    bindings: @mutable |policies|::Bindings,
+    arrays: @mutable |array_reads|::StorageDefinitions,
+    locals: @mutable |local_records|::Locals,
+    definitions: @mutable |value_checks|::BlockDefinitions,
+    tail_edges: @[u64],
+    tail_callees: @[u64],
+    tail_count: u64,
+    tail_owner_edge: u64,
+    runtime_ids: @[u64],
+    runtime_count: u64,
+    body: @mutable ScalarBodyResult
+) {
+    mutable block_transfers: [|inputs|::BlockInputs; 16];
+    read_body_blocks_core(
+        bytes,
+        qualifications,
+        identities,
+        cursor_position,
+        machine_id,
+        decl_start,
+        decl_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        exit_edges,
+        arguments,
+        table,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        domain_rows,
+        selection_rows,
+        route_rows,
+        heads,
+        native_admission,
+        records,
+        contract,
+        bindings,
+        arrays,
+        locals,
+        definitions,
+        tail_edges,
+        tail_callees,
+        tail_count,
+        tail_owner_edge,
+        runtime_ids,
+        runtime_count,
+        @mutable block_transfers[..],
+        body
+    );
 }
 
 machine read_body_blocks_small(

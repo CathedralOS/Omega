@@ -2625,16 +2625,16 @@ machine bind_index(
     proofs: @mutable |scalar|::ProofWordPool,
     proof_rows: @mutable [[u64; 4]],
     rt_idx: |scalar|::RuntimeIndex,
-    operation: @mutable |scalar|::ScalarOperation
+    operation: @mutable |scalar|::ScalarOperation,
+    expected: @mutable |integer|::Payload
 ) -> bool8 {
-    mutable expected: |integer|::Payload;
     let start: u64 = link.fingerprint_start;
     transition {
         operation.obligation != 0 || start > section.length || section.length - start < 32 -> false,
-        rt_idx.end != 0 && !|slices|::encode_goal(@mutable expected, rt_idx) -> false,
-        rt_idx.end == 0 && rt_idx.measurement != 0 && !|measured|::encode_goal(@mutable expected, rt_idx) -> false,
-        rt_idx.measurement == 0 && !|integer|::encode_index_goal(@mutable expected, rt_idx) -> false,
-        !|records|::goal_matches(section, link, @expected) -> false,
+        rt_idx.end != 0 && !|slices|::encode_goal(expected, rt_idx) -> false,
+        rt_idx.end == 0 && rt_idx.measurement != 0 && !|measured|::encode_goal(expected, rt_idx) -> false,
+        rt_idx.measurement == 0 && !|integer|::encode_index_goal(expected, rt_idx) -> false,
+        !|records|::goal_matches(section, link, expected) -> false,
         _ -> {
             let fingerprint: [u8; 32] = |loading|::read_bytes32_from(@section[start..start + 32]);
             |scalar|::retain_proof_bundle(operation, proofs, proof_rows, @fingerprint)
@@ -2653,6 +2653,25 @@ machine bind_operation_seals(
     runtime_indices: @|scalar|::RuntimeIndexPool,
     rt_rows: @[|scalar|::RuntimeIndex],
     operations: @mutable [|scalar|::ScalarOperation],
+    index: u64
+) -> bool8
+    requires index <= operations.length {
+    mutable expected: |integer|::Payload;
+    bind_operation_seals_with_payload(section, keys, goals, work, owner, proofs, proof_rows, runtime_indices, rt_rows, operations, @mutable expected, index)
+}
+
+machine bind_operation_seals_with_payload(
+    section: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    goals: @[|evidence|::GoalLink],
+    work: @mutable |loading|::LoadAccount,
+    owner: u64,
+    proofs: @mutable |scalar|::ProofWordPool,
+    proof_rows: @mutable [[u64; 4]],
+    runtime_indices: @|scalar|::RuntimeIndexPool,
+    rt_rows: @[|scalar|::RuntimeIndex],
+    operations: @mutable [|scalar|::ScalarOperation],
+    expected: @mutable |integer|::Payload,
     index: u64
 ) -> bool8
     requires index <= operations.length
@@ -2683,28 +2702,67 @@ machine bind_operation_seals(
                                 carrier: rt_idx.outer_carrier,
                                 ..
                             };
-                            mutable outer_expected: |integer|::Payload;
                             outer_link.fingerprint_start <= section.length && section.length - outer_link.fingerprint_start >= 32 && |integer|::encode_index_goal(
-                                @mutable outer_expected,
+                                expected,
                                 outer_index
-                            ) && |records|::goal_matches(section, outer_link, @outer_expected)
+                            ) && |records|::goal_matches(section, outer_link, expected)
                         }
                     };
                     let link: |evidence|::GoalLink = |evidence|::projection_goal(keys, goals, owner, operation.id, rt_idx.value, rt_idx.obligation, work);
-                    transition outer_ok && bind_index(section, link, proofs, proof_rows, rt_idx, @mutable operations[index]) {
-                        true -> bind_operation_seals(section, keys, goals, work, owner, proofs, proof_rows, runtime_indices, rt_rows, operations, index + 1),
+                    transition outer_ok && bind_index(section, link, proofs, proof_rows, rt_idx, @mutable operations[index], expected) {
+                        true ->
+                            bind_operation_seals_with_payload(
+                                section,
+                                keys,
+                                goals,
+                                work,
+                                owner,
+                                proofs,
+                                proof_rows,
+                                runtime_indices,
+                                rt_rows,
+                                operations,
+                                expected,
+                                index + 1
+                            ),
                         false -> false
                     }
                 },
                 operation.obligation == 0 ->
-                    bind_operation_seals(section, keys, goals, work, owner, proofs, proof_rows, runtime_indices, rt_rows, operations, index + 1),
+                    bind_operation_seals_with_payload(
+                        section,
+                        keys,
+                        goals,
+                        work,
+                        owner,
+                        proofs,
+                        proof_rows,
+                        runtime_indices,
+                        rt_rows,
+                        operations,
+                        expected,
+                        index + 1
+                    ),
                 !|scalar|::native_checked_integer(operation.kind) -> false,
                 _ ->
                     match |evidence|::integer_seal(section, keys, goals, owner, operation.id, operation.obligation, work) {
                         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
                             transition |scalar|::retain_proof_bundle(@mutable operations[index], proofs, proof_rows, @fingerprint) {
                                 true ->
-                                    bind_operation_seals(section, keys, goals, work, owner, proofs, proof_rows, runtime_indices, rt_rows, operations, index + 1),
+                                    bind_operation_seals_with_payload(
+                                        section,
+                                        keys,
+                                        goals,
+                                        work,
+                                        owner,
+                                        proofs,
+                                        proof_rows,
+                                        runtime_indices,
+                                        rt_rows,
+                                        operations,
+                                        expected,
+                                        index + 1
+                                    ),
                                 false -> false
                             }
                         },

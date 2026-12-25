@@ -410,14 +410,13 @@ public machine read_u16(
     bytes: @[u8]
 ) -> ReadU16Result {
     let byte_offset: u64 = reader.offset;
-    match byte_offset <= bytes.length && 2u64 <= bytes.length - byte_offset {
+    match bytes.length >= 2u64 && byte_offset <= bytes.length - 2u64 {
         false -> ReadU16Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u16 },
         true -> {
-            let slice: @[u8] = @bytes[byte_offset..byte_offset + 2u64];
             reader.offset = byte_offset + 2u64;
             ReadU16Result {
                 status: |err|::CODEC_OK,
-                value: |cb|::u16_from_le_bytes(slice[0u64], slice[1u64])
+                value: |cb|::u16_from_le_bytes(bytes[byte_offset], bytes[byte_offset + 1u64])
             }
         }
     }
