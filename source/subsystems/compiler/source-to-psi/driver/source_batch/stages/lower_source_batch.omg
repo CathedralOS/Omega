@@ -17,11 +17,6 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
-use {checked_program}/checked_program_verdict.omg as verdict;
-use {lowered_program_to_checked_program}/check_lowered.omg as stage06;
-use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
-use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
 use source-syntax/scalar_syntax.omg as syntax;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
@@ -1619,121 +1614,6 @@ public data PublishedBatchResult [copy] {
     case LoweringFailed(result: ImportedBatchResult);
     case CheckFailed;
     case PublishFailed;
-}
-
-machine check_program_page_backed(
-    program: @|lpir|::LoweredProgram,
-    checked: @mutable |verdict|::CheckedProgramVerdict
-) -> bool8
-    reaches |vmem|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|stage06|::MachineCheckScratch>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            checked.admitted = false;
-            false
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage } -> {
-            let admitted: bool8 = run_in_buffer(program, @mutable storage, checked);
-            |vm_pages|::release_plain::<|stage06|::MachineCheckScratch>(move storage);
-            admitted
-        }
-    }
-
-    machine run_in_buffer(
-        program: @|lpir|::LoweredProgram,
-        storage: @mutable |vm_pages|::PageBuffer<|stage06|::MachineCheckScratch>,
-        checked: @mutable |verdict|::CheckedProgramVerdict
-    ) -> bool8 {
-        run_in_slice(program, |vm_pages|::as_mut_slice::<|stage06|::MachineCheckScratch>(storage), checked)
-    }
-
-    machine run_in_slice(
-        program: @|lpir|::LoweredProgram,
-        scratches: @mutable [|stage06|::MachineCheckScratch],
-        checked: @mutable |verdict|::CheckedProgramVerdict
-    ) -> bool8 {
-        transition scratches.length == 0u64 {
-            true -> {
-                checked.admitted = false;
-                false
-            },
-            false -> {
-                |stage06|::check_lowered_program_in(program, @mutable scratches[0u64], checked);
-                |stage06|::is_admitted(checked)
-            }
-        }
-    }
-}
-
-// Compiles a parsed multi-file batch end-to-end through Stages 02-07:
-// import binding -> resolve -> type -> prepare -> lower -> check -> canonical
-// PSIART v4 publication, failing closed at the first refusing stage.
-public machine publish_imported_batch(
-    source: @[u8],
-    entry_file: |custody|::SourceFile,
-    parsed: @|syntax|::ParsedText,
-    bytes: @[u8],
-    additional: @[|batch|::ParsedSource],
-    selection: |selected|::SourceRoots,
-    entry_name: @[u8],
-    custody: @|stage07|::CanonicalPublicationCustody,
-    imports: @mutable [|selected|::SourceImportBinding],
-    entry_binding: @mutable |resolve|::ResolvedPage,
-    bindings: @mutable [|resolve|::ResolvedPage],
-    pages: @mutable [|typing|::TypedPage],
-    facts: @mutable [|prepare|::PreparedPage],
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram,
-    checked: @mutable |verdict|::CheckedProgramVerdict,
-    publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
-    artifact: @mutable [u8]
-) -> PublishedBatchResult
-    reaches |vmem|::OsPageMemory {
-    let lowered: ImportedBatchResult = lower_imported_batch(
-        source,
-        entry_file,
-        parsed,
-        bytes,
-        additional,
-        selection,
-        imports,
-        entry_binding,
-        bindings,
-        pages,
-        facts,
-        resolved,
-        typed,
-        prepared,
-        program
-    );
-    transition lowered {
-        ImportedBatchResult::Complete { import_count } -> {
-            transition check_program_page_backed(program, checked) {
-                false -> PublishedBatchResult::CheckFailed,
-                true -> {
-                    let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
-                        program,
-                        checked,
-                        custody,
-                        entry_name,
-                        publication,
-                        artifact
-                    );
-                    transition published.result.ok && published.result.written > 0 {
-                        true ->
-                            PublishedBatchResult::Complete {
-                                import_count: import_count,
-                                written: published.result.written,
-                                entry_machine_id: published.result.entry_machine_id
-                            },
-                        false -> PublishedBatchResult::PublishFailed
-                    }
-                }
-            }
-        },
-        _ -> PublishedBatchResult::LoweringFailed { result: lowered }
-    }
 }
 
 machine is_compile_time_access_plan_machine(

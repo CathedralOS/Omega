@@ -1,7 +1,5 @@
 // Freeze a validated plain-record plan before the CTI scratch pages are
 // reused. The schema order is independent of the record's field order.
-use {omega}/language/core/memory/layout.omg;
-use {omega}/language/core/types/option.omg;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as layouts;
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as checked_schema;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
@@ -112,7 +110,7 @@ machine describe(
     }
 }
 
-machine matches_field(
+public machine matches_field(
     row: |reflection|::ReflectedTypeRow,
     field: |checked_schema|::CheckedSchemaField,
     target: |reflection|::LayoutTargetFacts,
@@ -221,7 +219,7 @@ machine compatible(
     }
 }
 
-machine copy_retired(
+public machine copy_retired(
     source: @[u64],
     output: @mutable [u64],
     index: u64
@@ -290,7 +288,7 @@ machine retain_fields(
 
 // Check the inverse permutation after the whole range has been written.
 // A missing position cannot be satisfied by a stale slot in the buffer.
-machine complete_order(
+public machine complete_order(
     positions: @[u32],
     order: @[u64],
     index: u64
@@ -365,7 +363,7 @@ public data ScalarMembers {
     rows: [|reflection|::ReflectedMember; 64];
 }
 
-machine target_facts(
+public machine target_facts(
     target: |layouts|::Target
 ) -> |reflection|::LayoutTargetFacts {
     |reflection|::LayoutTargetFacts {
@@ -465,256 +463,5 @@ public machine finish_schema(
                 encode(members, output, retired, index + 1)
             }
         }
-    }
-}
-
-// Materialize the owned argument consumed by Layout.plan. Keep the compiler's
-// declaration rows and the policy's schema order separate. Only active rows
-// cross this boundary, even when the reflection workspace has been reused.
-public machine policy_argument(
-    reflected: @ScalarRecordSchema
-) -> |option|::Optional<|layout|::Schema> {
-    let count: u64 = reflected.count;
-    let removed: u64 = reflected.retired_count;
-    mutable retired: [u64; 64];
-    mutable order: [u64; 64];
-    transition {
-        reflected.subject == 0 || count > reflected.fields.length || count > reflected.positions.length || count > order.length -> |option|::Optional::None,
-        removed > reflected.retired.length || removed > retired.length -> |option|::Optional::None,
-        !copy_retired(@reflected.retired[..removed], @mutable retired[..], 0) -> |option|::Optional::None,
-        _ -> {
-            mutable fields: [|layout|::SchemaField; 64] = unused_fields();
-            transition {
-                count > fields.length -> |option|::Optional::None,
-                !supply_fields(reflected, @mutable fields[..count], @mutable order[..count], 0) -> |option|::Optional::None,
-                !complete_order(@reflected.positions[..count], @order[..count], 0) -> |option|::Optional::None,
-                _ -> {
-                    mutable argument: |layout|::Schema = |layout|::Schema {
-                        fields: fields,
-                        field_declaration_order: order,
-                        field_count: count,
-                        retired_field_identities: retired,
-                        retired_field_identity_count: removed,
-                        cases: unused_cases(),
-                        ..
-                    };
-                    |option|::Optional::Some { value: argument }
-                }
-            }
-        }
-    }
-}
-
-machine supply_fields(
-    reflected: @ScalarRecordSchema,
-    fields: @mutable [|layout|::SchemaField],
-    order: @mutable [u64],
-    index: u64
-) -> bool8
-    requires index <= fields.length
-    terminates by fields.length - index {
-    transition {
-        index == fields.length -> true,
-        index >= reflected.fields.length || index >= reflected.positions.length -> false,
-        _ -> {
-            let field: |checked_schema|::CheckedSchemaField = reflected.fields[index];
-            let position: u64 = reflected.positions[index] as u64;
-            transition {
-                position >= order.length || position >= reflected.declarations.length || (!field.has_identity && position != index) -> false,
-                field.key == 0 || field.align == 0 || field.align > 16 -> false,
-                field.kind != |checked_schema|::FIELD_KIND_SCALAR || field.layout_source != |checked_schema|::LAYOUT_SOURCE_SCALAR -> false,
-                _ -> {
-                    let row: |reflection|::ReflectedTypeRow = reflected.declarations[position];
-                    let facts: |reflection|::LayoutTargetFacts = target_facts(reflected.target);
-                    transition !matches_field(row, field, facts, |reflection|::representation_bits(row, facts)) {
-                        true -> false,
-                        false -> {
-                            let identity: |option|::Optional<u64> = match field.has_identity {
-                                true -> |option|::Optional::Some { value: field.identity },
-                                false -> |option|::Optional::None
-                            };
-                            order[position] = index;
-                            fields[index] = |layout|::SchemaField {
-                                key: field.key,
-                                size: field.size,
-                                align: field.align,
-                                identity: identity,
-                                kind: |layout|::FieldKind::Scalar,
-                                layout_source: |layout|::FieldLayoutSource::Scalar
-                            };
-                            supply_fields(reflected, fields, order, index + 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Zero alignment violates SchemaField's invariant, including in every
-// inactive case payload. Give each fixed-array element a valid initial value.
-machine unused_fields(
-) -> [|layout|::SchemaField; 64] {
-    [
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field(),
-        unused_field()
-    ]
-}
-
-machine unused_cases(
-) -> [|layout|::SchemaCase; 32] {
-    [
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case(),
-        unused_case()
-    ]
-}
-
-machine unused_field(
-) -> |layout|::SchemaField {
-    |layout|::SchemaField {
-        key: 0,
-        size: 0,
-        align: 1,
-        identity: |option|::Optional::None,
-        kind: |layout|::FieldKind::Scalar,
-        layout_source: |layout|::FieldLayoutSource::Default
-    }
-}
-
-machine unused_case(
-) -> |layout|::SchemaCase {
-    mutable retired: [u64; 32];
-    |layout|::SchemaCase {
-        key: 0,
-        identity: |option|::Optional::None,
-        payload_fields: [
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field(),
-            unused_field()
-        ],
-        payload_field_count: 0,
-        retired_payload_identities: retired,
-        retired_payload_identity_count: 0
     }
 }

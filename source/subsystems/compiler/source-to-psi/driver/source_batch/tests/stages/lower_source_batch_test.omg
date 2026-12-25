@@ -5,6 +5,7 @@ use driver/source_batch/support/provider_members.omg as providers;
 use {omega_source_text}/source_text.omg as src;
 use source_to_psi_envelope.omg as envelope;
 use {checked_program}/checked_program_verdict.omg as verdict;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -3883,6 +3884,49 @@ machine check_package_batch(
     };
 }
 
+machine check_program_page_backed(
+    program: @|ir|::LoweredProgram,
+    checked: @mutable |verdict|::CheckedProgramVerdict
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|checking|::MachineCheckScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            checked.admitted = false;
+            false
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage } -> {
+            let admitted: bool8 = run_in_buffer(program, @mutable storage, checked);
+            |vm_pages|::release_plain::<|checking|::MachineCheckScratch>(move storage);
+            admitted
+        }
+    }
+
+    machine run_in_buffer(
+        program: @|ir|::LoweredProgram,
+        storage: @mutable |vm_pages|::PageBuffer<|checking|::MachineCheckScratch>,
+        checked: @mutable |verdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        run_in_slice(program, |vm_pages|::as_mut_slice::<|checking|::MachineCheckScratch>(storage), checked)
+    }
+
+    machine run_in_slice(
+        program: @|ir|::LoweredProgram,
+        scratches: @mutable [|checking|::MachineCheckScratch],
+        checked: @mutable |verdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        transition scratches.length == 0u64 {
+            true -> {
+                checked.admitted = false;
+                false
+            },
+            false -> {
+                |checking|::check_lowered_program_in(program, @mutable scratches[0u64], checked);
+                |checking|::is_admitted(checked)
+            }
+        }
+    }
+}
+
 // Keep the verdict and publication buffers in a separate frame from the
 // caller's lowering workspace. Only expose the pages in this source set.
 machine publish_imported_files(
@@ -3901,15 +3945,13 @@ machine publish_imported_files(
     mutable checked: |verdict|::CheckedProgramVerdict;
     mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
     mutable artifact: [u8; 32768];
-    |lower|::publish_imported_batch(
+    let lowered: |lower|::ImportedBatchResult = |lower|::lower_imported_batch(
         entry,
         files[0],
         @work.pages[0].parsed,
         bytes,
         @work.pages[1..files.length],
         |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-        "main",
-        @custody,
         @mutable work.imports[..],
         @mutable work.entry_binding,
         @mutable work.bindings[..files.length - 1],
@@ -3918,11 +3960,35 @@ machine publish_imported_files(
         @mutable work.symbols,
         @mutable work.typed,
         @mutable work.prepared,
-        @mutable work.program,
-        @mutable checked,
-        @mutable publication,
-        @mutable artifact[..]
-    )
+        @mutable work.program
+    );
+    transition lowered {
+        |lower|::ImportedBatchResult::Complete { import_count } -> {
+            transition check_program_page_backed(@work.program, @mutable checked) {
+                false -> |lower|::PublishedBatchResult::CheckFailed,
+                true -> {
+                    let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
+                        @work.program,
+                        @checked,
+                        @custody,
+                        "main",
+                        @mutable publication,
+                        @mutable artifact[..]
+                    );
+                    transition published.result.ok && published.result.written > 0 {
+                        true ->
+                            |lower|::PublishedBatchResult::Complete {
+                                import_count: import_count,
+                                written: published.result.written,
+                                entry_machine_id: published.result.entry_machine_id
+                            },
+                        false -> |lower|::PublishedBatchResult::PublishFailed
+                    }
+                }
+            }
+        },
+        _ -> |lower|::PublishedBatchResult::LoweringFailed { result: lowered }
+    }
 }
 
 public machine test_record_default_requires_bound_field_domains_and_zero()

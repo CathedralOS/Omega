@@ -34,8 +34,6 @@ use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {checked_program_to_psi}/production/build_requests.omg;
 use {checked_program_to_psi}/production/stored_views.omg;
-use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
@@ -611,51 +609,6 @@ public machine check_lowered_in(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     check_lowered_in_with_policy(program, typed, scratch, DEFAULT_PROOF_INDEX_EXPANSION_TERMS, verdict)
-}
-
-// Page-backed demand-zero Stage 06 entry point. Fails closed (never falls back
-// to stack-allocating `MachineCheckScratch`) when OS page allocation fails.
-public machine check_lowered_page_backed(
-    program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-) -> bool8
-    reaches |vmem|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<Stage06Scratch>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            verdict.admitted = false;
-            false
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage } -> {
-            let admitted: bool8 = check_in_scratch(program, typed, @mutable storage, verdict);
-            |vm_pages|::release_plain::<Stage06Scratch>(move storage);
-            admitted
-        }
-    }
-
-    machine check_in_scratch(
-        program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
-        storage: @mutable |vm_pages|::PageBuffer<Stage06Scratch>,
-        verdict: @mutable |cverdict|::CheckedProgramVerdict
-    ) -> bool8 {
-        call_slice(program, typed, |vm_pages|::as_mut_slice::<Stage06Scratch>(storage), verdict)
-    }
-
-    machine call_slice(
-        program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
-        scratches: @mutable [Stage06Scratch],
-        verdict: @mutable |cverdict|::CheckedProgramVerdict
-    ) -> bool8 {
-        transition scratches.length == 0u64 {
-            true -> {
-                verdict.admitted = false;
-                false
-            },
-            false -> check_lowered_in(program, typed, @mutable scratches[0u64], verdict)
-        }
-    }
 }
 
 public data Stage06PriorDepResult [copy] {

@@ -2,6 +2,7 @@ use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/memory/record_layout.omg;
 use {omega}/language/core/types/option.omg;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as rf;
+use policy_argument.omg as policy_arg;
 use record_plans.omg as retain;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as records;
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as checked_schema;
@@ -745,7 +746,7 @@ public machine test_reflected_record_supplies_the_policy_schema()
     // Stale scratch outside the active ranges must not reach the policy.
     reflected.fields[63] = reflected.fields[0];
     reflected.retired[63] = 13;
-    match |retain|::policy_argument(@reflected) {
+    match |policy_arg|::policy_argument(@reflected) {
         |option|::Optional::Some { value } -> {
             require_true(value.field_count == 3 && value.case_count == 0);
             require_true(value.fields[0].key == 2 && value.fields[1].key == 3 && value.fields[2].key == 1);
@@ -789,7 +790,7 @@ public machine test_reflected_record_supplies_the_policy_schema()
         }
     };
     reflected.positions[0] = 0;
-    require_true(|retain|::policy_argument(@reflected) in |option|::Optional::None);
+    require_true(|policy_arg|::policy_argument(@reflected) in |option|::Optional::None);
 }
 
 public machine test_record_policy_argument_needs_finished_fields()
@@ -798,12 +799,12 @@ public machine test_record_policy_argument_needs_finished_fields()
     let target: |records|::Target = |records|::Target { name: 7, pointer_size: 8, pointer_alignment: 8, .. };
     mutable schema: |retain|::ScalarRecordSchema;
     mutable members: |retain|::ScalarMembers;
-    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
+    require_true(|policy_arg|::policy_argument(@schema) in |option|::Optional::None);
     let byte: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 8, .. };
     require_true(|retain|::append_scalar(target, byte, false, 0, @mutable members, @mutable schema));
     mutable retired: [u64; 1];
     require_true(|retain|::finish_schema(2, target, @mutable members.rows[..1], @retired[..0], @mutable schema));
-    match |retain|::policy_argument(@schema) {
+    match |policy_arg|::policy_argument(@schema) {
         |option|::Optional::Some { value } -> {
             require_true(value.field_count == 1 && value.fields[0].key == 1);
             require_true(value.fields[0].identity in |option|::Optional::None);
@@ -816,14 +817,14 @@ public machine test_record_policy_argument_needs_finished_fields()
         }
     };
     schema.count = 65;
-    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
+    require_true(|policy_arg|::policy_argument(@schema) in |option|::Optional::None);
     schema.count = 1;
     schema.retired_count = 65;
-    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
+    require_true(|policy_arg|::policy_argument(@schema) in |option|::Optional::None);
     schema.retired_count = 0;
     schema.fields[0].align = 0;
-    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
+    require_true(|policy_arg|::policy_argument(@schema) in |option|::Optional::None);
     schema.fields[0].align = 1;
     schema.fields[0].size = 2;
-    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
+    require_true(|policy_arg|::policy_argument(@schema) in |option|::Optional::None);
 }
