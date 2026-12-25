@@ -34,7 +34,9 @@ public machine append(
     prior: Progress,
     output: @mutable [u8],
     symbols: @mutable [|alpha|::AlphaPackageSymbol],
-    patches: @mutable [|alpha|::AlphaCallPatch]
+    patches: @mutable [|alpha|::AlphaCallPatch],
+    labels: @mutable [u64],
+    functions: @mutable [u64]
 ) -> Outcome
     requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
@@ -71,7 +73,9 @@ public machine append(
                 @empty[..],
                 @mutable output[base..],
                 @mutable symbols[first..end],
-                @mutable patches[patch_base..]
+                @mutable patches[patch_base..],
+                labels,
+                functions
             );
             transition encoded {
                 |alpha|::RelocatablePackageOutcome::BufferTooSmall { required } -> Outcome::BufferTooSmall { site: base, required: required },

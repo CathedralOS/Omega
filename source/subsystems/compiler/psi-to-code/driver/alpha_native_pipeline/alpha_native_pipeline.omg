@@ -810,6 +810,8 @@ machine emit_alpha_batch(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    mutable alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
     let outcome: |link|::Outcome = |link|::append(
         @workspace.bound_program,
         bf_functions,
@@ -824,7 +826,9 @@ machine emit_alpha_batch(
         workspace.progress,
         image_output,
         alpha_symbols,
-        alpha_patches
+        alpha_patches,
+        @mutable alpha_labels[..],
+        @mutable alpha_functions[..]
     );
     transition outcome {
         |link|::Outcome::Pending { progress,.. } -> {

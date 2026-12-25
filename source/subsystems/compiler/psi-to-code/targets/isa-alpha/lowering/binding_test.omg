@@ -11,6 +11,129 @@ use tape.omg;
 use link.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 
+machine test_iae_encode(
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
+    out: @mutable [u8]
+) -> |enc|::Outcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |iae|::alpha_encode(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        out,
+        @mutable labels[..],
+        @mutable functions[..]
+    )
+}
+
+machine test_iae_encode_reloc(
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
+    base_address: u64,
+    imports: @[|enc|::AlphaPackageSymbol],
+    out: @mutable [u8],
+    exported_symbols: @mutable [|enc|::AlphaPackageSymbol],
+    pending_patches: @mutable [|enc|::AlphaCallPatch]
+) -> |enc|::RelocatablePackageOutcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |iae|::alpha_encode_package_relocatable(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        base_address,
+        imports,
+        out,
+        exported_symbols,
+        pending_patches,
+        @mutable labels[..],
+        @mutable functions[..]
+    )
+}
+
+machine test_iae_link_append(
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
+    first: u64,
+    total: u64,
+    prior: |link|::Progress,
+    output: @mutable [u8],
+    symbols: @mutable [|enc|::AlphaPackageSymbol],
+    patches: @mutable [|enc|::AlphaCallPatch]
+) -> |link|::Outcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |link|::append(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        first,
+        total,
+        prior,
+        output,
+        symbols,
+        patches,
+        @mutable labels[..],
+        @mutable functions[..]
+    )
+}
+
 public trait AlphaBindingTests {
     machine run()
         crashes? Trap;
@@ -325,7 +448,7 @@ public machine test_wired_all_isa_alpha_entrypoints()
     mutable t: |tape|::Tape;
     t.writing = true;
     mutable out: [u8; 64];
-    require_true((|iae|::alpha_encode(
+    require_true((test_iae_encode(
         @bad_prog,
         @bf_fns[..],
         @bf_pms[..],
@@ -339,7 +462,7 @@ public machine test_wired_all_isa_alpha_entrypoints()
     let empty_syms: [|enc|::AlphaPackageSymbol; 0] = [];
     mutable out_syms: [|enc|::AlphaPackageSymbol; 1];
     mutable out_patches: [|enc|::AlphaCallPatch; 1];
-    require_true((|iae|::alpha_encode_package_relocatable(
+    require_true((test_iae_encode_reloc(
         @bad_prog,
         @bf_fns[..],
         @bf_pms[..],
@@ -413,7 +536,7 @@ machine test_alpha_link_bounds()
     mutable symbols: [|enc|::AlphaPackageSymbol; 1];
     mutable patches: [|enc|::AlphaCallPatch; 0];
     let prior: |link|::Progress = |link|::Progress { length: 800, encoded: 12, patches: 7 };
-    let short: |link|::Outcome = |link|::append(
+    let short: |link|::Outcome = test_iae_link_append(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -436,7 +559,7 @@ machine test_alpha_link_bounds()
         },
         _ -> 0u64
     };
-    let full: |link|::Outcome = |link|::append(
+    let full: |link|::Outcome = test_iae_link_append(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -463,7 +586,7 @@ machine test_alpha_link_bounds()
         }
     };
     program.entry_machine_id = 8;
-    let absent: |link|::Outcome = |link|::append(
+    let absent: |link|::Outcome = test_iae_link_append(
         @program,
         @bf_fns[..],
         @bf_pms[..],

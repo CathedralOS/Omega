@@ -27,7 +27,6 @@
 1 source/subsystems/compiler/facade/installed_entry/entry_surface.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol/frame_protocol.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/linked_executable.omg
-2 source/subsystems/compiler/psi-to-code/targets/isa-alpha/tape.omg
 1 source/subsystems/compiler/psi-to-code/targets/wasm/components/component_interface.omg
 2 source/subsystems/compiler/psi/artifact/codec/inspection/call_components.omg
 1 source/subsystems/compiler/psi/artifact/codec/inspection/callable_inputs.omg

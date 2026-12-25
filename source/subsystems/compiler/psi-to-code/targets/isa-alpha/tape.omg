@@ -1,6 +1,5 @@
 // Alpha operands follow bootstrap/alpha/SEMANTICS.md. Offsets are absolute
 // byte positions in the raw tape. The seed supplies its own length header.
-use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 
 public const HALT: u8 = 0;
 public const IMM: u8 = 1;
@@ -46,8 +45,6 @@ public data Tape {
     length: u64;
     known_const_valid: [bool8; 32];
     known_const_value: [u64; 32];
-    labels: [u64; |bound|::MAX_BOUND_BLOCKS];
-    functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
 }
 
 // Clears tracked straight-line constant registers at control-flow merge points

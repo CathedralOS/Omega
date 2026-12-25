@@ -78,7 +78,9 @@ public machine encode(
     bf_terminators: @[|bound|::BoundTerminatorEntry],
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
-    out: @mutable [u8]
+    out: @mutable [u8],
+    labels: @mutable [u64],
+    functions: @mutable [u64]
 ) -> Outcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -98,7 +100,9 @@ public machine encode(
         bf_trapping,
         bf_arg_rows,
         @empty_imports[..],
-        out
+        out,
+        labels,
+        functions
     )
 }
 
@@ -112,7 +116,9 @@ public machine encode_with_imports(
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
     imports: @[AlphaPackageSymbol],
-    out: @mutable [u8]
+    out: @mutable [u8],
+    labels: @mutable [u64],
+    functions: @mutable [u64]
 ) -> Outcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -144,7 +150,7 @@ public machine encode_with_imports(
                 false -> true
             };
             transition {
-                !generate(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order) ->
+                !generate(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, labels, functions) ->
                     Outcome::Unsupported,
                 t.length > |tape|::MAX_BYTES || t.length > out.length -> Outcome::BufferTooSmall,
                 _ -> {
@@ -163,7 +169,9 @@ public machine encode_with_imports(
                             bf_trapping,
                             bf_arg_rows,
                             imports,
-                            order
+                            order,
+                            labels,
+                            functions
                         ) && t.length == length {
                         true -> Outcome::Ready { length: length },
                         false -> Outcome::Unsupported
@@ -189,7 +197,9 @@ public machine encode_package(
     base_address: u64,
     imports: @[AlphaPackageSymbol],
     out: @mutable [u8],
-    exported_symbols: @mutable [AlphaPackageSymbol]
+    exported_symbols: @mutable [AlphaPackageSymbol],
+    labels: @mutable [u64],
+    functions: @mutable [u64]
 ) -> PackageOutcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -229,7 +239,7 @@ public machine encode_package(
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) ->
+                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64, labels, functions) ->
                     PackageOutcome::Unsupported,
                 t.length < base_address || t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
                 _ -> {
@@ -256,7 +266,9 @@ public machine encode_package(
                             false,
                             @mutable no_patches[..],
                             @mutable patch_cursor,
-                            0u64
+                            0u64,
+                            labels,
+                            functions
                         ) && t.length == end_address {
                         false -> PackageOutcome::Unsupported,
                         true -> {
@@ -271,7 +283,8 @@ public machine encode_package(
                                     bf_trapping,
                                     bf_arg_rows,
                                     exported_symbols,
-                                    0u64
+                                    0u64,
+                                    functions
                                 ) {
                                 true -> PackageOutcome::Ready { length: length, symbol_count: program.function_count },
                                 false -> PackageOutcome::Unsupported
@@ -301,7 +314,9 @@ public machine encode_package_relocatable(
     imports: @[AlphaPackageSymbol],
     out: @mutable [u8],
     exported_symbols: @mutable [AlphaPackageSymbol],
-    pending_patches: @mutable [AlphaCallPatch]
+    pending_patches: @mutable [AlphaCallPatch],
+    labels: @mutable [u64],
+    functions: @mutable [u64]
 ) -> RelocatablePackageOutcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -340,7 +355,7 @@ public machine encode_package_relocatable(
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64) ->
+                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64, labels, functions) ->
                     RelocatablePackageOutcome::Unsupported,
                 t.length < base_address -> RelocatablePackageOutcome::Unsupported,
                 t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall { required: t.length },
@@ -370,7 +385,9 @@ public machine encode_package_relocatable(
                             true,
                             pending_patches,
                             @mutable patch_cursor,
-                            0u64
+                            0u64,
+                            labels,
+                            functions
                         ) && t.length == end_address && patch_cursor.count == expected_patches {
                         false -> RelocatablePackageOutcome::Unsupported,
                         true -> {
@@ -385,7 +402,8 @@ public machine encode_package_relocatable(
                                     bf_trapping,
                                     bf_arg_rows,
                                     exported_symbols,
-                                    0u64
+                                    0u64,
+                                    functions
                                 ) {
                                 false -> RelocatablePackageOutcome::Unsupported,
                                 true -> RelocatablePackageOutcome::Ready {
@@ -712,7 +730,8 @@ machine resolve_direct_callee(
     bf_arg_rows: @[|bound|::CallArgument],
     imports: @[AlphaPackageSymbol],
     order: SymbolOrder,
-    id: u64
+    id: u64,
+    functions: @mutable [u64]
 ) -> ResolvedCallee
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -721,15 +740,27 @@ machine resolve_direct_callee(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    let local_index: u64 = target (t, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id);
-    transition local_index < bf_functions.length && local_index < t.functions.length {
+    let local_index: u64 = target (
+        t,
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        id,
+        functions
+    );
+    transition local_index < bf_functions.length && local_index < functions.length {
         true -> {
             let func: |bound|::BoundFunctionEntry = bf_functions[local_index];
             ResolvedCallee {
                 found: true,
                 parameter_count: func.parameter_count,
                 indirect_result: func.indirect_result,
-                address: t.functions[local_index]
+                address: functions[local_index]
             }
         },
         false -> find_import(imports, order, id)
@@ -747,7 +778,8 @@ machine populate_exports(
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
     exported_symbols: @mutable [AlphaPackageSymbol],
-    index: u64
+    index: u64,
+    functions: @mutable [u64]
 ) -> bool8
     requires index <= program.function_count && program.function_count <= bf_functions.length && program.function_count <= exported_symbols.length
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
@@ -758,7 +790,7 @@ machine populate_exports(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by program.function_count - index {
-    transition index < program.function_count && index < t.functions.length {
+    transition index < program.function_count && index < functions.length {
         false -> true,
         true -> {
             let func: |bound|::BoundFunctionEntry = bf_functions[index];
@@ -769,7 +801,7 @@ machine populate_exports(
                         machine_id: func.machine_id,
                         parameter_count: func.parameter_count as u8,
                         indirect_result: func.indirect_result,
-                        address: t.functions[index]
+                        address: functions[index]
                     };
                     populate_exports(
                         t,
@@ -782,7 +814,8 @@ machine populate_exports(
                         bf_trapping,
                         bf_arg_rows,
                         exported_symbols,
-                        index + 1u64
+                        index + 1u64,
+                        functions
                     )
                 }
             }
@@ -932,7 +965,8 @@ machine target(
     bf_terminators: @[|bound|::BoundTerminatorEntry],
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
-    id: u64
+    id: u64,
+    functions: @mutable [u64]
 ) -> u64
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -1220,7 +1254,8 @@ machine jump(
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool8,
     id: u64,
-    when_zero: bool8
+    when_zero: bool8,
+    labels: @mutable [u64]
 ) -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -1242,10 +1277,10 @@ machine jump(
         blocks_sorted,
         id
     );
-    transition index < t.labels.length {
+    transition index < labels.length {
         false -> false,
         true -> {
-            let address: u64 = t.labels[index];
+            let address: u64 = labels[index];
             match when_zero {
                 true -> {
                     |tape|::byte(t, out, |tape|::JZ);
@@ -1273,7 +1308,8 @@ machine test_bit_branch(
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool8,
     term: @|bound|::BoundTerminatorEntry,
-    next_block_index: u64
+    next_block_index: u64,
+    labels: @mutable [u64]
 ) -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -1310,7 +1346,7 @@ machine test_bit_branch(
         term.fallthrough_target_block
     );
     transition {
-        raw_cond >= 128u64 || taken_idx >= t.labels.length || fall_idx >= t.labels.length -> false,
+        raw_cond >= 128u64 || taken_idx >= labels.length || fall_idx >= labels.length -> false,
         !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
         _ -> {
             let bit_idx: u64 = raw_cond & 63u64;
@@ -1333,11 +1369,11 @@ machine test_bit_branch(
             };
             |tape|::immediate(t, out, 3, 0u64);
             |tape|::pair(t, out, |tape|::JLT, 5, 3);
-            |tape|::word(t, out, t.labels[one_idx]);
+            |tape|::word(t, out, labels[one_idx]);
             match zero_idx != next_block_index {
                 true -> {
                     |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, t.labels[zero_idx]);
+                    |tape|::word(t, out, labels[zero_idx]);
                 },
                 false -> {}
             };
@@ -1360,7 +1396,8 @@ machine finish(
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool8,
     term: @|bound|::BoundTerminatorEntry,
-    next_block_index: u64
+    next_block_index: u64,
+    labels: @mutable [u64]
 ) -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -1414,13 +1451,13 @@ machine finish(
                 blocks_sorted,
                 term.taken_target_block
             );
-            transition target_idx < t.labels.length {
+            transition target_idx < labels.length {
                 false -> false,
                 true -> {
                     match target_idx != next_block_index {
                         true -> {
                             |tape|::byte(t, out, |tape|::JMP);
-                            |tape|::word(t, out, t.labels[target_idx]);
+                            |tape|::word(t, out, labels[target_idx]);
                         },
                         false -> {}
                     };
@@ -1461,26 +1498,26 @@ machine finish(
                 false -> 5u8
             };
             transition {
-                taken_idx >= t.labels.length || fall_idx >= t.labels.length -> false,
+                taken_idx >= labels.length || fall_idx >= labels.length -> false,
                 !direct_cond && !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5u8) -> false,
                 taken_idx == next_block_index -> {
                     |tape|::byte(t, out, |tape|::JZ);
                     |tape|::byte(t, out, cond_reg);
-                    |tape|::word(t, out, t.labels[fall_idx]);
+                    |tape|::word(t, out, labels[fall_idx]);
                     true
                 },
                 fall_idx == next_block_index -> {
                     |tape|::byte(t, out, |tape|::JNZ);
                     |tape|::byte(t, out, cond_reg);
-                    |tape|::word(t, out, t.labels[taken_idx]);
+                    |tape|::word(t, out, labels[taken_idx]);
                     true
                 },
                 _ -> {
                     |tape|::byte(t, out, |tape|::JZ);
                     |tape|::byte(t, out, cond_reg);
-                    |tape|::word(t, out, t.labels[fall_idx]);
+                    |tape|::word(t, out, labels[fall_idx]);
                     |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, t.labels[taken_idx]);
+                    |tape|::word(t, out, labels[taken_idx]);
                     true
                 }
             }
@@ -1500,7 +1537,8 @@ machine finish(
                 func,
                 blocks_sorted,
                 term,
-                next_block_index
+                next_block_index,
+                labels
             ),
         _ -> false
     }
@@ -1765,7 +1803,9 @@ machine instructions(
     term: @|bound|::BoundTerminatorEntry,
     next_block_index: u64,
     index: u64,
-    remaining: u64
+    remaining: u64,
+    labels: @mutable [u64],
+    functions: @mutable [u64]
 ) -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -1791,7 +1831,8 @@ machine instructions(
                 func,
                 blocks_sorted,
                 term,
-                next_block_index
+                next_block_index,
+                labels
             ),
         index >= program.instruction_count || index >= bf_instructions.length -> false,
         _ -> {
@@ -1842,7 +1883,9 @@ machine instructions(
                                 term,
                                 next_block_index,
                                 index + 1,
-                                remaining - 1
+                                remaining - 1,
+                                labels,
+                                functions
                             ),
                         false -> false
                     }
@@ -1871,7 +1914,9 @@ machine instructions(
                                 term,
                                 next_block_index,
                                 index + 1,
-                                remaining - 1
+                                remaining - 1,
+                                labels,
+                                functions
                             ),
                         false -> false
                     }
@@ -1889,7 +1934,8 @@ machine instructions(
                         bf_arg_rows,
                         imports,
                         order,
-                        op.call_target_id
+                        op.call_target_id,
+                        functions
                     );
                     let deferred: bool8 = !callee.found && allow_unresolved;
                     let indirect: bool8 = op.result_storage_bytes != 0u16;
@@ -2021,7 +2067,9 @@ machine instructions(
                                                 term,
                                                 next_block_index,
                                                 index + 1,
-                                                remaining - 1
+                                                remaining - 1,
+                                                labels,
+                                                functions
                                             ),
                                         false -> false
                                     }
@@ -2036,7 +2084,7 @@ machine instructions(
 }
 
 machine
-    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, bf_functions: @[|bound|::BoundFunctionEntry], bf_parameter_moves: @[|bound|::ParameterMove], bf_blocks: @[|bound|::BoundBlockEntry], bf_instructions: @[|bound|::BoundInstructionEntry], bf_terminators: @[|bound|::BoundTerminatorEntry], bf_trapping: @[|bound|::TrappingInteger], bf_arg_rows: @[|bound|::CallArgument], imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64)
+    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, bf_functions: @[|bound|::BoundFunctionEntry], bf_parameter_moves: @[|bound|::ParameterMove], bf_blocks: @[|bound|::BoundBlockEntry], bf_instructions: @[|bound|::BoundInstructionEntry], bf_terminators: @[|bound|::BoundTerminatorEntry], bf_trapping: @[|bound|::TrappingInteger], bf_arg_rows: @[|bound|::CallArgument], imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64, labels: @mutable [u64], functions: @mutable [u64])
     -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
         && bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -2048,9 +2096,9 @@ machine
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        index >= bf_blocks.length || index >= t.labels.length -> false,
+        index >= bf_blocks.length || index >= labels.length -> false,
         _ -> {
-            t.labels[index] = t.length;
+            labels[index] = t.length;
             match t.const_tracking {
                 true -> |tape|::reset_const_cache(t),
                 false -> {}
@@ -2081,7 +2129,9 @@ machine
                     @bf_terminators[index],
                     next_block_index,
                     block.instructions_start,
-                    block.instructions_len
+                    block.instructions_len,
+                    labels,
+                    functions
                 ) {
                 true ->
                     blocks (
@@ -2103,7 +2153,9 @@ machine
                         func,
                         blocks_sorted,
                         index + 1,
-                        remaining - 1
+                        remaining - 1,
+                        labels,
+                        functions
                     ),
                 false -> false
             }
@@ -2127,7 +2179,9 @@ machine functions(
     allow_unresolved: bool8,
     patches: @mutable [AlphaCallPatch],
     patch_cursor: @mutable PatchCursor,
-    index: u64
+    index: u64,
+    labels: @mutable [u64],
+    functions: @mutable [u64]
 ) -> bool8
     requires index <= |bound|::MAX_BOUND_FUNCTIONS
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
@@ -2141,7 +2195,7 @@ machine functions(
     let literal_count: u64 = program.literals.count;
     transition {
         index >= program.function_count -> true,
-        index >= bf_functions.length -> false,
+        index >= bf_functions.length || index >= functions.length -> false,
         literal_count > program.literals.bytes.length -> false,
         _ -> {
             match index == 0 {
@@ -2149,7 +2203,7 @@ machine functions(
                 false -> {}
             };
             let func: |bound|::BoundFunctionEntry = bf_functions[index];
-            t.functions[index] = t.length;
+            functions[index] = t.length;
             match t.const_tracking {
                 true -> |tape|::reset_const_cache(t),
                 false -> {}
@@ -2176,9 +2230,9 @@ machine functions(
                         false -> true
                     };
                     transition {
-                        bf_blocks[func.blocks_start].block_id != func.entry_block_id && !jump(t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @func, blocks_sorted, func.entry_block_id, false) ->
+                        bf_blocks[func.blocks_start].block_id != func.entry_block_id && !jump(t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @func, blocks_sorted, func.entry_block_id, false, labels) ->
                             false,
-                        !blocks (t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len) ->
+                        !blocks (t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len, labels, functions) ->
                             false,
                         _ ->
                             functions(
@@ -2197,7 +2251,9 @@ machine functions(
                                 allow_unresolved,
                                 patches,
                                 patch_cursor,
-                                index + 1
+                                index + 1,
+                                labels,
+                                functions
                             )
                     }
                 }
@@ -2218,7 +2274,9 @@ machine generate(
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
     imports: @[AlphaPackageSymbol],
-    order: SymbolOrder
+    order: SymbolOrder,
+    labels: @mutable [u64],
+    functions: @mutable [u64]
 ) -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -2237,12 +2295,13 @@ machine generate(
         bf_terminators,
         bf_trapping,
         bf_arg_rows,
-        program.entry_machine_id
+        program.entry_machine_id,
+        functions
     );
-    transition entry < bf_functions.length && bf_functions[entry].parameter_count == 0 && !bf_functions[entry].indirect_result {
+    transition entry < bf_functions.length && entry < functions.length && bf_functions[entry].parameter_count == 0 && !bf_functions[entry].indirect_result {
         false -> false,
         true -> {
-            let address: u64 = t.functions[entry];
+            let address: u64 = functions[entry];
             mutable no_patches: [AlphaCallPatch; 0];
             mutable patch_cursor: PatchCursor;
             t.const_tracking = false;
@@ -2267,7 +2326,9 @@ machine generate(
                 false,
                 @mutable no_patches[..],
                 @mutable patch_cursor,
-                0
+                0,
+                labels,
+                functions
             );
             t.const_tracking = false;
             ok
