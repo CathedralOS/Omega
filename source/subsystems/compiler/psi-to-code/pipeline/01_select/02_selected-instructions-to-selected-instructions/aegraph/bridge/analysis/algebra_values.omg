@@ -211,18 +211,11 @@ data AlgDynAlloc {
 machine alloc_algdynbufs(
 ) -> AlgDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<AlgebraValueSpan>(1u64) {
+    match |dyn|::allocate_zeroed::<AlgebraValueSpan>(ALG_MAX_VALUES) {
         |dyn|::CreateOutcome::Failed -> {
             AlgDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_values } ->
-            match |dyn|::resize_zeroed::<AlgebraValueSpan>(move raw_values, ALG_MAX_VALUES) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_values } -> {
-                    |dyn|::release::<AlgebraValueSpan>(move kept_values);
-                    AlgDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_values } -> alloc_algdynbufs_1(move ok_values)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_values } -> alloc_algdynbufs_1(move ok_values)
     }
 }
 
@@ -230,20 +223,12 @@ machine alloc_algdynbufs_1(
     values: |dyn|::DynamicBuffer<AlgebraValueSpan>
 ) -> AlgDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<AlgebraTerm>(1u64) {
+    match |dyn|::allocate_zeroed::<AlgebraTerm>(ALG_MAX_TERMS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<AlgebraValueSpan>(move values);
             AlgDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_terms } ->
-            match |dyn|::resize_zeroed::<AlgebraTerm>(move raw_terms, ALG_MAX_TERMS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_terms } -> {
-                    |dyn|::release::<AlgebraTerm>(move kept_terms);
-                    |dyn|::release::<AlgebraValueSpan>(move values);
-                    AlgDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_terms } -> alloc_algdynbufs_2(move values, move ok_terms)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_terms } -> alloc_algdynbufs_2(move values, move ok_terms)
     }
 }
 
@@ -252,22 +237,13 @@ machine alloc_algdynbufs_2(
     terms: |dyn|::DynamicBuffer<AlgebraTerm>
 ) -> AlgDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u32>(1u64) {
+    match |dyn|::allocate_zeroed::<u32>(ALG_MAX_TERM_SYMS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<AlgebraTerm>(move terms);
             |dyn|::release::<AlgebraValueSpan>(move values);
             AlgDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_term_syms } ->
-            match |dyn|::resize_zeroed::<u32>(move raw_term_syms, ALG_MAX_TERM_SYMS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_term_syms } -> {
-                    |dyn|::release::<u32>(move kept_term_syms);
-                    |dyn|::release::<AlgebraTerm>(move terms);
-                    |dyn|::release::<AlgebraValueSpan>(move values);
-                    AlgDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_term_syms } -> alloc_algdynbufs_3(move values, move terms, move ok_term_syms)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_term_syms } -> alloc_algdynbufs_3(move values, move terms, move ok_term_syms)
     }
 }
 
@@ -277,24 +253,14 @@ machine alloc_algdynbufs_3(
     term_syms: |dyn|::DynamicBuffer<u32>
 ) -> AlgDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<AlgebraTerm>(1u64) {
+    match |dyn|::allocate_zeroed::<AlgebraTerm>(ALG_MAX_SCRATCH_TERMS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move term_syms);
             |dyn|::release::<AlgebraTerm>(move terms);
             |dyn|::release::<AlgebraValueSpan>(move values);
             AlgDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_scratch_terms } ->
-            match |dyn|::resize_zeroed::<AlgebraTerm>(move raw_scratch_terms, ALG_MAX_SCRATCH_TERMS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_scratch_terms } -> {
-                    |dyn|::release::<AlgebraTerm>(move kept_scratch_terms);
-                    |dyn|::release::<u32>(move term_syms);
-                    |dyn|::release::<AlgebraTerm>(move terms);
-                    |dyn|::release::<AlgebraValueSpan>(move values);
-                    AlgDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_scratch_terms } -> alloc_algdynbufs_4(move values, move terms, move term_syms, move ok_scratch_terms)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_scratch_terms } -> alloc_algdynbufs_4(move values, move terms, move term_syms, move ok_scratch_terms)
     }
 }
 
@@ -305,7 +271,7 @@ machine alloc_algdynbufs_4(
     scratch_terms: |dyn|::DynamicBuffer<AlgebraTerm>
 ) -> AlgDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u32>(1u64) {
+    match |dyn|::allocate_zeroed::<u32>(ALG_MAX_SCRATCH_SYMS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<AlgebraTerm>(move scratch_terms);
             |dyn|::release::<u32>(move term_syms);
@@ -313,26 +279,15 @@ machine alloc_algdynbufs_4(
             |dyn|::release::<AlgebraValueSpan>(move values);
             AlgDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_scratch_syms } ->
-            match |dyn|::resize_zeroed::<u32>(move raw_scratch_syms, ALG_MAX_SCRATCH_SYMS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_scratch_syms } -> {
-                    |dyn|::release::<u32>(move kept_scratch_syms);
-                    |dyn|::release::<AlgebraTerm>(move scratch_terms);
-                    |dyn|::release::<u32>(move term_syms);
-                    |dyn|::release::<AlgebraTerm>(move terms);
-                    |dyn|::release::<AlgebraValueSpan>(move values);
-                    AlgDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_scratch_syms } ->
-                    AlgDynAlloc::Ok {
-                        bufs: AlgDynBufs {
-                            values: move values,
-                            terms: move terms,
-                            term_syms: move term_syms,
-                            scratch_terms: move scratch_terms,
-                            scratch_syms: move ok_scratch_syms
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_scratch_syms } ->
+            AlgDynAlloc::Ok {
+                bufs: AlgDynBufs {
+                    values: move values,
+                    terms: move terms,
+                    term_syms: move term_syms,
+                    scratch_terms: move scratch_terms,
+                    scratch_syms: move ok_scratch_syms
+                }
             }
     }
 }

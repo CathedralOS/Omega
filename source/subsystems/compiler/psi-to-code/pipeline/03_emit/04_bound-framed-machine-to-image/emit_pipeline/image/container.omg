@@ -1063,47 +1063,34 @@ machine emit_container(
                                                         true -> sym_counts.nsyms,
                                                         false -> 0u64
                                                     };
-                                                    let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
-                                                        imports.darwin,
-                                                        @mutable workspace.sha_state,
+                                                    emit_macho_checked(
+                                                        imports,
+                                                        workspace,
                                                         @mutable signature_scratch[..],
-                                                        @text_store[0u64..text_length],
-                                                        @container_scratch[0u64..data_len],
-                                                        0u64,
-                                                        16u64,
+                                                        @text_store[..],
+                                                        text_length,
+                                                        @container_scratch[..],
+                                                        data_len,
                                                         entry_offset,
                                                         stack_reserve,
                                                         empty_slice,
-                                                        @container_scratch[MACHO_DATA_SCRATCH_BYTES..MACHO_DATA_SCRATCH_BYTES + bind.bytes_written],
+                                                        bind.bytes_written,
                                                         import_count,
                                                         @macho_pool[..pool_total],
                                                         @dylib_roster[..roster.dylib_count],
-                                                        @container_scratch[sym_base..sym_n_end],
-                                                        @container_scratch[sym_s_start..sym_s_end],
+                                                        sym_base,
+                                                        sym_n_end,
+                                                        sym_s_start,
+                                                        sym_s_end,
                                                         sym_count_out,
                                                         @signature_identifier[..],
                                                         macho_arch,
+                                                        selected_profile,
+                                                        native_target.object_format,
+                                                        native_target.architecture,
+                                                        encoded_count,
                                                         image_output
-                                                    );
-                                                    transition emitted.status {
-                                                        |macho_emit|::EMIT_OK ->
-                                                            |pipeline|::EmittedNativeImage {
-                                                                admitted: true,
-                                                                status: |pipeline|::EMIT_OK,
-                                                                refusal_site: 0u64,
-                                                                target_profile: selected_profile,
-                                                                object_format: native_target.object_format,
-                                                                architecture: native_target.architecture,
-                                                                encoded_instruction_count: encoded_count,
-                                                                text_byte_length: text_length,
-                                                                text_file_offset: emitted.plan.text_offset,
-                                                                entry_address: emitted.plan.text_offset +% entry_offset,
-                                                                image_byte_length: emitted.bytes_written
-                                                            },
-                                                        |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL ->
-                                                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
-                                                        _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
-                                                    }
+                                                    )
                                                 }
                                             }
                                         }
@@ -1202,5 +1189,85 @@ machine emit_container(
             }
         },
         _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile)
+    }
+}
+
+machine emit_macho_checked(
+    imports: @|publication|::ExternalImportTable,
+    workspace: @mutable |pipeline|::EmitScratch,
+    signature_scratch: @mutable [u8],
+    text_store: @[u8],
+    text_length: u64,
+    container_scratch: @[u8],
+    data_len: u64,
+    entry_offset: u64,
+    stack_reserve: u64,
+    empty_slice: @[u8],
+    bind_written: u64,
+    import_count: u64,
+    macho_pool: @[u8],
+    dylib_roster: @[|macho_imports|::TextSpan],
+    sym_base: u64,
+    sym_n_end: u64,
+    sym_s_start: u64,
+    sym_s_end: u64,
+    sym_count_out: u64,
+    signature_identifier: @[u8],
+    macho_arch: u8,
+    selected_profile: u8,
+    object_format: u8,
+    architecture: u8,
+    encoded_count: u64,
+    image_output: @mutable [u8]
+) -> |pipeline|::EmittedNativeImage {
+    let bounds_ok: bool8 = text_length <= text_store.length && text_length <= 67108864u64 && data_len <= container_scratch.length && data_len <= 67108864u64
+        && MACHO_DATA_SCRATCH_BYTES <= container_scratch.length && bind_written <= container_scratch.length - MACHO_DATA_SCRATCH_BYTES && bind_written <= 67108864u64
+        && sym_base <= sym_n_end && sym_n_end <= container_scratch.length && sym_n_end - sym_base <= 67108864u64 && sym_s_start <= sym_s_end && sym_s_end <= container_scratch.length
+        && sym_s_end - sym_s_start <= 67108864u64 && empty_slice.length <= 67108864u64 && dylib_roster.length >= 1u64 && dylib_roster.length <= 15u64
+        && signature_identifier.length >= 1u64 && signature_identifier.length <= 17u64;
+    transition !bounds_ok {
+        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile),
+        false -> {
+            let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
+                imports.darwin,
+                @mutable workspace.sha_state,
+                signature_scratch,
+                @text_store[0u64..text_length],
+                @container_scratch[0u64..data_len],
+                0u64,
+                16u64,
+                entry_offset,
+                stack_reserve,
+                empty_slice,
+                @container_scratch[MACHO_DATA_SCRATCH_BYTES..MACHO_DATA_SCRATCH_BYTES + bind_written],
+                import_count,
+                macho_pool,
+                dylib_roster,
+                @container_scratch[sym_base..sym_n_end],
+                @container_scratch[sym_s_start..sym_s_end],
+                sym_count_out,
+                signature_identifier,
+                macho_arch,
+                image_output
+            );
+            transition emitted.status {
+                |macho_emit|::EMIT_OK ->
+                    |pipeline|::EmittedNativeImage {
+                        admitted: true,
+                        status: |pipeline|::EMIT_OK,
+                        refusal_site: 0u64,
+                        target_profile: selected_profile,
+                        object_format: object_format,
+                        architecture: architecture,
+                        encoded_instruction_count: encoded_count,
+                        text_byte_length: text_length,
+                        text_file_offset: emitted.plan.text_offset,
+                        entry_address: emitted.plan.text_offset +% entry_offset,
+                        image_byte_length: emitted.bytes_written
+                    },
+                |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
+            }
+        }
     }
 }

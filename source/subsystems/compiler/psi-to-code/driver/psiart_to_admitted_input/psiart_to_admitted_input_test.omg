@@ -3,11 +3,14 @@ use {psi_artifact_codec}/slab_stream.omg;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {wire}/hashes/digest_encoder.omg as de;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_machine_forms}/entry.omg as publication;
+use lowering/zeroed_record_fields.omg as record_fields;
 use psiart_to_admitted_input.omg as bridge;
 
 public data BridgeLookupTestBufs {
@@ -725,4 +728,177 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     );
     require_ok(multi_entry.ok && bufs.input_program.function_count == 3u64 && bufs.input_program.block_count == 7u64 && bufs.input_program.operation_count == 3u64
         && bufs.input_program.bindings.count == 6u64);
+}
+
+public machine test_field_runtime_index_record_array_write_and_read(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    crashes? Trap {
+    let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    // Place 1: container struct `{ prefix: u64, items: [Item; 2] }` where `Item = { tag: u8, target: u64 }` -> 5 scalar leaves.
+    // Place 2: source `Item` record `{ tag: u8, target: u64 }` -> 2 scalar leaves.
+    // Place 3: destination `Item` record `{ tag: u8, target: u64 }` -> 2 scalar leaves.
+    // Place 4: mismatched `{ a: u64, b: u64 }` -> 2 scalar leaves (negative twin).
+    mutable locals: |record_fields|::LocalFields;
+    locals.next_register = 10u64;
+    locals.layout.place_count = 4u64;
+    locals.layout.field_count = 11u64;
+    locals.layout.first[0u64] = 0u16;
+    locals.layout.first[1u64] = 5u16;
+    locals.layout.first[2u64] = 7u16;
+    locals.layout.first[3u64] = 9u16;
+    locals.layout.fields[0u64] = u64_ty;
+    locals.layout.fields[1u64] = u8_ty;
+    locals.layout.fields[2u64] = u64_ty;
+    locals.layout.fields[3u64] = u8_ty;
+    locals.layout.fields[4u64] = u64_ty;
+    locals.layout.fields[5u64] = u8_ty;
+    locals.layout.fields[6u64] = u64_ty;
+    locals.layout.fields[7u64] = u8_ty;
+    locals.layout.fields[8u64] = u64_ty;
+    locals.layout.fields[9u64] = u64_ty;
+    locals.layout.fields[10u64] = u64_ty;
+
+    mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
+    mutable fields_buf: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable homes_buf: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buf: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable empty_records: |record_inputs|::Table;
+    let empty_args: [u64; 1] = [0u64];
+
+    // Establish container (place 1) with materialized address in vreg 1, and source item (place 2) in vreg 2.
+    homes_buf[0u64] = |record_fields|::RecordHome {
+        reference: true,
+        address: 1u64,
+        count: 5u64,
+        alignment: 8u16,
+        ..
+    };
+    fields_buf[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 8u32 };
+    fields_buf[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 1u32 };
+    fields_buf[2u64] = |record_fields|::FieldBytes { byte_offset: 16u32, byte_size: 8u32 };
+    fields_buf[3u64] = |record_fields|::FieldBytes { byte_offset: 24u32, byte_size: 1u32 };
+    fields_buf[4u64] = |record_fields|::FieldBytes { byte_offset: 32u32, byte_size: 8u32 };
+
+    homes_buf[1u64] = |record_fields|::RecordHome {
+        reference: true,
+        address: 2u64,
+        count: 2u64,
+        alignment: 8u16,
+        ..
+    };
+    fields_buf[5u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 1u32 };
+    fields_buf[6u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32 };
+
+    let rt_idx: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 3u64,
+        obligation: 1u64,
+        extent: 2u64,
+        field: 2u64,
+        carrier: u64_ty,
+        ..
+    };
+
+    // Positive write: container.items[idx] = src_item (`[Field(1), RuntimeIndex]`).
+    let write_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        kind: 118u8,
+        left: 1u64,
+        right: 2u64,
+        constant: 2u64,
+        constant_high: 0u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let write_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        write_op,
+        rt_idx,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(write_step.ok && write_step.next_dest > 0u64);
+
+    // Positive read: let out_item = container.items[idx] (`OP_STRUCTURAL_LEAF_COPY` with `[Field(1), RuntimeIndex]`).
+    let read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 3u64,
+        right: 1u64,
+        constant: 2u64,
+        constant_high: 0u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let read_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        read_op,
+        rt_idx,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        write_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(read_step.ok && read_step.next_dest > write_step.next_dest && homes_buf[2u64].count == 2u64);
+
+    // Negative twin 1: field range exceeds container (`field: 5` + `extent: 2 * 2 = 4` > 5).
+    mutable bad_range_idx: |scalar_body|::RuntimeIndex = rt_idx;
+    bad_range_idx.field = 5u64;
+    let bad_range_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        read_op,
+        bad_range_idx,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        read_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_range_step.ok);
+
+    // Negative twin 2: mismatched destination record field type (`u64` vs `u8`).
+    mutable bad_type_op: |scalar_body|::ScalarOperation = read_op;
+    bad_type_op.left = 4u64;
+    let bad_type_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        bad_type_op,
+        rt_idx,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        read_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_type_step.ok);
 }

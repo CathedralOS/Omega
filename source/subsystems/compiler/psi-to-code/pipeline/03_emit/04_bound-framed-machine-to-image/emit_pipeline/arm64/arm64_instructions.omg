@@ -683,7 +683,7 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 _ -> {
-                    mutable scan_steps: [|arm64_sfe|::PlanStep; 160];
+                    mutable scan_steps: [|arm64_sfe|::PlanStep; 192];
                     mutable scan_buf: [u8; 1024];
                     let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_scan_byte_sequence_a64(
                         inst.auxiliary_kind,
