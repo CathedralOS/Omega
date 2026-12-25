@@ -615,8 +615,6 @@
 52 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/catalog.omg
 76 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/selection.omg
 72 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/authority.omg
-104 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/external_mechanisms/external_mechanisms.omg
-104 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/host_import_policies/host_import_policies.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/isolated_execution/isolated_execution.omg
 88 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/permission_policy_and_handle_release.omg
 72 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/receipt.omg
