@@ -226,8 +226,22 @@ public machine emit_batch(
             ),
         bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
             failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
-        first == 0 && total == bound.function_count ->
-            match |alpha|::encode(bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, image_output) {
+        first == 0 && total == bound.function_count -> {
+            mutable alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+            mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
+            match |alpha|::encode(
+                    bound,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
+                    image_output,
+                    @mutable alpha_labels[..],
+                    @mutable alpha_functions[..]
+                ) {
                 |alpha|::Outcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, 0, selected_profile),
                 |alpha|::Outcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
                 |alpha|::Outcome::Ready { length } ->
@@ -242,7 +256,8 @@ public machine emit_batch(
                         image_byte_length: length,
                         ..
                     }
-            },
+            }
+        },
         _ -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, first, selected_profile)
     }
 }

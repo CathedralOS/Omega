@@ -52,6 +52,8 @@ public machine emit_alpha_batched_image(
         encoded: workspace.pending_encoded,
         patches: workspace.call_patch_count
     };
+    mutable alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
     let outcome: |link|::Outcome = |link|::append(
         bound,
         bf_functions,
@@ -66,7 +68,9 @@ public machine emit_alpha_batched_image(
         prior,
         text_store,
         alpha_symbols,
-        alpha_patches
+        alpha_patches,
+        @mutable alpha_labels[..],
+        @mutable alpha_functions[..]
     );
     transition outcome {
         |link|::Outcome::Pending { next, progress } -> {

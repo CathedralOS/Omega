@@ -16,6 +16,170 @@ use selection/structural.omg;
 use selection/wide_integer.omg as wide;
 use tape.omg;
 
+machine test_alpha_encode(
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
+    out: @mutable [u8]
+) -> |encoding|::Outcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |encoding|::encode(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        out,
+        @mutable labels[..],
+        @mutable functions[..]
+    )
+}
+
+machine test_encode_package(
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
+    base_address: u64,
+    imports: @[|encoding|::AlphaPackageSymbol],
+    out: @mutable [u8],
+    exported_symbols: @mutable [|encoding|::AlphaPackageSymbol]
+) -> |encoding|::PackageOutcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |encoding|::encode_package(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        base_address,
+        imports,
+        out,
+        exported_symbols,
+        @mutable labels[..],
+        @mutable functions[..]
+    )
+}
+
+machine test_encode_package_relocatable(
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
+    base_address: u64,
+    imports: @[|encoding|::AlphaPackageSymbol],
+    out: @mutable [u8],
+    exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
+    pending_patches: @mutable [|encoding|::AlphaCallPatch]
+) -> |encoding|::RelocatablePackageOutcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |encoding|::encode_package_relocatable(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        base_address,
+        imports,
+        out,
+        exported_symbols,
+        pending_patches,
+        @mutable labels[..],
+        @mutable functions[..]
+    )
+}
+
+machine test_link_append(
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
+    first: u64,
+    total: u64,
+    prior: |link|::Progress,
+    output: @mutable [u8],
+    symbols: @mutable [|encoding|::AlphaPackageSymbol],
+    patches: @mutable [|encoding|::AlphaCallPatch]
+) -> |link|::Outcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    mutable labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |link|::append(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        first,
+        total,
+        prior,
+        output,
+        symbols,
+        patches,
+        @mutable labels[..],
+        @mutable functions[..]
+    )
+}
+
 machine emit_no_args(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -218,7 +382,7 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     bf_terms[8].taken_target_block = 513;
     mutable out: [u8; 6144];
     out[0] = 77;
-    require_true((|encoding|::encode(
+    require_true((test_alpha_encode(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -230,7 +394,7 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
         @mutable out[..512]
     ) in |encoding|::Outcome::BufferTooSmall) == true);
     require_true(out[0] == 77);
-    require_true((|encoding|::encode(
+    require_true((test_alpha_encode(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -248,7 +412,7 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     require_true(out[5659] == |tape|::IMM && out[5669] == |tape|::RET);
     bf_insts[0].call_target_id = 10;
     out[0] = 77;
-    require_true((|encoding|::encode(
+    require_true((test_alpha_encode(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -2144,7 +2308,7 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
         1u64,
         128u64
     );
-    match |encoding|::encode(@program, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) {
+    match test_alpha_encode(@program, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) {
         |encoding|::Outcome::Unsupported -> {},
         _ -> {
             crash Trap;
@@ -2259,7 +2423,7 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
         requires bf_traps.length == |bound|::MAX_BOUND_TRAPPING
         requires bf_args.length == |bound|::MAX_BOUND_INSTRUCTIONS {
         seed_bit_program(prog, bf_fns, bf_pms, bf_blks, bf_insts, bf_terms, bf_traps, bf_args, val, cond);
-        match |encoding|::encode(prog, bf_fns, bf_pms, bf_blks, bf_insts, bf_terms, bf_traps, bf_args, out_buf) {
+        match test_alpha_encode(prog, bf_fns, bf_pms, bf_blks, bf_insts, bf_terms, bf_traps, bf_args, out_buf) {
             |encoding|::Outcome::Ready { length } -> {
                 match length <= out_buf.length {
                     false -> {
@@ -2387,7 +2551,7 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
         condition_preg: 16u8,
         ..
     };
-    match |encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) {
+    match test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) {
         |encoding|::Outcome::Ready { length } -> {
             match length <= out.length {
                 true -> {
@@ -2405,11 +2569,11 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
     };
     // Missing block ID between sparse entries fails closed.
     bf_terms[2].taken_target_block = 51u64;
-    require_true((|encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_terms[2].taken_target_block = 500u64;
     // Missing function ID between sparse entries fails closed.
     bf_insts[0].call_target_id = 41u64;
-    require_true((|encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
 
     // 2. Unsorted machine IDs (30, 10, 20) and unsorted block IDs (300, 100, 200)
     // with non-first entry block 100 -> jumps to 300 -> returns 99.
@@ -2444,7 +2608,7 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
         condition_preg: 16u8,
         ..
     };
-    match |encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) {
+    match test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) {
         |encoding|::Outcome::Ready { length } -> {
             match length <= out.length {
                 true -> {
@@ -2462,10 +2626,10 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
     };
     // Missing targets in unsorted mode fail closed.
     bf_terms[3].taken_target_block = 400u64;
-    require_true((|encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_terms[3].taken_target_block = 300u64;
     bf_insts[0].call_target_id = 99u64;
-    require_true((|encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
 }
 
 public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
@@ -2713,7 +2877,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
     };
 
     mutable out: [u8; 4096];
-    match |encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) {
+    match test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) {
         |encoding|::Outcome::Ready { length } -> {
             match length <= out.length {
                 true -> {
@@ -2732,7 +2896,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
 
     // Negative twin: outgoing_bytes too small for offset 8 fails closed.
     bf_insts[10].outgoing_bytes = 0u16;
-    require_true((|encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
 }
 
 public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
@@ -7858,7 +8022,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     bf_terms[2u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     mutable code: [u8; 4096];
-    let outcome: |encoding|::Outcome = |encoding|::encode(
+    let outcome: |encoding|::Outcome = test_alpha_encode(
         @prog,
         @bf_fns[..],
         @bf_pms[..],
@@ -7885,93 +8049,33 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     // Negative controls (all must fail closed with Outcome::Unsupported):
     // 1. Unaligned SEL_OP_FRAME_ADDRESS offset
     bf_insts[2u64].memory_offset = 4u32;
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     // 2. Out-of-range SEL_OP_FRAME_ADDRESS offset
     bf_insts[2u64].memory_offset = 32u32;
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_insts[2u64].memory_offset = 8u32;
     // 3. SEL_OP_RESULT_POINTER in a non-indirect function
     bf_fns[2u64].indirect_result = false;
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_fns[2u64].indirect_result = true;
     // 4. Direct call to indirect callee without result_storage_bytes
     bf_insts[4u64].result_storage_bytes = 0u16;
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_insts[4u64].result_storage_bytes = 24u16;
     // 5. Direct call with both high_result and result_storage_bytes
     bf_insts[4u64].high_result = |bound|::ResultHome { present: true, preg: 22u8, spill_slot: 0u16 };
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_insts[4u64].high_result = |bound|::ResultHome { .. };
     // 6. High result aliasing low destination
     bf_insts[1u64].high_result.preg = 24u8;
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_insts[1u64].high_result.preg = 25u8;
     // 7a. Positive: allocated indirect-result function (SEL_OP_COPY_I64 from R0 + SEL_TERM_RETURN_VALUE returning sret ptr)
     bf_insts[17u64].opcode = |machine_forms|::OP_COPY_I64;
     bf_insts[17u64].source_left_preg = 0u8;
     bf_terms[2u64].terminator_kind = |machine_forms|::TERM_RETURN_VALUE;
     bf_terms[2u64].condition_preg = 16u8;
-    let sret_outcome: |encoding|::Outcome = |encoding|::encode(
+    let sret_outcome: |encoding|::Outcome = test_alpha_encode(
         @prog,
         @bf_fns[..],
         @bf_pms[..],
@@ -7996,34 +8100,14 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     };
     // 7b. Negative: Return value with high_result in indirect-result function fails closed
     bf_terms[2u64].high_result = |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u16 };
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_terms[2u64].high_result = |bound|::ResultHome { .. };
     bf_insts[17u64].opcode = |machine_forms|::OP_RESULT_POINTER;
     bf_insts[17u64].source_left_preg = 0u8;
     bf_terms[2u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
     // 8. Return unit with high_result set
     bf_terms[2u64].high_result = |bound|::ResultHome { present: true, preg: 16u8, spill_slot: 0u16 };
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
 }
 
 public machine test_alpha_runtime_services_and_rejections()
@@ -8183,7 +8267,7 @@ public machine test_alpha_runtime_services_and_rejections()
     bf_terms[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     mutable code: [u8; 4096];
-    let ok_len: u64 = match |encoding|::encode(
+    let ok_len: u64 = match test_alpha_encode(
             @prog,
             @bf_fns[..],
             @bf_pms[..],
@@ -8209,7 +8293,7 @@ public machine test_alpha_runtime_services_and_rejections()
 
     // Negative runtime check: negative HEAP_ALLOC traps.
     bf_insts[3u64].immediate_value = 18446744073709551615u64;
-    let neg_len: u64 = match |encoding|::encode(
+    let neg_len: u64 = match test_alpha_encode(
             @prog,
             @bf_fns[..],
             @bf_pms[..],
@@ -8235,7 +8319,7 @@ public machine test_alpha_runtime_services_and_rejections()
     // Stop after the two five-byte requests. Both round to eight bytes.
     // The last pair can reach the end exactly, but cannot straddle it.
     bf_blks[0u64].instructions_len = 6u64;
-    let pair_len: u64 = match |encoding|::encode(
+    let pair_len: u64 = match test_alpha_encode(
             @prog,
             @bf_fns[..],
             @bf_pms[..],
@@ -8265,7 +8349,7 @@ public machine test_alpha_runtime_services_and_rejections()
         destination_preg: |bound|::PHYS_REG_NONE,
         ..
     };
-    let abort_len: u64 = match |encoding|::encode(
+    let abort_len: u64 = match test_alpha_encode(
             @prog,
             @bf_fns[..],
             @bf_pms[..],
@@ -8289,44 +8373,14 @@ public machine test_alpha_runtime_services_and_rejections()
 
     // Negative encoder checks: unknown service ID and wrong arities fail closed.
     bf_insts[0u64].call_target_id = 99u64;
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_insts[0u64].call_target_id = |encoding|::ALPHA_SERVICE_CONSOLE_WRITE_BYTE;
     bf_insts[0u64].call_arg_count = 0u16;
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     bf_insts[0u64].call_target_id = |encoding|::ALPHA_SERVICE_HEAP_ALLOC;
     bf_insts[0u64].call_arg_count = 1u16;
     bf_insts[0u64].destination_preg = |bound|::PHYS_REG_NONE;
-    require_true((|encoding|::encode(
-        @prog,
-        @bf_fns[..],
-        @bf_pms[..],
-        @bf_blks[..],
-        @bf_insts[..],
-        @bf_terms[..],
-        @bf_traps[..],
-        @bf_args[..],
-        @mutable code[..]
-    ) in |encoding|::Outcome::Unsupported) == true);
+    require_true((test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
 }
 
 machine test_returned_literal_addresses()
@@ -8434,7 +8488,7 @@ machine test_returned_literal_addresses()
     bf_terms[2] = bf_terms[1];
 
     mutable output: [u8; 1024];
-    let size: u64 = match |encoding|::encode(
+    let size: u64 = match test_alpha_encode(
             @program,
             @bf_fns[..],
             @bf_pms[..],
@@ -8454,7 +8508,7 @@ machine test_returned_literal_addresses()
         },
         true -> {
             output[|tape|::ENTRY_STUB_BYTES] = 0;
-            require_true((|encoding|::encode(
+            require_true((test_alpha_encode(
                 @program,
                 @bf_fns[..],
                 @bf_pms[..],
@@ -8466,7 +8520,7 @@ machine test_returned_literal_addresses()
                 @mutable output[..size - 1]
             ) in |encoding|::Outcome::BufferTooSmall) == true);
             require_true(output[|tape|::ENTRY_STUB_BYTES] == 0);
-            require_true((|encoding|::encode(
+            require_true((test_alpha_encode(
                 @program,
                 @bf_fns[..],
                 @bf_pms[..],
@@ -8485,7 +8539,7 @@ machine test_returned_literal_addresses()
     // An empty span can start at the pool end. A nonempty or wrapping
     // span there must be refused during sizing, before touching output.
     bf_insts[6].literal = |literals|::Span { start: 3, length: 0 };
-    require_true((|encoding|::encode(
+    require_true((test_alpha_encode(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -8498,7 +8552,7 @@ machine test_returned_literal_addresses()
     ) in |encoding|::Outcome::Ready) == true);
     bf_insts[6].literal.length = 1;
     output[|tape|::ENTRY_STUB_BYTES] = 0;
-    require_true((|encoding|::encode(
+    require_true((test_alpha_encode(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -8510,7 +8564,7 @@ machine test_returned_literal_addresses()
         @mutable output[..]
     ) in |encoding|::Outcome::Unsupported) == true);
     bf_insts[6].literal.start = 65535u16;
-    require_true((|encoding|::encode(
+    require_true((test_alpha_encode(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -8523,7 +8577,7 @@ machine test_returned_literal_addresses()
     ) in |encoding|::Outcome::Unsupported) == true);
     bf_insts[6].literal.start = 2;
     program.literals.count = program.literals.bytes.length + 1;
-    require_true((|encoding|::encode(
+    require_true((test_alpha_encode(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -8545,7 +8599,7 @@ machine test_returned_literal_addresses()
     mutable symbols: [|encoding|::AlphaPackageSymbol; 3];
     mutable patches: [|encoding|::AlphaCallPatch; 1];
     let start: |link|::Progress = |link|::Progress { .. };
-    let prior: |link|::Progress = match |link|::append(
+    let prior: |link|::Progress = match test_link_append(
             @program,
             @bf_fns[..],
             @bf_pms[..],
@@ -8585,7 +8639,7 @@ machine test_returned_literal_addresses()
         ..
     };
     program.literals.bytes[1] = 7;
-    match |link|::append(
+    match test_link_append(
             @program,
             @bf_fns[..],
             @bf_pms[..],
@@ -8616,7 +8670,7 @@ machine test_returned_literal_addresses()
     };
 
     let imports: [|encoding|::AlphaPackageSymbol; 0] = [];
-    require_true((|encoding|::encode_package(
+    require_true((test_encode_package(
         @program,
         @bf_fns[..],
         @bf_pms[..],
@@ -8757,7 +8811,7 @@ public machine test_alpha_package_builds_and_linking()
 
     // Negative package checks: SymbolBufferTooSmall and BufferTooSmall
     mutable tiny_syms: [|encoding|::AlphaPackageSymbol; 1];
-    require_true((|encoding|::encode_package(
+    require_true((test_encode_package(
         @pkg_a,
         @pkg_a_bf_fns[..],
         @pkg_a_bf_pms[..],
@@ -8771,7 +8825,7 @@ public machine test_alpha_package_builds_and_linking()
         @mutable linked_tape[31..],
         @mutable tiny_syms[..]
     ) in |encoding|::PackageOutcome::SymbolBufferTooSmall) == true);
-    require_true((|encoding|::encode_package(
+    require_true((test_encode_package(
         @pkg_a,
         @pkg_a_bf_fns[..],
         @pkg_a_bf_pms[..],
@@ -8787,7 +8841,7 @@ public machine test_alpha_package_builds_and_linking()
     ) in |encoding|::PackageOutcome::BufferTooSmall) == true);
 
     // Emit Package A at offset 31 (immediately after the 31-byte entry stub).
-    let pkg_a_len: u64 = match |encoding|::encode_package(
+    let pkg_a_len: u64 = match test_encode_package(
             @pkg_a,
             @pkg_a_bf_fns[..],
             @pkg_a_bf_pms[..],
@@ -8946,7 +9000,7 @@ public machine test_alpha_package_builds_and_linking()
         true -> {
             let app_base: u64 = |tape|::ENTRY_STUB_BYTES + pkg_a_len;
             mutable app_syms: [|encoding|::AlphaPackageSymbol; 1];
-            let app_len: u64 = match |encoding|::encode_package(
+            let app_len: u64 = match test_encode_package(
                     @app_pkg,
                     @app_pkg_bf_fns[..],
                     @app_pkg_bf_pms[..],
@@ -8986,7 +9040,7 @@ public machine test_alpha_package_builds_and_linking()
 
             // Negative import validation: duplicate import ID, local collision, and arity/sret mismatch.
             let dup_imports: [|encoding|::AlphaPackageSymbol; 2] = [pkg_a_syms[0u64], pkg_a_syms[0u64]];
-            require_true((|encoding|::encode_package(
+            require_true((test_encode_package(
                 @app_pkg,
                 @app_pkg_bf_fns[..],
                 @app_pkg_bf_pms[..],
@@ -9001,7 +9055,7 @@ public machine test_alpha_package_builds_and_linking()
                 @mutable app_syms[..]
             ) in |encoding|::PackageOutcome::Unsupported) == true);
             let colliding_imports: [|encoding|::AlphaPackageSymbol; 1] = [|encoding|::AlphaPackageSymbol { machine_id: 1u64, parameter_count: 0u8, indirect_result: false, address: 31u64 }];
-            require_true((|encoding|::encode_package(
+            require_true((test_encode_package(
                 @app_pkg,
                 @app_pkg_bf_fns[..],
                 @app_pkg_bf_pms[..],
@@ -9024,7 +9078,7 @@ public machine test_alpha_package_builds_and_linking()
                     address: pkg_a_syms[1u64].address
                 }
             ];
-            require_true((|encoding|::encode_package(
+            require_true((test_encode_package(
                 @app_pkg,
                 @app_pkg_bf_fns[..],
                 @app_pkg_bf_pms[..],
@@ -9293,7 +9347,7 @@ public machine test_alpha_relocatable_forward_call_patching()
 
     // Negative check: PatchBufferTooSmall when pkg_a has 2 forward calls to fn 20.
     mutable tiny_patches: [|encoding|::AlphaCallPatch; 1];
-    require_true((|encoding|::encode_package_relocatable(
+    require_true((test_encode_package_relocatable(
         @pkg_a,
         @pkg_a_bf_fns[..],
         @pkg_a_bf_pms[..],
@@ -9312,7 +9366,7 @@ public machine test_alpha_relocatable_forward_call_patching()
     // Emit Package A at offset 31 with 2 deferred forward patches to fn 20.
     mutable pkg_a_len: u64 = 0u64;
     mutable pkg_a_patches: u64 = 0u64;
-    match |encoding|::encode_package_relocatable(
+    match test_encode_package_relocatable(
             @pkg_a,
             @pkg_a_bf_fns[..],
             @pkg_a_bf_pms[..],
@@ -9346,7 +9400,7 @@ public machine test_alpha_relocatable_forward_call_patching()
             let pkg_b_base: u64 = |tape|::ENTRY_STUB_BYTES + pkg_a_len;
             mutable pkg_b_len: u64 = 0u64;
             mutable pkg_b_patches: u64 = 0u64;
-            match |encoding|::encode_package_relocatable(
+            match test_encode_package_relocatable(
                     @pkg_b,
                     @pkg_b_bf_fns[..],
                     @pkg_b_bf_pms[..],
@@ -9508,7 +9562,7 @@ public machine test_alpha_console_read_slice_service()
     bf_terms[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     mutable code: [u8; 2048];
-    match |encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) {
+    match test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) {
         |encoding|::Outcome::Ready { length } -> {
             transition length > 0u64 && length <= 2048u64 {
                 false -> {
@@ -9524,7 +9578,7 @@ public machine test_alpha_console_read_slice_service()
                     require_true(empty_run.halted && !empty_run.trapped && empty_run.exit_code == 0u64 && empty_run.stdout_len == 0u64);
                     // Negative check: unit destination or wrong arity fails closed.
                     bf_insts[3u64].destination_preg = |bound|::PHYS_REG_NONE;
-                    require_true((|encoding|::encode(
+                    require_true((test_alpha_encode(
                         @prog,
                         @bf_fns[..],
                         @bf_pms[..],
@@ -9537,7 +9591,7 @@ public machine test_alpha_console_read_slice_service()
                     ) in |encoding|::Outcome::Unsupported) == true);
                     bf_insts[3u64].destination_preg = 25u8;
                     bf_insts[3u64].call_arg_count = 1u16;
-                    require_true((|encoding|::encode(
+                    require_true((test_alpha_encode(
                         @prog,
                         @bf_fns[..],
                         @bf_pms[..],
@@ -9736,7 +9790,7 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
     };
 
     mutable code: [u8; 2048];
-    match |encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) {
+    match test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) {
         |encoding|::Outcome::Ready { length } -> {
             transition length > 0u64 && length <= 2048u64 {
                 false -> {
@@ -10509,7 +10563,7 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
     };
 
     mutable code: [u8; 1024];
-    match |encoding|::encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) {
+    match test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) {
         |encoding|::Outcome::Ready { length } -> {
             transition length > 31u64 && length <= 1024u64 {
                 false -> {
@@ -10728,7 +10782,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
     let empty_imports: [|encoding|::AlphaPackageSymbol; 0] = [];
     mutable exports: [|encoding|::AlphaPackageSymbol; 4];
     mutable patches: [|encoding|::AlphaCallPatch; 4];
-    match |encoding|::encode_package_relocatable(
+    match test_encode_package_relocatable(
             @prog,
             @bf_fns[..],
             @bf_pms[..],
