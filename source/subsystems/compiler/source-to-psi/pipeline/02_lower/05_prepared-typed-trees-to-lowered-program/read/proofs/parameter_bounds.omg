@@ -2414,35 +2414,56 @@ machine fold_const_sub_i128(
         true -> |pside|::ConstValue { .. },
         false ->
             match tables.expressions.nodes[slot] {
-                |exprs|::ExpressionNode::Binary { expression } -> {
-                    let li: u64 = expression.left.arena_index as u64;
-                    let ri: u64 = expression.right.arena_index as u64;
-                    let ok_op: bool8 = !expression.negation && (expression.operator in |exprs|::BinaryOperator::Subtract) && li > 0u64 && ri > 0u64
-                        && li <= prepared.expr_const.length && ri <= prepared.expr_const.length;
-                    transition !ok_op {
-                        true -> |pside|::ConstValue { .. },
-                        false -> {
-                            let lc: |pside|::ConstValue = prepared.expr_const[li - 1u64];
-                            let rc: |pside|::ConstValue = prepared.expr_const[ri - 1u64];
-                            let l_int: bool8 = lc.kind == |pside|::CONST_UINT || lc.kind == |pside|::CONST_INT || lc.kind == |pside|::CONST_INTEGER128;
-                            let r_int: bool8 = rc.kind == |pside|::CONST_UINT || rc.kind == |pside|::CONST_INT || rc.kind == |pside|::CONST_INTEGER128;
-                            transition !l_int || !r_int {
-                                true -> |pside|::ConstValue { .. },
-                                false -> {
-                                    let lv: i128 = decode_const_i128(lc);
-                                    let rv: i128 = decode_const_i128(rc);
-                                    let lim: i128 = 18446744073709551615i128;
-                                    transition lv < -lim || lv > lim || rv < -lim || rv > lim {
-                                        true -> |pside|::ConstValue { .. },
-                                        false -> encode_const_i128(lv -% rv)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    fold_const_binary_i128(
+                        prepared,
+                        expression.negation,
+                        expression.operator,
+                        expression.left.arena_index as u64,
+                        expression.right.arena_index as u64
+                    ),
                 _ -> |pside|::ConstValue { .. }
             }
+    }
+}
+
+machine fold_const_binary_i128(
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    negation: bool8,
+    operator: |exprs|::BinaryOperator,
+    left_index: u64,
+    right_index: u64
+) -> |pside|::ConstValue {
+    let is_sub: bool8 = operator in |exprs|::BinaryOperator::Subtract;
+    let is_add: bool8 = !negation && (operator in |exprs|::BinaryOperator::Add);
+    let is_mul: bool8 = !negation && (operator in |exprs|::BinaryOperator::Multiply);
+    let ok_op: bool8 = (is_sub || is_add || is_mul) && left_index > 0u64 && right_index > 0u64 && left_index <= prepared.expr_const.length && right_index <= prepared.expr_const.length;
+    transition !ok_op {
+        true -> |pside|::ConstValue { .. },
+        false -> {
+            let left_const: |pside|::ConstValue = prepared.expr_const[left_index - 1u64];
+            let right_const: |pside|::ConstValue = prepared.expr_const[right_index - 1u64];
+            let left_is_int: bool8 = left_const.kind == |pside|::CONST_UINT || left_const.kind == |pside|::CONST_INT || left_const.kind == |pside|::CONST_INTEGER128;
+            let right_is_int: bool8 = right_const.kind == |pside|::CONST_UINT || right_const.kind == |pside|::CONST_INT || right_const.kind == |pside|::CONST_INTEGER128;
+            transition !left_is_int || !right_is_int {
+                true -> |pside|::ConstValue { .. },
+                false -> {
+                    let left_val: i128 = decode_const_i128(left_const);
+                    let right_val: i128 = decode_const_i128(right_const);
+                    let limit_val: i128 = 18446744073709551615i128;
+                    let mul_limit: i128 = 4294967295i128;
+                    transition {
+                        is_sub && left_val >= -limit_val && left_val <= limit_val && right_val >= -limit_val && right_val <= limit_val ->
+                            encode_const_i128(left_val -% right_val),
+                        is_add && left_val >= -limit_val && left_val <= limit_val && right_val >= -limit_val && right_val <= limit_val ->
+                            encode_const_i128(left_val +% right_val),
+                        is_mul && left_val >= -mul_limit && left_val <= mul_limit && right_val >= -mul_limit && right_val <= mul_limit ->
+                            encode_const_i128(left_val *% right_val),
+                        _ -> |pside|::ConstValue { .. }
+                    }
+                }
+            }
+        }
     }
 }
 

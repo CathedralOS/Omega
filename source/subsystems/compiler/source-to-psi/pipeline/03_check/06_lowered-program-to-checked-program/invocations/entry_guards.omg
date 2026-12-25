@@ -714,7 +714,20 @@ machine projected_field_order_holds(
                 branches,
                 positive,
                 negative
-            )
+            ) || eg_branch_proves_ordered(program, facts, history, branches, positive, true, cursor_val, 0u32, false, record_val, upper.field, false, false)
+                || eg_branch_proves_ordered(program, facts, history, branches, negative, false, cursor_val, 0u32, false, record_val, upper.field, false, false)
+                || (caller_machine_idx != 0u32 && caller_ordered_guard_holds(
+                program,
+                facts,
+                history,
+                caller_machine_idx,
+                cursor_val,
+                0u32,
+                false,
+                record_val,
+                upper.field,
+                false
+            ))
         }
     }
 }
@@ -1340,6 +1353,20 @@ public machine admits(
                     caller_machine_idx,
                     offset,
                     collection,
+                    count,
+                    branches,
+                    positive,
+                    negative
+                ) || sub_const_upper_extra_holds(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    workspace,
+                    caller_machine_idx,
+                    call,
+                    |ir|::GuardSubject { local: start, .. },
+                    |ir|::GuardSubject { local: buffer, is_length: true, .. },
                     count,
                     branches,
                     positive,
@@ -3353,79 +3380,8 @@ public machine record_call_ensures_no_wrap(
                     false -> {},
                     true ->
                         match guard.predicate {
-                            |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } -> {
-                                let resolved_call: |ir|::LoweredInst = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: callee_id, arg_b: call.arg_b, .. };
-                                let base_arg: u32 = actual(program, resolved_call, base);
-                                let length_arg: u32 = actual(program, resolved_call, length);
-                                let base_raw: u32 = unwrap_u64_address_cast(program, base_arg);
-                                let length_raw: u32 = unwrap_u64_address_cast(program, length_arg);
-                                let left_local: u32 = stable_or_param_local(program, base_raw);
-                                let right_local: u32 = stable_or_param_local(program, length_raw);
-                                match base.field == 0u32 && length.field == 0u32 && base_raw != 0u32 && length_raw != 0u32 && block_slot <= 4294967295u64 {
-                                    true -> {
-                                        let left_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
-                                            @mutable workspace.fact_dag_state,
-                                            @mutable workspace.fact_dag_nodes[..],
-                                            @mutable workspace.fact_dag_probe[..],
-                                            |fact_dag|::FactNode {
-                                                kind: |fact_dag|::FACT_KIND_TERM,
-                                                lhs: base_raw,
-                                                rhs: left_local,
-                                                aux: 0u32,
-                                                parent_a: |fact_dag|::FACT_NO_PARENT,
-                                                parent_b: |fact_dag|::FACT_NO_PARENT
-                                            }
-                                        );
-                                        let right_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
-                                            @mutable workspace.fact_dag_state,
-                                            @mutable workspace.fact_dag_nodes[..],
-                                            @mutable workspace.fact_dag_probe[..],
-                                            |fact_dag|::FactNode {
-                                                kind: |fact_dag|::FACT_KIND_TERM,
-                                                lhs: length_raw,
-                                                rhs: right_local,
-                                                aux: 0u32,
-                                                parent_a: |fact_dag|::FACT_NO_PARENT,
-                                                parent_b: |fact_dag|::FACT_NO_PARENT
-                                            }
-                                        );
-                                        match left_res.status == |fact_dag|::FACT_OK && right_res.status == |fact_dag|::FACT_OK {
-                                            true -> {
-                                                let nw_kind: u32 = match strict_u64 {
-                                                    true -> |fact_dag|::FACT_KIND_NO_WRAP_LT,
-                                                    false -> |fact_dag|::FACT_KIND_NO_WRAP_LE
-                                                };
-                                                let nw_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
-                                                    @mutable workspace.fact_dag_state,
-                                                    @mutable workspace.fact_dag_nodes[..],
-                                                    @mutable workspace.fact_dag_probe[..],
-                                                    |fact_dag|::FactNode {
-                                                        kind: nw_kind,
-                                                        lhs: block_slot as u32,
-                                                        rhs: 0u32,
-                                                        aux: 0u32,
-                                                        parent_a: left_res.prop_id,
-                                                        parent_b: right_res.prop_id
-                                                    }
-                                                );
-                                                match nw_res.status == |fact_dag|::FACT_OK {
-                                                    true -> {
-                                                        _ = |fact_dag|::fact_dag_assume(
-                                                            @mutable workspace.fact_dag_state,
-                                                            @mutable workspace.fact_dag_active[..],
-                                                            @mutable workspace.fact_dag_trail[..],
-                                                            nw_res.prop_id
-                                                        );
-                                                    },
-                                                    false -> {}
-                                                };
-                                            },
-                                            false -> {}
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                            },
+                            |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } ->
+                                assume_ensures_nowrap_guard(program, callee_id, call, block_slot, base, length, strict_u64, workspace),
                             |ir|::ScalarGuard::Ordered { .. } -> {},
                             |ir|::ScalarGuard::Window { .. } -> {},
                             |ir|::ScalarGuard::Alternative { .. } -> {},
@@ -7329,6 +7285,7 @@ public machine fixed_field_branch_nonzero(
     machine neg_op(
         operation: u8
     ) -> u8 {
+        let invalid_op: u8 = 0u8;
         match operation {
             |ir|::OP_EQ -> |ir|::OP_NE,
             |ir|::OP_NE -> |ir|::OP_EQ,
@@ -7336,7 +7293,7 @@ public machine fixed_field_branch_nonzero(
             |ir|::OP_LE -> |ir|::OP_GT,
             |ir|::OP_GT -> |ir|::OP_LE,
             |ir|::OP_GE -> |ir|::OP_LT,
-            _ -> 0u8
+            _ -> invalid_op
         }
     }
 
@@ -9649,11 +9606,16 @@ machine eg_peel_borrow_or_load(
     program: @|ir|::LoweredProgram,
     val: u32
 ) -> u32 {
-    let u: u32 = |bounds|::unique_immutable_init(program, val);
-    let inst: |ir|::LoweredInst = instruction(program, u);
-    match inst.op == |ir|::OP_BORROW {
-        true -> |bounds|::unique_immutable_init(program, inst.arg_a),
-        false -> u
+    let step_one: u32 = |bounds|::unique_immutable_init(program, val);
+    let inst_one: |ir|::LoweredInst = instruction(program, step_one);
+    let step_two: u32 = match inst_one.op == |ir|::OP_BORROW || inst_one.op == |ir|::OP_DEREF {
+        true -> |bounds|::unique_immutable_init(program, inst_one.arg_a),
+        false -> step_one
+    };
+    let inst_two: |ir|::LoweredInst = instruction(program, step_two);
+    match inst_two.op == |ir|::OP_BORROW || inst_two.op == |ir|::OP_DEREF {
+        true -> |bounds|::unique_immutable_init(program, inst_two.arg_a),
+        false -> step_two
     }
 }
 
@@ -11251,9 +11213,18 @@ machine sub_const_upper_extra_holds(
                 let form_add: bool8 = li.op == |ir|::OP_ADD && li.imm_u64 == 0u64 && eg_same_value_or_field(program, facts, history, rhs, u_arg, u_field, u_len)
                     && ((eg_same_value_or_field(program, facts, history, li.arg_a, v_arg, v_field, false) && scu_const_ge(verdict, li.arg_b, need_k))
                     || (eg_same_value_or_field(program, facts, history, li.arg_b, v_arg, v_field, false) && scu_const_ge(verdict, li.arg_a, need_k)));
+                let form_diff: bool8 = ri.op == |ir|::OP_SUB && ri.imm_u64 == 0u64 && scu_const_ge(verdict, lhs, need_k) && eg_same_value_or_field(
+                    program,
+                    facts,
+                    history,
+                    ri.arg_a,
+                    u_arg,
+                    u_field,
+                    u_len
+                ) && eg_same_value_or_field(program, facts, history, ri.arg_b, v_arg, v_field, false);
                 let form_strict_one: bool8 = strict && delta == 1u64 && eg_same_value_or_field(program, facts, history, lhs, v_arg, v_field, false)
                     && eg_same_value_or_field(program, facts, history, rhs, u_arg, u_field, u_len);
-                form_sub || form_add || form_strict_one
+                form_sub || form_add || form_diff || form_strict_one
             }
         }
     }
@@ -12695,7 +12666,24 @@ machine db_pass3_holds(
         u_field,
         u_len
     );
-    tele_ok || sum_br_ok || rec_ok || caller_db_ok
+    let window_db_ok: bool8 = !tele_ok && !sum_br_ok && !rec_ok && !caller_db_ok && v_len && v_field == 0u32 && db_window_len_holds(
+        program,
+        facts,
+        history,
+        verdict,
+        caller_machine_idx,
+        v_arg,
+        l_arg,
+        l_field,
+        l_len,
+        u_arg,
+        u_field,
+        u_len,
+        branches,
+        positive,
+        negative
+    );
+    tele_ok || sum_br_ok || rec_ok || caller_db_ok || window_db_ok
 
     machine db_sum_atom(
         program: @|ir|::LoweredProgram,
@@ -12981,22 +12969,21 @@ machine db_pass3_holds(
             u_field,
             u_len
         )));
-        let case_c: bool8 = match !case_a && !case_b && vi.op == |ir|::OP_SUB && vi.imm_u64 == 0u64 && li.op == |ir|::OP_ADD && li.imm_u64 == 0u64
-                && eg_same_value_or_field(program, facts, history, vi.arg_b, li.arg_b, 0u32, false) {
+        let case_c: bool8 = match !case_a && !case_b && vi.op == |ir|::OP_SUB && vi.imm_u64 == 0u64 && li.op == |ir|::OP_ADD && li.imm_u64 == 0u64 {
             false -> false,
-            true -> {
-                let vi2: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, vi.arg_a));
-                let li2: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, li.arg_a));
-                vi2.op == |ir|::OP_SUB && vi2.imm_u64 == 0u64 && li2.op == |ir|::OP_ADD && li2.imm_u64 == 0u64 && eg_same_value_or_field(
+            true ->
+                db_bsearch_two_step(program, facts, history, caller_machine_idx, vi, li.arg_a, li.arg_b, u_arg, u_field, u_len) || db_bsearch_two_step(
                     program,
                     facts,
                     history,
-                    vi2.arg_b,
-                    li2.arg_b,
-                    0u32,
-                    false
-                ) && db_caller_direct_holds(program, facts, caller_machine_idx, vi2.arg_a, 0u32, false, li2.arg_a, 0u32, false, u_arg, u_field, u_len)
-            }
+                    caller_machine_idx,
+                    vi,
+                    li.arg_b,
+                    li.arg_a,
+                    u_arg,
+                    u_field,
+                    u_len
+                )
         };
         case_a || case_b || case_c
     }
@@ -13088,4 +13075,671 @@ machine db_pass3_holds(
             }
         }
     }
+}
+
+machine db_bsearch_two_step(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    caller_machine_idx: u32,
+    outer_sub: |ir|::LoweredInst,
+    inner_add_cand: u32,
+    outer_addend: u32,
+    u_arg: u32,
+    u_field: u32,
+    u_len: bool8
+) -> bool8 {
+    let inner_sub: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, outer_sub.arg_a));
+    let inner_add: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, inner_add_cand));
+    transition inner_sub.op != |ir|::OP_SUB || inner_sub.imm_u64 != 0u64 || inner_add.op != |ir|::OP_ADD || inner_add.imm_u64 != 0u64 {
+        true -> false,
+        false ->
+            db_bsearch_pair_check(
+                program,
+                facts,
+                history,
+                caller_machine_idx,
+                inner_sub.arg_a,
+                inner_sub.arg_b,
+                outer_sub.arg_b,
+                inner_add.arg_a,
+                inner_add.arg_b,
+                outer_addend,
+                u_arg,
+                u_field,
+                u_len
+            ) || db_bsearch_pair_check(
+                program,
+                facts,
+                history,
+                caller_machine_idx,
+                inner_sub.arg_a,
+                inner_sub.arg_b,
+                outer_sub.arg_b,
+                inner_add.arg_b,
+                inner_add.arg_a,
+                outer_addend,
+                u_arg,
+                u_field,
+                u_len
+            )
+    }
+}
+
+machine db_bsearch_pair_check(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    caller_machine_idx: u32,
+    rem_base: u32,
+    sub_inner: u32,
+    sub_outer: u32,
+    low_base: u32,
+    add_inner: u32,
+    add_outer: u32,
+    u_arg: u32,
+    u_field: u32,
+    u_len: bool8
+) -> bool8 {
+    let direct_match: bool8 = eg_same_value_or_field(program, facts, history, sub_outer, add_outer, 0u32, false) && eg_same_value_or_field(
+        program,
+        facts,
+        history,
+        sub_inner,
+        add_inner,
+        0u32,
+        false
+    );
+    let crossed_match: bool8 = !direct_match && eg_same_value_or_field(program, facts, history, sub_outer, add_inner, 0u32, false) && eg_same_value_or_field(
+        program,
+        facts,
+        history,
+        sub_inner,
+        add_outer,
+        0u32,
+        false
+    );
+    (direct_match || crossed_match) && db_caller_direct_scan(program, facts, caller_machine_idx, rem_base, low_base, u_arg, u_field, u_len)
+}
+
+machine db_caller_direct_scan(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    caller_machine_idx: u32,
+    rem_base: u32,
+    low_base: u32,
+    u_arg: u32,
+    u_field: u32,
+    u_len: bool8
+) -> bool8 {
+    let limit: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    scan_guard_loop(program, facts, caller_machine_idx, rem_base, low_base, u_arg, u_field, u_len, 0u64, limit)
+
+    machine scan_guard_loop(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        rem_base: u32,
+        low_base: u32,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.guards.length
+        terminates by limit - index {
+        transition index == limit {
+            true -> false,
+            false -> {
+                let guard_row: |ir|::EntryGuard = program.guards[index];
+                let matched: bool8 = guard_row.machine_id == caller_machine_idx && match guard_row.predicate {
+                    |ir|::ScalarGuard::DifferenceBound { value as guard_val, lower as guard_lo, upper as guard_hi } ->
+                        eg_subject_matches_arg(program, facts, guard_hi, u_arg, u_field, u_len) && ((eg_subject_matches_arg(
+                            program,
+                            facts,
+                            guard_val,
+                            rem_base,
+                            0u32,
+                            false
+                        ) && eg_subject_matches_arg(program, facts, guard_lo, low_base, 0u32, false)) || (eg_subject_matches_arg(
+                            program,
+                            facts,
+                            guard_val,
+                            low_base,
+                            0u32,
+                            false
+                        ) && eg_subject_matches_arg(program, facts, guard_lo, rem_base, 0u32, false))),
+                    |ir|::ScalarGuard::Ordered { .. } -> false,
+                    |ir|::ScalarGuard::Alternative { .. } -> false,
+                    |ir|::ScalarGuard::Affine { .. } -> false,
+                    |ir|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |ir|::ScalarGuard::LengthBound { .. } -> false,
+                    |ir|::ScalarGuard::Window { .. } -> false,
+                    |ir|::ScalarGuard::NotEqual { .. } -> false,
+                    |ir|::ScalarGuard::NoWrap { .. } -> false,
+                    |ir|::ScalarGuard::LinearRelation { .. } -> false,
+                    |ir|::ScalarGuard::SubConstUpper { .. } -> false
+                };
+                match matched {
+                    true -> true,
+                    false -> scan_guard_loop(program, facts, caller_machine_idx, rem_base, low_base, u_arg, u_field, u_len, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine db_window_len_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    v_arg: u32,
+    l_arg: u32,
+    l_field: u32,
+    l_len: bool8,
+    u_arg: u32,
+    u_field: u32,
+    u_len: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let win_id: u32 = |bounds|::unique_immutable_init(program, v_arg);
+    let win_inst: |ir|::LoweredInst = instruction(program, win_id);
+    transition win_inst.op != |ir|::OP_COLLECTION_WINDOW {
+        true -> false,
+        false -> {
+            let open_tail: bool8 = win_inst.arg_b != 0u32 && win_inst.imm_u64 == 0u64;
+            let open_ok: bool8 = open_tail && (db_open_window_br_set(
+                program,
+                facts,
+                history,
+                branches,
+                positive,
+                true,
+                win_inst.arg_a,
+                win_inst.arg_b,
+                l_arg,
+                l_field,
+                l_len,
+                u_arg,
+                u_field,
+                u_len
+            ) || db_open_window_br_set(
+                program,
+                facts,
+                history,
+                branches,
+                negative,
+                false,
+                win_inst.arg_a,
+                win_inst.arg_b,
+                l_arg,
+                l_field,
+                l_len,
+                u_arg,
+                u_field,
+                u_len
+            ));
+            let closed_len: u32 = db_closed_window_length(program, facts, history, verdict, win_inst);
+            let l_is_zero: bool8 = l_field == 0u32 && !l_len && db_val_is_const_zero(verdict, l_arg);
+            let closed_ok: bool8 = !open_ok && closed_len != 0u32 && l_is_zero && (eg_branch_proves_ordered(
+                program,
+                facts,
+                history,
+                branches,
+                positive,
+                true,
+                closed_len,
+                0u32,
+                false,
+                u_arg,
+                u_field,
+                u_len,
+                false
+            ) || eg_branch_proves_ordered(program, facts, history, branches, negative, false, closed_len, 0u32, false, u_arg, u_field, u_len, false)
+                || db_addend_le_upper_set(program, facts, history, branches, positive, true, closed_len, u_arg, u_field, u_len) || db_addend_le_upper_set(
+                program,
+                facts,
+                history,
+                branches,
+                negative,
+                false,
+                closed_len,
+                u_arg,
+                u_field,
+                u_len
+            ));
+            open_ok || closed_ok
+        }
+    }
+
+    machine db_val_is_const_zero(
+        verdict: @|checks|::CheckedProgramVerdict,
+        value_id: u32
+    ) -> bool8 {
+        let slot: u64 = value_id as u64;
+        slot > 0u64 && slot <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, slot - 1u64) && |checks|::value_range_at(verdict, slot - 1u64).minimum == 0i128
+            && |checks|::value_range_at(verdict, slot - 1u64).maximum == 0i128
+    }
+
+    machine db_closed_window_length(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        win_inst: |ir|::LoweredInst
+    ) -> u32 {
+        let end_val: u32 = match win_inst.imm_u64 <= 4294967295u64 {
+            true -> win_inst.imm_u64 as u32,
+            false -> 0u32
+        };
+        transition end_val == 0u32 {
+            true -> 0u32,
+            false ->
+                match win_inst.arg_b == 0u32 || db_val_is_const_zero(verdict, win_inst.arg_b) {
+                    true -> end_val,
+                    false -> {
+                        let end_inst: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, end_val));
+                        let match_a: bool8 = end_inst.op == |ir|::OP_ADD && end_inst.imm_u64 == 0u64 && eg_same_value_or_field(
+                            program,
+                            facts,
+                            history,
+                            end_inst.arg_a,
+                            win_inst.arg_b,
+                            0u32,
+                            false
+                        );
+                        let match_b: bool8 = !match_a && end_inst.op == |ir|::OP_ADD && end_inst.imm_u64 == 0u64 && eg_same_value_or_field(
+                            program,
+                            facts,
+                            history,
+                            end_inst.arg_b,
+                            win_inst.arg_b,
+                            0u32,
+                            false
+                        );
+                        match match_a {
+                            true -> end_inst.arg_b,
+                            false ->
+                                match match_b {
+                                    true -> end_inst.arg_a,
+                                    false -> 0u32
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine db_open_window_atom(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        op: u8,
+        arg_a: u32,
+        arg_b: u32,
+        truth: bool8,
+        base_col: u32,
+        skip_val: u32,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8 {
+        let is_le: bool8 = (truth && (op == |ir|::OP_LE || op == |ir|::OP_LT || op == |ir|::OP_EQ)) || (!truth && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+        let is_ge: bool8 = (truth && (op == |ir|::OP_GE || op == |ir|::OP_GT || op == |ir|::OP_EQ)) || (!truth && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+        let lhs_id: u32 = match is_ge {
+            true -> arg_b,
+            false -> arg_a
+        };
+        let rhs_id: u32 = match is_ge {
+            true -> arg_a,
+            false -> arg_b
+        };
+        let li: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, lhs_id));
+        let ri: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, rhs_id));
+        (is_le || is_ge) && li.op == |ir|::OP_SUB && li.imm_u64 == 0u64 && ri.op == |ir|::OP_SUB && ri.imm_u64 == 0u64 && eg_same_value_or_field(
+            program,
+            facts,
+            history,
+            li.arg_a,
+            base_col,
+            0u32,
+            true
+        ) && eg_same_value_or_field(program, facts, history, li.arg_b, skip_val, 0u32, false) && eg_same_value_or_field(
+            program,
+            facts,
+            history,
+            ri.arg_a,
+            u_arg,
+            u_field,
+            u_len
+        ) && eg_same_value_or_field(program, facts, history, ri.arg_b, l_arg, l_field, l_len)
+    }
+
+    machine db_open_window_br_set(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        truth: bool8,
+        base_col: u32,
+        skip_val: u32,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8 {
+        loop_open(program, facts, history, branches, set, 0u64, set.limit, truth, base_col, skip_val, l_arg, l_field, l_len, u_arg, u_field, u_len)
+    }
+
+    machine loop_open(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        slot: u64,
+        limit: u64,
+        truth: bool8,
+        base_col: u32,
+        skip_val: u32,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8
+        requires slot <= limit
+        terminates by limit - slot {
+        transition slot == limit || slot >= branches.length {
+            true -> false,
+            false -> {
+                let branch_row: |bounds|::Branch = branches[slot];
+                let hit: bool8 = |bounds|::has_block(set, slot) && (db_open_window_atom(
+                    program,
+                    facts,
+                    history,
+                    branch_row.op,
+                    branch_row.left_value,
+                    branch_row.right_value,
+                    truth,
+                    base_col,
+                    skip_val,
+                    l_arg,
+                    l_field,
+                    l_len,
+                    u_arg,
+                    u_field,
+                    u_len
+                ) || walk_open(program, facts, history, branch_row, truth, base_col, skip_val, l_arg, l_field, l_len, u_arg, u_field, u_len));
+                match hit {
+                    true -> true,
+                    false ->
+                        loop_open(
+                            program,
+                            facts,
+                            history,
+                            branches,
+                            set,
+                            slot + 1u64,
+                            limit,
+                            truth,
+                            base_col,
+                            skip_val,
+                            l_arg,
+                            l_field,
+                            l_len,
+                            u_arg,
+                            u_field,
+                            u_len
+                        )
+                }
+            }
+        }
+    }
+
+    machine walk_open(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        branch_row: |bounds|::Branch,
+        truth: bool8,
+        base_col: u32,
+        skip_val: u32,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8 {
+        mutable stack: [EgConjunctItem; 16];
+        let count: u64 = eg_seed_branch(branch_row, truth, @mutable stack[..]);
+        count > 0u64 && drain_open(program, facts, history, @mutable stack[..], count, 32u64, base_col, skip_val, l_arg, l_field, l_len, u_arg, u_field, u_len)
+    }
+
+    machine drain_open(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        stack: @mutable [EgConjunctItem],
+        count: u64,
+        fuel: u64,
+        base_col: u32,
+        skip_val: u32,
+        l_arg: u32,
+        l_field: u32,
+        l_len: bool8,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 || count > stack.length {
+            true -> false,
+            false -> {
+                let item: EgConjunctItem = stack[count - 1u64];
+                let rest: u64 = count - 1u64;
+                let inst: |ir|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, item.expr_id));
+                let hit: bool8 = db_open_window_atom(
+                    program,
+                    facts,
+                    history,
+                    inst.op,
+                    inst.arg_a,
+                    inst.arg_b,
+                    item.truth,
+                    base_col,
+                    skip_val,
+                    l_arg,
+                    l_field,
+                    l_len,
+                    u_arg,
+                    u_field,
+                    u_len
+                );
+                transition {
+                    hit -> true,
+                    inst.op == |ir|::OP_LOG_NOT && inst.arg_a != 0u32 && rest < stack.length -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: !item.truth };
+                        drain_open(program, facts, history, stack, rest + 1u64, fuel - 1u64, base_col, skip_val, l_arg, l_field, l_len, u_arg, u_field, u_len)
+                    },
+                    ((item.truth && inst.op == |ir|::OP_LOG_AND) || (!item.truth && inst.op == |ir|::OP_LOG_OR)) && inst.arg_a != 0u32 && inst.arg_b != 0u32 && stack.length >= 2u64 && rest <= stack.length - 2u64 -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: item.truth };
+                        stack[rest + 1u64] = EgConjunctItem { expr_id: inst.arg_b, truth: item.truth };
+                        drain_open(program, facts, history, stack, rest + 2u64, fuel - 1u64, base_col, skip_val, l_arg, l_field, l_len, u_arg, u_field, u_len)
+                    },
+                    _ -> drain_open(program, facts, history, stack, rest, fuel - 1u64, base_col, skip_val, l_arg, l_field, l_len, u_arg, u_field, u_len)
+                }
+            }
+        }
+    }
+
+    machine db_addend_le_upper_set(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        truth: bool8,
+        need_val: u32,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8 {
+        loop_addend(program, facts, history, branches, set, 0u64, set.limit, truth, need_val, u_arg, u_field, u_len)
+    }
+
+    machine loop_addend(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        slot: u64,
+        limit: u64,
+        truth: bool8,
+        need_val: u32,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8
+    ) -> bool8
+        requires slot <= limit
+        terminates by limit - slot {
+        transition slot == limit || slot >= branches.length {
+            true -> false,
+            false -> {
+                let branch_row: |bounds|::Branch = branches[slot];
+                let is_le: bool8 = (truth && (branch_row.op == |ir|::OP_LE || branch_row.op == |ir|::OP_LT || branch_row.op == |ir|::OP_EQ)) || (!truth
+                    && (branch_row.op == |ir|::OP_GT || branch_row.op == |ir|::OP_GE));
+                let is_ge: bool8 = (truth && (branch_row.op == |ir|::OP_GE || branch_row.op == |ir|::OP_GT || branch_row.op == |ir|::OP_EQ)) || (!truth
+                    && (branch_row.op == |ir|::OP_LT || branch_row.op == |ir|::OP_LE));
+                let lhs_id: u32 = match is_ge {
+                    true -> branch_row.right_value,
+                    false -> branch_row.left_value
+                };
+                let rhs_id: u32 = match is_ge {
+                    true -> branch_row.left_value,
+                    false -> branch_row.right_value
+                };
+                let li: |ir|::LoweredInst = instruction(program, eg_peel_widening(program, facts, lhs_id));
+                let hit: bool8 = |bounds|::has_block(set, slot) && (is_le || is_ge) && li.op == |ir|::OP_ADD && li.imm_u64 == 0u64 && eg_same_value_or_field(
+                    program,
+                    facts,
+                    history,
+                    rhs_id,
+                    u_arg,
+                    u_field,
+                    u_len
+                ) && (eg_same_value_or_field(program, facts, history, li.arg_a, need_val, 0u32, false) || eg_same_value_or_field(
+                    program,
+                    facts,
+                    history,
+                    li.arg_b,
+                    need_val,
+                    0u32,
+                    false
+                ));
+                match hit {
+                    true -> true,
+                    false -> loop_addend(program, facts, history, branches, set, slot + 1u64, limit, truth, need_val, u_arg, u_field, u_len)
+                }
+            }
+        }
+    }
+}
+
+machine assume_ensures_nowrap_guard(
+    program: @|ir|::LoweredProgram,
+    callee_id: u32,
+    call: |ir|::LoweredInst,
+    block_slot: u64,
+    base: |ir|::GuardSubject,
+    length: |ir|::GuardSubject,
+    strict_u64: bool8,
+    workspace: @mutable |flow|::MachineCheckWorkspace
+) {
+    let resolved_call: |ir|::LoweredInst = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: callee_id, arg_b: call.arg_b, .. };
+    let base_raw: u32 = unwrap_u64_address_cast(program, actual(program, resolved_call, base));
+    let length_raw: u32 = unwrap_u64_address_cast(program, actual(program, resolved_call, length));
+    let left_local: u32 = stable_or_param_local(program, base_raw);
+    let right_local: u32 = stable_or_param_local(program, length_raw);
+    match base.field == 0u32 && length.field == 0u32 && base_raw != 0u32 && length_raw != 0u32 && block_slot <= 4294967295u64 {
+        false -> {},
+        true -> {
+            let left_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
+                @mutable workspace.fact_dag_state,
+                @mutable workspace.fact_dag_nodes[..],
+                @mutable workspace.fact_dag_probe[..],
+                |fact_dag|::FactNode {
+                    kind: |fact_dag|::FACT_KIND_TERM,
+                    lhs: base_raw,
+                    rhs: left_local,
+                    aux: 0u32,
+                    parent_a: |fact_dag|::FACT_NO_PARENT,
+                    parent_b: |fact_dag|::FACT_NO_PARENT
+                }
+            );
+            let right_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
+                @mutable workspace.fact_dag_state,
+                @mutable workspace.fact_dag_nodes[..],
+                @mutable workspace.fact_dag_probe[..],
+                |fact_dag|::FactNode {
+                    kind: |fact_dag|::FACT_KIND_TERM,
+                    lhs: length_raw,
+                    rhs: right_local,
+                    aux: 0u32,
+                    parent_a: |fact_dag|::FACT_NO_PARENT,
+                    parent_b: |fact_dag|::FACT_NO_PARENT
+                }
+            );
+            match left_res.status == |fact_dag|::FACT_OK && right_res.status == |fact_dag|::FACT_OK {
+                false -> {},
+                true -> {
+                    let nw_kind: u32 = match strict_u64 {
+                        true -> |fact_dag|::FACT_KIND_NO_WRAP_LT,
+                        false -> |fact_dag|::FACT_KIND_NO_WRAP_LE
+                    };
+                    let nw_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
+                        @mutable workspace.fact_dag_state,
+                        @mutable workspace.fact_dag_nodes[..],
+                        @mutable workspace.fact_dag_probe[..],
+                        |fact_dag|::FactNode {
+                            kind: nw_kind,
+                            lhs: block_slot as u32,
+                            rhs: 0u32,
+                            aux: 0u32,
+                            parent_a: left_res.prop_id,
+                            parent_b: right_res.prop_id
+                        }
+                    );
+                    match nw_res.status == |fact_dag|::FACT_OK {
+                        true -> {
+                            _ = |fact_dag|::fact_dag_assume(
+                                @mutable workspace.fact_dag_state,
+                                @mutable workspace.fact_dag_active[..],
+                                @mutable workspace.fact_dag_trail[..],
+                                nw_res.prop_id
+                            );
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        }
+    };
 }
