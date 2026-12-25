@@ -4,6 +4,9 @@
 // budgeted exact branch-and-bound home solver with forced saved-unit pruning
 // and unavoidable copy-break accounting.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
 public const MAX_SOLVER_DOMAINS: u64 = 32u64;
 public const MAX_SOLVER_VIEWS: u64 = 64u64;
 public const MAX_SOLVER_EDGES: u64 = 128u64;
@@ -1396,10 +1399,29 @@ machine solve_exact_homes_large(
     problem: @SolverProblem,
     max_trials: u64,
     workspace: @mutable ExactSolverWorkspace
-) -> SolveResult {
-    mutable cv_buf: [u64; CANDIDATE_VIEWS_LARGE];
-    mutable cp_buf: [u64; 128];
-    solve_exact_homes_with_bufs(problem, max_trials, workspace, @mutable cv_buf[..], @mutable cp_buf[..])
+) -> SolveResult
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(CANDIDATE_VIEWS_LARGE) {
+        |dyn|::CreateOutcome::Failed -> SolveResult {
+                status: SOLVER_STATUS_UNSUPPORTED,
+                has_optimum: false,
+                saved_count: 0u64,
+                ..
+            },
+        |dyn|::CreateOutcome::Ok { buffer as raw_cv } -> {
+            mutable cv_buf: |dyn|::DynamicBuffer<u64> = move raw_cv;
+            mutable cp_buf: [u64; 128];
+            let result: SolveResult = solve_exact_homes_with_bufs(
+                problem,
+                max_trials,
+                workspace,
+                |dyn|::as_mut_slice::<u64>(@mutable cv_buf),
+                @mutable cp_buf[..]
+            );
+            |dyn|::release::<u64>(move cv_buf);
+            result
+        }
+    }
 }
 
 // Mirrors solver.rs::solve.
@@ -1407,7 +1429,8 @@ public machine solve_exact_homes(
     problem: @SolverProblem,
     max_trials: u64,
     workspace: @mutable ExactSolverWorkspace
-) -> SolveResult {
+) -> SolveResult
+    reaches |vm|::OsPageMemory {
     match problem.domain_count > MAX_SOLVER_DOMAINS || problem.view_count > MAX_SOLVER_VIEWS || !problem_is_valid(problem) {
         true -> SolveResult {
                 status: SOLVER_STATUS_UNSUPPORTED,

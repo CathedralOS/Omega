@@ -9997,22 +9997,10 @@ machine select_slices_with_workspace(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |vm|::OsPageMemory {
-    mutable use_owner_storage: [u32; MAX_TRACKED_VREGS];
-    mutable defined_storage: [bool8; MAX_TRACKED_VREGS];
-    mutable count_block_storage: [u32; MAX_TRACKED_VREGS];
-    mutable use_counts_storage: [u64; MAX_TRACKED_VREGS];
-    mutable shift_defs_storage: [u64; MAX_TRACKED_VREGS];
-    mutable shift_uses_storage: [u64; MAX_TRACKED_VREGS];
-    mutable shift_pinned_storage: [bool8; MAX_TRACKED_VREGS];
-    mutable shift_eligible_pos_storage: [u64; MAX_TRACKED_VREGS];
-    mutable shift_last_write_storage: [u64; MAX_TRACKED_VREGS];
-    mutable edge_last_read_storage: [u64; MAX_TRACKED_VREGS];
-    mutable edge_saved_slots_storage: [u64; MAX_TRACKED_VREGS];
-    mutable function_pages_storage: [|sel_funcs|::FunctionPageMeta; SELECT_FUNCTION_PAGE_COUNT];
-    match |dyn|::allocate_zeroed::<|sel_funcs|::FunctionSlotRef>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
-        |dyn|::CreateOutcome::Failed -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
-        |dyn|::CreateOutcome::Ok { buffer as raw_entries } -> {
-            mutable function_entries_buf: |dyn|::DynamicBuffer<|sel_funcs|::FunctionSlotRef> = move raw_entries;
+    match alloc_select_scratch() {
+        SelectScratchOutcome::Failed -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+        SelectScratchOutcome::Ok { scratch as raw_scratch } -> {
+            mutable scratch: SelectScratchBufs = move raw_scratch;
             let status: u32 = select_slices(
                 admitted,
                 target_arch,
@@ -10050,22 +10038,398 @@ machine select_slices_with_workspace(
                 first,
                 limit,
                 workspace,
-                @mutable use_owner_storage[..],
-                @mutable defined_storage[..],
-                @mutable count_block_storage[..],
-                @mutable use_counts_storage[..],
-                @mutable shift_defs_storage[..],
-                @mutable shift_uses_storage[..],
-                @mutable shift_pinned_storage[..],
-                @mutable shift_eligible_pos_storage[..],
-                @mutable shift_last_write_storage[..],
-                @mutable edge_last_read_storage[..],
-                @mutable edge_saved_slots_storage[..],
-                @mutable function_pages_storage[..],
-                |dyn|::as_mut_slice::<|sel_funcs|::FunctionSlotRef>(@mutable function_entries_buf)
+                |dyn|::as_mut_slice::<u32>(@mutable scratch.use_owner),
+                |dyn|::as_mut_slice::<bool8>(@mutable scratch.defined),
+                |dyn|::as_mut_slice::<u32>(@mutable scratch.count_block),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.use_counts),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.shift_defs),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.shift_uses),
+                |dyn|::as_mut_slice::<bool8>(@mutable scratch.shift_pinned),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.shift_eligible_pos),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.shift_last_write),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.edge_last_read),
+                |dyn|::as_mut_slice::<u64>(@mutable scratch.edge_saved_slots),
+                |dyn|::as_mut_slice::<|sel_funcs|::FunctionPageMeta>(@mutable scratch.function_pages),
+                |dyn|::as_mut_slice::<|sel_funcs|::FunctionSlotRef>(@mutable scratch.function_entries)
             );
-            |dyn|::release::<|sel_funcs|::FunctionSlotRef>(move function_entries_buf);
+            release_select_scratch(move scratch);
             status
+        }
+    }
+}
+
+data SelectScratchBufs [linear] {
+    use_owner: |dyn|::DynamicBuffer<u32>;
+    defined: |dyn|::DynamicBuffer<bool8>;
+    count_block: |dyn|::DynamicBuffer<u32>;
+    use_counts: |dyn|::DynamicBuffer<u64>;
+    shift_defs: |dyn|::DynamicBuffer<u64>;
+    shift_uses: |dyn|::DynamicBuffer<u64>;
+    shift_pinned: |dyn|::DynamicBuffer<bool8>;
+    shift_eligible_pos: |dyn|::DynamicBuffer<u64>;
+    shift_last_write: |dyn|::DynamicBuffer<u64>;
+    edge_last_read: |dyn|::DynamicBuffer<u64>;
+    edge_saved_slots: |dyn|::DynamicBuffer<u64>;
+    function_pages: |dyn|::DynamicBuffer<|sel_funcs|::FunctionPageMeta>;
+    function_entries: |dyn|::DynamicBuffer<|sel_funcs|::FunctionSlotRef>;
+}
+
+data SelectScratchOutcome {
+    case Failed;
+    case Ok(scratch: SelectScratchBufs);
+}
+
+data SelectScratchHead [linear] {
+    use_owner: |dyn|::DynamicBuffer<u32>;
+    defined: |dyn|::DynamicBuffer<bool8>;
+    count_block: |dyn|::DynamicBuffer<u32>;
+    use_counts: |dyn|::DynamicBuffer<u64>;
+    shift_defs: |dyn|::DynamicBuffer<u64>;
+    shift_uses: |dyn|::DynamicBuffer<u64>;
+    shift_pinned: |dyn|::DynamicBuffer<bool8>;
+}
+
+data SelectScratchHeadOutcome {
+    case Failed;
+    case Ok(head: SelectScratchHead);
+}
+
+machine release_select_head(
+    head: SelectScratchHead
+)
+    reaches |vm|::OsPageMemory {
+    let SelectScratchHead {
+        use_owner,
+        defined,
+        count_block,
+        use_counts,
+        shift_defs,
+        shift_uses,
+        shift_pinned
+    } = move head;
+    |dyn|::release::<bool8>(move shift_pinned);
+    |dyn|::release::<u64>(move shift_uses);
+    |dyn|::release::<u64>(move shift_defs);
+    |dyn|::release::<u64>(move use_counts);
+    |dyn|::release::<u32>(move count_block);
+    |dyn|::release::<bool8>(move defined);
+    |dyn|::release::<u32>(move use_owner);
+}
+
+machine release_select_scratch(
+    scratch: SelectScratchBufs
+)
+    reaches |vm|::OsPageMemory {
+    let SelectScratchBufs {
+        use_owner,
+        defined,
+        count_block,
+        use_counts,
+        shift_defs,
+        shift_uses,
+        shift_pinned,
+        shift_eligible_pos,
+        shift_last_write,
+        edge_last_read,
+        edge_saved_slots,
+        function_pages,
+        function_entries
+    } = move scratch;
+    |dyn|::release::<|sel_funcs|::FunctionSlotRef>(move function_entries);
+    |dyn|::release::<|sel_funcs|::FunctionPageMeta>(move function_pages);
+    |dyn|::release::<u64>(move edge_saved_slots);
+    |dyn|::release::<u64>(move edge_last_read);
+    |dyn|::release::<u64>(move shift_last_write);
+    |dyn|::release::<u64>(move shift_eligible_pos);
+    |dyn|::release::<bool8>(move shift_pinned);
+    |dyn|::release::<u64>(move shift_uses);
+    |dyn|::release::<u64>(move shift_defs);
+    |dyn|::release::<u64>(move use_counts);
+    |dyn|::release::<u32>(move count_block);
+    |dyn|::release::<bool8>(move defined);
+    |dyn|::release::<u32>(move use_owner);
+}
+
+machine alloc_select_scratch(
+) -> SelectScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match alloc_select_head(MAX_TRACKED_VREGS) {
+        SelectScratchHeadOutcome::Failed -> SelectScratchOutcome::Failed,
+        SelectScratchHeadOutcome::Ok { head } -> alloc_select_tail_pos(move head)
+    }
+}
+
+machine alloc_select_head(
+    vregs: u64
+) -> SelectScratchHeadOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u32>(vregs) {
+        |dyn|::CreateOutcome::Failed -> SelectScratchHeadOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as use_owner } -> alloc_select_head_def(vregs, move use_owner)
+    }
+}
+
+machine alloc_select_head_def(
+    vregs: u64,
+    use_owner: |dyn|::DynamicBuffer<u32>
+) -> SelectScratchHeadOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<bool8>(vregs) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move use_owner);
+            SelectScratchHeadOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as defined } -> alloc_select_head_cb(vregs, move use_owner, move defined)
+    }
+}
+
+machine alloc_select_head_cb(
+    vregs: u64,
+    use_owner: |dyn|::DynamicBuffer<u32>,
+    defined: |dyn|::DynamicBuffer<bool8>
+) -> SelectScratchHeadOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u32>(vregs) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<bool8>(move defined);
+            |dyn|::release::<u32>(move use_owner);
+            SelectScratchHeadOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as count_block } -> alloc_select_head_uc(vregs, move use_owner, move defined, move count_block)
+    }
+}
+
+machine alloc_select_head_uc(
+    vregs: u64,
+    use_owner: |dyn|::DynamicBuffer<u32>,
+    defined: |dyn|::DynamicBuffer<bool8>,
+    count_block: |dyn|::DynamicBuffer<u32>
+) -> SelectScratchHeadOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(vregs) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move count_block);
+            |dyn|::release::<bool8>(move defined);
+            |dyn|::release::<u32>(move use_owner);
+            SelectScratchHeadOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as use_counts } -> alloc_select_head_sd(vregs, move use_owner, move defined, move count_block, move use_counts)
+    }
+}
+
+machine alloc_select_head_sd(
+    vregs: u64,
+    use_owner: |dyn|::DynamicBuffer<u32>,
+    defined: |dyn|::DynamicBuffer<bool8>,
+    count_block: |dyn|::DynamicBuffer<u32>,
+    use_counts: |dyn|::DynamicBuffer<u64>
+) -> SelectScratchHeadOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(vregs) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move use_counts);
+            |dyn|::release::<u32>(move count_block);
+            |dyn|::release::<bool8>(move defined);
+            |dyn|::release::<u32>(move use_owner);
+            SelectScratchHeadOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as shift_defs } ->
+            alloc_select_head_su(vregs, move use_owner, move defined, move count_block, move use_counts, move shift_defs)
+    }
+}
+
+machine alloc_select_head_su(
+    vregs: u64,
+    use_owner: |dyn|::DynamicBuffer<u32>,
+    defined: |dyn|::DynamicBuffer<bool8>,
+    count_block: |dyn|::DynamicBuffer<u32>,
+    use_counts: |dyn|::DynamicBuffer<u64>,
+    shift_defs: |dyn|::DynamicBuffer<u64>
+) -> SelectScratchHeadOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(vregs) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move shift_defs);
+            |dyn|::release::<u64>(move use_counts);
+            |dyn|::release::<u32>(move count_block);
+            |dyn|::release::<bool8>(move defined);
+            |dyn|::release::<u32>(move use_owner);
+            SelectScratchHeadOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as shift_uses } ->
+            alloc_select_head_sp(vregs, move use_owner, move defined, move count_block, move use_counts, move shift_defs, move shift_uses)
+    }
+}
+
+machine alloc_select_head_sp(
+    vregs: u64,
+    use_owner: |dyn|::DynamicBuffer<u32>,
+    defined: |dyn|::DynamicBuffer<bool8>,
+    count_block: |dyn|::DynamicBuffer<u32>,
+    use_counts: |dyn|::DynamicBuffer<u64>,
+    shift_defs: |dyn|::DynamicBuffer<u64>,
+    shift_uses: |dyn|::DynamicBuffer<u64>
+) -> SelectScratchHeadOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<bool8>(vregs) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move shift_uses);
+            |dyn|::release::<u64>(move shift_defs);
+            |dyn|::release::<u64>(move use_counts);
+            |dyn|::release::<u32>(move count_block);
+            |dyn|::release::<bool8>(move defined);
+            |dyn|::release::<u32>(move use_owner);
+            SelectScratchHeadOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as shift_pinned } ->
+            SelectScratchHeadOutcome::Ok {
+                head: SelectScratchHead {
+                    use_owner: move use_owner,
+                    defined: move defined,
+                    count_block: move count_block,
+                    use_counts: move use_counts,
+                    shift_defs: move shift_defs,
+                    shift_uses: move shift_uses,
+                    shift_pinned: move shift_pinned
+                }
+            }
+    }
+}
+
+machine alloc_select_tail_pos(
+    head: SelectScratchHead
+) -> SelectScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
+        |dyn|::CreateOutcome::Failed -> {
+            release_select_head(move head);
+            SelectScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as shift_eligible_pos } -> alloc_select_tail_lw(move head, move shift_eligible_pos)
+    }
+}
+
+machine alloc_select_tail_lw(
+    head: SelectScratchHead,
+    shift_eligible_pos: |dyn|::DynamicBuffer<u64>
+) -> SelectScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move shift_eligible_pos);
+            release_select_head(move head);
+            SelectScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as shift_last_write } -> alloc_select_tail_lr(move head, move shift_eligible_pos, move shift_last_write)
+    }
+}
+
+machine alloc_select_tail_lr(
+    head: SelectScratchHead,
+    shift_eligible_pos: |dyn|::DynamicBuffer<u64>,
+    shift_last_write: |dyn|::DynamicBuffer<u64>
+) -> SelectScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move shift_last_write);
+            |dyn|::release::<u64>(move shift_eligible_pos);
+            release_select_head(move head);
+            SelectScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as edge_last_read } ->
+            alloc_select_tail_ss(move head, move shift_eligible_pos, move shift_last_write, move edge_last_read)
+    }
+}
+
+machine alloc_select_tail_ss(
+    head: SelectScratchHead,
+    shift_eligible_pos: |dyn|::DynamicBuffer<u64>,
+    shift_last_write: |dyn|::DynamicBuffer<u64>,
+    edge_last_read: |dyn|::DynamicBuffer<u64>
+) -> SelectScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move edge_last_read);
+            |dyn|::release::<u64>(move shift_last_write);
+            |dyn|::release::<u64>(move shift_eligible_pos);
+            release_select_head(move head);
+            SelectScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as edge_saved_slots } ->
+            alloc_select_tail_fp(move head, move shift_eligible_pos, move shift_last_write, move edge_last_read, move edge_saved_slots)
+    }
+}
+
+machine alloc_select_tail_fp(
+    head: SelectScratchHead,
+    shift_eligible_pos: |dyn|::DynamicBuffer<u64>,
+    shift_last_write: |dyn|::DynamicBuffer<u64>,
+    edge_last_read: |dyn|::DynamicBuffer<u64>,
+    edge_saved_slots: |dyn|::DynamicBuffer<u64>
+) -> SelectScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|sel_funcs|::FunctionPageMeta>(SELECT_FUNCTION_PAGE_COUNT) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move edge_saved_slots);
+            |dyn|::release::<u64>(move edge_last_read);
+            |dyn|::release::<u64>(move shift_last_write);
+            |dyn|::release::<u64>(move shift_eligible_pos);
+            release_select_head(move head);
+            SelectScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as function_pages } ->
+            alloc_select_tail_fe(move head, move shift_eligible_pos, move shift_last_write, move edge_last_read, move edge_saved_slots, move function_pages)
+    }
+}
+
+machine alloc_select_tail_fe(
+    head: SelectScratchHead,
+    shift_eligible_pos: |dyn|::DynamicBuffer<u64>,
+    shift_last_write: |dyn|::DynamicBuffer<u64>,
+    edge_last_read: |dyn|::DynamicBuffer<u64>,
+    edge_saved_slots: |dyn|::DynamicBuffer<u64>,
+    function_pages: |dyn|::DynamicBuffer<|sel_funcs|::FunctionPageMeta>
+) -> SelectScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|sel_funcs|::FunctionSlotRef>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|sel_funcs|::FunctionPageMeta>(move function_pages);
+            |dyn|::release::<u64>(move edge_saved_slots);
+            |dyn|::release::<u64>(move edge_last_read);
+            |dyn|::release::<u64>(move shift_last_write);
+            |dyn|::release::<u64>(move shift_eligible_pos);
+            release_select_head(move head);
+            SelectScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as function_entries } -> {
+            let SelectScratchHead {
+                use_owner,
+                defined,
+                count_block,
+                use_counts,
+                shift_defs,
+                shift_uses,
+                shift_pinned
+            } = move head;
+            SelectScratchOutcome::Ok {
+                scratch: SelectScratchBufs {
+                    use_owner: move use_owner,
+                    defined: move defined,
+                    count_block: move count_block,
+                    use_counts: move use_counts,
+                    shift_defs: move shift_defs,
+                    shift_uses: move shift_uses,
+                    shift_pinned: move shift_pinned,
+                    shift_eligible_pos: move shift_eligible_pos,
+                    shift_last_write: move shift_last_write,
+                    edge_last_read: move edge_last_read,
+                    edge_saved_slots: move edge_saved_slots,
+                    function_pages: move function_pages,
+                    function_entries: move function_entries
+                }
+            }
         }
     }
 }

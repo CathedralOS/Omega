@@ -1010,54 +1010,61 @@ machine emit_alpha_batch(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS {
-    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    let outcome: |link|::Outcome = |link|::append(
-        @workspace.bound_program,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
-        bf_trapping,
-        bf_arg_rows,
-        first,
-        total,
-        workspace.progress,
-        image_output,
-        alpha_symbols,
-        alpha_patches,
-        alpha_labels,
-        @mutable alpha_functions[..]
-    );
-    transition outcome {
-        |link|::Outcome::Pending { progress,.. } -> {
-            workspace.progress = progress;
-            failed_alpha(STAGE_EMIT, EMIT_BATCH_PENDING, first)
-        },
-        |link|::Outcome::Ready { progress } ->
-            AlphaNativeResult {
-                admitted: true,
-                failed_stage: STAGE_NONE,
-                status_code: EMIT_OK,
-                entry_machine_id: workspace.bound_program.entry_machine_id,
-                machine_count: total,
-                encoded_instruction_count: progress.encoded,
-                image_byte_length: progress.length,
-                ..
-            },
-        |link|::Outcome::EmptyProgram -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_EMPTY_PROGRAM, 0),
-        |link|::Outcome::InvalidSpan { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_INVALID_SPAN, site),
-        |link|::Outcome::BufferTooSmall { site, required } ->
-            AlphaNativeResult {
-                failed_stage: STAGE_EMIT,
-                status_code: EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                refusal_site: site,
-                required_tape_bytes: required,
-                ..
-            },
-        |link|::Outcome::Unsupported { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_UNSUPPORTED_OP, site),
-        |link|::Outcome::EncodingFailure { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, site)
+    requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+        |dyn|::CreateOutcome::Failed -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, first),
+        |dyn|::CreateOutcome::Ok { buffer as raw_funcs } -> {
+            mutable alpha_functions_buf: |dyn|::DynamicBuffer<u64> = move raw_funcs;
+            let outcome: |link|::Outcome = |link|::append(
+                @workspace.bound_program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                first,
+                total,
+                workspace.progress,
+                image_output,
+                alpha_symbols,
+                alpha_patches,
+                alpha_labels,
+                |dyn|::as_mut_slice::<u64>(@mutable alpha_functions_buf)
+            );
+            |dyn|::release::<u64>(move alpha_functions_buf);
+            transition outcome {
+                |link|::Outcome::Pending { progress,.. } -> {
+                    workspace.progress = progress;
+                    failed_alpha(STAGE_EMIT, EMIT_BATCH_PENDING, first)
+                },
+                |link|::Outcome::Ready { progress } ->
+                    AlphaNativeResult {
+                        admitted: true,
+                        failed_stage: STAGE_NONE,
+                        status_code: EMIT_OK,
+                        entry_machine_id: workspace.bound_program.entry_machine_id,
+                        machine_count: total,
+                        encoded_instruction_count: progress.encoded,
+                        image_byte_length: progress.length,
+                        ..
+                    },
+                |link|::Outcome::EmptyProgram -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_EMPTY_PROGRAM, 0),
+                |link|::Outcome::InvalidSpan { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_INVALID_SPAN, site),
+                |link|::Outcome::BufferTooSmall { site, required } ->
+                    AlphaNativeResult {
+                        failed_stage: STAGE_EMIT,
+                        status_code: EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                        refusal_site: site,
+                        required_tape_bytes: required,
+                        ..
+                    },
+                |link|::Outcome::Unsupported { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_UNSUPPORTED_OP, site),
+                |link|::Outcome::EncodingFailure { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, site)
+            }
+        }
     }
 }
 

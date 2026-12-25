@@ -4,6 +4,8 @@ use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // `calling-policy-selection`, `machine-and-scalar-lowering`, `storage-lowering`,
 // `abstract-lowering`, `target-supply`) into `representations/abstract-operations`.
 use {omega_arena}/direct_probe.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {function_identity}/function_identity.omg as fi;
@@ -1017,7 +1019,8 @@ machine has_duplicate_machine_id(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    reaches |vm|::OsPageMemory {
     match strictly_increasing(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, 0u64, 0u64, function_limit) {
         true -> false,
         false -> has_duplicate_machine_id_indexed(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, function_limit)
@@ -1080,7 +1083,8 @@ machine has_duplicate_machine_id(
             && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        reaches |vm|::OsPageMemory {
         transition limit <= SMALL_PROBE_LIMIT {
             true -> {
                 mutable slots: [|direct_probe|::DirectProbeSlotU64U32; SMALL_PROBE_SLOTS];
@@ -1117,7 +1121,7 @@ machine has_duplicate_machine_id(
         ad_ops: @[|abstract_ir|::AdmittedOpInput],
         limit: u64
     ) -> bool8
-        reaches none
+        reaches |vm|::OsPageMemory
         requires limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
             && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
@@ -1126,9 +1130,30 @@ machine has_duplicate_machine_id(
             && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-        mutable slots: [|direct_probe|::DirectProbeSlotU64U32; PROBE_SLOTS];
-        mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
-        probe_loop(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, @mutable header, @mutable slots[..], 0u64, limit)
+        match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(PROBE_SLOTS) {
+            |dyn|::CreateOutcome::Failed -> true,
+            |dyn|::CreateOutcome::Ok { buffer as raw_slots } -> {
+                mutable slots_buf: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
+                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+                let dup: bool8 = probe_loop(
+                    input,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    @mutable header,
+                    |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots_buf),
+                    0u64,
+                    limit
+                );
+                |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buf);
+                dup
+            }
+        }
     }
 
     machine probe_loop(
@@ -2133,7 +2158,8 @@ machine lower_functions_indexed(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    reaches |vm|::OsPageMemory {
     // Fast path (8 KiB vs 1 MiB exact / 32 KiB batch): covers ordinary functions with zero syscalls.
     transition block_limit <= SMALL_PROBE_LIMIT {
         true -> {
@@ -2261,7 +2287,7 @@ machine lower_functions_indexed(
         require_exact_spans: bool8,
         state: @mutable AdmitState
     ) -> u32
-        reaches none
+        reaches |vm|::OsPageMemory
         requires first_function <= function_cursor
             && function_cursor <= function_limit
             && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
@@ -2274,38 +2300,45 @@ machine lower_functions_indexed(
             && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-        mutable slots: [|direct_probe|::DirectProbeSlotU64U32; BATCH_PROBE_SLOTS];
-        mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: BATCH_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
-        lower_functions_with_index(
-            input,
-            ad_types,
-            ad_bindings,
-            ad_args,
-            ad_ev_idx,
-            ad_ev_rows,
-            ad_fns,
-            ad_blks,
-            ad_ops,
-            @mutable header,
-            @mutable slots[..],
-            scope_arch,
-            first_function,
-            function_cursor,
-            function_limit,
-            block_limit,
-            operation_limit,
-            out_functions,
-            out_blocks,
-            out_terminators,
-            out_operations,
-            out_arguments,
-            out_bindings,
-            out_facts,
-            out_scalar_types,
-            out_scalar_type_bytes,
-            require_exact_spans,
-            state
-        )
+        match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(BATCH_PROBE_SLOTS) {
+            |dyn|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+            |dyn|::CreateOutcome::Ok { buffer as raw_slots } -> {
+                mutable slots_buf: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
+                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: BATCH_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+                let status: u32 = lower_functions_with_index(
+                    input,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    @mutable header,
+                    |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots_buf),
+                    scope_arch,
+                    first_function,
+                    function_cursor,
+                    function_limit,
+                    block_limit,
+                    operation_limit,
+                    out_functions,
+                    out_blocks,
+                    out_terminators,
+                    out_operations,
+                    out_arguments,
+                    out_bindings,
+                    out_facts,
+                    out_scalar_types,
+                    out_scalar_type_bytes,
+                    require_exact_spans,
+                    state
+                );
+                |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buf);
+                status
+            }
+        }
     }
 
     machine lower_functions_wide_probe(
@@ -2336,7 +2369,7 @@ machine lower_functions_indexed(
         require_exact_spans: bool8,
         state: @mutable AdmitState
     ) -> u32
-        reaches none
+        reaches |vm|::OsPageMemory
         requires first_function <= function_cursor
             && function_cursor <= function_limit
             && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
@@ -2349,38 +2382,45 @@ machine lower_functions_indexed(
             && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-        mutable slots: [|direct_probe|::DirectProbeSlotU64U32; PROBE_SLOTS];
-        mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
-        lower_functions_with_index(
-            input,
-            ad_types,
-            ad_bindings,
-            ad_args,
-            ad_ev_idx,
-            ad_ev_rows,
-            ad_fns,
-            ad_blks,
-            ad_ops,
-            @mutable header,
-            @mutable slots[..],
-            scope_arch,
-            first_function,
-            function_cursor,
-            function_limit,
-            block_limit,
-            operation_limit,
-            out_functions,
-            out_blocks,
-            out_terminators,
-            out_operations,
-            out_arguments,
-            out_bindings,
-            out_facts,
-            out_scalar_types,
-            out_scalar_type_bytes,
-            require_exact_spans,
-            state
-        )
+        match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(PROBE_SLOTS) {
+            |dyn|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+            |dyn|::CreateOutcome::Ok { buffer as raw_slots } -> {
+                mutable slots_buf: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
+                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+                let status: u32 = lower_functions_with_index(
+                    input,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    @mutable header,
+                    |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots_buf),
+                    scope_arch,
+                    first_function,
+                    function_cursor,
+                    function_limit,
+                    block_limit,
+                    operation_limit,
+                    out_functions,
+                    out_blocks,
+                    out_terminators,
+                    out_operations,
+                    out_arguments,
+                    out_bindings,
+                    out_facts,
+                    out_scalar_types,
+                    out_scalar_type_bytes,
+                    require_exact_spans,
+                    state
+                );
+                |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buf);
+                status
+            }
+        }
     }
 }
 
@@ -2713,7 +2753,8 @@ public machine validate_input_for_batches(
     ad_blks: @[|abstract_ir|::AdmittedBlockInput],
     ad_ops: @[|abstract_ir|::AdmittedOpInput],
     out_batch: @mutable |abstract_ir|::AbstractBatchProgram
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     transition !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
@@ -2791,7 +2832,8 @@ public machine admit_batch(
     out_bindings: @mutable [|abstract_ir|::ScalarBinding],
     out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
     out_scalar_type_bytes: @mutable [u8]
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     transition !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {
@@ -2922,7 +2964,8 @@ public machine admit_native_inputs_to_abstract_operations(
     out_bindings: @mutable [|abstract_ir|::ScalarBinding],
     out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
     out_scalar_type_bytes: @mutable [u8]
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     transition !(ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE) {

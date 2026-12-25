@@ -2198,11 +2198,46 @@ data Tier6bEmitAllocOutcome {
 }
 
 machine alloc_tier6b_emit_buffers(
+    fn_count: u64,
+    op_count: u64
 ) -> Tier6bEmitAllocOutcome
     reaches |vm|::OsPageMemory {
-    let fn_cap: u64 = |stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY;
-    let cp_cap: u64 = |stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY;
-    let txt_cap: u64 = |stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY;
+    let max_u64: u64 = 18446744073709551615u64;
+    let fn_cap: u64 = match fn_count == 0u64 {
+        true -> 1u64,
+        false -> fn_count
+    };
+    transition op_count >(max_u64 - 64u64) || op_count > max_u64 / 128u64 || fn_cap > max_u64 / 1024u64 {
+        true -> Tier6bEmitAllocOutcome::Failed,
+        false -> {
+            let op_bytes: u64 = op_count * 128u64;
+            let fn_bytes: u64 = fn_cap * 1024u64;
+            transition op_bytes > max_u64 - fn_bytes || op_bytes + fn_bytes > max_u64 - 4096u64 {
+                true -> Tier6bEmitAllocOutcome::Failed,
+                false -> {
+                    let raw_cp: u64 = op_count + 64u64;
+                    let cp_cap: u64 = match raw_cp < 256u64 {
+                        true -> 256u64,
+                        false -> raw_cp
+                    };
+                    let raw_txt: u64 = op_bytes + fn_bytes + 4096u64;
+                    let txt_cap: u64 = match raw_txt < 65536u64 {
+                        true -> 65536u64,
+                        false -> raw_txt
+                    };
+                    alloc_tier6b_emit_buffers_sized(fn_cap, cp_cap, txt_cap)
+                }
+            }
+        }
+    }
+}
+
+machine alloc_tier6b_emit_buffers_sized(
+    fn_cap: u64,
+    cp_cap: u64,
+    txt_cap: u64
+) -> Tier6bEmitAllocOutcome
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> Tier6bEmitAllocOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as fns } ->
@@ -2401,9 +2436,12 @@ machine alloc_tier6b_emit_buffers_tail_s3(
 ) -> Tier6bEmitAllocOutcome
     reaches |vm|::OsPageMemory {
     let sig_cap: u64 = |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
-    let cnt_cap: u64 = |stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY;
-    match |dyn|::allocate_zeroed::<u8>(sig_cap) {
-        |dyn|::CreateOutcome::Failed -> {
+    let cnt_cap: u64 = match |dyn|::len::<u8>(@text_bytes) > 18446744073709551615u64 - 65536u64 {
+        true -> 0u64,
+        false -> |dyn|::len::<u8>(@text_bytes) + 65536u64
+    };
+    match cnt_cap == 0u64 {
+        true -> {
             |dyn|::release(move flags_dead_after);
             |dyn|::release(move patch_cond_codes);
             |dyn|::release(move patch_kinds);
@@ -2425,10 +2463,9 @@ machine alloc_tier6b_emit_buffers_tail_s3(
             );
             Tier6bEmitAllocOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as signature_scratch } ->
-            match |dyn|::allocate_zeroed::<u8>(cnt_cap) {
+        false ->
+            match |dyn|::allocate_zeroed::<u8>(sig_cap) {
                 |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move signature_scratch);
                     |dyn|::release(move flags_dead_after);
                     |dyn|::release(move patch_cond_codes);
                     |dyn|::release(move patch_kinds);
@@ -2450,29 +2487,55 @@ machine alloc_tier6b_emit_buffers_tail_s3(
                     );
                     Tier6bEmitAllocOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as container_scratch } ->
-                    Tier6bEmitAllocOutcome::Ok {
-                        buffers: Tier6bEmitBuffers {
-                            fns: move fns,
-                            sc: move sc,
-                            calls: move calls,
-                            nodes: move nodes,
-                            st: move st,
-                            path: move path,
-                            contrib: move contrib,
-                            text_bytes: move text_bytes,
-                            function_offsets: move function_offsets,
-                            call_patch_offsets: move call_patch_offsets,
-                            block_ids: move block_ids,
-                            block_offsets: move block_offsets,
-                            patch_text_offsets: move patch_text_offsets,
-                            patch_target_blocks: move patch_target_blocks,
-                            patch_kinds: move patch_kinds,
-                            patch_cond_codes: move patch_cond_codes,
-                            flags_dead_after_cache: move flags_dead_after,
-                            signature_scratch: move signature_scratch,
-                            container_scratch: move container_scratch
-                        }
+                |dyn|::CreateOutcome::Ok { buffer as signature_scratch } ->
+                    match |dyn|::allocate_zeroed::<u8>(cnt_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release(move signature_scratch);
+                            |dyn|::release(move flags_dead_after);
+                            |dyn|::release(move patch_cond_codes);
+                            |dyn|::release(move patch_kinds);
+                            release_tier6b_emit_prefix14(
+                                move fns,
+                                move sc,
+                                move calls,
+                                move nodes,
+                                move st,
+                                move path,
+                                move contrib,
+                                move text_bytes,
+                                move function_offsets,
+                                move call_patch_offsets,
+                                move block_ids,
+                                move block_offsets,
+                                move patch_text_offsets,
+                                move patch_target_blocks
+                            );
+                            Tier6bEmitAllocOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as container_scratch } ->
+                            Tier6bEmitAllocOutcome::Ok {
+                                buffers: Tier6bEmitBuffers {
+                                    fns: move fns,
+                                    sc: move sc,
+                                    calls: move calls,
+                                    nodes: move nodes,
+                                    st: move st,
+                                    path: move path,
+                                    contrib: move contrib,
+                                    text_bytes: move text_bytes,
+                                    function_offsets: move function_offsets,
+                                    call_patch_offsets: move call_patch_offsets,
+                                    block_ids: move block_ids,
+                                    block_offsets: move block_offsets,
+                                    patch_text_offsets: move patch_text_offsets,
+                                    patch_target_blocks: move patch_target_blocks,
+                                    patch_kinds: move patch_kinds,
+                                    patch_cond_codes: move patch_cond_codes,
+                                    flags_dead_after_cache: move flags_dead_after,
+                                    signature_scratch: move signature_scratch,
+                                    container_scratch: move container_scratch
+                                }
+                            }
                     }
             }
     }
@@ -2788,7 +2851,7 @@ public machine tier6b_run_incremental(
                             native_ws.emit_workspace.state.slot_call_count = 0u64;
                             native_ws.emit_workspace.state.pending_length = 0u64;
                             native_ws.emit_workspace.state.pending_encoded = 0u64;
-                            match alloc_tier6b_emit_buffers() {
+                            match alloc_tier6b_emit_buffers(fn_count, input.operation_count) {
                                 Tier6bEmitAllocOutcome::Failed -> {
                                     release_tier6b_buffers(move bufs);
                                     failed_tier6b(

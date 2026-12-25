@@ -2,6 +2,8 @@
 // its own smaller workspace. Both paths share view and relation semantics.
 use solver/exact_home_solver.omg as exact;
 use solver/recolor.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const DOMAIN_LIMIT: u64 = 1024u64;
 public const CONFLICT_LIMIT: u64 = 4096u64;
@@ -414,6 +416,202 @@ machine valid_masks(
 
 // A supplied incumbent is checked before any exchange. Leave the caller's
 // homes unchanged on malformed input, incomplete repair or a failed check.
+data PlaceHomesBufs [linear] {
+    domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>;
+    neighbors: |dyn|::DynamicBuffer<u32>;
+    affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>;
+    homes: |dyn|::DynamicBuffer<u16>;
+    colors: |dyn|::DynamicBuffer<u16>;
+    change_domain: |dyn|::DynamicBuffer<u64>;
+    change_old_view: |dyn|::DynamicBuffer<u16>;
+    membership_epoch: |dyn|::DynamicBuffer<u64>;
+}
+
+data PlaceHomesBufsOutcome {
+    case Failed;
+    case Ok(bufs: PlaceHomesBufs);
+}
+
+machine release_place_homes_bufs(
+    bufs: PlaceHomesBufs
+)
+    reaches |vm|::OsPageMemory {
+    let PlaceHomesBufs {
+        domains,
+        neighbors,
+        affinities,
+        homes,
+        colors,
+        change_domain,
+        change_old_view,
+        membership_epoch
+    } = move bufs;
+    |dyn|::release::<u64>(move membership_epoch);
+    |dyn|::release::<u16>(move change_old_view);
+    |dyn|::release::<u64>(move change_domain);
+    |dyn|::release::<u16>(move colors);
+    |dyn|::release::<u16>(move homes);
+    |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
+    |dyn|::release::<u32>(move neighbors);
+    |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+}
+
+machine alloc_place_homes_bufs(
+) -> PlaceHomesBufsOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|recolor|::RecolorDomain>(DOMAIN_LIMIT) {
+        |dyn|::CreateOutcome::Failed -> PlaceHomesBufsOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as domains } -> alloc_ph_neighbors(move domains)
+    }
+}
+
+machine alloc_ph_neighbors(
+    domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>
+) -> PlaceHomesBufsOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u32>(8192u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+            PlaceHomesBufsOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as neighbors } -> alloc_ph_affinities(move domains, move neighbors)
+    }
+}
+
+machine alloc_ph_affinities(
+    domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    neighbors: |dyn|::DynamicBuffer<u32>
+) -> PlaceHomesBufsOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move neighbors);
+            |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+            PlaceHomesBufsOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as affinities } -> alloc_ph_homes(move domains, move neighbors, move affinities)
+    }
+}
+
+machine alloc_ph_homes(
+    domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    neighbors: |dyn|::DynamicBuffer<u32>,
+    affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>
+) -> PlaceHomesBufsOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
+            |dyn|::release::<u32>(move neighbors);
+            |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+            PlaceHomesBufsOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as homes } -> alloc_ph_colors(move domains, move neighbors, move affinities, move homes)
+    }
+}
+
+machine alloc_ph_colors(
+    domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    neighbors: |dyn|::DynamicBuffer<u32>,
+    affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    homes: |dyn|::DynamicBuffer<u16>
+) -> PlaceHomesBufsOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u16>(move homes);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
+            |dyn|::release::<u32>(move neighbors);
+            |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+            PlaceHomesBufsOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as colors } -> alloc_ph_change_domain(move domains, move neighbors, move affinities, move homes, move colors)
+    }
+}
+
+machine alloc_ph_change_domain(
+    domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    neighbors: |dyn|::DynamicBuffer<u32>,
+    affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    homes: |dyn|::DynamicBuffer<u16>,
+    colors: |dyn|::DynamicBuffer<u16>
+) -> PlaceHomesBufsOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(2048u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u16>(move colors);
+            |dyn|::release::<u16>(move homes);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
+            |dyn|::release::<u32>(move neighbors);
+            |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+            PlaceHomesBufsOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as change_domain } ->
+            alloc_ph_change_old_view(move domains, move neighbors, move affinities, move homes, move colors, move change_domain)
+    }
+}
+
+machine alloc_ph_change_old_view(
+    domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    neighbors: |dyn|::DynamicBuffer<u32>,
+    affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    homes: |dyn|::DynamicBuffer<u16>,
+    colors: |dyn|::DynamicBuffer<u16>,
+    change_domain: |dyn|::DynamicBuffer<u64>
+) -> PlaceHomesBufsOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u16>(2048u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move change_domain);
+            |dyn|::release::<u16>(move colors);
+            |dyn|::release::<u16>(move homes);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
+            |dyn|::release::<u32>(move neighbors);
+            |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+            PlaceHomesBufsOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as change_old_view } ->
+            alloc_ph_epoch(move domains, move neighbors, move affinities, move homes, move colors, move change_domain, move change_old_view)
+    }
+}
+
+machine alloc_ph_epoch(
+    domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    neighbors: |dyn|::DynamicBuffer<u32>,
+    affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    homes: |dyn|::DynamicBuffer<u16>,
+    colors: |dyn|::DynamicBuffer<u16>,
+    change_domain: |dyn|::DynamicBuffer<u64>,
+    change_old_view: |dyn|::DynamicBuffer<u16>
+) -> PlaceHomesBufsOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(DOMAIN_LIMIT) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u16>(move change_old_view);
+            |dyn|::release::<u64>(move change_domain);
+            |dyn|::release::<u16>(move colors);
+            |dyn|::release::<u16>(move homes);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
+            |dyn|::release::<u32>(move neighbors);
+            |dyn|::release::<|recolor|::RecolorDomain>(move domains);
+            PlaceHomesBufsOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as membership_epoch } ->
+            PlaceHomesBufsOutcome::Ok {
+                bufs: PlaceHomesBufs {
+                    domains: move domains,
+                    neighbors: move neighbors,
+                    affinities: move affinities,
+                    homes: move homes,
+                    colors: move colors,
+                    change_domain: move change_domain,
+                    change_old_view: move change_old_view,
+                    membership_epoch: move membership_epoch
+                }
+            }
+    }
+}
+
 public machine place_homes(
     views: @[|exact|::ViewSpec],
     masks: @[u64],
@@ -422,34 +620,35 @@ public machine place_homes(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64]
-) -> bool8 {
-    mutable domains_storage: [|recolor|::RecolorDomain; DOMAIN_LIMIT];
-    mutable neighbors_storage: [u32; 8192u64];
-    mutable affinities_storage: [|recolor|::WeightedAffinity; 2048u64];
-    mutable aliases_storage: [u64; 192u64];
-    mutable homes_storage: [u16; DOMAIN_LIMIT];
-    mutable colors_storage: [u16; DOMAIN_LIMIT];
-    mutable change_domain_storage: [u64; 2048u64];
-    mutable change_old_view_storage: [u16; 2048u64];
-    mutable membership_epoch_storage: [u64; DOMAIN_LIMIT];
-    place_homes_with_scratch(
-        views,
-        masks,
-        interference,
-        early,
-        copies,
-        use_incumbent,
-        homes,
-        @mutable domains_storage[..],
-        @mutable neighbors_storage[..],
-        @mutable affinities_storage[..],
-        @mutable aliases_storage[..],
-        @mutable homes_storage[..],
-        @mutable colors_storage[..],
-        @mutable change_domain_storage[..],
-        @mutable change_old_view_storage[..],
-        @mutable membership_epoch_storage[..]
-    )
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_place_homes_bufs() {
+        PlaceHomesBufsOutcome::Failed -> false,
+        PlaceHomesBufsOutcome::Ok { bufs as raw_bufs } -> {
+            mutable bufs: PlaceHomesBufs = move raw_bufs;
+            mutable aliases_storage: [u64; 192u64];
+            let ok: bool8 = place_homes_with_scratch(
+                views,
+                masks,
+                interference,
+                early,
+                copies,
+                use_incumbent,
+                homes,
+                |dyn|::as_mut_slice::<|recolor|::RecolorDomain>(@mutable bufs.domains),
+                |dyn|::as_mut_slice::<u32>(@mutable bufs.neighbors),
+                |dyn|::as_mut_slice::<|recolor|::WeightedAffinity>(@mutable bufs.affinities),
+                @mutable aliases_storage[..],
+                |dyn|::as_mut_slice::<u16>(@mutable bufs.homes),
+                |dyn|::as_mut_slice::<u16>(@mutable bufs.colors),
+                |dyn|::as_mut_slice::<u64>(@mutable bufs.change_domain),
+                |dyn|::as_mut_slice::<u16>(@mutable bufs.change_old_view),
+                |dyn|::as_mut_slice::<u64>(@mutable bufs.membership_epoch)
+            );
+            release_place_homes_bufs(move bufs);
+            ok
+        }
+    }
 }
 
 machine clear_epoch_prefix(
@@ -594,7 +793,8 @@ public machine place_homes_with_scratch(
 public machine place_scalar_homes(
     problem: @|exact|::SolverProblem,
     homes: @mutable [u64]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition problem.view_count <= 64u64 && problem.domain_count <= 32u64 && problem.interference_len <= 128u64 && problem.early_len <= 128u64
             && problem.copies_len <= 128u64 {
         false -> false,
@@ -617,7 +817,8 @@ public machine solve_prepared_homes(
     problem: @|exact|::SolverProblem,
     max_trials: u64,
     workspace: @mutable |exact|::ExactSolverWorkspace
-) -> |exact|::SolveResult {
+) -> |exact|::SolveResult
+    reaches |vm|::OsPageMemory {
     let count: u64 = problem.domain_count;
     transition count <= 32u64 && place_scalar_homes(problem, @mutable workspace.assigned_homes[0u64..count]) {
         false -> |exact|::solve_exact_homes(problem, max_trials, workspace),
