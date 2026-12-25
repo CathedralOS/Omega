@@ -188,138 +188,41 @@ machine collect_open_loop(
     requires out_len <= out_ids.length
     ensures result <= out_ids.length
     terminates by remaining_steps {
-    match remaining_steps == 0u64 {
-        true -> out_len,
-        false ->
-            match !cur_valid {
-                true ->
-                    match sp == 0u64 {
-                        true -> out_len,
-                        false -> {
-                            let next_ref: u64 = work[sp - 1u64];
-                            collect_open_loop(
-                                nodes,
-                                field_refs,
-                                want_kind,
-                                true,
-                                next_ref,
-                                work,
-                                sp - 1u64,
-                                apps,
-                                app_len,
-                                out_ids,
-                                out_len,
-                                remaining_steps - 1u64
-                            )
-                        }
-                    },
-                false ->
-                    match cur_ref >= nodes.length {
-                        true -> collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, app_len, out_ids, out_len, remaining_steps - 1u64),
-                        false -> {
-                            let node: ExtentTypeNode = nodes[cur_ref];
-                            match node.kind == TNODE_UNARY_WRAP || node.kind == TNODE_CLOSED_ARRAY {
-                                true ->
-                                    collect_open_loop(
-                                        nodes,
-                                        field_refs,
-                                        want_kind,
-                                        true,
-                                        node.child,
-                                        work,
-                                        sp,
-                                        apps,
-                                        app_len,
-                                        out_ids,
-                                        out_len,
-                                        remaining_steps - 1u64
-                                    ),
-                                false ->
-                                    match node.kind == want_kind {
-                                        true -> {
-                                            let next_out: u64 = match !u64_list_contains(@out_ids[..], out_len, node.identity_hash, 0u64) && out_len < out_ids.length {
-                                                true -> {
-                                                    out_ids[out_len] = node.identity_hash;
-                                                    out_len + 1u64
-                                                },
-                                                false -> out_len
-                                            };
-                                            let peel_child: bool8 = node.kind == TNODE_OPEN_ARRAY;
-                                            collect_open_loop(
-                                                nodes,
-                                                field_refs,
-                                                want_kind,
-                                                peel_child,
-                                                node.child,
-                                                work,
-                                                sp,
-                                                apps,
-                                                app_len,
-                                                out_ids,
-                                                next_out,
-                                                remaining_steps - 1u64
-                                            )
-                                        },
-                                        false ->
-                                            match node.kind == TNODE_OPEN_ARRAY {
-                                                true ->
-                                                    collect_open_loop(
-                                                        nodes,
-                                                        field_refs,
-                                                        want_kind,
-                                                        true,
-                                                        node.child,
-                                                        work,
-                                                        sp,
-                                                        apps,
-                                                        app_len,
-                                                        out_ids,
-                                                        out_len,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false ->
-                                                    match node.kind == TNODE_DATA_APP && !u64_list_contains(@apps[..], app_len, cur_ref, 0u64)
-                                                            && app_len < apps.length && node.fields_start <= field_refs.length && node.fields_len <= field_refs.length - node.fields_start {
-                                                        true -> {
-                                                            apps[app_len] = cur_ref;
-                                                            let next_sp: u64 = push_fields_rev_loop(field_refs, node.fields_start, node.fields_len, work, sp);
-                                                            collect_open_loop(
-                                                                nodes,
-                                                                field_refs,
-                                                                want_kind,
-                                                                false,
-                                                                0u64,
-                                                                work,
-                                                                next_sp,
-                                                                apps,
-                                                                app_len + 1u64,
-                                                                out_ids,
-                                                                out_len,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false ->
-                                                            collect_open_loop(
-                                                                nodes,
-                                                                field_refs,
-                                                                want_kind,
-                                                                false,
-                                                                0u64,
-                                                                work,
-                                                                sp,
-                                                                apps,
-                                                                app_len,
-                                                                out_ids,
-                                                                out_len,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
-                    }
+    match {
+        remaining_steps == 0u64 -> out_len,
+        !cur_valid && sp == 0u64 -> out_len,
+        !cur_valid -> {
+            let next_ref: u64 = work[sp - 1u64];
+            collect_open_loop(nodes, field_refs, want_kind, true, next_ref, work, sp - 1u64, apps, app_len, out_ids, out_len, remaining_steps - 1u64)
+        },
+        cur_ref >= nodes.length ->
+            collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, app_len, out_ids, out_len, remaining_steps - 1u64),
+        true -> {
+            let node: ExtentTypeNode = nodes[cur_ref];
+            match {
+                node.kind == TNODE_UNARY_WRAP || node.kind == TNODE_CLOSED_ARRAY ->
+                    collect_open_loop(nodes, field_refs, want_kind, true, node.child, work, sp, apps, app_len, out_ids, out_len, remaining_steps - 1u64),
+                node.kind == want_kind -> {
+                    let next_out: u64 = match !u64_list_contains(@out_ids[..], out_len, node.identity_hash, 0u64) && out_len < out_ids.length {
+                        true -> {
+                            out_ids[out_len] = node.identity_hash;
+                            out_len + 1u64
+                        },
+                        false -> out_len
+                    };
+                    let peel_child: bool8 = node.kind == TNODE_OPEN_ARRAY;
+                    collect_open_loop(nodes, field_refs, want_kind, peel_child, node.child, work, sp, apps, app_len, out_ids, next_out, remaining_steps - 1u64)
+                },
+                node.kind == TNODE_OPEN_ARRAY ->
+                    collect_open_loop(nodes, field_refs, want_kind, true, node.child, work, sp, apps, app_len, out_ids, out_len, remaining_steps - 1u64),
+                node.kind == TNODE_DATA_APP && !u64_list_contains(@apps[..], app_len, cur_ref, 0u64) && app_len < apps.length && node.fields_start <= field_refs.length && node.fields_len <= field_refs.length - node.fields_start -> {
+                    apps[app_len] = cur_ref;
+                    let next_sp: u64 = push_fields_rev_loop(field_refs, node.fields_start, node.fields_len, work, sp);
+                    collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, next_sp, apps, app_len + 1u64, out_ids, out_len, remaining_steps - 1u64)
+                },
+                true -> collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, app_len, out_ids, out_len, remaining_steps - 1u64)
             }
+        }
     }
 }
 
@@ -370,110 +273,43 @@ machine find_open_extent_loop(
     }
 }
 
+machine extent_res(
+    status: u64,
+    kind: u64,
+    owner: u64,
+    value_or_len: u64
+) -> ExtentResolveResult {
+    ExtentResolveResult {
+        status: status,
+        kind: kind,
+        owner: owner,
+        value_or_len: value_or_len
+    }
+}
+
 public machine resolve_array_extent(
     input: ExtentResolveInput,
     open_extents: @[OpenExtentEntry]
 ) -> ExtentResolveResult {
-    match input.is_const_param_not_const {
-        true -> ExtentResolveResult {
-                status: EXT_OK,
-                kind: RESOLVED_PARAMETER,
-                owner: 0u64,
-                value_or_len: 0u64
-            },
-        false ->
-            match input.has_declared_literal {
-                true -> ExtentResolveResult {
-                        status: EXT_OK,
-                        kind: RESOLVED_LITERAL,
-                        owner: 0u64,
-                        value_or_len: input.declared_literal
-                    },
-                false ->
-                    match input.has_declared_recipe {
-                        true ->
-                            match input.recipe_context_count == 1u64 {
-                                true -> ExtentResolveResult {
-                                        status: EXT_OK,
-                                        kind: RESOLVED_APPLICATION,
-                                        owner: 0u64,
-                                        value_or_len: input.recipe_app_id
-                                    },
-                                false -> ExtentResolveResult {
-                                        status: EXT_FOREIGN,
-                                        kind: 0u64,
-                                        owner: 0u64,
-                                        value_or_len: 0u64
-                                    }
-                            },
-                        false ->
-                            match input.is_named_const {
-                                true ->
-                                    match !input.const_pending_target_obs {
-                                        true -> ExtentResolveResult {
-                                                status: EXT_FOREIGN,
-                                                kind: 0u64,
-                                                owner: 0u64,
-                                                value_or_len: 0u64
-                                            },
-                                        false ->
-                                            match !input.const_carrier_valid {
-                                                true -> ExtentResolveResult {
-                                                        status: EXT_REJECT,
-                                                        kind: 0u64,
-                                                        owner: 0u64,
-                                                        value_or_len: 0u64
-                                                    },
-                                                false ->
-                                                    ExtentResolveResult {
-                                                        status: EXT_OK,
-                                                        kind: RESOLVED_APPLICATION,
-                                                        owner: 0u64,
-                                                        value_or_len: input.const_app_id
-                                                    }
-                                            }
-                                    },
-                                false ->
-                                    match input.has_closed_expr_val {
-                                        true ->
-                                            match input.closed_expr_fits_u64 {
-                                                true ->
-                                                    ExtentResolveResult {
-                                                        status: EXT_OK,
-                                                        kind: RESOLVED_LITERAL,
-                                                        owner: 0u64,
-                                                        value_or_len: input.closed_expr_val
-                                                    },
-                                                false -> ExtentResolveResult {
-                                                        status: EXT_REJECT,
-                                                        kind: 0u64,
-                                                        owner: 0u64,
-                                                        value_or_len: 0u64
-                                                    }
-                                            },
-                                        false -> {
-                                            let index: u64 = find_open_extent_loop(open_extents, input.ref_identity_hash, 0u64);
-                                            match index < open_extents.length {
-                                                true -> {
-                                                    let row: OpenExtentEntry = open_extents[index];
-                                                    ExtentResolveResult {
-                                                        status: EXT_OK,
-                                                        kind: RESOLVED_PARAMETER,
-                                                        owner: row.owner,
-                                                        value_or_len: row.value_id
-                                                    }
-                                                },
-                                                false -> ExtentResolveResult {
-                                                        status: EXT_FOREIGN,
-                                                        kind: 0u64,
-                                                        owner: 0u64,
-                                                        value_or_len: 0u64
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
+    match {
+        input.is_const_param_not_const -> extent_res(EXT_OK, RESOLVED_PARAMETER, 0u64, 0u64),
+        input.has_declared_literal -> extent_res(EXT_OK, RESOLVED_LITERAL, 0u64, input.declared_literal),
+        input.has_declared_recipe && input.recipe_context_count == 1u64 -> extent_res(EXT_OK, RESOLVED_APPLICATION, 0u64, input.recipe_app_id),
+        input.has_declared_recipe -> extent_res(EXT_FOREIGN, 0u64, 0u64, 0u64),
+        input.is_named_const && !input.const_pending_target_obs -> extent_res(EXT_FOREIGN, 0u64, 0u64, 0u64),
+        input.is_named_const && !input.const_carrier_valid -> extent_res(EXT_REJECT, 0u64, 0u64, 0u64),
+        input.is_named_const -> extent_res(EXT_OK, RESOLVED_APPLICATION, 0u64, input.const_app_id),
+        input.has_closed_expr_val && input.closed_expr_fits_u64 -> extent_res(EXT_OK, RESOLVED_LITERAL, 0u64, input.closed_expr_val),
+        input.has_closed_expr_val -> extent_res(EXT_REJECT, 0u64, 0u64, 0u64),
+        true -> {
+            let index: u64 = find_open_extent_loop(open_extents, input.ref_identity_hash, 0u64);
+            match index < open_extents.length {
+                true -> {
+                    let row: OpenExtentEntry = open_extents[index];
+                    extent_res(EXT_OK, RESOLVED_PARAMETER, row.owner, row.value_id)
+                },
+                false -> extent_res(EXT_FOREIGN, 0u64, 0u64, 0u64)
             }
+        }
     }
 }

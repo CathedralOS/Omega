@@ -339,6 +339,22 @@ public machine is_erased_field_determined(
     }
 }
 
+machine zero_plan_res(
+    status: u64,
+    expansion_kind: u64,
+    expanded_count: u64,
+    establishes_domains: bool8,
+    skipped_substitution: bool8
+) -> ZeroPlanResult {
+    ZeroPlanResult {
+        status: status,
+        expansion_kind: expansion_kind,
+        expanded_count: expanded_count,
+        establishes_domains: establishes_domains,
+        skipped_substitution: skipped_substitution
+    }
+}
+
 // Mirrors `field_zero` expansion decisions (mutable default shortcut, omitted shared
 // byte view -> ByteLiteral, field-by-field record/sum/fixed-array expansion, and domain checks).
 public machine plan_field_zero(
@@ -346,116 +362,23 @@ public machine plan_field_zero(
 ) -> ZeroPlanResult {
     let skipped_sub: bool8 = input.substitution_count == 0u64;
     let establishes: bool8 = input.has_domains && !(input.mutable_default && input.is_scalar);
-    match input.is_rigid {
-        true ->
-            ZeroPlanResult {
-                status: vi_err_rigid_zero(),
-                expansion_kind: 0u64,
-                expanded_count: 0u64,
-                establishes_domains: false,
-                skipped_substitution: skipped_sub
-            },
-        false -> {
-            let mut_default_shortcut: bool8 = input.mutable_default && input.is_record && input.has_zero_representation && ((input.shape.shape_kind == shape_fixed_array())
-                || ((input.shape.shape_kind == shape_record() || input.shape.shape_kind == shape_sum()) && input.has_domains));
-            match mut_default_shortcut {
-                true ->
-                    ZeroPlanResult {
-                        status: vi_ok(),
-                        expansion_kind: zero_kind_mutable_default(),
-                        expanded_count: 0u64,
-                        establishes_domains: false,
-                        skipped_substitution: true
-                    },
-                false ->
-                    match input.is_record && input.is_omitted && input.shape.shape_kind == shape_byte_seq_shared() {
-                        true ->
-                            ZeroPlanResult {
-                                status: vi_ok(),
-                                expansion_kind: zero_kind_byte_literal(),
-                                expanded_count: 0u64,
-                                establishes_domains: establishes,
-                                skipped_substitution: true
-                            },
-                        false ->
-                            match input.is_record && input.needs_field_construction {
-                                false ->
-                                    ZeroPlanResult {
-                                        status: vi_ok(),
-                                        expansion_kind: zero_kind_direct(),
-                                        expanded_count: 0u64,
-                                        establishes_domains: establishes,
-                                        skipped_substitution: true
-                                    },
-                                true -> {
-                                    let is_sum: bool8 = input.shape.shape_kind == shape_sum() && input.shape.case_count > 0u64;
-                                    match erased_hits_case_loop(@input.shape.erased[..], input.shape.erased_count, is_sum, 0u64, 0u64) {
-                                        true ->
-                                            ZeroPlanResult {
-                                                status: vi_err_erased_zero(),
-                                                expansion_kind: 0u64,
-                                                expanded_count: 0u64,
-                                                establishes_domains: false,
-                                                skipped_substitution: skipped_sub
-                                            },
-                                        false ->
-                                            match input.shape.shape_kind == shape_record() {
-                                                true ->
-                                                    ZeroPlanResult {
-                                                        status: vi_ok(),
-                                                        expansion_kind: zero_kind_record_fields(),
-                                                        expanded_count: input.shape.field_count,
-                                                        establishes_domains: establishes,
-                                                        skipped_substitution: skipped_sub
-                                                    },
-                                                false ->
-                                                    match is_sum {
-                                                        true ->
-                                                            ZeroPlanResult {
-                                                                status: vi_ok(),
-                                                                expansion_kind: zero_kind_sum_case0_fields(),
-                                                                expanded_count: input.shape.case_field_counts[0],
-                                                                establishes_domains: establishes,
-                                                                skipped_substitution: skipped_sub
-                                                            },
-                                                        false ->
-                                                            match input.shape.shape_kind == shape_fixed_array() {
-                                                                true ->
-                                                                    ZeroPlanResult {
-                                                                        status: vi_ok(),
-                                                                        expansion_kind: zero_kind_fixed_array_elems(),
-                                                                        expanded_count: input.shape.array_literal_len,
-                                                                        establishes_domains: establishes,
-                                                                        skipped_substitution: skipped_sub
-                                                                    },
-                                                                false ->
-                                                                    match input.shape.shape_kind == shape_dynamic_array() {
-                                                                        true ->
-                                                                            ZeroPlanResult {
-                                                                                status: vi_err_dynamic_array_unserved(),
-                                                                                expansion_kind: 0u64,
-                                                                                expanded_count: 0u64,
-                                                                                establishes_domains: false,
-                                                                                skipped_substitution: skipped_sub
-                                                                            },
-                                                                        false ->
-                                                                            ZeroPlanResult {
-                                                                                status: vi_ok(),
-                                                                                expansion_kind: zero_kind_direct(),
-                                                                                expanded_count: 0u64,
-                                                                                establishes_domains: establishes,
-                                                                                skipped_substitution: true
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    }
-            }
-        }
+    let mut_default_shortcut: bool8 = input.mutable_default && input.is_record && input.has_zero_representation && ((input.shape.shape_kind == shape_fixed_array())
+        || ((input.shape.shape_kind == shape_record() || input.shape.shape_kind == shape_sum()) && input.has_domains));
+    let is_sum: bool8 = input.shape.shape_kind == shape_sum() && input.shape.case_count > 0u64;
+    match {
+        input.is_rigid -> zero_plan_res(vi_err_rigid_zero(), 0u64, 0u64, false, skipped_sub),
+        mut_default_shortcut -> zero_plan_res(vi_ok(), zero_kind_mutable_default(), 0u64, false, true),
+        input.is_record && input.is_omitted && input.shape.shape_kind == shape_byte_seq_shared() ->
+            zero_plan_res(vi_ok(), zero_kind_byte_literal(), 0u64, establishes, true),
+        !(input.is_record && input.needs_field_construction) -> zero_plan_res(vi_ok(), zero_kind_direct(), 0u64, establishes, true),
+        erased_hits_case_loop(@input.shape.erased[..], input.shape.erased_count, is_sum, 0u64, 0u64) ->
+            zero_plan_res(vi_err_erased_zero(), 0u64, 0u64, false, skipped_sub),
+        input.shape.shape_kind == shape_record() -> zero_plan_res(vi_ok(), zero_kind_record_fields(), input.shape.field_count, establishes, skipped_sub),
+        is_sum -> zero_plan_res(vi_ok(), zero_kind_sum_case0_fields(), input.shape.case_field_counts[0], establishes, skipped_sub),
+        input.shape.shape_kind == shape_fixed_array() ->
+            zero_plan_res(vi_ok(), zero_kind_fixed_array_elems(), input.shape.array_literal_len, establishes, skipped_sub),
+        input.shape.shape_kind == shape_dynamic_array() -> zero_plan_res(vi_err_dynamic_array_unserved(), 0u64, 0u64, false, skipped_sub),
+        true -> zero_plan_res(vi_ok(), zero_kind_direct(), 0u64, establishes, true)
     }
 }
 
