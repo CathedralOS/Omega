@@ -944,6 +944,40 @@ public machine external_completion_provider_result(
     }
 }
 
+machine csr_matches_structural_provider_result(
+    occurrence: @CsrResultDescriptor,
+    boundary_result: @CsrResultDescriptor,
+    cand_abs: @CsrResultDescriptor,
+    cand_term: @CsrResultDescriptor,
+    projection_qualifier_pool: @[u64]
+) -> bool8 {
+    match {
+        occurrence.proj_qual_start > projection_qualifier_pool.length -> false,
+        boundary_result.proj_qual_start > projection_qualifier_pool.length -> false,
+        cand_abs.proj_qual_start > projection_qualifier_pool.length -> false,
+        occurrence.proj_qual_len > projection_qualifier_pool.length - occurrence.proj_qual_start -> false,
+        boundary_result.proj_qual_len > projection_qualifier_pool.length - boundary_result.proj_qual_start -> false,
+        cand_abs.proj_qual_len > projection_qualifier_pool.length - cand_abs.proj_qual_start -> false,
+        _ ->
+            csr_result_description_equals(cand_abs, cand_term, projection_qualifier_pool) && occurrence.type_id == boundary_result.type_id && cand_abs.type_id == boundary_result.type_id
+                && occurrence.multiplicity == boundary_result.multiplicity && cand_abs.multiplicity == boundary_result.multiplicity && occurrence.qual_hash == boundary_result.qual_hash
+                && occurrence.proj_qual_len == boundary_result.proj_qual_len && u64_range_equals(
+                projection_qualifier_pool,
+                occurrence.proj_qual_start,
+                boundary_result.proj_qual_start,
+                0,
+                boundary_result.proj_qual_len
+            ) && u64_range_subset(
+                projection_qualifier_pool,
+                boundary_result.proj_qual_start,
+                0,
+                boundary_result.proj_qual_len,
+                cand_abs.proj_qual_start,
+                cand_abs.proj_qual_len
+            )
+    }
+}
+
 machine csr_matches_provider_result(
     occurrence: @CsrResultDescriptor,
     boundary_decl: @CsrBoundaryDecl,
@@ -952,51 +986,16 @@ machine csr_matches_provider_result(
     projection_qualifier_pool: @[u64]
 ) -> bool8 {
     let accepts: bool8 = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
-    transition !accepts {
-        true -> false,
-        false ->
-            match occurrence.kind == RES_UNIT && boundary_decl.result.kind == RES_UNIT && cand_abs.kind == RES_UNIT && cand_term.kind == RES_UNIT {
-                true -> true,
-                false ->
-                    match occurrence.kind == RES_SCALAR && boundary_decl.result.kind == RES_SCALAR && cand_abs.kind == RES_SCALAR && cand_term.kind == RES_SCALAR {
-                        true ->
-                            (occurrence.type_id == boundary_decl.result.type_id && cand_abs.type_id == boundary_decl.result.type_id && cand_term.type_id == boundary_decl.result.type_id
-                                && cand_abs.value_id == cand_term.value_id),
-                        false ->
-                            match occurrence.kind == RES_STRUCTURAL && boundary_decl.result.kind == RES_STRUCTURAL && cand_abs.kind == RES_STRUCTURAL
-                                    && cand_term.kind == RES_STRUCTURAL {
-                                true ->
-                                    match occurrence.proj_qual_start > projection_qualifier_pool.length || boundary_decl.result.proj_qual_start > projection_qualifier_pool.length
-                                            || cand_abs.proj_qual_start > projection_qualifier_pool.length {
-                                        true -> false,
-                                        false ->
-                                            match occurrence.proj_qual_len > projection_qualifier_pool.length - occurrence.proj_qual_start || boundary_decl.result.proj_qual_len > projection_qualifier_pool.length - boundary_decl.result.proj_qual_start
-                                                    || cand_abs.proj_qual_len > projection_qualifier_pool.length - cand_abs.proj_qual_start {
-                                                true -> false,
-                                                false ->
-                                                    csr_result_description_equals(cand_abs, cand_term, projection_qualifier_pool) && occurrence.type_id == boundary_decl.result.type_id
-                                                        && cand_abs.type_id == boundary_decl.result.type_id && occurrence.multiplicity == boundary_decl.result.multiplicity
-                                                        && cand_abs.multiplicity == boundary_decl.result.multiplicity && occurrence.qual_hash == boundary_decl.result.qual_hash
-                                                        && occurrence.proj_qual_len == boundary_decl.result.proj_qual_len && u64_range_equals(
-                                                        projection_qualifier_pool,
-                                                        occurrence.proj_qual_start,
-                                                        boundary_decl.result.proj_qual_start,
-                                                        0,
-                                                        boundary_decl.result.proj_qual_len
-                                                    ) && u64_range_subset(
-                                                        projection_qualifier_pool,
-                                                        boundary_decl.result.proj_qual_start,
-                                                        0,
-                                                        boundary_decl.result.proj_qual_len,
-                                                        cand_abs.proj_qual_start,
-                                                        cand_abs.proj_qual_len
-                                                    )
-                                            }
-                                    },
-                                false -> false
-                            }
-                    }
-            }
+    let kind: u64 = occurrence.kind;
+    let kinds_match: bool8 = boundary_decl.result.kind == kind && cand_abs.kind == kind && cand_term.kind == kind;
+    match {
+        !accepts || !kinds_match -> false,
+        kind == RES_UNIT -> true,
+        kind == RES_SCALAR ->
+            occurrence.type_id == boundary_decl.result.type_id && cand_abs.type_id == boundary_decl.result.type_id && cand_term.type_id == boundary_decl.result.type_id
+                && cand_abs.value_id == cand_term.value_id,
+        kind == RES_STRUCTURAL -> csr_matches_structural_provider_result(occurrence, @boundary_decl.result, cand_abs, cand_term, projection_qualifier_pool),
+        _ -> false
     }
 }
 
@@ -1105,54 +1104,42 @@ machine csr_claim_content_projections(
     projection_scratch: @mutable [ContentProjection]
 ) -> ProjectionsHeader
     requires domain_index_count <= domain_indices.length {
-    transition boundary_decl.param_qual_start > param_quals.length {
-        true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
-        false ->
-            match boundary_decl.param_qual_len > param_quals.length - boundary_decl.param_qual_start {
-                true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
-                false ->
-                    match boundary_decl.param_qual_len == 0 {
-                        true -> ProjectionsHeader { status: VALIDATION_OK, count: 0 },
-                        false -> {
-                            mutable collected: u64 = 0;
-                            let status_code: u64 = collect_csr_param_projections_loop(
-                                param_quals,
-                                boundary_decl.param_qual_start,
-                                0,
-                                boundary_decl.param_qual_len,
-                                parameter_index,
-                                path_hash,
-                                domains,
-                                domains_direct,
-                                domain_indices,
-                                domain_index_count,
-                                projection_scratch,
-                                @mutable collected
-                            );
-                            match status_code != VALIDATION_OK {
-                                true -> ProjectionsHeader { status: status_code, count: 0 },
-                                false ->
-                                    match collected > projection_scratch.length {
-                                        true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
-                                        false -> {
-                                            mutable final_n: u64 = collected;
-                                            match collected > 1 {
-                                                true -> {
-                                                    match !projections_are_sorted(@projection_scratch[..], 1, collected) {
-                                                        true -> heapsort_projections(projection_scratch, collected),
-                                                        false -> {}
-                                                    };
-                                                    final_n = deduplicate_projections_loop(projection_scratch, 0, 0, collected);
-                                                },
-                                                false -> {}
-                                            };
-                                            ProjectionsHeader { status: VALIDATION_OK, count: final_n }
-                                        }
-                                    }
-                            }
-                        }
-                    }
+    match {
+        boundary_decl.param_qual_start > param_quals.length -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
+        boundary_decl.param_qual_len > param_quals.length - boundary_decl.param_qual_start ->
+            ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
+        boundary_decl.param_qual_len == 0 -> ProjectionsHeader { status: VALIDATION_OK, count: 0 },
+        _ -> {
+            mutable collected: u64 = 0;
+            let status_code: u64 = collect_csr_param_projections_loop(
+                param_quals,
+                boundary_decl.param_qual_start,
+                0,
+                boundary_decl.param_qual_len,
+                parameter_index,
+                path_hash,
+                domains,
+                domains_direct,
+                domain_indices,
+                domain_index_count,
+                projection_scratch,
+                @mutable collected
+            );
+            let collected_count: u64 = collected;
+            match {
+                status_code != VALIDATION_OK -> ProjectionsHeader { status: status_code, count: 0 },
+                collected_count > projection_scratch.length -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
+                collected_count <= 1 -> ProjectionsHeader { status: VALIDATION_OK, count: collected_count },
+                _ -> {
+                    match !projections_are_sorted(@projection_scratch[..], 1, collected_count) {
+                        true -> heapsort_projections(projection_scratch, collected_count),
+                        false -> {}
+                    };
+                    let final_count: u64 = deduplicate_projections_loop(projection_scratch, 0, 0, collected_count);
+                    ProjectionsHeader { status: VALIDATION_OK, count: final_count }
+                }
             }
+        }
     }
 }
 
@@ -1311,6 +1298,91 @@ machine csr_all_content_claims_linked(
     }
 }
 
+machine csr_check_single_receipt(
+    receipt_record: CompletionReceipt,
+    stamp: u64,
+    boundary_decl: @CsrBoundaryDecl,
+    param_quals: @[CsrParamQual],
+    claims: @[EntryClaimRow],
+    content_start: u64,
+    content_length: u64,
+    cclaims: @[CsrContentEntryClaim],
+    cc_start: u64,
+    content_claim_count: u64,
+    content_projections: @[ContentProjection],
+    domains: @[DomainDecl],
+    domains_direct: bool8,
+    domain_indices: @[KeyIndexEntry],
+    domain_index_count: u64,
+    projection_scratch: @mutable [ContentProjection],
+    claim_stamps: @mutable [u64]
+) -> u64
+    requires content_start <= claims.length
+        && content_length <= claims.length - content_start
+        && cc_start <= cclaims.length
+        && content_claim_count <= cclaims.length - cc_start
+        && domain_index_count <= domain_indices.length
+        && content_length <= claim_stamps.length {
+    let found: CsrClaimMatch = csr_find_matching_entry_claims(
+        claims,
+        content_start,
+        0,
+        content_length,
+        receipt_record.argument_index,
+        receipt_record.path_hash,
+        CsrClaimMatch { count: 0, local_idx: content_length, claim_id: 0 }
+    );
+    match found.count != 1 || found.local_idx >= content_length || receipt_record.argument_index >= boundary_decl.structural_param_count {
+        true -> VALIDATION_ERR_CALL_MISMATCH,
+        false ->
+            // Pigeonhole bijection check: since r_len == c_len and every receipt maps uniquely
+            // to one entry claim, rejecting any duplicate hit proves exact 1-to-1 coverage.
+            match claim_stamps[found.local_idx] == stamp {
+                true -> VALIDATION_ERR_CALL_MISMATCH,
+                false -> {
+                    claim_stamps[found.local_idx] = stamp;
+                    let required_projection: ProjectionsHeader = csr_claim_content_projections(
+                        boundary_decl,
+                        param_quals,
+                        receipt_record.argument_index,
+                        receipt_record.path_hash,
+                        domains,
+                        domains_direct,
+                        domain_indices,
+                        domain_index_count,
+                        projection_scratch
+                    );
+                    match required_projection.status != VALIDATION_OK {
+                        true -> required_projection.status,
+                        false -> {
+                            let cc_local: u64 = csr_find_content_claim_by_id(cclaims, cc_start, 0, content_claim_count, found.claim_id);
+                            match cc_local < content_claim_count {
+                                false ->
+                                    match required_projection.count > 0 || receipt_record.source_has_content {
+                                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                                        false -> VALIDATION_OK
+                                    },
+                                true -> {
+                                    let content_claim: CsrContentEntryClaim = cclaims[cc_start + cc_local];
+                                    match {
+                                        required_projection.count > projection_scratch.length -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
+                                        content_claim.proj_start > content_projections.length -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
+                                        content_claim.proj_len > content_projections.length - content_claim.proj_start ->
+                                            VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
+                                        required_projection.count != content_claim.proj_len -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
+                                        !csr_projections_range_equals(@projection_scratch[..], content_projections, content_claim.proj_start, 0, required_projection.count) ->
+                                            VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
+                                        _ -> VALIDATION_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
 machine csr_check_receipts_loop(
     receipts: @[CompletionReceipt],
     receipt_start: u64,
@@ -1344,117 +1416,54 @@ machine csr_check_receipts_loop(
         && content_length <= claim_stamps.length
     terminates by receipt_length - item_index {
     transition item_index < receipt_length {
+        false -> VALIDATION_OK,
         true -> {
-            let receipt_record: CompletionReceipt = receipts[receipt_start + item_index];
-            let found: CsrClaimMatch = csr_find_matching_entry_claims(
+            let status: u64 = csr_check_single_receipt(
+                receipts[receipt_start + item_index],
+                stamp,
+                boundary_decl,
+                param_quals,
                 claims,
                 content_start,
-                0,
                 content_length,
-                receipt_record.argument_index,
-                receipt_record.path_hash,
-                CsrClaimMatch { count: 0, local_idx: content_length, claim_id: 0 }
+                cclaims,
+                cc_start,
+                content_claim_count,
+                content_projections,
+                domains,
+                domains_direct,
+                domain_indices,
+                domain_index_count,
+                projection_scratch,
+                claim_stamps
             );
-            match found.count != 1 || found.local_idx >= content_length || receipt_record.argument_index >= boundary_decl.structural_param_count {
-                true -> VALIDATION_ERR_CALL_MISMATCH,
+            match status != VALIDATION_OK {
+                true -> status,
                 false ->
-                    // Pigeonhole bijection check: since r_len == c_len and every receipt maps uniquely
-                    // to one entry claim, rejecting any duplicate hit proves exact 1-to-1 coverage.
-                    match claim_stamps[found.local_idx] == stamp {
-                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                        false -> {
-                            claim_stamps[found.local_idx] = stamp;
-                            let required_projection: ProjectionsHeader = csr_claim_content_projections(
-                                boundary_decl,
-                                param_quals,
-                                receipt_record.argument_index,
-                                receipt_record.path_hash,
-                                domains,
-                                domains_direct,
-                                domain_indices,
-                                domain_index_count,
-                                projection_scratch
-                            );
-                            match required_projection.status != VALIDATION_OK {
-                                true -> required_projection.status,
-                                false -> {
-                                    let cc_local: u64 = csr_find_content_claim_by_id(cclaims, cc_start, 0, content_claim_count, found.claim_id);
-                                    match cc_local < content_claim_count {
-                                        true -> {
-                                            let content_claim: CsrContentEntryClaim = cclaims[cc_start + cc_local];
-                                            match required_projection.count <= projection_scratch.length && content_claim.proj_start <= content_projections.length {
-                                                false -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
-                                                true ->
-                                                    match content_claim.proj_len > content_projections.length - content_claim.proj_start || required_projection.count != content_claim.proj_len
-                                                            || !csr_projections_range_equals(
-                                                            @projection_scratch[..],
-                                                            content_projections,
-                                                            content_claim.proj_start,
-                                                            0,
-                                                            required_projection.count
-                                                        ) {
-                                                        true -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
-                                                        false ->
-                                                            csr_check_receipts_loop(
-                                                                receipts,
-                                                                receipt_start,
-                                                                item_index + 1,
-                                                                receipt_length,
-                                                                stamp,
-                                                                boundary_decl,
-                                                                param_quals,
-                                                                claims,
-                                                                content_start,
-                                                                content_length,
-                                                                cclaims,
-                                                                cc_start,
-                                                                content_claim_count,
-                                                                content_projections,
-                                                                domains,
-                                                                domains_direct,
-                                                                domain_indices,
-                                                                domain_index_count,
-                                                                projection_scratch,
-                                                                claim_stamps
-                                                            )
-                                                    }
-                                            }
-                                        },
-                                        false ->
-                                            match required_projection.count > 0 || receipt_record.source_has_content {
-                                                true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                false ->
-                                                    csr_check_receipts_loop(
-                                                        receipts,
-                                                        receipt_start,
-                                                        item_index + 1,
-                                                        receipt_length,
-                                                        stamp,
-                                                        boundary_decl,
-                                                        param_quals,
-                                                        claims,
-                                                        content_start,
-                                                        content_length,
-                                                        cclaims,
-                                                        cc_start,
-                                                        content_claim_count,
-                                                        content_projections,
-                                                        domains,
-                                                        domains_direct,
-                                                        domain_indices,
-                                                        domain_index_count,
-                                                        projection_scratch,
-                                                        claim_stamps
-                                                    )
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    csr_check_receipts_loop(
+                        receipts,
+                        receipt_start,
+                        item_index + 1,
+                        receipt_length,
+                        stamp,
+                        boundary_decl,
+                        param_quals,
+                        claims,
+                        content_start,
+                        content_length,
+                        cclaims,
+                        cc_start,
+                        content_claim_count,
+                        content_projections,
+                        domains,
+                        domains_direct,
+                        domain_indices,
+                        domain_index_count,
+                        projection_scratch,
+                        claim_stamps
+                    )
             }
-        },
-        false -> VALIDATION_OK
+        }
     }
 }
 
@@ -1471,6 +1480,278 @@ machine csr_zero_stamps_loop(
             csr_zero_stamps_loop(stamps, item_index + 1, item_count)
         },
         false -> {}
+    }
+}
+
+machine csr_validate_external_completion(
+    operation_record: CsrPlanOp,
+    fields_equal: bool8,
+    installations: @[InstalledConformance],
+    installations_direct: bool8,
+    installation_indices: @[KeyIndexEntry],
+    installation_index_count: u64,
+    boundary_decls: @[CsrBoundaryDecl],
+    boundary_decls_direct: bool8,
+    boundary_decl_indices: @[KeyIndexEntry],
+    boundary_decl_index_count: u64,
+    machines: @[CsrTerminalMachine],
+    machines_direct: bool8,
+    machine_indices: @[KeyIndexEntry],
+    machine_index_count: u64,
+    out_calls: @mutable [ValidatedCall],
+    emitted_calls: @mutable u64
+) -> u64
+    requires installation_index_count <= installation_indices.length
+        && boundary_decl_index_count <= boundary_decl_indices.length
+        && machine_index_count <= machine_indices.length {
+    let installation_row_index: u64 = lookup_installation_row(
+        installations,
+        installations_direct,
+        installation_indices,
+        installation_index_count,
+        operation_record.boundary_id
+    );
+    match installation_row_index >= installations.length {
+        true -> VALIDATION_OK,
+        false -> {
+            let provider_binding: InstalledConformance = installations[installation_row_index];
+            let boundary_row_index: u64 = lookup_csr_boundary_decl_row(
+                boundary_decls,
+                boundary_decls_direct,
+                boundary_decl_indices,
+                boundary_decl_index_count,
+                operation_record.boundary_id
+            );
+            let candidate_row_index: u64 = lookup_csr_machine_row(
+                machines,
+                machines_direct,
+                machine_indices,
+                machine_index_count,
+                provider_binding.candidate_machine
+            );
+            let caller_row_index: u64 = lookup_csr_machine_row(machines, machines_direct, machine_indices, machine_index_count, operation_record.caller_machine);
+            match boundary_row_index >= boundary_decls.length || candidate_row_index >= machines.length || caller_row_index >= machines.length {
+                true -> VALIDATION_ERR_CALL_MISMATCH,
+                false -> {
+                    let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
+                    let ext_status: u64 = external_completion_provider_result(@boundary_decl);
+                    let candidate: CsrTerminalMachine = machines[candidate_row_index];
+                    let shape_mismatch: bool8 = operation_record.terminal_matches_count != 1 || !fields_equal || boundary_decl.identity != provider_binding.requirement_identity
+                        || boundary_decl.completion_kind != operation_record.ext_kind || boundary_decl.scalar_param_count != operation_record.scalar_arg_count
+                        || boundary_decl.structural_param_count != operation_record.structural_arg_count || candidate.scalar_param_count != operation_record.scalar_arg_count
+                        || candidate.structural_param_count != operation_record.structural_arg_count || candidate.entry_claim_len != 0 || candidate.content_claim_len != 0;
+                    match {
+                        ext_status != VALIDATION_OK -> ext_status,
+                        shape_mismatch -> VALIDATION_ERR_CALL_MISMATCH,
+                        $emitted_calls >= out_calls.length -> VALIDATION_ERR_CALL_MISMATCH,
+                        _ -> {
+                            let emit_index: u64 = $emitted_calls;
+                            out_calls[emit_index] = ValidatedCall {
+                                caller_machine: operation_record.caller_machine,
+                                site_id: operation_record.site_id,
+                                boundary_id: operation_record.boundary_id,
+                                candidate_machine: provider_binding.candidate_machine,
+                                is_external: true
+                            };
+                            $emitted_calls = emit_index + 1;
+                            VALIDATION_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine csr_validate_boundary_claims(
+    operation_record: CsrPlanOp,
+    stamp: u64,
+    boundary_decl: @CsrBoundaryDecl,
+    candidate: CsrTerminalMachine,
+    param_quals: @[CsrParamQual],
+    entry_claims: @[EntryClaimRow],
+    content_claims: @[CsrContentEntryClaim],
+    content_projections: @[ContentProjection],
+    receipts: @[CompletionReceipt],
+    domains: @[DomainDecl],
+    domains_direct: bool8,
+    domain_indices: @[KeyIndexEntry],
+    domain_index_count: u64,
+    projection_scratch: @mutable [ContentProjection],
+    claim_stamps: @mutable [u64]
+) -> u64
+    requires domain_index_count <= domain_indices.length {
+    match {
+        operation_record.receipt_len != candidate.entry_claim_len -> VALIDATION_ERR_CALL_MISMATCH,
+        operation_record.receipt_len == 0 ->
+            match candidate.content_claim_len != 0 {
+                true -> VALIDATION_ERR_CALL_MISMATCH,
+                false -> VALIDATION_OK
+            },
+        operation_record.receipt_start > receipts.length -> VALIDATION_ERR_CALL_MISMATCH,
+        candidate.entry_claim_start > entry_claims.length -> VALIDATION_ERR_CALL_MISMATCH,
+        candidate.content_claim_start > content_claims.length -> VALIDATION_ERR_CALL_MISMATCH,
+        candidate.entry_claim_len > claim_stamps.length -> VALIDATION_ERR_CALL_MISMATCH,
+        operation_record.receipt_len > receipts.length - operation_record.receipt_start -> VALIDATION_ERR_CALL_MISMATCH,
+        candidate.entry_claim_len > entry_claims.length - candidate.entry_claim_start -> VALIDATION_ERR_CALL_MISMATCH,
+        candidate.content_claim_len > content_claims.length - candidate.content_claim_start -> VALIDATION_ERR_CALL_MISMATCH,
+        !csr_all_entry_claims_valid(entry_claims, candidate.entry_claim_start, 0, candidate.entry_claim_len) -> VALIDATION_ERR_CALL_MISMATCH,
+        _ -> {
+            let receipt_status: u64 = csr_check_receipts_loop(
+                receipts,
+                operation_record.receipt_start,
+                0,
+                operation_record.receipt_len,
+                stamp,
+                boundary_decl,
+                param_quals,
+                entry_claims,
+                candidate.entry_claim_start,
+                candidate.entry_claim_len,
+                content_claims,
+                candidate.content_claim_start,
+                candidate.content_claim_len,
+                content_projections,
+                domains,
+                domains_direct,
+                domain_indices,
+                domain_index_count,
+                projection_scratch,
+                claim_stamps
+            );
+            match {
+                receipt_status != VALIDATION_OK -> receipt_status,
+                !csr_all_content_claims_linked(content_claims, candidate.content_claim_start, 0, candidate.content_claim_len, entry_claims, candidate.entry_claim_start, candidate.entry_claim_len) ->
+                    VALIDATION_ERR_CALL_MISMATCH,
+                _ -> VALIDATION_OK
+            }
+        }
+    }
+}
+
+machine csr_validate_boundary_call(
+    operation_record: CsrPlanOp,
+    stamp: u64,
+    fields_equal: bool8,
+    suspends_execution: bool8,
+    term_susp: bool8,
+    installations: @[InstalledConformance],
+    installations_direct: bool8,
+    installation_indices: @[KeyIndexEntry],
+    installation_index_count: u64,
+    boundary_decls: @[CsrBoundaryDecl],
+    boundary_decls_direct: bool8,
+    boundary_decl_indices: @[KeyIndexEntry],
+    boundary_decl_index_count: u64,
+    machines: @[CsrTerminalMachine],
+    machines_direct: bool8,
+    machine_indices: @[KeyIndexEntry],
+    machine_index_count: u64,
+    domains: @[DomainDecl],
+    domains_direct: bool8,
+    domain_indices: @[KeyIndexEntry],
+    domain_index_count: u64,
+    projection_qualifier_pool: @[u64],
+    param_quals: @[CsrParamQual],
+    entry_claims: @[EntryClaimRow],
+    content_claims: @[CsrContentEntryClaim],
+    content_projections: @[ContentProjection],
+    receipts: @[CompletionReceipt],
+    projection_scratch: @mutable [ContentProjection],
+    claim_stamps: @mutable [u64],
+    out_calls: @mutable [ValidatedCall],
+    emitted_calls: @mutable u64
+) -> u64
+    requires installation_index_count <= installation_indices.length
+        && boundary_decl_index_count <= boundary_decl_indices.length
+        && machine_index_count <= machine_indices.length
+        && domain_index_count <= domain_indices.length {
+    let installation_row_index: u64 = lookup_installation_row(
+        installations,
+        installations_direct,
+        installation_indices,
+        installation_index_count,
+        operation_record.boundary_id
+    );
+    match installation_row_index >= installations.length {
+        true -> VALIDATION_OK,
+        false -> {
+            let provider_binding: InstalledConformance = installations[installation_row_index];
+            let boundary_row_index: u64 = lookup_csr_boundary_decl_row(
+                boundary_decls,
+                boundary_decls_direct,
+                boundary_decl_indices,
+                boundary_decl_index_count,
+                operation_record.boundary_id
+            );
+            let candidate_row_index: u64 = lookup_csr_machine_row(
+                machines,
+                machines_direct,
+                machine_indices,
+                machine_index_count,
+                provider_binding.candidate_machine
+            );
+            let caller_row_index: u64 = lookup_csr_machine_row(machines, machines_direct, machine_indices, machine_index_count, operation_record.caller_machine);
+            match boundary_row_index >= boundary_decls.length || candidate_row_index >= machines.length || caller_row_index >= machines.length
+                    || operation_record.terminal_matches_count != 1 {
+                true -> VALIDATION_ERR_CALL_MISMATCH,
+                false -> {
+                    let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
+                    let candidate: CsrTerminalMachine = machines[candidate_row_index];
+                    let result_matches: bool8 = csr_exact_boundary_result(
+                        @operation_record.abs_result,
+                        @operation_record.terminal_result,
+                        projection_qualifier_pool
+                    ) && suspends_execution == term_susp && boundary_decl.identity == provider_binding.requirement_identity && csr_matches_provider_result(
+                        @operation_record.terminal_result,
+                        @boundary_decl,
+                        @candidate.abs_result,
+                        @candidate.result,
+                        projection_qualifier_pool
+                    ) && operation_record.structural_arg_count == provider_binding.sig_param_count && boundary_decl.structural_param_count == operation_record.structural_arg_count
+                        && candidate.structural_param_count == operation_record.structural_arg_count && (operation_record.terminal_result.kind != RES_STRUCTURAL
+                        || candidate.return_claim_paths_ok != 0) && fields_equal;
+                    match !result_matches {
+                        true -> VALIDATION_ERR_CALL_MISMATCH,
+                        false -> {
+                            let claims_status: u64 = csr_validate_boundary_claims(
+                                operation_record,
+                                stamp,
+                                @boundary_decl,
+                                candidate,
+                                param_quals,
+                                entry_claims,
+                                content_claims,
+                                content_projections,
+                                receipts,
+                                domains,
+                                domains_direct,
+                                domain_indices,
+                                domain_index_count,
+                                projection_scratch,
+                                claim_stamps
+                            );
+                            match {
+                                claims_status != VALIDATION_OK -> claims_status,
+                                $emitted_calls >= out_calls.length -> VALIDATION_ERR_CALL_MISMATCH,
+                                _ -> {
+                                    let emit_index: u64 = $emitted_calls;
+                                    out_calls[emit_index] = ValidatedCall {
+                                        caller_machine: operation_record.caller_machine,
+                                        site_id: operation_record.site_id,
+                                        boundary_id: operation_record.boundary_id,
+                                        candidate_machine: provider_binding.candidate_machine,
+                                        is_external: false
+                                    };
+                                    $emitted_calls = emit_index + 1;
+                                    VALIDATION_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1513,401 +1794,105 @@ machine csr_validate_operations_loop(
         && domain_index_count <= domain_indices.length
     terminates by operation_count - item_index {
     transition item_index < operation_count {
+        false -> VALIDATION_OK,
         true -> {
             let operation_record: CsrPlanOp = operations[item_index];
             let fields_equal: bool8 = (operation_record.flags / OP_FLAG_TERMINAL_FIELDS_EQUAL) % 2 == 1;
             let suspends_execution: bool8 = (operation_record.flags / OP_FLAG_SUSPENSION_CROSSING) % 2 == 1;
             let term_susp: bool8 = (operation_record.flags / OP_FLAG_TERMINAL_SUSPENSION_CROSSING) % 2 == 1;
-            match operation_record.op_kind == OP_EXTERNAL_COMPLETION {
-                true -> {
-                    let installation_row_index: u64 = lookup_installation_row(
+            let step_status: u64 = match {
+                operation_record.op_kind == OP_EXTERNAL_COMPLETION ->
+                    csr_validate_external_completion(
+                        operation_record,
+                        fields_equal,
                         installations,
                         installations_direct,
                         installation_indices,
                         installation_index_count,
-                        operation_record.boundary_id
-                    );
-                    match installation_row_index >= installations.length {
-                        true ->
-                            csr_validate_operations_loop(
-                                operations,
-                                item_index + 1,
-                                operation_count,
-                                installations,
-                                installations_direct,
-                                installation_indices,
-                                installation_index_count,
-                                boundary_decls,
-                                boundary_decls_direct,
-                                boundary_decl_indices,
-                                boundary_decl_index_count,
-                                machines,
-                                machines_direct,
-                                machine_indices,
-                                machine_index_count,
-                                domains,
-                                domains_direct,
-                                domain_indices,
-                                domain_index_count,
-                                projection_qualifier_pool,
-                                param_quals,
-                                entry_claims,
-                                content_claims,
-                                content_projections,
-                                receipts,
-                                projection_scratch,
-                                claim_stamps,
-                                out_calls,
-                                emitted_calls
-                            ),
-                        false -> {
-                            let provider_binding: InstalledConformance = installations[installation_row_index];
-                            let boundary_row_index: u64 = lookup_csr_boundary_decl_row(
-                                boundary_decls,
-                                boundary_decls_direct,
-                                boundary_decl_indices,
-                                boundary_decl_index_count,
-                                operation_record.boundary_id
-                            );
-                            let content_claim_index: u64 = lookup_csr_machine_row(
-                                machines,
-                                machines_direct,
-                                machine_indices,
-                                machine_index_count,
-                                provider_binding.candidate_machine
-                            );
-                            let machine_row_index: u64 = lookup_csr_machine_row(
-                                machines,
-                                machines_direct,
-                                machine_indices,
-                                machine_index_count,
-                                operation_record.caller_machine
-                            );
-                            match boundary_row_index >= boundary_decls.length || content_claim_index >= machines.length || machine_row_index >= machines.length {
-                                true -> VALIDATION_ERR_CALL_MISMATCH,
-                                false -> {
-                                    let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
-                                    let ext_status: u64 = external_completion_provider_result(@boundary_decl);
-                                    match ext_status != VALIDATION_OK {
-                                        true -> ext_status,
-                                        false -> {
-                                            let candidate: CsrTerminalMachine = machines[content_claim_index];
-                                            match operation_record.terminal_matches_count != 1 || !fields_equal || boundary_decl.identity != provider_binding.requirement_identity
-                                                    || boundary_decl.completion_kind != operation_record.ext_kind || boundary_decl.scalar_param_count != operation_record.scalar_arg_count
-                                                    || boundary_decl.structural_param_count != operation_record.structural_arg_count || candidate.scalar_param_count != operation_record.scalar_arg_count
-                                                    || candidate.structural_param_count != operation_record.structural_arg_count || candidate.entry_claim_len != 0
-                                                    || candidate.content_claim_len != 0 {
-                                                true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                false ->
-                                                    match $emitted_calls >= out_calls.length {
-                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                        false -> {
-                                                            let match_count: u64 = $emitted_calls;
-                                                            out_calls[match_count] = ValidatedCall {
-                                                                caller_machine: operation_record.caller_machine,
-                                                                site_id: operation_record.site_id,
-                                                                boundary_id: operation_record.boundary_id,
-                                                                candidate_machine: provider_binding.candidate_machine,
-                                                                is_external: true
-                                                            };
-                                                            $emitted_calls = match_count + 1;
-                                                            csr_validate_operations_loop(
-                                                                operations,
-                                                                item_index + 1,
-                                                                operation_count,
-                                                                installations,
-                                                                installations_direct,
-                                                                installation_indices,
-                                                                installation_index_count,
-                                                                boundary_decls,
-                                                                boundary_decls_direct,
-                                                                boundary_decl_indices,
-                                                                boundary_decl_index_count,
-                                                                machines,
-                                                                machines_direct,
-                                                                machine_indices,
-                                                                machine_index_count,
-                                                                domains,
-                                                                domains_direct,
-                                                                domain_indices,
-                                                                domain_index_count,
-                                                                projection_qualifier_pool,
-                                                                param_quals,
-                                                                entry_claims,
-                                                                content_claims,
-                                                                content_projections,
-                                                                receipts,
-                                                                projection_scratch,
-                                                                claim_stamps,
-                                                                out_calls,
-                                                                emitted_calls
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
+                        boundary_decls,
+                        boundary_decls_direct,
+                        boundary_decl_indices,
+                        boundary_decl_index_count,
+                        machines,
+                        machines_direct,
+                        machine_indices,
+                        machine_index_count,
+                        out_calls,
+                        emitted_calls
+                    ),
+                operation_record.op_kind == OP_BOUNDARY_CALL ->
+                    csr_validate_boundary_call(
+                        operation_record,
+                        item_index + 1,
+                        fields_equal,
+                        suspends_execution,
+                        term_susp,
+                        installations,
+                        installations_direct,
+                        installation_indices,
+                        installation_index_count,
+                        boundary_decls,
+                        boundary_decls_direct,
+                        boundary_decl_indices,
+                        boundary_decl_index_count,
+                        machines,
+                        machines_direct,
+                        machine_indices,
+                        machine_index_count,
+                        domains,
+                        domains_direct,
+                        domain_indices,
+                        domain_index_count,
+                        projection_qualifier_pool,
+                        param_quals,
+                        entry_claims,
+                        content_claims,
+                        content_projections,
+                        receipts,
+                        projection_scratch,
+                        claim_stamps,
+                        out_calls,
+                        emitted_calls
+                    ),
+                operation_record.op_kind == OP_OTHER -> VALIDATION_OK,
+                _ -> VALIDATION_ERR_CALL_MISMATCH
+            };
+            match step_status != VALIDATION_OK {
+                true -> step_status,
                 false ->
-                    match operation_record.op_kind == OP_BOUNDARY_CALL {
-                        true -> {
-                            let installation_row_index: u64 = lookup_installation_row(
-                                installations,
-                                installations_direct,
-                                installation_indices,
-                                installation_index_count,
-                                operation_record.boundary_id
-                            );
-                            match installation_row_index >= installations.length {
-                                true ->
-                                    csr_validate_operations_loop(
-                                        operations,
-                                        item_index + 1,
-                                        operation_count,
-                                        installations,
-                                        installations_direct,
-                                        installation_indices,
-                                        installation_index_count,
-                                        boundary_decls,
-                                        boundary_decls_direct,
-                                        boundary_decl_indices,
-                                        boundary_decl_index_count,
-                                        machines,
-                                        machines_direct,
-                                        machine_indices,
-                                        machine_index_count,
-                                        domains,
-                                        domains_direct,
-                                        domain_indices,
-                                        domain_index_count,
-                                        projection_qualifier_pool,
-                                        param_quals,
-                                        entry_claims,
-                                        content_claims,
-                                        content_projections,
-                                        receipts,
-                                        projection_scratch,
-                                        claim_stamps,
-                                        out_calls,
-                                        emitted_calls
-                                    ),
-                                false -> {
-                                    let provider_binding: InstalledConformance = installations[installation_row_index];
-                                    let boundary_row_index: u64 = lookup_csr_boundary_decl_row(
-                                        boundary_decls,
-                                        boundary_decls_direct,
-                                        boundary_decl_indices,
-                                        boundary_decl_index_count,
-                                        operation_record.boundary_id
-                                    );
-                                    let content_claim_index: u64 = lookup_csr_machine_row(
-                                        machines,
-                                        machines_direct,
-                                        machine_indices,
-                                        machine_index_count,
-                                        provider_binding.candidate_machine
-                                    );
-                                    let machine_row_index: u64 = lookup_csr_machine_row(
-                                        machines,
-                                        machines_direct,
-                                        machine_indices,
-                                        machine_index_count,
-                                        operation_record.caller_machine
-                                    );
-                                    match boundary_row_index >= boundary_decls.length || content_claim_index >= machines.length || machine_row_index >= machines.length
-                                            || operation_record.terminal_matches_count != 1 {
-                                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                                        false -> {
-                                            let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
-                                            let candidate: CsrTerminalMachine = machines[content_claim_index];
-                                            let result_matches: bool8 = csr_exact_boundary_result(
-                                                @operation_record.abs_result,
-                                                @operation_record.terminal_result,
-                                                projection_qualifier_pool
-                                            ) && suspends_execution == term_susp && boundary_decl.identity == provider_binding.requirement_identity
-                                                && csr_matches_provider_result(
-                                                @operation_record.terminal_result,
-                                                @boundary_decl,
-                                                @candidate.abs_result,
-                                                @candidate.result,
-                                                projection_qualifier_pool
-                                            ) && operation_record.structural_arg_count == provider_binding.sig_param_count && boundary_decl.structural_param_count == operation_record.structural_arg_count
-                                                && candidate.structural_param_count == operation_record.structural_arg_count && (operation_record.terminal_result.kind != RES_STRUCTURAL
-                                                || candidate.return_claim_paths_ok != 0) && fields_equal;
-                                            match !result_matches {
-                                                true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                false ->
-                                                    match operation_record.receipt_len != candidate.entry_claim_len {
-                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                        false -> {
-                                                            let claims_st: u64 = match operation_record.receipt_len == 0 {
-                                                                true ->
-                                                                    match candidate.content_claim_len != 0 {
-                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                        false -> VALIDATION_OK
-                                                                    },
-                                                                false ->
-                                                                    match operation_record.receipt_start <= receipts.length && candidate.entry_claim_start <= entry_claims.length
-                                                                            && candidate.content_claim_start <= content_claims.length && candidate.entry_claim_len <= claim_stamps.length {
-                                                                        false -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                        true ->
-                                                                            match operation_record.receipt_len <= receipts.length - operation_record.receipt_start
-                                                                                    && candidate.entry_claim_len <= entry_claims.length - candidate.entry_claim_start
-                                                                                    && candidate.content_claim_len <= content_claims.length - candidate.content_claim_start {
-                                                                                false -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                                true ->
-                                                                                    match !csr_all_entry_claims_valid(
-                                                                                            entry_claims,
-                                                                                            candidate.entry_claim_start,
-                                                                                            0,
-                                                                                            candidate.entry_claim_len
-                                                                                        ) {
-                                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                                        false -> {
-                                                                                            let rec_st: u64 = csr_check_receipts_loop(
-                                                                                                receipts,
-                                                                                                operation_record.receipt_start,
-                                                                                                0,
-                                                                                                operation_record.receipt_len,
-                                                                                                item_index + 1,
-                                                                                                @boundary_decl,
-                                                                                                param_quals,
-                                                                                                entry_claims,
-                                                                                                candidate.entry_claim_start,
-                                                                                                candidate.entry_claim_len,
-                                                                                                content_claims,
-                                                                                                candidate.content_claim_start,
-                                                                                                candidate.content_claim_len,
-                                                                                                content_projections,
-                                                                                                domains,
-                                                                                                domains_direct,
-                                                                                                domain_indices,
-                                                                                                domain_index_count,
-                                                                                                projection_scratch,
-                                                                                                claim_stamps
-                                                                                            );
-                                                                                            match rec_st != VALIDATION_OK {
-                                                                                                true -> rec_st,
-                                                                                                false ->
-                                                                                                    match !csr_all_content_claims_linked(
-                                                                                                            content_claims,
-                                                                                                            candidate.content_claim_start,
-                                                                                                            0,
-                                                                                                            candidate.content_claim_len,
-                                                                                                            entry_claims,
-                                                                                                            candidate.entry_claim_start,
-                                                                                                            candidate.entry_claim_len
-                                                                                                        ) {
-                                                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                                                        false -> VALIDATION_OK
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            };
-                                                            match claims_st != VALIDATION_OK {
-                                                                true -> claims_st,
-                                                                false ->
-                                                                    match $emitted_calls >= out_calls.length {
-                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                        false -> {
-                                                                            let match_count: u64 = $emitted_calls;
-                                                                            out_calls[match_count] = ValidatedCall {
-                                                                                caller_machine: operation_record.caller_machine,
-                                                                                site_id: operation_record.site_id,
-                                                                                boundary_id: operation_record.boundary_id,
-                                                                                candidate_machine: provider_binding.candidate_machine,
-                                                                                is_external: false
-                                                                            };
-                                                                            $emitted_calls = match_count + 1;
-                                                                            csr_validate_operations_loop(
-                                                                                operations,
-                                                                                item_index + 1,
-                                                                                operation_count,
-                                                                                installations,
-                                                                                installations_direct,
-                                                                                installation_indices,
-                                                                                installation_index_count,
-                                                                                boundary_decls,
-                                                                                boundary_decls_direct,
-                                                                                boundary_decl_indices,
-                                                                                boundary_decl_index_count,
-                                                                                machines,
-                                                                                machines_direct,
-                                                                                machine_indices,
-                                                                                machine_index_count,
-                                                                                domains,
-                                                                                domains_direct,
-                                                                                domain_indices,
-                                                                                domain_index_count,
-                                                                                projection_qualifier_pool,
-                                                                                param_quals,
-                                                                                entry_claims,
-                                                                                content_claims,
-                                                                                content_projections,
-                                                                                receipts,
-                                                                                projection_scratch,
-                                                                                claim_stamps,
-                                                                                out_calls,
-                                                                                emitted_calls
-                                                                            )
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false ->
-                            match operation_record.op_kind == OP_OTHER {
-                                true ->
-                                    csr_validate_operations_loop(
-                                        operations,
-                                        item_index + 1,
-                                        operation_count,
-                                        installations,
-                                        installations_direct,
-                                        installation_indices,
-                                        installation_index_count,
-                                        boundary_decls,
-                                        boundary_decls_direct,
-                                        boundary_decl_indices,
-                                        boundary_decl_index_count,
-                                        machines,
-                                        machines_direct,
-                                        machine_indices,
-                                        machine_index_count,
-                                        domains,
-                                        domains_direct,
-                                        domain_indices,
-                                        domain_index_count,
-                                        projection_qualifier_pool,
-                                        param_quals,
-                                        entry_claims,
-                                        content_claims,
-                                        content_projections,
-                                        receipts,
-                                        projection_scratch,
-                                        claim_stamps,
-                                        out_calls,
-                                        emitted_calls
-                                    ),
-                                false -> VALIDATION_ERR_CALL_MISMATCH
-                            }
-                    }
+                    csr_validate_operations_loop(
+                        operations,
+                        item_index + 1,
+                        operation_count,
+                        installations,
+                        installations_direct,
+                        installation_indices,
+                        installation_index_count,
+                        boundary_decls,
+                        boundary_decls_direct,
+                        boundary_decl_indices,
+                        boundary_decl_index_count,
+                        machines,
+                        machines_direct,
+                        machine_indices,
+                        machine_index_count,
+                        domains,
+                        domains_direct,
+                        domain_indices,
+                        domain_index_count,
+                        projection_qualifier_pool,
+                        param_quals,
+                        entry_claims,
+                        content_claims,
+                        content_projections,
+                        receipts,
+                        projection_scratch,
+                        claim_stamps,
+                        out_calls,
+                        emitted_calls
+                    )
             }
-        },
-        false -> VALIDATION_OK
+        }
     }
 }
 

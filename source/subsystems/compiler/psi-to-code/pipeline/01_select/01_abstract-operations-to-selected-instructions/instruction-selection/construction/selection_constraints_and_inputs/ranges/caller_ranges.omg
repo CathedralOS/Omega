@@ -548,6 +548,103 @@ machine origin_has_source_value(
     origin_kind == VREG_ORIGIN_ENTRY_PARAM || origin_kind == VREG_ORIGIN_INST_RESULT || origin_kind == VREG_ORIGIN_BLOCK_PARAM
 }
 
+machine no_join_site_input(
+) -> JoinSiteInput
+    reaches none {
+    JoinSiteInput {
+        has: false,
+        site: CallSite { machine_id: 0u64, operation_id: 0u64 },
+        range: caller_range_zero()
+    }
+}
+
+machine resolve_caller_vreg_range(
+    caller_machine: u64,
+    operation_id: u64,
+    formal: VirtualRegisterRow,
+    arg_source_value: u64,
+    arg_scalar_type: u64,
+    operand_vreg_id: u64,
+    vregs: @[VirtualRegisterRow],
+    orig_ranges: @[RegisterRangeEntry]
+) -> JoinSiteInput
+    reaches none {
+    let vreg_hit: OptIndex = find_vreg(vregs, caller_machine, operand_vreg_id, 0u64);
+    match !vreg_hit.found || vreg_hit.idx >= vregs.length {
+        true -> no_join_site_input(),
+        false -> {
+            let caller_vreg: VirtualRegisterRow = vregs[vreg_hit.idx];
+            let vreg_matches: bool8 = origin_has_source_value(caller_vreg.origin_kind) && caller_vreg.source_value == arg_source_value && arg_scalar_type == formal.scalar_type
+                && caller_vreg.scalar_type == formal.scalar_type && caller_vreg.class_id == formal.class_id;
+            match !vreg_matches {
+                true -> no_join_site_input(),
+                false -> {
+                    let caller_range: OptCallerRange = lookup_register_range(orig_ranges, caller_machine, caller_vreg.vreg_id, 0u64);
+                    match !caller_range.has {
+                        true -> no_join_site_input(),
+                        false ->
+                            JoinSiteInput {
+                                has: true,
+                                site: CallSite { machine_id: caller_machine, operation_id: operation_id },
+                                range: caller_range.range
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_direct_call_arg_range(
+    call_inst: SelectedCallInstRow,
+    formal: VirtualRegisterRow,
+    operation_id: u64,
+    arg: LegalizedScalarArgRow,
+    operands: @[SelectedOperandRow],
+    reg_env: @[|sci|::RegViewBinding],
+    vregs: @[VirtualRegisterRow],
+    orig_ranges: @[RegisterRangeEntry]
+) -> JoinSiteInput
+    reaches none {
+    let view: u64 = |sci|::fixed_register_view(reg_env, arg.register_id);
+    let placement_ok: bool8 = arg.is_scalar && arg.location_count == 1u64 && arg.is_register_location && arg.value_byte_offset == 0u64 && arg.location_byte_size == arg.shape_byte_size
+        && view != |sci|::NO_VIEW && view == formal.entry_fixed_view;
+    match placement_ok && call_inst.operands_start <= operands.length && call_inst.operands_len <= operands.length - call_inst.operands_start {
+        false -> no_join_site_input(),
+        true -> {
+            let op_hit: OptIndex = find_unique_reading_view_operand(
+                operands,
+                call_inst.operands_start,
+                call_inst.operands_len,
+                formal.entry_fixed_view,
+                0u64,
+                false,
+                0u64
+            );
+            match !op_hit.found || op_hit.idx >= operands.length {
+                true -> no_join_site_input(),
+                false -> {
+                    let operand: SelectedOperandRow = operands[op_hit.idx];
+                    match operand.access != OP_ACCESS_USE || operand.class_id != formal.class_id {
+                        true -> no_join_site_input(),
+                        false ->
+                            resolve_caller_vreg_range(
+                                call_inst.caller_machine,
+                                operation_id,
+                                formal,
+                                arg.source_value,
+                                arg.source_scalar_type,
+                                operand.vreg_id,
+                                vregs,
+                                orig_ranges
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `DirectCall::new` + `DirectCall::input` from `caller_ranges.rs`.
 machine evaluate_direct_call_for_formal(
     call_inst: SelectedCallInstRow,
@@ -562,114 +659,46 @@ machine evaluate_direct_call_for_formal(
     orig_ranges: @[RegisterRangeEntry]
 ) -> JoinSiteInput
     reaches none {
-    let no_input: JoinSiteInput = JoinSiteInput {
-        has: false,
-        site: CallSite { machine_id: 0u64, operation_id: 0u64 },
-        range: caller_range_zero()
-    };
     let contract_hit: OptIndex = find_unique_call_contract(call_contracts, call_inst.caller_machine, call_inst.instruction_id, 0u64, false, 0u64);
     match !contract_hit.found || contract_hit.idx >= call_contracts.length {
-        true -> no_input,
+        true -> no_join_site_input(),
         false -> {
             let contract: SelectedCallContractRow = call_contracts[contract_hit.idx];
-            match !contract.owner_is_operation {
-                true -> no_input,
+            let reached_hit: OptIndex = find_reached_site(reached, call_inst.caller_machine, contract.operation_id, 0u64);
+            match !contract.owner_is_operation || !reached_hit.found || reached_hit.idx >= reached.length {
+                true -> no_join_site_input(),
                 false -> {
-                    let reached_hit: OptIndex = find_reached_site(reached, call_inst.caller_machine, contract.operation_id, 0u64);
-                    match !reached_hit.found || reached_hit.idx >= reached.length {
-                        true -> no_input,
-                        false -> {
-                            let rrow: ReachedInvocationRow = reached[reached_hit.idx];
-                            let callee: u64 = call_inst.callee_machine;
-                            let site_matches: bool8 = rrow.target_is_declaration && rrow.target_machine == callee && rrow.selected_machine_count == 1u64
-                                && rrow.selected_machine_0 == callee && rrow.invocation_target_is_machine && rrow.invocation_target_machine == callee
-                                && contract.call_target_is_machine && contract.call_target_machine == callee && contract.call_origin_is_authored
-                                && contract.inline_path_len == 0u64;
-                            match site_matches && contract.args_len == rrow.scalar_args_len && contract.args_start <= call_args.length && contract.args_len <= call_args.length - contract.args_start
-                                    && rrow.scalar_args_start <= reached_scalars.length && rrow.scalar_args_len <= reached_scalars.length - rrow.scalar_args_start {
-                                false -> no_input,
-                                true ->
-                                    match !args_match_reached_scalars(
-                                            call_args,
-                                            contract.args_start,
-                                            reached_scalars,
-                                            rrow.scalar_args_start,
-                                            contract.args_len,
-                                            0u64
-                                        ) {
-                                        true -> no_input,
-                                        false -> {
-                                            let slot: u64 = formal.parameter_index;
-                                            match !formal.has_entry_fixed_view || slot >= contract.args_len {
-                                                true -> no_input,
-                                                false -> {
-                                                    let arg: LegalizedScalarArgRow = call_args[contract.args_start + slot];
-                                                    let view: u64 = |sci|::fixed_register_view(reg_env, arg.register_id);
-                                                    let placement_ok: bool8 = arg.is_scalar && arg.location_count == 1u64 && arg.is_register_location
-                                                        && arg.value_byte_offset == 0u64 && arg.location_byte_size == arg.shape_byte_size && view != |sci|::NO_VIEW
-                                                        && view == formal.entry_fixed_view;
-                                                    match placement_ok && call_inst.operands_start <= operands.length && call_inst.operands_len <= operands.length - call_inst.operands_start {
-                                                        false -> no_input,
-                                                        true -> {
-                                                            let op_hit: OptIndex = find_unique_reading_view_operand(
-                                                                operands,
-                                                                call_inst.operands_start,
-                                                                call_inst.operands_len,
-                                                                formal.entry_fixed_view,
-                                                                0u64,
-                                                                false,
-                                                                0u64
-                                                            );
-                                                            match !op_hit.found || op_hit.idx >= operands.length {
-                                                                true -> no_input,
-                                                                false -> {
-                                                                    let op: SelectedOperandRow = operands[op_hit.idx];
-                                                                    match op.access != OP_ACCESS_USE || op.class_id != formal.class_id {
-                                                                        true -> no_input,
-                                                                        false -> {
-                                                                            let vr_hit: OptIndex = find_vreg(vregs, call_inst.caller_machine, op.vreg_id, 0u64);
-                                                                            match !vr_hit.found || vr_hit.idx >= vregs.length {
-                                                                                true -> no_input,
-                                                                                false -> {
-                                                                                    let caller_vr: VirtualRegisterRow = vregs[vr_hit.idx];
-                                                                                    let vr_ok: bool8 = origin_has_source_value(caller_vr.origin_kind)
-                                                                                        && caller_vr.source_value == arg.source_value && arg.source_scalar_type == formal.scalar_type
-                                                                                        && caller_vr.scalar_type == formal.scalar_type && caller_vr.class_id == formal.class_id;
-                                                                                    match !vr_ok {
-                                                                                        true -> no_input,
-                                                                                        false -> {
-                                                                                            let rng: OptCallerRange = lookup_register_range(
-                                                                                                orig_ranges,
-                                                                                                call_inst.caller_machine,
-                                                                                                caller_vr.vreg_id,
-                                                                                                0u64
-                                                                                            );
-                                                                                            match !rng.has {
-                                                                                                true -> no_input,
-                                                                                                false ->
-                                                                                                    JoinSiteInput {
-                                                                                                        has: true,
-                                                                                                        site: CallSite {
-                                                                                                            machine_id: call_inst.caller_machine,
-                                                                                                            operation_id: contract.operation_id
-                                                                                                        },
-                                                                                                        range: rng.range
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                    let reached_row: ReachedInvocationRow = reached[reached_hit.idx];
+                    let callee: u64 = call_inst.callee_machine;
+                    let site_matches: bool8 = reached_row.target_is_declaration && reached_row.target_machine == callee && reached_row.selected_machine_count == 1u64
+                        && reached_row.selected_machine_0 == callee && reached_row.invocation_target_is_machine && reached_row.invocation_target_machine == callee
+                        && contract.call_target_is_machine && contract.call_target_machine == callee && contract.call_origin_is_authored && contract.inline_path_len == 0u64;
+                    match site_matches && contract.args_len == reached_row.scalar_args_len && contract.args_start <= call_args.length && contract.args_len <= call_args.length - contract.args_start
+                            && reached_row.scalar_args_start <= reached_scalars.length && reached_row.scalar_args_len <= reached_scalars.length - reached_row.scalar_args_start {
+                        false -> no_join_site_input(),
+                        true -> {
+                            let scalars_match: bool8 = args_match_reached_scalars(
+                                call_args,
+                                contract.args_start,
+                                reached_scalars,
+                                reached_row.scalar_args_start,
+                                contract.args_len,
+                                0u64
+                            );
+                            let slot: u64 = formal.parameter_index;
+                            match !scalars_match || !formal.has_entry_fixed_view || slot >= contract.args_len {
+                                true -> no_join_site_input(),
+                                false ->
+                                    resolve_direct_call_arg_range(
+                                        call_inst,
+                                        formal,
+                                        contract.operation_id,
+                                        call_args[contract.args_start + slot],
+                                        operands,
+                                        reg_env,
+                                        vregs,
+                                        orig_ranges
+                                    )
                             }
                         }
                     }
@@ -866,6 +895,78 @@ data PlanUpdatesResult [copy] {
     update_count: u64;
 }
 
+data RefinementStep [copy] {
+    ok: bool8;
+    has_update: bool8;
+    range: CallerRange;
+}
+
+machine plan_entry_refinement(
+    entry: RegisterRangeEntry,
+    reg_ranges: @[RegisterRangeEntry],
+    callee_contracts: @[CalleeContractRow],
+    call_insts: @[SelectedCallInstRow],
+    call_contracts: @[SelectedCallContractRow],
+    call_args: @[LegalizedScalarArgRow],
+    reached: @[ReachedInvocationRow],
+    reached_scalars: @[u64],
+    operands: @[SelectedOperandRow],
+    reg_env: @[|sci|::RegViewBinding],
+    vregs: @[VirtualRegisterRow],
+    site_scratch: @mutable [JoinSiteInput]
+) -> RefinementStep
+    reaches none {
+    let skip: RefinementStep = RefinementStep { ok: true, has_update: false, range: caller_range_zero() };
+    let fail: RefinementStep = RefinementStep { ok: false, has_update: false, range: caller_range_zero() };
+    let formal_hit: OptIndex = find_vreg(vregs, entry.machine_id, entry.vreg_id, 0u64);
+    match !entry.has_range || callee_requires_normalization(callee_contracts, entry.machine_id, 0u64) || !formal_hit.found || formal_hit.idx >= vregs.length {
+        true -> skip,
+        false -> {
+            let formal: VirtualRegisterRow = vregs[formal_hit.idx];
+            let expected: u64 = count_expected_sites(reached, entry.machine_id, 0u64, 0u64);
+            match formal.origin_kind != VREG_ORIGIN_ENTRY_PARAM || expected == 0u64 {
+                true -> skip,
+                false -> {
+                    let collected: CollectSitesResult = collect_sites_for_formal(
+                        entry.machine_id,
+                        formal,
+                        call_insts,
+                        call_contracts,
+                        call_args,
+                        reached,
+                        reached_scalars,
+                        operands,
+                        reg_env,
+                        vregs,
+                        reg_ranges,
+                        site_scratch,
+                        0u64,
+                        0u64
+                    );
+                    match !collected.ok {
+                        true -> fail,
+                        false -> {
+                            match collected.count > 1u64 {
+                                true -> sort_site_inputs(site_scratch, collected.count),
+                                false -> {}
+                            };
+                            let joined: OptCallerRange = join_caller_inputs(expected, @site_scratch[0u64..collected.count]);
+                            let narrowed: OptCallerRange = match joined.has {
+                                true -> caller_range_intersect(entry.range, joined.range),
+                                false -> caller_range_none()
+                            };
+                            match narrowed.has && !caller_range_eq(narrowed.range, entry.range) {
+                                false -> skip,
+                                true -> RefinementStep { ok: true, has_update: true, range: narrowed.range }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine plan_refinements_loop(
     reg_ranges: @[RegisterRangeEntry],
     callee_contracts: @[CalleeContractRow],
@@ -889,9 +990,23 @@ machine plan_refinements_loop(
     match idx >= reg_ranges.length {
         true -> PlanUpdatesResult { ok: true, update_count: update_count },
         false -> {
-            let entry: RegisterRangeEntry = reg_ranges[idx];
-            match !entry.has_range || callee_requires_normalization(callee_contracts, entry.machine_id, 0u64) {
-                true ->
+            let step: RefinementStep = plan_entry_refinement(
+                reg_ranges[idx],
+                reg_ranges,
+                callee_contracts,
+                call_insts,
+                call_contracts,
+                call_args,
+                reached,
+                reached_scalars,
+                operands,
+                reg_env,
+                vregs,
+                site_scratch
+            );
+            match {
+                !step.ok -> PlanUpdatesResult { ok: false, update_count: 0u64 },
+                !step.has_update ->
                     plan_refinements_loop(
                         reg_ranges,
                         callee_contracts,
@@ -908,124 +1023,25 @@ machine plan_refinements_loop(
                         idx + 1u64,
                         update_count
                     ),
-                false -> {
-                    let formal_hit: OptIndex = find_vreg(vregs, entry.machine_id, entry.vreg_id, 0u64);
-                    match !formal_hit.found || formal_hit.idx >= vregs.length {
-                        true ->
-                            plan_refinements_loop(
-                                reg_ranges,
-                                callee_contracts,
-                                call_insts,
-                                call_contracts,
-                                call_args,
-                                reached,
-                                reached_scalars,
-                                operands,
-                                reg_env,
-                                vregs,
-                                site_scratch,
-                                updates_scratch,
-                                idx + 1u64,
-                                update_count
-                            ),
-                        false -> {
-                            let formal: VirtualRegisterRow = vregs[formal_hit.idx];
-                            let expected: u64 = count_expected_sites(reached, entry.machine_id, 0u64, 0u64);
-                            match formal.origin_kind != VREG_ORIGIN_ENTRY_PARAM || expected == 0u64 {
-                                true ->
-                                    plan_refinements_loop(
-                                        reg_ranges,
-                                        callee_contracts,
-                                        call_insts,
-                                        call_contracts,
-                                        call_args,
-                                        reached,
-                                        reached_scalars,
-                                        operands,
-                                        reg_env,
-                                        vregs,
-                                        site_scratch,
-                                        updates_scratch,
-                                        idx + 1u64,
-                                        update_count
-                                    ),
-                                false -> {
-                                    let collected: CollectSitesResult = collect_sites_for_formal(
-                                        entry.machine_id,
-                                        formal,
-                                        call_insts,
-                                        call_contracts,
-                                        call_args,
-                                        reached,
-                                        reached_scalars,
-                                        operands,
-                                        reg_env,
-                                        vregs,
-                                        reg_ranges,
-                                        site_scratch,
-                                        0u64,
-                                        0u64
-                                    );
-                                    match !collected.ok {
-                                        true -> PlanUpdatesResult { ok: false, update_count: 0u64 },
-                                        false -> {
-                                            match collected.count > 1u64 {
-                                                true -> sort_site_inputs(site_scratch, collected.count),
-                                                false -> {}
-                                            };
-                                            let joined: OptCallerRange = join_caller_inputs(expected, @site_scratch[0u64..collected.count]);
-                                            let narrowed: OptCallerRange = match joined.has {
-                                                true -> caller_range_intersect(entry.range, joined.range),
-                                                false -> caller_range_none()
-                                            };
-                                            match narrowed.has && !caller_range_eq(narrowed.range, entry.range) {
-                                                false ->
-                                                    plan_refinements_loop(
-                                                        reg_ranges,
-                                                        callee_contracts,
-                                                        call_insts,
-                                                        call_contracts,
-                                                        call_args,
-                                                        reached,
-                                                        reached_scalars,
-                                                        operands,
-                                                        reg_env,
-                                                        vregs,
-                                                        site_scratch,
-                                                        updates_scratch,
-                                                        idx + 1u64,
-                                                        update_count
-                                                    ),
-                                                true ->
-                                                    match update_count >= updates_scratch.length {
-                                                        true -> PlanUpdatesResult { ok: false, update_count: 0u64 },
-                                                        false -> {
-                                                            updates_scratch[update_count] = RangeUpdate { entry_index: idx, range: narrowed.range };
-                                                            plan_refinements_loop(
-                                                                reg_ranges,
-                                                                callee_contracts,
-                                                                call_insts,
-                                                                call_contracts,
-                                                                call_args,
-                                                                reached,
-                                                                reached_scalars,
-                                                                operands,
-                                                                reg_env,
-                                                                vregs,
-                                                                site_scratch,
-                                                                updates_scratch,
-                                                                idx + 1u64,
-                                                                update_count + 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                update_count >= updates_scratch.length -> PlanUpdatesResult { ok: false, update_count: 0u64 },
+                _ -> {
+                    updates_scratch[update_count] = RangeUpdate { entry_index: idx, range: step.range };
+                    plan_refinements_loop(
+                        reg_ranges,
+                        callee_contracts,
+                        call_insts,
+                        call_contracts,
+                        call_args,
+                        reached,
+                        reached_scalars,
+                        operands,
+                        reg_env,
+                        vregs,
+                        site_scratch,
+                        updates_scratch,
+                        idx + 1u64,
+                        update_count + 1u64
+                    )
                 }
             }
         }
