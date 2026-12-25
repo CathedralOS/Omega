@@ -552,6 +552,21 @@ data ArgumentTypes [copy] {
     case Payload(receiver: u32, first: u64);
 }
 
+machine payload_type_compatible(
+    facts: @|lowered_types|::LoweredTypes,
+    expected: u32,
+    actual: u32
+) -> bool8 {
+    let expected_kind: u8 = |lowered_types|::type_kind(@facts.pool, expected);
+    let actual_kind: u8 = |lowered_types|::type_kind(@facts.pool, actual);
+    |lowered_types|::runtime_types_compatible(facts, expected, actual) || (expected_kind == |lowered_types|::TY_KIND_REFERENCE && actual_kind == |lowered_types|::TY_KIND_REFERENCE
+        && |lowered_types|::type_data_b(@facts.pool, expected) == |lowered_types|::type_data_b(@facts.pool, actual) && |lowered_types|::runtime_types_compatible(
+        facts,
+        |lowered_types|::type_data_a(@facts.pool, expected),
+        |lowered_types|::type_data_a(@facts.pool, actual)
+    ))
+}
+
 machine arguments_match(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -591,7 +606,7 @@ machine arguments_match(
                                     let field_id: u64 = field.symbol as u64;
                                     let declared: u32 = |lowered_types|::applied_field_type(facts, receiver, field.symbol);
                                     field_id > 0 && field_id <= facts.sym_types.length && field.type_id != |lowered_types|::TYPE_NONE && facts.sym_types[field_id - 1] == field.type_id
-                                        && |lowered_types|::runtime_types_compatible(facts, declared, actual)
+                                        && payload_type_compatible(facts, declared, actual)
                                 }
                             }
                         }

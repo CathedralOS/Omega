@@ -40,7 +40,7 @@ machine derived_from_loan(
                 peeled == 0u32 || (peeled as u64) > program.insts.length -> false,
                 _ -> {
                     let row: |lpir|::LoweredInst = program.insts[(peeled - 1u32) as u64];
-                    match row.op == |lpir|::OP_COLLECTION_WINDOW || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_FIELD_READ {
+                    match row.op == |lpir|::OP_COLLECTION_WINDOW || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_FIELD_READ || row.op == |lpir|::OP_CAST {
                         true -> derived_from_loan(program, row.arg_a, loan_inst, remaining - 1u64),
                         false -> false
                     }
@@ -423,7 +423,8 @@ machine check_derived_use(
         || (operation == |lpir|::OP_INDEX_READ && a_in && !b_in && |value_storage|::reference_free(program, @program.types, inst.type_id as u32))
         || (operation == |lpir|::OP_BYTE_WORD_READ && a_in && !b_in);
     let propagates: bool8 = !plain_read && ((operation == |lpir|::OP_FIELD_READ && a_in) || (operation == |lpir|::OP_INDEX_READ && a_in && !b_in)
-        || (operation == |lpir|::OP_BORROW && a_in) || (operation == |lpir|::OP_COLLECTION_WINDOW && a_in && !b_in && !imm_in));
+        || (operation == |lpir|::OP_BORROW && a_in) || (operation == |lpir|::OP_CAST && a_in) || (operation == |lpir|::OP_COLLECTION_WINDOW && a_in
+        && !b_in && !imm_in));
     let terminal_safe: bool8 = plain_read || (operation == |lpir|::OP_FIELD_WRITE && a_in && !b_in) || ((operation == |lpir|::OP_INDEX_WRITE || operation == |lpir|::OP_BYTE_WORD_WRITE)
         && a_in && !b_in && !imm_in) || ((operation == |lpir|::OP_COLLECTION_LENGTH || operation == |lpir|::OP_STORAGE_ADDRESS || operation == |lpir|::OP_STORAGE_ALIGNMENT
         || operation == |lpir|::OP_BYTE_PREDICATE) && a_in);
