@@ -182,7 +182,7 @@ public machine receiver_is_clean(
 public machine establishes(
     machine_idx: u32,
     program: @|ir|::LoweredProgram,
-    pool: @|types|::TypePool,
+    facts: @|types|::LoweredTypes,
     workspace: @|flow|::MachineCheckWorkspace,
     block_local_slot: u64,
     inst: |ir|::LoweredInst,
@@ -191,7 +191,7 @@ public machine establishes(
     bits: @[u64],
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8 {
-    let owner: u32 = |types|::type_data_a(pool, inst.type_id as u32);
+    let owner: u32 = |types|::type_data_a(@facts.pool, inst.type_id as u32);
     transition {
         program.field_bound_count == 0 -> true,
         program.field_bound_count > program.field_bounds.length -> false,
@@ -199,7 +199,7 @@ public machine establishes(
             satisfies_all_indexed(
                 machine_idx,
                 program,
-                pool,
+                facts,
                 workspace,
                 block_local_slot,
                 inst,
@@ -216,7 +216,7 @@ public machine establishes(
             satisfies_all(
                 machine_idx,
                 program,
-                pool,
+                facts,
                 workspace,
                 block_local_slot,
                 inst,
@@ -233,7 +233,7 @@ public machine establishes(
     machine satisfies_all_indexed(
         machine_idx: u32,
         program: @|ir|::LoweredProgram,
-        pool: @|types|::TypePool,
+        facts: @|types|::LoweredTypes,
         workspace: @|flow|::MachineCheckWorkspace,
         block_local_slot: u64,
         inst: |ir|::LoweredInst,
@@ -255,7 +255,7 @@ public machine establishes(
                 transition bound.owner == owner && !establishes_path(
                         machine_idx,
                         program,
-                        pool,
+                        facts,
                         workspace,
                         block_local_slot,
                         inst,
@@ -272,7 +272,7 @@ public machine establishes(
                         satisfies_all_indexed(
                             machine_idx,
                             program,
-                            pool,
+                            facts,
                             workspace,
                             block_local_slot,
                             inst,
@@ -293,7 +293,7 @@ public machine establishes(
     machine satisfies_all(
         machine_idx: u32,
         program: @|ir|::LoweredProgram,
-        pool: @|types|::TypePool,
+        facts: @|types|::LoweredTypes,
         workspace: @|flow|::MachineCheckWorkspace,
         block_local_slot: u64,
         inst: |ir|::LoweredInst,
@@ -314,7 +314,7 @@ public machine establishes(
                 transition bound.owner == owner && !establishes_path(
                         machine_idx,
                         program,
-                        pool,
+                        facts,
                         workspace,
                         block_local_slot,
                         inst,
@@ -328,7 +328,7 @@ public machine establishes(
                     ) {
                     true -> false,
                     false ->
-                        satisfies_all(machine_idx, program, pool, workspace, block_local_slot, inst, id, owner, masks, bits, inst_base, verdict, remaining - 1)
+                        satisfies_all(machine_idx, program, facts, workspace, block_local_slot, inst, id, owner, masks, bits, inst_base, verdict, remaining - 1)
                 }
             }
         }
@@ -340,7 +340,7 @@ public machine establishes(
 machine establishes_path(
     machine_idx: u32,
     program: @|ir|::LoweredProgram,
-    pool: @|types|::TypePool,
+    facts: @|types|::LoweredTypes,
     workspace: @|flow|::MachineCheckWorkspace,
     block_local_slot: u64,
     inst: |ir|::LoweredInst,
@@ -353,6 +353,7 @@ machine establishes_path(
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8
     terminates by depth {
+    let pool: @|types|::TypePool = @facts.pool;
     let kind: u8 = |types|::type_kind(pool, inst.type_id as u32);
     let owner: u32 = |types|::type_data_a(pool, inst.type_id as u32);
     transition {
@@ -365,8 +366,8 @@ machine establishes_path(
                     let predicate: |ir|::ScalarGuard = program.guards[index - 1].predicate;
                     match predicate {
                         |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-                            let left: u32 = argument(program, owner, inst, (first.field as u64) -| 1);
-                            let right: u32 = argument(program, owner, inst, (second.field as u64) -| 1);
+                            let left: u32 = argument(program, pool, owner, inst, (first.field as u64) -| 1);
+                            let right: u32 = argument(program, pool, owner, inst, (second.field as u64) -| 1);
                             first.field != 0 && second.field != 0 && left != 0 && right != 0 && left < id && right < id && (|guards|::within(
                                 verdict,
                                 left,
@@ -374,8 +375,8 @@ machine establishes_path(
                             ) || |guards|::within(verdict, right, second_max))
                         },
                         |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } -> {
-                            let left: u32 = argument(program, owner, inst, (base.field as u64) -| 1);
-                            let right: u32 = argument(program, owner, inst, (length.field as u64) -| 1);
+                            let left: u32 = argument(program, pool, owner, inst, (base.field as u64) -| 1);
+                            let right: u32 = argument(program, pool, owner, inst, (length.field as u64) -| 1);
                             base.field != 0 && length.field != 0 && left != 0 && right != 0 && left < id && right < id && (|guards|::no_wrap_by_entry_or_range(
                                 program,
                                 verdict,
@@ -401,12 +402,12 @@ machine establishes_path(
             false,
         inst.op != |ir|::OP_STRUCT_INIT || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> false,
         _ -> {
-            let value: u32 = argument(program, owner, inst, bound.offsets[depth - 1] as u64);
+            let value: u32 = argument(program, pool, owner, inst, bound.offsets[depth - 1] as u64);
             let operand: u64 = value as u64;
             transition {
                 operand == 0 || operand > program.insts.length || value >= id -> false,
                 bound.equal_field != 0 -> {
-                    let sibling: u32 = argument(program, owner, inst, bound.equal_field -| 1);
+                    let sibling: u32 = argument(program, pool, owner, inst, bound.equal_field -| 1);
                     sibling_relation(bound) && sibling < id && equal_values(program, pool, value, sibling, verdict)
                 },
                 bound.ordered_field != 0 -> ordered_relation_holds(program, pool, workspace, block_local_slot, owner, inst, id, value, bound, verdict),
@@ -416,7 +417,7 @@ machine establishes_path(
                     establishes_path(
                         machine_idx,
                         program,
-                        pool,
+                        facts,
                         workspace,
                         block_local_slot,
                         program.insts[operand - 1],
@@ -434,6 +435,7 @@ machine establishes_path(
 
     machine argument(
         program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
         owner: u32,
         inst: |ir|::LoweredInst,
         offset: u64
@@ -450,7 +452,7 @@ machine establishes_path(
                         let slot: u64 = (value as u64) -| 1;
                         transition {
                             value == 0 || slot >= program.insts.length -> 0,
-                            program.insts[slot].type_id != program.fields[field].type_id -> 0,
+                            !|types|::types_compatible(pool, program.fields[field].type_id, program.insts[slot].type_id as u32) -> 0,
                             _ -> value
                         }
                     }
@@ -465,6 +467,8 @@ public machine write(
     block: u32,
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    branches_slice: @[|branches|::Branch],
+    doms: @|flow|::Dominators,
     store: |ir|::LoweredInst,
     id: u32,
     pending: @mutable Pending,
@@ -476,7 +480,7 @@ public machine write(
     requires id > 0 && (id as u64) <= |ir|::MAX_LOWERED_INSTS {
     transition program.field_bound_count > 0 && |checks|::is_ok(verdict) {
         true -> {
-            let valid: bool8 = restored(program, @facts.pool, store, 0, masks, bits, inst_base, verdict, 0) || restored_case(
+            let valid: bool8 = restored(program, @facts.pool, branches_slice, doms, store, 0, masks, bits, inst_base, verdict, 0) || restored_case(
                 program,
                 facts,
                 block,
@@ -499,7 +503,19 @@ public machine write(
                         false -> {
                             transition (!valid && index == count && count < pending.stores.length) {
                                 true -> {
-                                    let partner: u64 = repaired_partner(program, @facts.pool, pending, store, id, masks, bits, inst_base, verdict);
+                                    let partner: u64 = repaired_partner(
+                                        program,
+                                        @facts.pool,
+                                        branches_slice,
+                                        doms,
+                                        pending,
+                                        store,
+                                        id,
+                                        masks,
+                                        bits,
+                                        inst_base,
+                                        verdict
+                                    );
                                     transition partner < count {
                                         true -> {
                                             pending.stores[partner] = pending.stores[count - 1];
@@ -563,9 +579,12 @@ machine same_place(
         _ -> {
             let first_value: |ir|::LoweredInst = program.insts[left - 1];
             let second_value: |ir|::LoweredInst = program.insts[right - 1];
+            let both_local: bool8 = (first_value.op == |ir|::OP_LOAD_LOCAL || first_value.op == |ir|::OP_PARAM) && (second_value.op == |ir|::OP_LOAD_LOCAL
+                || second_value.op == |ir|::OP_PARAM);
             transition {
-                first_value.op != second_value.op || first_value.type_id != second_value.type_id -> false,
-                first_value.op == |ir|::OP_LOAD_LOCAL -> first_value.arg_a != 0 && first_value.arg_a == second_value.arg_a,
+                first_value.type_id != second_value.type_id -> false,
+                both_local -> first_value.arg_a != 0 && first_value.arg_a == second_value.arg_a,
+                first_value.op != second_value.op -> false,
                 remaining > 0 && first_value.op == |ir|::OP_FIELD_READ && first_value.arg_b == second_value.arg_b && first_value.arg_a < first && second_value.arg_a < second ->
                     same_place(program, first_value.arg_a, second_value.arg_a, remaining - 1),
                 _ -> false
@@ -579,6 +598,8 @@ machine same_place(
 machine repaired_partner(
     program: @|ir|::LoweredProgram,
     pool: @|types|::TypePool,
+    branches_slice: @[|branches|::Branch],
+    doms: @|flow|::Dominators,
     pending: @Pending,
     store: |ir|::LoweredInst,
     id: u32,
@@ -599,8 +620,8 @@ machine repaired_partner(
                     let partner: u64 = find_store(program, pending, prior, 0);
                     transition {
                         partner >= count || (pending.stores[partner] as u64) != previous -> count,
-                        !restored(program, pool, store, previous, masks, bits, inst_base, verdict, 0) -> count,
-                        !restored(program, pool, prior, id as u64, masks, bits, inst_base, verdict, 0) -> count,
+                        !restored(program, pool, branches_slice, doms, store, previous, masks, bits, inst_base, verdict, 0) -> count,
+                        !restored(program, pool, branches_slice, doms, prior, id as u64, masks, bits, inst_base, verdict, 0) -> count,
                         _ -> partner
                     }
                 }
@@ -746,7 +767,7 @@ machine ordered_branch_proves(
                         || right.op == |ir|::OP_GE));
                     let r_le: bool8 = (yes && (right.op == |ir|::OP_GE || right.op == |ir|::OP_GT || right.op == |ir|::OP_EQ)) || (!yes && (right.op == |ir|::OP_LT
                         || right.op == |ir|::OP_LE));
-                    (l_le && same_ord_val(program, right.left_value, lhs_val) && matches_ord_rhs(
+                    let direct: bool8 = (l_le && same_ord_val(program, right.left_value, lhs_val) && matches_ord_rhs(
                         program,
                         right.right_value,
                         rhs_val,
@@ -760,7 +781,20 @@ machine ordered_branch_proves(
                         rhs_mid,
                         rhs_child_off,
                         use_nested
-                    ))
+                    ));
+                    match direct {
+                        true -> true,
+                        false ->
+                            match (yes && right.op == |ir|::OP_LOG_AND) || (!yes && right.op == |ir|::OP_LOG_OR) {
+                                false -> false,
+                                true -> {
+                                    mutable ord_work: [u32; 16];
+                                    ord_work[0] = right.left_value;
+                                    ord_work[1] = right.right_value;
+                                    drain_ord_branch(program, @mutable ord_work, 2u64, 32u64, yes, lhs_val, rhs_val, rhs_mid, rhs_child_off, use_nested)
+                                }
+                            }
+                    }
                 }
             };
             transition hit {
@@ -770,16 +804,97 @@ machine ordered_branch_proves(
         }
     }
 
+    machine peel_ord_ref(
+        program: @|ir|::LoweredProgram,
+        val: u32,
+        depth: u64
+    ) -> u32
+        terminates by depth {
+        let slot: u64 = (val as u64) -| 1u64;
+        transition depth == 0u64 || val == 0u32 || slot >= program.insts.length {
+            true -> val,
+            false -> {
+                let row: |ir|::LoweredInst = program.insts[slot];
+                match row.op == |ir|::OP_BORROW || row.op == |ir|::OP_DEREF {
+                    true -> peel_ord_ref(program, row.arg_a, depth - 1u64),
+                    false -> val
+                }
+            }
+        }
+    }
+
     machine same_ord_val(
         program: @|ir|::LoweredProgram,
         left: u32,
         right: u32
     ) -> bool8 {
-        let pa: u32 = |branches|::unique_immutable_init(program, left);
-        let pb: u32 = |branches|::unique_immutable_init(program, right);
-        let la: u32 = |branches|::stable_local(program, left);
-        let lb: u32 = |branches|::stable_local(program, right);
-        left != 0u32 && right != 0u32 && (left == right || (pa != 0u32 && pa == pb) || (la != 0u32 && la == lb))
+        let al: u32 = peel_ord_ref(program, left, 4u64);
+        let ar: u32 = peel_ord_ref(program, right, 4u64);
+        let pa: u32 = |branches|::unique_immutable_init(program, al);
+        let pb: u32 = |branches|::unique_immutable_init(program, ar);
+        let la: u32 = |branches|::stable_local(program, al);
+        let lb: u32 = |branches|::stable_local(program, ar);
+        let raw_la: u32 = |branches|::loaded_local(program, al);
+        let raw_lb: u32 = |branches|::loaded_local(program, ar);
+        al != 0u32 && ar != 0u32 && (al == ar || (pa != 0u32 && pa == pb) || (la != 0u32 && la == lb) || (raw_la != 0u32 && raw_la == raw_lb))
+    }
+
+    machine drain_ord_branch(
+        program: @|ir|::LoweredProgram,
+        work: @mutable [u32; 16],
+        count: u64,
+        fuel: u64,
+        yes: bool8,
+        lhs_val: u32,
+        rhs_val: u32,
+        rhs_mid: u32,
+        rhs_child_off: u64,
+        use_nested: bool8
+    ) -> bool8
+        requires count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let next_count: u64 = count - 1u64;
+                let raw: u32 = |branches|::unique_immutable_init(program, work[next_count]);
+                let rid: u64 = (raw as u64) -| 1u64;
+                transition raw == 0u32 || rid >= program.insts.length {
+                    true -> drain_ord_branch(program, work, next_count, fuel - 1u64, yes, lhs_val, rhs_val, rhs_mid, rhs_child_off, use_nested),
+                    false -> {
+                        let row: |ir|::LoweredInst = program.insts[rid];
+                        let l_le: bool8 = (yes && (row.op == |ir|::OP_LE || row.op == |ir|::OP_LT || row.op == |ir|::OP_EQ)) || (!yes && (row.op == |ir|::OP_GT
+                            || row.op == |ir|::OP_GE));
+                        let r_le: bool8 = (yes && (row.op == |ir|::OP_GE || row.op == |ir|::OP_GT || row.op == |ir|::OP_EQ)) || (!yes && (row.op == |ir|::OP_LT
+                            || row.op == |ir|::OP_LE));
+                        let ok: bool8 = (l_le && same_ord_val(program, row.arg_a, lhs_val) && matches_ord_rhs(
+                            program,
+                            row.arg_b,
+                            rhs_val,
+                            rhs_mid,
+                            rhs_child_off,
+                            use_nested
+                        )) || (r_le && same_ord_val(program, row.arg_b, lhs_val) && matches_ord_rhs(
+                            program,
+                            row.arg_a,
+                            rhs_val,
+                            rhs_mid,
+                            rhs_child_off,
+                            use_nested
+                        ));
+                        transition {
+                            ok -> true,
+                            ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                work[next_count] = row.arg_a;
+                                work[next_count + 1u64] = row.arg_b;
+                                drain_ord_branch(program, work, next_count + 2u64, fuel - 1u64, yes, lhs_val, rhs_val, rhs_mid, rhs_child_off, use_nested)
+                            },
+                            _ -> drain_ord_branch(program, work, next_count, fuel - 1u64, yes, lhs_val, rhs_val, rhs_mid, rhs_child_off, use_nested)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine matches_ord_rhs(
@@ -1033,7 +1148,7 @@ machine ordered_from_source_record(
             true -> false,
             false -> {
                 let id_row: |ir|::ResultFieldIdentity = program.result_field_identities[index];
-                let ok: bool8 = match id_row.owner == callee_slot && !id_row.result_is_length && id_row.source_has_field && (id_row.position as u64) == child_off +| 1u64
+                let ok: bool8 = match id_row.owner == callee_slot && !id_row.result_is_length && id_row.source_has_field && (id_row.position as u64) == child_off
                         && child_off < 65535u64 && (id_row.source_position as u64) == child_off {
                     false -> false,
                     true -> {
@@ -1057,6 +1172,8 @@ machine ordered_from_source_record(
 machine ordered_pair(
     program: @|ir|::LoweredProgram,
     pool: @|types|::TypePool,
+    branches_slice: @[|branches|::Branch],
+    doms: @|flow|::Dominators,
     bound: |ir|::FieldBound,
     store: |ir|::LoweredInst,
     partner: u64,
@@ -1066,35 +1183,384 @@ machine ordered_pair(
     let child_raw: u64 = (bound.ordered_field >> 16u64) & 65535u64;
     let first: u64 = bound.offsets[0] as u64;
     let second: u64 = root_raw -| 1u64;
+    let child_off: u64 = child_raw -| 1u64;
     transition !ordered_relation(bound) {
         true -> false,
         false -> {
-            let zero_write: bool8 = partner == 0u64 && child_raw == 0u64 && store.imm_u64 == first && zero_le_unsigned_field(
+            let zero_d1: bool8 = child_raw == 0u64 && store.imm_u64 == first && zero_le_unsigned_field(program, pool, bound.owner, second, store.arg_b, verdict);
+            let zero_d2: bool8 = child_raw != 0u64 && store.imm_u64 == first && zero_le_unsigned_nested_field(
                 program,
                 pool,
                 bound.owner,
                 second,
+                child_off,
                 store.arg_b,
                 verdict
             );
-            transition zero_write {
+            let branch_d1_single: bool8 = child_raw == 0u64 && ((store.imm_u64 == first && (branch_val_le_field_of_place(
+                program,
+                branches_slice,
+                doms,
+                store.arg_b,
+                store.arg_a,
+                first,
+                0u64,
+                false,
+                true,
+                0u64
+            ) || branch_val_le_field_of_place(program, branches_slice, doms, store.arg_b, store.arg_a, second, 0u64, false, true, 0u64))) || (store.imm_u64 == second
+                && (branch_val_le_field_of_place(program, branches_slice, doms, store.arg_b, store.arg_a, second, 0u64, false, false, 0u64) || branch_val_le_field_of_place(
+                program,
+                branches_slice,
+                doms,
+                store.arg_b,
+                store.arg_a,
+                first,
+                0u64,
+                false,
+                false,
+                0u64
+            ))));
+            let branch_d2_single: bool8 = child_raw != 0u64 && store.imm_u64 == first && (branch_val_le_field_of_place(
+                program,
+                branches_slice,
+                doms,
+                store.arg_b,
+                store.arg_a,
+                second,
+                child_off,
+                true,
+                true,
+                0u64
+            ) || branch_val_le_field_of_place(program, branches_slice, doms, store.arg_b, store.arg_a, first, 0u64, false, true, 0u64));
+            transition zero_d1 || zero_d2 || branch_d1_single || branch_d2_single {
                 true -> true,
                 false ->
                     partner != 0u64 && partner <= program.insts.length && child_raw == 0u64 && program.insts[partner - 1u64].op == |ir|::OP_FIELD_WRITE
                         && same_place(program, store.arg_a, program.insts[partner - 1u64].arg_a, |ir|::MAX_LOWERED_INSTS) && ((store.imm_u64 == first
-                        && program.insts[partner - 1u64].imm_u64 == second && ordered_values(
+                        && program.insts[partner - 1u64].imm_u64 == second && (ordered_values(
                         program,
                         pool,
                         store.arg_b as u64,
                         program.insts[partner - 1u64].arg_b as u64,
                         verdict
-                    )) || (store.imm_u64 == second && program.insts[partner - 1u64].imm_u64 == first && ordered_values(
+                    ) || branch_pair_le(program, branches_slice, doms, store.arg_b, program.insts[partner - 1u64].arg_b, 0u64))) || (store.imm_u64 == second
+                        && program.insts[partner - 1u64].imm_u64 == first && (ordered_values(
                         program,
                         pool,
                         program.insts[partner - 1u64].arg_b as u64,
                         store.arg_b as u64,
                         verdict
-                    )))
+                    ) || branch_pair_le(program, branches_slice, doms, program.insts[partner - 1u64].arg_b, store.arg_b, 0u64))))
+            }
+        }
+    }
+
+    machine zero_le_unsigned_nested_field(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        outer_off: u64,
+        inner_off: u64,
+        val_id: u32,
+        verdict: @|checks|::CheckedProgramVerdict
+    ) -> bool8 {
+        let vslot: u64 = (val_id as u64) -| 1u64;
+        let is_zero: bool8 = val_id != 0u32 && vslot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vslot) && |checks|::value_range_at(
+            verdict,
+            vslot
+        ).known && |checks|::value_range_at(verdict, vslot).minimum >= 0i128 && |checks|::value_range_at(verdict, vslot).maximum <= 0i128;
+        transition !is_zero || owner == 0u32 {
+            true -> false,
+            false ->
+                match |ir|::record_for(program, owner) {
+                    |ir|::SourceRecord::Fields { first, count } -> {
+                        let fidx: u64 = (first as u64) +| outer_off;
+                        match outer_off < (count as u64) && fidx < program.field_count && fidx < program.fields.length {
+                            false -> false,
+                            true -> {
+                                let mid_ty: u32 = program.fields[fidx].type_id;
+                                let mid_kind: u8 = |types|::type_kind(pool, mid_ty);
+                                let mid_owner: u32 = match mid_kind == |types|::TY_KIND_DATA || mid_kind == |types|::TY_KIND_GENERIC_INSTANCE {
+                                    true -> |types|::type_data_a(pool, mid_ty),
+                                    false -> 0u32
+                                };
+                                match mid_owner != 0u32 {
+                                    false -> false,
+                                    true -> zero_le_unsigned_field(program, pool, mid_owner, inner_off, val_id, verdict)
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+
+    machine same_pair_val(
+        program: @|ir|::LoweredProgram,
+        left: u32,
+        right: u32
+    ) -> bool8 {
+        let pa: u32 = |branches|::unique_immutable_init(program, left);
+        let pb: u32 = |branches|::unique_immutable_init(program, right);
+        let la: u32 = |branches|::stable_local(program, left);
+        let lb: u32 = |branches|::stable_local(program, right);
+        left != 0u32 && right != 0u32 && (left == right || (pa != 0u32 && pa == pb) || (la != 0u32 && la == lb))
+    }
+
+    machine branch_pair_le(
+        program: @|ir|::LoweredProgram,
+        branches_slice: @[|branches|::Branch],
+        doms: @|flow|::Dominators,
+        lhs_val: u32,
+        rhs_val: u32,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches_slice.length
+        terminates by branches_slice.length - slot {
+        transition slot >= branches_slice.length || (slot >= doms.positive.limit && slot >= doms.negative.limit) {
+            true -> false,
+            false -> {
+                let yes: bool8 = |branches|::has_block(@doms.positive, slot);
+                let no: bool8 = |branches|::has_block(@doms.negative, slot);
+                let hit: bool8 = match yes != no {
+                    false -> false,
+                    true -> {
+                        let br: |branches|::Branch = branches_slice[slot];
+                        match cmp_pair(program, br.op, br.left_value, br.right_value, yes, lhs_val, rhs_val) {
+                            true -> true,
+                            false ->
+                                match (yes && br.op == |ir|::OP_LOG_AND) || (!yes && br.op == |ir|::OP_LOG_OR) {
+                                    false -> false,
+                                    true -> {
+                                        mutable work: [u32; 16];
+                                        work[0] = br.left_value;
+                                        work[1] = br.right_value;
+                                        drain_pair(program, @mutable work, 2u64, 32u64, yes, lhs_val, rhs_val)
+                                    }
+                                }
+                        }
+                    }
+                };
+                transition hit {
+                    true -> true,
+                    false -> branch_pair_le(program, branches_slice, doms, lhs_val, rhs_val, slot + 1u64)
+                }
+            }
+        }
+
+        machine cmp_pair(
+            program: @|ir|::LoweredProgram,
+            op: u8,
+            left_v: u32,
+            right_v: u32,
+            yes: bool8,
+            lhs_val: u32,
+            rhs_val: u32
+        ) -> bool8 {
+            let l_le_r: bool8 = (yes && (op == |ir|::OP_LE || op == |ir|::OP_LT || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+            let r_le_l: bool8 = (yes && (op == |ir|::OP_GE || op == |ir|::OP_GT || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+            (l_le_r && same_pair_val(program, left_v, lhs_val) && same_pair_val(program, right_v, rhs_val)) || (r_le_l && same_pair_val(
+                program,
+                right_v,
+                lhs_val
+            ) && same_pair_val(program, left_v, rhs_val))
+        }
+
+        machine drain_pair(
+            program: @|ir|::LoweredProgram,
+            work: @mutable [u32; 16],
+            count: u64,
+            fuel: u64,
+            yes: bool8,
+            lhs_val: u32,
+            rhs_val: u32
+        ) -> bool8
+            requires count <= 16u64
+            terminates by fuel {
+            transition count == 0u64 || fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let next_count: u64 = count - 1u64;
+                    let raw: u32 = |branches|::unique_immutable_init(program, work[next_count]);
+                    let rid: u64 = (raw as u64) -| 1u64;
+                    transition raw == 0u32 || rid >= program.insts.length {
+                        true -> drain_pair(program, work, next_count, fuel - 1u64, yes, lhs_val, rhs_val),
+                        false -> {
+                            let row: |ir|::LoweredInst = program.insts[rid];
+                            transition {
+                                cmp_pair(program, row.op, row.arg_a, row.arg_b, yes, lhs_val, rhs_val) -> true,
+                                ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                    work[next_count] = row.arg_a;
+                                    work[next_count + 1u64] = row.arg_b;
+                                    drain_pair(program, work, next_count + 2u64, fuel - 1u64, yes, lhs_val, rhs_val)
+                                },
+                                _ -> drain_pair(program, work, next_count, fuel - 1u64, yes, lhs_val, rhs_val)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Check dominating branches (unpacking `&&` / `!||`) for `val <= place.f1(.f2)`
+    // (when `val_on_left == true`) or `place.f1(.f2) <= val` (`val_on_left == false`).
+    machine branch_val_le_field_of_place(
+        program: @|ir|::LoweredProgram,
+        branches_slice: @[|branches|::Branch],
+        doms: @|flow|::Dominators,
+        val_id: u32,
+        place_id: u32,
+        outer_off: u64,
+        inner_off: u64,
+        is_nested: bool8,
+        val_on_left: bool8,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches_slice.length
+        terminates by branches_slice.length - slot {
+        transition slot >= branches_slice.length || (slot >= doms.positive.limit && slot >= doms.negative.limit) {
+            true -> false,
+            false -> {
+                let yes: bool8 = |branches|::has_block(@doms.positive, slot);
+                let no: bool8 = |branches|::has_block(@doms.negative, slot);
+                let hit: bool8 = match yes != no {
+                    false -> false,
+                    true -> {
+                        let br: |branches|::Branch = branches_slice[slot];
+                        match cmp_matches(program, br.op, br.left_value, br.right_value, yes, val_id, place_id, outer_off, inner_off, is_nested, val_on_left) {
+                            true -> true,
+                            false ->
+                                match (yes && br.op == |ir|::OP_LOG_AND) || (!yes && br.op == |ir|::OP_LOG_OR) {
+                                    false -> false,
+                                    true -> {
+                                        mutable work: [u32; 16];
+                                        work[0] = br.left_value;
+                                        work[1] = br.right_value;
+                                        drain_work(program, @mutable work, 2u64, 32u64, yes, val_id, place_id, outer_off, inner_off, is_nested, val_on_left)
+                                    }
+                                }
+                        }
+                    }
+                };
+                transition hit {
+                    true -> true,
+                    false ->
+                        branch_val_le_field_of_place(program, branches_slice, doms, val_id, place_id, outer_off, inner_off, is_nested, val_on_left, slot + 1u64)
+                }
+            }
+        }
+
+        machine matches_place_field(
+            program: @|ir|::LoweredProgram,
+            cand: u32,
+            place_id: u32,
+            outer_off: u64,
+            inner_off: u64,
+            is_nested: bool8
+        ) -> bool8 {
+            let unw: u32 = |branches|::unique_immutable_init(program, cand);
+            let slot_id: u64 = (unw as u64) -| 1u64;
+            transition unw == 0u32 || slot_id >= program.insts.length {
+                true -> false,
+                false -> {
+                    let row: |ir|::LoweredInst = program.insts[slot_id];
+                    match is_nested {
+                        false ->
+                            row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && (row.arg_b as u64) == outer_off && same_place(
+                                program,
+                                row.arg_a,
+                                place_id,
+                                |ir|::MAX_LOWERED_INSTS
+                            ),
+                        true -> {
+                            let mid_unw: u32 = |branches|::unique_immutable_init(program, row.arg_a);
+                            let mid_slot: u64 = (mid_unw as u64) -| 1u64;
+                            row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && (row.arg_b as u64) == inner_off && mid_unw != 0u32 && mid_slot < program.insts.length
+                                && program.insts[mid_slot].op == |ir|::OP_FIELD_READ && program.insts[mid_slot].imm_u64 == 0u64 && (program.insts[mid_slot].arg_b as u64) == outer_off
+                                && same_place(program, program.insts[mid_slot].arg_a, place_id, |ir|::MAX_LOWERED_INSTS)
+                        }
+                    }
+                }
+            }
+        }
+
+        machine cmp_matches(
+            program: @|ir|::LoweredProgram,
+            op: u8,
+            left_v: u32,
+            right_v: u32,
+            yes: bool8,
+            val_id: u32,
+            place_id: u32,
+            outer_off: u64,
+            inner_off: u64,
+            is_nested: bool8,
+            val_on_left: bool8
+        ) -> bool8 {
+            let l_le_r: bool8 = (yes && (op == |ir|::OP_LE || op == |ir|::OP_LT || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+            let r_le_l: bool8 = (yes && (op == |ir|::OP_GE || op == |ir|::OP_GT || op == |ir|::OP_EQ)) || (!yes && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+            match val_on_left {
+                true ->
+                    (l_le_r && same_pair_val(program, left_v, val_id) && matches_place_field(program, right_v, place_id, outer_off, inner_off, is_nested))
+                        || (r_le_l && same_pair_val(program, right_v, val_id) && matches_place_field(program, left_v, place_id, outer_off, inner_off, is_nested)),
+                false ->
+                    (l_le_r && matches_place_field(program, left_v, place_id, outer_off, inner_off, is_nested) && same_pair_val(program, right_v, val_id))
+                        || (r_le_l && matches_place_field(program, right_v, place_id, outer_off, inner_off, is_nested) && same_pair_val(program, left_v, val_id))
+            }
+        }
+
+        machine drain_work(
+            program: @|ir|::LoweredProgram,
+            work: @mutable [u32; 16],
+            count: u64,
+            fuel: u64,
+            yes: bool8,
+            val_id: u32,
+            place_id: u32,
+            outer_off: u64,
+            inner_off: u64,
+            is_nested: bool8,
+            val_on_left: bool8
+        ) -> bool8
+            requires count <= 16u64
+            terminates by fuel {
+            transition count == 0u64 || fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let next_count: u64 = count - 1u64;
+                    let raw: u32 = |branches|::unique_immutable_init(program, work[next_count]);
+                    let rid: u64 = (raw as u64) -| 1u64;
+                    transition raw == 0u32 || rid >= program.insts.length {
+                        true -> drain_work(program, work, next_count, fuel - 1u64, yes, val_id, place_id, outer_off, inner_off, is_nested, val_on_left),
+                        false -> {
+                            let row: |ir|::LoweredInst = program.insts[rid];
+                            transition {
+                                cmp_matches(program, row.op, row.arg_a, row.arg_b, yes, val_id, place_id, outer_off, inner_off, is_nested, val_on_left) -> true,
+                                ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                    work[next_count] = row.arg_a;
+                                    work[next_count + 1u64] = row.arg_b;
+                                    drain_work(
+                                        program,
+                                        work,
+                                        next_count + 2u64,
+                                        fuel - 1u64,
+                                        yes,
+                                        val_id,
+                                        place_id,
+                                        outer_off,
+                                        inner_off,
+                                        is_nested,
+                                        val_on_left
+                                    )
+                                },
+                                _ -> drain_work(program, work, next_count, fuel - 1u64, yes, val_id, place_id, outer_off, inner_off, is_nested, val_on_left)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1132,6 +1598,8 @@ machine ordered_pair(
 machine restored(
     program: @|ir|::LoweredProgram,
     pool: @|types|::TypePool,
+    branches_slice: @[|branches|::Branch],
+    doms: @|flow|::Dominators,
     store: |ir|::LoweredInst,
     partner: u64,
     masks: @[u64],
@@ -1150,13 +1618,13 @@ machine restored(
             let valid: bool8 = match {
                 !affected(program, pool, store, bound, store.arg_a as u64, 1) -> true,
                 bound.equal_field != 0 -> equal_pair(program, pool, bound, store, partner, verdict),
-                bound.ordered_field != 0 -> ordered_pair(program, pool, bound, store, partner, verdict),
+                bound.ordered_field != 0 -> ordered_pair(program, pool, branches_slice, doms, bound, store, partner, verdict),
                 bound.multiple != 0 && !valid_multiple_store(program, pool, store) -> false,
                 _ -> proves(bound, store.arg_b as u64, masks, bits, inst_base, verdict)
             };
             transition valid {
                 false -> false,
-                true -> restored(program, pool, store, partner, masks, bits, inst_base, verdict, index + 1)
+                true -> restored(program, pool, branches_slice, doms, store, partner, masks, bits, inst_base, verdict, index + 1)
             }
         }
     }

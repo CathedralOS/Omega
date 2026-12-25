@@ -5174,7 +5174,8 @@ machine proves_ensures_field_bounds(
                             }
                         }
                     },
-                    inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_DEREF -> param_ref_local(program, inst.arg_a, fuel - 1u64),
+                    inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_DEREF || (inst.op == |lpir|::OP_CAST && inst.imm_u64 == 0u64) ->
+                        param_ref_local(program, inst.arg_a, fuel - 1u64),
                     _ -> 0u32
                 }
             }
