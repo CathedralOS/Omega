@@ -196,6 +196,24 @@ fn prune_dead_metadata_inner(
         .iter()
         .any(|slot| is_prunable_slot(slot.id));
     let mut live_slots = Vec::new();
+    let has_outgoing_slots = !function.outgoing_arguments.is_empty();
+    let mut live_outgoing_slots = Vec::new();
+    let mut live_non_tail_insts = DenseIdSet::with_capacity(if has_outgoing_slots {
+        function
+            .calls
+            .iter()
+            .map(|call| call.instruction.0 as usize + 1)
+            .chain(
+                function
+                    .normalized_foreign_calls
+                    .iter()
+                    .map(|call| call.instruction.0 as usize + 1),
+            )
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    });
 
     for block in &function.blocks {
         live_blocks.insert(block.id.0);
@@ -208,6 +226,18 @@ fn prune_dead_metadata_inner(
                 && is_prunable_slot(slot)
             {
                 live_slots.push(slot);
+            }
+            if has_outgoing_slots {
+                if let Some(crate::InstructionSlotRef::Frame(crate::FrameSlotAccess {
+                    slot: crate::FrameStorageSlotId::Outgoing(outgoing),
+                    ..
+                })) = inst.kind.slot_ref()
+                {
+                    live_outgoing_slots.push(outgoing);
+                }
+                if !matches!(inst.kind, crate::SelectedInstructionKind::TailCall { .. }) {
+                    live_non_tail_insts.insert(inst.id.0);
+                }
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -278,6 +308,75 @@ fn prune_dead_metadata_inner(
                 !is_prunable_slot(slot.id) || live_slots.binary_search(&slot.id).is_ok()
             });
         }
+    }
+
+    // Drop outgoing argument slots whose call and writes were eliminated (for example
+    // when branch folding and unreachable-block pruning delete the only call site);
+    // frame layout rejects outgoing slots in a function with no surviving non-tail call.
+    if has_outgoing_slots {
+        for access in &function.memory_accesses {
+            if let SelectedMemoryAccessRole::WriteOutgoing { slot }
+            | SelectedMemoryAccessRole::AddressOutgoing { slot } = access.role
+            {
+                live_outgoing_slots.push(slot);
+            }
+        }
+        let mut live_non_tail_sites: Vec<semantic_vocabulary::InvocationSite> = Vec::new();
+        for call in &function.calls {
+            if !live_non_tail_insts.contains(call.instruction.0) {
+                continue;
+            }
+            let site = match call.owner {
+                target_vocabulary::CallSiteOwner::Operation(operation)
+                | target_vocabulary::CallSiteOwner::Installation { operation, .. } => {
+                    semantic_vocabulary::InvocationSite::Operation(operation)
+                }
+                target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
+                    semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
+                }
+                target_vocabulary::CallSiteOwner::ExternalCompletion(edge) => {
+                    semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
+                }
+                target_vocabulary::CallSiteOwner::CleanupAction {
+                    edge,
+                    action_ordinal,
+                } => semantic_vocabulary::InvocationSite::Cleanup {
+                    edge,
+                    action_ordinal,
+                },
+            };
+            live_non_tail_sites.push(site);
+        }
+        for foreign in &function.normalized_foreign_calls {
+            if live_non_tail_insts.contains(foreign.instruction.0) {
+                live_non_tail_sites.push(foreign.invocation_site);
+            }
+        }
+        let sorted_slots = live_outgoing_slots.len() > 8;
+        if sorted_slots {
+            live_outgoing_slots.sort_unstable();
+            live_outgoing_slots.dedup();
+        }
+        let sorted_sites = live_non_tail_sites.len() > 8;
+        if sorted_sites {
+            live_non_tail_sites.sort_unstable();
+            live_non_tail_sites.dedup();
+        }
+        function.outgoing_arguments.retain(|slot| {
+            let referenced = if sorted_slots {
+                live_outgoing_slots.binary_search(&slot.id).is_ok()
+            } else {
+                live_outgoing_slots.contains(&slot.id)
+            };
+            let has_call_site = if sorted_sites {
+                live_non_tail_sites
+                    .binary_search(&slot.id.invocation_site)
+                    .is_ok()
+            } else {
+                live_non_tail_sites.contains(&slot.id.invocation_site)
+            };
+            referenced || has_call_site
+        });
     }
 
     // Also retain any register referenced by a surviving SpillAddress origin.
@@ -1264,5 +1363,62 @@ mod tests {
         large_renum.assign(100, 1);
         assert_eq!(large_renum.get(10), 0);
         assert_eq!(large_renum.get(100), 1);
+    }
+
+    #[test]
+    fn prune_dead_metadata_drops_dead_outgoing_arguments_and_retains_live_ones() {
+        let dead_site = semantic_vocabulary::InvocationSite::Operation(
+            semantic_vocabulary::OperationId::new(1).unwrap(),
+        );
+        let live_site = semantic_vocabulary::InvocationSite::Operation(
+            semantic_vocabulary::OperationId::new(2).unwrap(),
+        );
+        let dead_slot = crate::SelectedOutgoingArgumentSlot {
+            id: crate::OutgoingArgumentSlotId {
+                invocation_site: dead_site,
+                argument_index: 0,
+                role: crate::OutgoingArgumentSlotRole::Argument,
+            },
+            abi_stack_byte_offset: 0,
+            byte_size: 8,
+            alignment: 8,
+        };
+        let live_slot = crate::SelectedOutgoingArgumentSlot {
+            id: crate::OutgoingArgumentSlotId {
+                invocation_site: live_site,
+                argument_index: 0,
+                role: crate::OutgoingArgumentSlotRole::Argument,
+            },
+            abi_stack_byte_offset: 0,
+            byte_size: 8,
+            alignment: 8,
+        };
+
+        // Positive: dead outgoing slot with no surviving call or instruction is pruned.
+        let mut dead_only = sample_function(0, 0, 1);
+        std::sync::Arc::make_mut(&mut dead_only.contracts)
+            .outgoing_arguments
+            .push(dead_slot.clone());
+        prune_dead_metadata(&mut dead_only);
+        assert!(
+            dead_only.outgoing_arguments.is_empty(),
+            "dead outgoing argument slot must be pruned when no call or reference survives"
+        );
+
+        // Negative twin: outgoing slot referenced by a live FrameAddress instruction is retained,
+        // while a sibling dead outgoing slot is still pruned.
+        let mut with_live_ref = sample_function(0, 0, 1);
+        with_live_ref.blocks[0].instructions[0].kind = SelectedInstructionKind::FrameAddress {
+            slot: crate::FrameStorageSlotId::Outgoing(live_slot.id),
+            byte_offset: 0,
+        };
+        {
+            let contracts = std::sync::Arc::make_mut(&mut with_live_ref.contracts);
+            contracts.outgoing_arguments.push(dead_slot);
+            contracts.outgoing_arguments.push(live_slot.clone());
+        }
+        prune_dead_metadata(&mut with_live_ref);
+        assert_eq!(with_live_ref.outgoing_arguments.len(), 1);
+        assert_eq!(with_live_ref.outgoing_arguments[0].id, live_slot.id);
     }
 }
