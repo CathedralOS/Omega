@@ -1,0 +1,8 @@
+use region_lowering_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_aegraph_region_lowering" };
+    _ = builder.tests.group::<|test|::AegraphRegionLoweringTests::run, |test|::run_region_lowering_test>();
+}

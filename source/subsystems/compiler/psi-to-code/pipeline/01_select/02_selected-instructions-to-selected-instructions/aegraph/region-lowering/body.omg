@@ -1,0 +1,466 @@
+// Whole-function `aegraph` orchestration helpers from `aegraph/body.rs`:
+// spill-register memory-access classification, architecture admission,
+// maximal pure-region partitioning (isolating flag-reading `SelectI64` from
+// flag-clobbering rows), barrier sorting/deduplication, and virtual-register
+// origin resync preserving 1-based call-result operand indices.
+
+public const ARCH_OTHER: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_X86_64: u8 = 2u8;
+
+public const ROLE_READ_LOCAL: u8 = 0u8;
+public const ROLE_WRITE_LOCAL: u8 = 1u8;
+public const ROLE_ADDRESS_LOCAL: u8 = 2u8;
+public const ROLE_READ_RETURNED_VIEW: u8 = 3u8;
+public const ROLE_READ_BYTE_SPAN: u8 = 4u8;
+public const ROLE_WRITE_BYTE_SPAN: u8 = 5u8;
+public const ROLE_WRITE_BYTE_SEQUENCE: u8 = 6u8;
+public const ROLE_READ_BYTE_SEQUENCE: u8 = 7u8;
+public const ROLE_READ_MEASURED_SPAN: u8 = 8u8;
+public const ROLE_WRITE_INDEXED_PRIMITIVE: u8 = 9u8;
+public const ROLE_WRITE_INDEXED_STRUCTURAL: u8 = 10u8;
+public const ROLE_READ_INDEXED_PRIMITIVE: u8 = 11u8;
+public const ROLE_READ_ELEMENT_VIEW: u8 = 12u8;
+public const ROLE_WRITE_ELEMENT_VIEW: u8 = 13u8;
+public const ROLE_READ_PLACE: u8 = 14u8;
+public const ROLE_WRITE_PLACE: u8 = 15u8;
+public const ROLE_READ_BACKING: u8 = 16u8;
+public const ROLE_WRITE_BACKING: u8 = 17u8;
+public const ROLE_READ_BACKING_SPAN: u8 = 18u8;
+public const ROLE_WRITE_BACKING_SPAN: u8 = 19u8;
+public const ROLE_WRITE_OUTGOING: u8 = 20u8;
+public const ROLE_ADDRESS_OUTGOING: u8 = 21u8;
+
+public const SLOT_LOCAL: u8 = 0u8;
+public const SLOT_SPILL: u8 = 1u8;
+
+public const ORIGIN_ACTIVATION_OWNER: u8 = 0u8;
+public const ORIGIN_STRUCTURAL_PARAMETER: u8 = 1u8;
+public const ORIGIN_ENTRY_PARAMETER: u8 = 2u8;
+public const ORIGIN_BLOCK_PARAMETER: u8 = 3u8;
+public const ORIGIN_INSTRUCTION_SCRATCH: u8 = 4u8;
+public const ORIGIN_INSTRUCTION_RESULT: u8 = 5u8;
+public const ORIGIN_STRUCTURAL_OBSERVATION: u8 = 6u8;
+public const ORIGIN_SCALAR_ABI_ADDRESS: u8 = 7u8;
+public const ORIGIN_SPILL_ADDRESS: u8 = 8u8;
+public const ORIGIN_ABI_TRANSPORT: u8 = 9u8;
+
+public data VregOpt [copy] {
+    valid: bool8;
+    vreg_id: u32;
+}
+
+public data BodyInstRow [copy] {
+    inst_id: u32;
+    is_pure: bool8;
+    is_select_i64: bool8;
+    has_clobbers: bool8;
+    is_call_like: bool8;
+    writes_vreg: bool8;
+    def_vreg: u32;
+    def_operand_index: u16;
+}
+
+public data PureRegionSpan [copy] {
+    start_index: u64;
+    end_index: u64;
+    has_select: bool8;
+    has_clobber: bool8;
+}
+
+public data DefiningInstEntry [copy] {
+    valid: bool8;
+    inst_id: u32;
+    sync_operand: bool8;
+    operand_index: u16;
+}
+
+public data VregOriginRow [copy] {
+    vreg_id: u32;
+    origin_kind: u8;
+    entry_fixed_view: bool8;
+    anchor_inst: u32;
+    operand_index: u16;
+}
+
+public data RegionPartitionResult [copy] {
+    ok: bool8;
+    region_count: u64;
+}
+
+public data ResyncOriginResult [copy] {
+    ok: bool8;
+    updated_count: u64;
+    reanchored_count: u64;
+}
+
+public machine aegraph_arch_supported(
+    arch: u8
+) -> bool8 {
+    match arch {
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
+    }
+}
+
+// Mirrors `body.rs::spill_register_of_memory_access`, matching every role
+// and slot variant explicitly and failing closed on unknown tags.
+public machine spill_register_of_memory_access(
+    role_tag: u8,
+    slot_tag: u8,
+    spill_vreg: u32
+) -> VregOpt {
+    let none: VregOpt = VregOpt { valid: false, vreg_id: 0u32 };
+    let is_local_role: bool8 = match role_tag {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> false,
+        4u8 -> false,
+        5u8 -> false,
+        6u8 -> false,
+        7u8 -> false,
+        8u8 -> false,
+        9u8 -> false,
+        10u8 -> false,
+        11u8 -> false,
+        12u8 -> false,
+        13u8 -> false,
+        14u8 -> false,
+        15u8 -> false,
+        16u8 -> false,
+        17u8 -> false,
+        18u8 -> false,
+        19u8 -> false,
+        20u8 -> false,
+        21u8 -> false,
+        _ -> false
+    };
+    match is_local_role && slot_tag == SLOT_SPILL {
+        true -> VregOpt { valid: true, vreg_id: spill_vreg },
+        false -> none
+    }
+}
+
+// Partitions a block into maximal contiguous pure regions separated by
+// non-pure barriers, refusing to mix flag-reading `SelectI64` instructions
+// with flag-clobbering instructions in the same region.
+public machine partition_pure_regions(
+    rows: @[BodyInstRow],
+    regions_out: @mutable [PureRegionSpan]
+) -> RegionPartitionResult {
+    scan_regions(rows, 0u64, regions_out, 0u64)
+
+    machine extend_region(
+        rows: @[BodyInstRow],
+        cursor: u64,
+        has_select: bool8,
+        has_clobber: bool8
+    ) -> PureRegionSpan
+        requires cursor <= rows.length
+        terminates by rows.length - cursor {
+        match cursor >= rows.length {
+            true -> PureRegionSpan {
+                    start_index: cursor,
+                    end_index: cursor,
+                    has_select: has_select,
+                    has_clobber: has_clobber
+                },
+            false -> {
+                let row: BodyInstRow = rows[cursor];
+                let conflict: bool8 = (has_select && row.has_clobbers) || (has_clobber && row.is_select_i64);
+                match !row.is_pure || conflict {
+                    true -> PureRegionSpan {
+                            start_index: cursor,
+                            end_index: cursor,
+                            has_select: has_select,
+                            has_clobber: has_clobber
+                        },
+                    false -> extend_region(rows, cursor + 1u64, has_select || row.is_select_i64, has_clobber || row.has_clobbers)
+                }
+            }
+        }
+    }
+
+    machine scan_regions(
+        rows: @[BodyInstRow],
+        cursor: u64,
+        regions_out: @mutable [PureRegionSpan],
+        emitted: u64
+    ) -> RegionPartitionResult
+        requires cursor <= rows.length && emitted <= regions_out.length
+        terminates by rows.length - cursor {
+        transition cursor >= rows.length {
+            true -> RegionPartitionResult { ok: true, region_count: emitted },
+            false -> {
+                let head: BodyInstRow = rows[cursor];
+                match !head.is_pure {
+                    true -> scan_regions(rows, cursor + 1u64, regions_out, emitted),
+                    false -> {
+                        let tail: PureRegionSpan = extend_region(rows, cursor + 1u64, head.is_select_i64, head.has_clobbers);
+                        match emitted >= regions_out.length || tail.end_index <= cursor || tail.end_index > rows.length {
+                            true -> RegionPartitionResult { ok: false, region_count: emitted },
+                            false -> {
+                                regions_out[emitted] = PureRegionSpan {
+                                    start_index: cursor,
+                                    end_index: tail.end_index,
+                                    has_select: tail.has_select,
+                                    has_clobber: tail.has_clobber
+                                };
+                                scan_regions(rows, tail.end_index, regions_out, emitted + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `body.rs` post-rewrite origin resync: records surviving instruction
+// IDs, updates defining-instruction anchors while retaining 1-based operand
+// indices for call-like instructions, and re-anchors orphaned `entry_fixed_view`
+// registers to `entry_anchor_inst`.
+public machine resync_defining_insts_and_survivors(
+    inst_rows: @[BodyInstRow],
+    terminator_ids: @[u32],
+    entry_anchor_inst: u32,
+    has_entry_anchor: bool8,
+    defining_out: @mutable [DefiningInstEntry],
+    surviving_out: @mutable [bool8],
+    origins_inout: @mutable [VregOriginRow]
+) -> ResyncOriginResult {
+    clear_defining(defining_out, 0u64);
+    clear_surviving(surviving_out, 0u64);
+    record_insts(inst_rows, 0u64, defining_out, surviving_out);
+    record_terminators(terminator_ids, 0u64, surviving_out);
+    update_origins(@defining_out[..], @surviving_out[..], entry_anchor_inst, has_entry_anchor, origins_inout, 0u64, 0u64, 0u64)
+
+    machine clear_defining(
+        table: @mutable [DefiningInstEntry],
+        idx: u64
+    )
+        requires idx <= table.length
+        terminates by table.length - idx {
+        match idx >= table.length {
+            true -> {},
+            false -> {
+                table[idx] = DefiningInstEntry {
+                    valid: false,
+                    inst_id: 0u32,
+                    sync_operand: false,
+                    operand_index: 0u16
+                };
+                clear_defining(table, idx + 1u64);
+            }
+        }
+    }
+
+    machine clear_surviving(
+        table: @mutable [bool8],
+        idx: u64
+    )
+        requires idx <= table.length
+        terminates by table.length - idx {
+        match idx >= table.length {
+            true -> {},
+            false -> {
+                table[idx] = false;
+                clear_surviving(table, idx + 1u64);
+            }
+        }
+    }
+
+    machine record_insts(
+        rows: @[BodyInstRow],
+        idx: u64,
+        defining: @mutable [DefiningInstEntry],
+        surviving: @mutable [bool8]
+    )
+        requires idx <= rows.length
+        terminates by rows.length - idx {
+        match idx >= rows.length {
+            true -> {},
+            false -> {
+                let row: BodyInstRow = rows[idx];
+                let inst_pos: u64 = row.inst_id as u64;
+                match inst_pos < surviving.length {
+                    true -> {
+                        surviving[inst_pos] = true;
+                    },
+                    false -> {}
+                };
+                let def_pos: u64 = row.def_vreg as u64;
+                match row.writes_vreg && def_pos < defining.length {
+                    true -> {
+                        defining[def_pos] = DefiningInstEntry {
+                            valid: true,
+                            inst_id: row.inst_id,
+                            sync_operand: !row.is_call_like,
+                            operand_index: row.def_operand_index
+                        };
+                    },
+                    false -> {}
+                };
+                record_insts(rows, idx + 1u64, defining, surviving);
+            }
+        }
+    }
+
+    machine record_terminators(
+        term_ids: @[u32],
+        idx: u64,
+        surviving: @mutable [bool8]
+    )
+        requires idx <= term_ids.length
+        terminates by term_ids.length - idx {
+        match idx >= term_ids.length {
+            true -> {},
+            false -> {
+                let pos: u64 = term_ids[idx] as u64;
+                match pos < surviving.length {
+                    true -> {
+                        surviving[pos] = true;
+                    },
+                    false -> {}
+                };
+                record_terminators(term_ids, idx + 1u64, surviving);
+            }
+        }
+    }
+
+    machine apply_origin_update(
+        row: VregOriginRow,
+        new_inst: u32,
+        sync_operand: bool8,
+        new_operand: u16
+    ) -> VregOriginRow {
+        let next_op: u16 = match sync_operand {
+            true -> new_operand,
+            false -> row.operand_index
+        };
+        match row.origin_kind {
+            4u8 ->
+                VregOriginRow {
+                    vreg_id: row.vreg_id,
+                    origin_kind: row.origin_kind,
+                    entry_fixed_view: row.entry_fixed_view,
+                    anchor_inst: new_inst,
+                    operand_index: next_op
+                },
+            5u8 ->
+                VregOriginRow {
+                    vreg_id: row.vreg_id,
+                    origin_kind: row.origin_kind,
+                    entry_fixed_view: row.entry_fixed_view,
+                    anchor_inst: new_inst,
+                    operand_index: row.operand_index
+                },
+            6u8 ->
+                VregOriginRow {
+                    vreg_id: row.vreg_id,
+                    origin_kind: row.origin_kind,
+                    entry_fixed_view: row.entry_fixed_view,
+                    anchor_inst: new_inst,
+                    operand_index: row.operand_index
+                },
+            7u8 ->
+                VregOriginRow {
+                    vreg_id: row.vreg_id,
+                    origin_kind: row.origin_kind,
+                    entry_fixed_view: row.entry_fixed_view,
+                    anchor_inst: new_inst,
+                    operand_index: row.operand_index
+                },
+            8u8 ->
+                VregOriginRow {
+                    vreg_id: row.vreg_id,
+                    origin_kind: row.origin_kind,
+                    entry_fixed_view: row.entry_fixed_view,
+                    anchor_inst: new_inst,
+                    operand_index: row.operand_index
+                },
+            9u8 ->
+                VregOriginRow {
+                    vreg_id: row.vreg_id,
+                    origin_kind: row.origin_kind,
+                    entry_fixed_view: row.entry_fixed_view,
+                    anchor_inst: new_inst,
+                    operand_index: row.operand_index
+                },
+            0u8 -> row,
+            1u8 -> row,
+            2u8 -> row,
+            3u8 -> row,
+            _ -> row
+        }
+    }
+
+    machine origin_has_anchor(
+        origin_kind: u8
+    ) -> bool8 {
+        match origin_kind {
+            4u8 -> true,
+            5u8 -> true,
+            6u8 -> true,
+            7u8 -> true,
+            8u8 -> true,
+            9u8 -> true,
+            0u8 -> false,
+            1u8 -> false,
+            2u8 -> false,
+            3u8 -> false,
+            _ -> false
+        }
+    }
+
+    machine update_origins(
+        defining: @[DefiningInstEntry],
+        surviving: @[bool8],
+        entry_anchor: u32,
+        has_entry: bool8,
+        origins: @mutable [VregOriginRow],
+        idx: u64,
+        updated: u64,
+        reanchored: u64
+    ) -> ResyncOriginResult
+        requires idx <= origins.length
+        terminates by origins.length - idx {
+        match idx >= origins.length {
+            true -> ResyncOriginResult {
+                    ok: true,
+                    updated_count: updated,
+                    reanchored_count: reanchored
+                },
+            false -> {
+                let row: VregOriginRow = origins[idx];
+                let def_idx: u64 = row.vreg_id as u64;
+                let has_def: bool8 = def_idx < defining.length && defining[def_idx].valid;
+                match has_def {
+                    true -> {
+                        let def_entry: DefiningInstEntry = defining[def_idx];
+                        origins[idx] = apply_origin_update(row, def_entry.inst_id, def_entry.sync_operand, def_entry.operand_index);
+                        let did_change: u64 = match origin_has_anchor(row.origin_kind) {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        update_origins(defining, surviving, entry_anchor, has_entry, origins, idx + 1u64, updated +| did_change, reanchored)
+                    },
+                    false -> {
+                        let anchor_pos: u64 = row.anchor_inst as u64;
+                        let anchor_alive: bool8 = anchor_pos < surviving.length && surviving[anchor_pos];
+                        let needs_reanchor: bool8 = row.entry_fixed_view && origin_has_anchor(row.origin_kind) && !anchor_alive && has_entry;
+                        match needs_reanchor {
+                            true -> {
+                                origins[idx] = apply_origin_update(row, entry_anchor, false, 0u16);
+                                update_origins(defining, surviving, entry_anchor, has_entry, origins, idx + 1u64, updated +| 1u64, reanchored +| 1u64)
+                            },
+                            false -> update_origins(defining, surviving, entry_anchor, has_entry, origins, idx + 1u64, updated, reanchored)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

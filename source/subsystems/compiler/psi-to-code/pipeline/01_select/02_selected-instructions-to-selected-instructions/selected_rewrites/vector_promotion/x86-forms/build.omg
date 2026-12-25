@@ -1,0 +1,8 @@
+use x86_forms_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_x86_forms" };
+    _ = builder.tests.group::<|test|::X86FormsTests::run, |test|::run_x86_forms_test>();
+}

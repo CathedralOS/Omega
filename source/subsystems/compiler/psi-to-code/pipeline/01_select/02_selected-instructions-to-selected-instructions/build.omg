@@ -14,6 +14,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "aegraph/bridge" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "aegraph/dp-extract" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/egraph" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/region-lowering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/rewrites" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/trial" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/block-promotion" }));

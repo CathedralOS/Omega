@@ -1,0 +1,448 @@
+// Pure emission helpers from `aegraph/emit_rows.rs`: boolean condition
+// materialization, proof-bound checked-arithmetic matching, exact integer
+// conversion, untied operand row validation, ID/scratch allocation, and
+// provenance merging over caller-owned dynamic slices.
+
+public const COND_EQUAL: u8 = 0u8;
+public const COND_NOT_EQUAL: u8 = 1u8;
+public const COND_U64_LT: u8 = 2u8;
+public const COND_I64_LT: u8 = 3u8;
+public const COND_U64_LE: u8 = 4u8;
+public const COND_I64_LE: u8 = 5u8;
+public const COND_U64_GE: u8 = 6u8;
+public const COND_I64_GE: u8 = 7u8;
+public const COND_U64_GT: u8 = 8u8;
+public const COND_I64_GT: u8 = 9u8;
+
+public const MAT_BOOL_NONE: u8 = 0u8;
+public const MAT_BOOL_EQUAL: u8 = 1u8;
+public const MAT_BOOL_NOT_EQUAL: u8 = 2u8;
+public const MAT_BOOL_U64_LT: u8 = 3u8;
+public const MAT_BOOL_I64_LT: u8 = 4u8;
+public const MAT_BOOL_U64_LE: u8 = 5u8;
+public const MAT_BOOL_I64_LE: u8 = 6u8;
+
+public const ENODE_OTHER: u8 = 0u8;
+public const ENODE_ADD: u8 = 1u8;
+public const ENODE_SUB: u8 = 2u8;
+public const ENODE_MUL: u8 = 3u8;
+public const ENODE_ADD_IMM: u8 = 4u8;
+public const ENODE_SUB_IMM: u8 = 5u8;
+public const ENODE_MUL_IMM: u8 = 6u8;
+
+public const CHECKED_KIND_NONE: u8 = 0u8;
+public const CHECKED_KIND_ADD: u8 = 1u8;
+public const CHECKED_KIND_SUB: u8 = 2u8;
+public const CHECKED_KIND_MUL: u8 = 3u8;
+public const CHECKED_KIND_ADD_IMM: u8 = 4u8;
+public const CHECKED_KIND_SUB_IMM: u8 = 5u8;
+public const CHECKED_KIND_MUL_IMM: u8 = 6u8;
+
+public const OP_ACCESS_USE: u8 = 0u8;
+public const OP_ACCESS_DEF: u8 = 1u8;
+
+public data EmitOperandSpec [copy] {
+    access: u8;
+    has_tied_to: bool8;
+    has_fixed_view: bool8;
+    early_clobber: bool8;
+}
+
+public data EmitENode [copy] {
+    kind: u8;
+    left_class: u32;
+    right_class: u32;
+    imm_i64: i64;
+    imm_u64: u64;
+}
+
+public data CheckedArithMatch [copy] {
+    matched: bool8;
+    kind: u8;
+    immediate_u64: u64;
+    immediate_i64: i64;
+    obligation: u64;
+    accepted_fact: u64;
+}
+
+public data U64Opt [copy] {
+    valid: bool8;
+    value: u64;
+}
+
+public data ScratchVregRecord [copy] {
+    vreg_id: u32;
+    reg_class: u32;
+    bit_width: u16;
+    defining_inst: u32;
+    operand_index: u8;
+}
+
+public data WorkEntry [copy] {
+    site: u64;
+    units: u64;
+}
+
+// Mirrors `emit_rows.rs::materialize_boolean_kind`.
+public machine materialize_boolean_kind(
+    cond: u8
+) -> u8 {
+    match cond {
+        0u8 -> MAT_BOOL_EQUAL,
+        1u8 -> MAT_BOOL_NOT_EQUAL,
+        2u8 -> MAT_BOOL_U64_LT,
+        3u8 -> MAT_BOOL_I64_LT,
+        4u8 -> MAT_BOOL_U64_LE,
+        5u8 -> MAT_BOOL_I64_LE,
+        6u8 -> MAT_BOOL_NONE,
+        7u8 -> MAT_BOOL_NONE,
+        8u8 -> MAT_BOOL_NONE,
+        9u8 -> MAT_BOOL_NONE,
+        _ -> MAT_BOOL_NONE
+    }
+}
+
+// Mirrors `emit_rows.rs::is_untied`: admits only untied, non-fixed-view,
+// non-early-clobber rows with `Use*` followed by a single `Def`.
+public machine is_untied_row(
+    operands: @[EmitOperandSpec],
+    arity: u64
+) -> bool8 {
+    transition arity == 0u64 || operands.length != arity {
+        true -> false,
+        false -> check_loop(operands, arity, 0u64)
+    }
+
+    machine check_loop(
+        operands: @[EmitOperandSpec],
+        arity: u64,
+        idx: u64
+    ) -> bool8
+        requires operands.length == arity && arity >= 1u64 && idx <= arity
+        terminates by arity - idx {
+        match idx >= arity {
+            true -> true,
+            false -> {
+                let spec: EmitOperandSpec = operands[idx];
+                let flags_ok: bool8 = !spec.has_tied_to && !spec.has_fixed_view && !spec.early_clobber;
+                let expected_access: u8 = match idx == arity - 1u64 {
+                    true -> OP_ACCESS_DEF,
+                    false -> OP_ACCESS_USE
+                };
+                match flags_ok && spec.access == expected_access {
+                    true -> check_loop(operands, arity, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `emit_rows.rs::checked_arithmetic_kind`: a proof binds strictly to
+// the original operation and operands (equal e-class alone cannot authorize
+// reassociation).
+public machine checked_arithmetic_kind(
+    checked: EmitENode,
+    emitted: EmitENode,
+    has_left_const: bool8,
+    left_const: u64,
+    has_right_const: bool8,
+    right_const: u64,
+    obligation: u64,
+    accepted_fact: u64
+) -> CheckedArithMatch {
+    let none: CheckedArithMatch = CheckedArithMatch {
+        matched: false,
+        kind: CHECKED_KIND_NONE,
+        immediate_u64: 0u64,
+        immediate_i64: 0i64,
+        obligation: 0u64,
+        accepted_fact: 0u64
+    };
+    let same_bin: bool8 = checked.kind == emitted.kind && checked.left_class == emitted.left_class && checked.right_class == emitted.right_class;
+    let match_direct: bool8 = checked.left_class == emitted.left_class && has_right_const;
+    let match_swap: bool8 = checked.right_class == emitted.left_class && has_left_const;
+    match checked.kind {
+        1u8 ->
+            match same_bin {
+                true ->
+                    CheckedArithMatch {
+                        matched: true,
+                        kind: CHECKED_KIND_ADD,
+                        immediate_u64: 0u64,
+                        immediate_i64: 0i64,
+                        obligation: obligation,
+                        accepted_fact: accepted_fact
+                    },
+                false ->
+                    match emitted.kind == ENODE_ADD_IMM && emitted.imm_i64 >= 0i64 {
+                        false -> none,
+                        true -> {
+                            let lit: u64 = emitted.imm_i64 as u64;
+                            let ok: bool8 = (match_direct && right_const == lit) || (match_swap && left_const == lit);
+                            match ok {
+                                true ->
+                                    CheckedArithMatch {
+                                        matched: true,
+                                        kind: CHECKED_KIND_ADD_IMM,
+                                        immediate_u64: lit,
+                                        immediate_i64: emitted.imm_i64,
+                                        obligation: obligation,
+                                        accepted_fact: accepted_fact
+                                    },
+                                false -> none
+                            }
+                        }
+                    }
+            },
+        2u8 ->
+            match same_bin {
+                true ->
+                    CheckedArithMatch {
+                        matched: true,
+                        kind: CHECKED_KIND_SUB,
+                        immediate_u64: 0u64,
+                        immediate_i64: 0i64,
+                        obligation: obligation,
+                        accepted_fact: accepted_fact
+                    },
+                false ->
+                    match emitted.kind == ENODE_SUB_IMM && match_direct && right_const == emitted.imm_u64 {
+                        true ->
+                            CheckedArithMatch {
+                                matched: true,
+                                kind: CHECKED_KIND_SUB_IMM,
+                                immediate_u64: emitted.imm_u64,
+                                immediate_i64: 0i64,
+                                obligation: obligation,
+                                accepted_fact: accepted_fact
+                            },
+                        false -> none
+                    }
+            },
+        3u8 ->
+            match same_bin {
+                true ->
+                    CheckedArithMatch {
+                        matched: true,
+                        kind: CHECKED_KIND_MUL,
+                        immediate_u64: 0u64,
+                        immediate_i64: 0i64,
+                        obligation: obligation,
+                        accepted_fact: accepted_fact
+                    },
+                false ->
+                    match emitted.kind == ENODE_MUL_IMM {
+                        false -> none,
+                        true -> {
+                            let lit_bits: u64 = integer_value_to_u64(true, 0u128, emitted.imm_i64 as i128).value;
+                            let ok: bool8 = (match_direct && right_const == lit_bits) || (match_swap && left_const == lit_bits);
+                            match ok {
+                                true ->
+                                    CheckedArithMatch {
+                                        matched: true,
+                                        kind: CHECKED_KIND_MUL_IMM,
+                                        immediate_u64: lit_bits,
+                                        immediate_i64: emitted.imm_i64,
+                                        obligation: obligation,
+                                        accepted_fact: accepted_fact
+                                    },
+                                false -> none
+                            }
+                        }
+                    }
+            },
+        _ -> none
+    }
+}
+
+// Mirrors `emit_rows.rs::integer_value_to_u64`.
+public machine integer_value_to_u64(
+    is_signed: bool8,
+    unsigned_val: u128,
+    signed_val: i128
+) -> U64Opt {
+    match !is_signed {
+        true ->
+            match unsigned_val <= 18446744073709551615u128 {
+                true -> U64Opt { valid: true, value: unsigned_val as u64 },
+                false -> U64Opt { valid: false, value: 0u64 }
+            },
+        false ->
+            match signed_val >= -9223372036854775808i128 && signed_val <= 9223372036854775807i128 {
+                true -> {
+                    let s64: i64 = signed_val as i64;
+                    let bits: u64 = match s64 >= 0i64 {
+                        true -> s64 as u64,
+                        false -> {
+                            let inv_mag: u64 = (0i64 -| (s64 +| 1i64)) as u64;
+                            18446744073709551615u64 -| inv_mag
+                        }
+                    };
+                    U64Opt { valid: true, value: bits }
+                },
+                false -> U64Opt { valid: false, value: 0u64 }
+            }
+    }
+}
+
+public machine alloc_inst_id(
+    next_inst_id: @mutable u32
+) -> u32 {
+    let id: u32 = $next_inst_id;
+    $next_inst_id = id +| 1u32;
+    id
+}
+
+public machine alloc_scratch_vreg(
+    next_vreg_id: @mutable u32,
+    reg_class: u32,
+    is_vec128: bool8,
+    defining_inst: u32,
+    out_records: @mutable [ScratchVregRecord],
+    out_len: @mutable u64
+) -> bool8 {
+    let cur_len: u64 = $out_len;
+    match cur_len >= out_records.length {
+        true -> false,
+        false -> {
+            let id: u32 = $next_vreg_id;
+            $next_vreg_id = id +| 1u32;
+            let bits: u16 = match is_vec128 {
+                true -> 128u16,
+                false -> 64u16
+            };
+            out_records[cur_len] = ScratchVregRecord {
+                vreg_id: id,
+                reg_class: reg_class,
+                bit_width: bits,
+                defining_inst: defining_inst,
+                operand_index: 0u8
+            };
+            $out_len = cur_len +| 1u64;
+            true
+        }
+    }
+}
+
+// Mirrors `emit_rows.rs::merge_provenance_into`: deduplicates u64 IDs and
+// saturates work units on matching sites.
+public machine merge_unique_u64_into(
+    target: @mutable [u64],
+    target_len: @mutable u64,
+    source: @[u64]
+) -> bool8 {
+    match $target_len > target.length {
+        true -> false,
+        false -> merge_loop(target, target_len, source, 0u64)
+    }
+
+    machine contains_u64(
+        buf: @[u64],
+        count: u64,
+        needle: u64,
+        idx: u64
+    ) -> bool8
+        requires count <= buf.length && idx <= count
+        terminates by count - idx {
+        match idx >= count {
+            true -> false,
+            false ->
+                match buf[idx] == needle {
+                    true -> true,
+                    false -> contains_u64(buf, count, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine merge_loop(
+        dst: @mutable [u64],
+        dst_len: @mutable u64,
+        src: @[u64],
+        idx: u64
+    ) -> bool8
+        requires $dst_len <= dst.length && idx <= src.length
+        terminates by src.length - idx {
+        match idx >= src.length {
+            true -> true,
+            false -> {
+                let item: u64 = src[idx];
+                let cur_len: u64 = $dst_len;
+                match contains_u64(@dst[..], cur_len, item, 0u64) {
+                    true -> merge_loop(dst, dst_len, src, idx + 1u64),
+                    false ->
+                        match cur_len >= dst.length {
+                            true -> false,
+                            false -> {
+                                dst[cur_len] = item;
+                                $dst_len = cur_len + 1u64;
+                                merge_loop(dst, dst_len, src, idx + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine merge_work_entries_into(
+    target: @mutable [WorkEntry],
+    target_len: @mutable u64,
+    source: @[WorkEntry]
+) -> bool8 {
+    match $target_len > target.length {
+        true -> false,
+        false -> merge_loop(target, target_len, source, 0u64)
+    }
+
+    machine find_site(
+        buf: @[WorkEntry],
+        count: u64,
+        site: u64,
+        idx: u64
+    ) -> u64
+        requires count <= buf.length && idx <= count
+        terminates by count - idx {
+        match idx >= count {
+            true -> count,
+            false ->
+                match buf[idx].site == site {
+                    true -> idx,
+                    false -> find_site(buf, count, site, idx + 1u64)
+                }
+        }
+    }
+
+    machine merge_loop(
+        dst: @mutable [WorkEntry],
+        dst_len: @mutable u64,
+        src: @[WorkEntry],
+        idx: u64
+    ) -> bool8
+        requires $dst_len <= dst.length && idx <= src.length
+        terminates by src.length - idx {
+        match idx >= src.length {
+            true -> true,
+            false -> {
+                let entry: WorkEntry = src[idx];
+                let cur_len: u64 = $dst_len;
+                let hit: u64 = find_site(@dst[..], cur_len, entry.site, 0u64);
+                match hit < cur_len {
+                    true -> {
+                        dst[hit] = WorkEntry { site: entry.site, units: dst[hit].units +| entry.units };
+                        merge_loop(dst, dst_len, src, idx + 1u64)
+                    },
+                    false ->
+                        match cur_len >= dst.length {
+                            true -> false,
+                            false -> {
+                                dst[cur_len] = entry;
+                                $dst_len = cur_len + 1u64;
+                                merge_loop(dst, dst_len, src, idx + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

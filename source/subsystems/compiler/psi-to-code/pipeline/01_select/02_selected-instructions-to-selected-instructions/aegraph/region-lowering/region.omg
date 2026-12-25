@@ -1,0 +1,522 @@
+// Peak live-register metering and region-proposal admission checks from
+// `aegraph/region.rs`: original instruction-sequence pressure, extracted
+// schedule pressure (deduplicating up to 3 child operands and excluding
+// `External`/`ExternalVec` leaves), and commit admission enforcing cost
+// improvement, live implicit-unit safety, pressure cap, and external last-use.
+
+public const NO_REGION_POS: u32 = 4294967295u32;
+
+public data RegionInstOperands [copy] {
+    operand_count: u8;
+    use0: u32;
+    use1: u32;
+    use2: u32;
+    dest_vreg: u32;
+}
+
+public data ScheduleNodeSpec [copy] {
+    class_id: u32;
+    is_external: bool8;
+    arity: u8;
+    child0: u32;
+    child1: u32;
+    child2: u32;
+}
+
+public data RegionPeakResult [copy] {
+    ok: bool8;
+    peak_live: u64;
+}
+
+public data ProposalAdmissionInput [copy] {
+    baseline_cycles: u64;
+    proposed_cycles: u64;
+    baseline_peak: u64;
+    proposed_peak: u64;
+    max_peak_budget: u64;
+    live_units_safe: bool8;
+    external_uses_safe: bool8;
+    copy_valid: bool8;
+}
+
+public data ProposalAdmissionResult [copy] {
+    accepted: bool8;
+    saved_cycles: i64;
+    reject_reason: u8;
+}
+
+public const REJECT_NONE: u8 = 0u8;
+public const REJECT_LIVE_UNITS: u8 = 1u8;
+public const REJECT_EXTERNAL_USE: u8 = 2u8;
+public const REJECT_PRESSURE: u8 = 3u8;
+public const REJECT_NO_IMPROVEMENT: u8 = 4u8;
+public const REJECT_COPY_INVALID: u8 = 5u8;
+
+// Mirrors `region.rs::region_peak_live_regs` using caller-owned dynamic
+// `remaining_uses` and `live` scratch slices sized to `vreg_capacity`.
+public machine region_peak_live_regs(
+    insts: @[RegionInstOperands],
+    defined_in_region: @[bool8],
+    live_out_vregs: @[u32],
+    remaining_uses: @mutable [u32],
+    live: @mutable [bool8]
+) -> RegionPeakResult {
+    let cap: u64 = defined_in_region.length;
+    transition remaining_uses.length < cap || live.length < cap {
+        true -> RegionPeakResult { ok: false, peak_live: 0u64 },
+        false -> {
+            clear_scratch(cap, remaining_uses, live, 0u64);
+            count_region_uses(insts, defined_in_region, cap, remaining_uses, 0u64);
+            count_live_outs(live_out_vregs, cap, remaining_uses, 0u64);
+            let peak: u64 = scan_peak(insts, cap, remaining_uses, live, 0u64, 0u64, 0u64);
+            RegionPeakResult { ok: true, peak_live: peak }
+        }
+    }
+
+    machine clear_scratch(
+        cap: u64,
+        rem: @mutable [u32],
+        live_flags: @mutable [bool8],
+        idx: u64
+    )
+        requires cap <= rem.length && cap <= live_flags.length && idx <= cap
+        terminates by cap - idx {
+        match idx >= cap {
+            true -> {},
+            false -> {
+                rem[idx] = 0u32;
+                live_flags[idx] = false;
+                clear_scratch(cap, rem, live_flags, idx + 1u64);
+            }
+        }
+    }
+
+    machine bump_def_use(
+        vreg: u32,
+        defined: @[bool8],
+        cap: u64,
+        rem: @mutable [u32]
+    )
+        requires cap <= defined.length && cap <= rem.length {
+        let pos: u64 = vreg as u64;
+        match pos < cap && defined[pos] {
+            true -> {
+                rem[pos] = rem[pos] +| 1u32;
+            },
+            false -> {}
+        }
+    }
+
+    machine count_region_uses(
+        rows: @[RegionInstOperands],
+        defined: @[bool8],
+        cap: u64,
+        rem: @mutable [u32],
+        idx: u64
+    )
+        requires cap <= defined.length && cap <= rem.length && idx <= rows.length
+        terminates by rows.length - idx {
+        match idx >= rows.length {
+            true -> {},
+            false -> {
+                let row: RegionInstOperands = rows[idx];
+                match row.operand_count >= 1u8 {
+                    true -> {
+                        bump_def_use(row.use0, defined, cap, rem);
+                    },
+                    false -> {}
+                };
+                match row.operand_count >= 2u8 {
+                    true -> {
+                        bump_def_use(row.use1, defined, cap, rem);
+                    },
+                    false -> {}
+                };
+                match row.operand_count >= 3u8 {
+                    true -> {
+                        bump_def_use(row.use2, defined, cap, rem);
+                    },
+                    false -> {}
+                };
+                count_region_uses(rows, defined, cap, rem, idx + 1u64);
+            }
+        }
+    }
+
+    machine count_live_outs(
+        outs: @[u32],
+        cap: u64,
+        rem: @mutable [u32],
+        idx: u64
+    )
+        requires cap <= rem.length && idx <= outs.length
+        terminates by outs.length - idx {
+        match idx >= outs.length {
+            true -> {},
+            false -> {
+                let pos: u64 = outs[idx] as u64;
+                match pos < cap {
+                    true -> {
+                        rem[pos] = rem[pos] +| 1u32;
+                    },
+                    false -> {}
+                };
+                count_live_outs(outs, cap, rem, idx + 1u64);
+            }
+        }
+    }
+
+    machine release_use(
+        vreg: u32,
+        cap: u64,
+        rem: @mutable [u32],
+        live_flags: @mutable [bool8],
+        cur_live: u64
+    ) -> u64
+        requires cap <= rem.length && cap <= live_flags.length {
+        let pos: u64 = vreg as u64;
+        match pos < cap && live_flags[pos] && rem[pos] > 0u32 {
+            false -> cur_live,
+            true -> {
+                let next_rem: u32 = rem[pos] - 1u32;
+                rem[pos] = next_rem;
+                match next_rem == 0u32 {
+                    true -> {
+                        live_flags[pos] = false;
+                        match cur_live > 0u64 {
+                            true -> cur_live - 1u64,
+                            false -> 0u64
+                        }
+                    },
+                    false -> cur_live
+                }
+            }
+        }
+    }
+
+    machine scan_peak(
+        rows: @[RegionInstOperands],
+        cap: u64,
+        rem: @mutable [u32],
+        live_flags: @mutable [bool8],
+        idx: u64,
+        cur_live: u64,
+        peak: u64
+    ) -> u64
+        requires cap <= rem.length && cap <= live_flags.length && idx <= rows.length
+        terminates by rows.length - idx {
+        match idx >= rows.length {
+            true -> peak,
+            false -> {
+                let row: RegionInstOperands = rows[idx];
+                let after0: u64 = match row.operand_count >= 1u8 {
+                    true -> release_use(row.use0, cap, rem, live_flags, cur_live),
+                    false -> cur_live
+                };
+                let after1: u64 = match row.operand_count >= 2u8 {
+                    true -> release_use(row.use1, cap, rem, live_flags, after0),
+                    false -> after0
+                };
+                let after2: u64 = match row.operand_count >= 3u8 {
+                    true -> release_use(row.use2, cap, rem, live_flags, after1),
+                    false -> after1
+                };
+                let dest_pos: u64 = row.dest_vreg as u64;
+                let dest_born: bool8 = dest_pos < cap && rem[dest_pos] > 0u32 && !live_flags[dest_pos];
+                let next_live: u64 = match dest_born {
+                    true -> {
+                        live_flags[dest_pos] = true;
+                        after2 +| 1u64
+                    },
+                    false -> after2
+                };
+                let next_peak: u64 = match next_live > peak {
+                    true -> next_live,
+                    false -> peak
+                };
+                scan_peak(rows, cap, rem, live_flags, idx + 1u64, next_live, next_peak)
+            }
+        }
+    }
+}
+
+// Mirrors `region.rs::schedule_peak_live_regs`: excludes `External` /
+// `ExternalVec` classes and deduplicates repeated child operands per node
+// (up to arity 3) so a self-operand like `add x, x` decrements live-uses once.
+public machine schedule_peak_live_regs(
+    schedule: @[ScheduleNodeSpec],
+    roots: @[u32],
+    class_count: u64,
+    is_computed: @mutable [bool8],
+    remaining_uses: @mutable [u32],
+    live: @mutable [bool8]
+) -> RegionPeakResult {
+    transition is_computed.length < class_count || remaining_uses.length < class_count || live.length < class_count {
+        true -> RegionPeakResult { ok: false, peak_live: 0u64 },
+        false -> {
+            clear_class_arrays(class_count, is_computed, remaining_uses, live, 0u64);
+            mark_computed(schedule, class_count, is_computed, 0u64);
+            count_schedule_uses(schedule, class_count, @is_computed[..], remaining_uses, 0u64);
+            count_root_uses(roots, class_count, @is_computed[..], remaining_uses, 0u64);
+            let peak: u64 = walk_schedule(schedule, class_count, @is_computed[..], remaining_uses, live, 0u64, 0u64, 0u64);
+            RegionPeakResult { ok: true, peak_live: peak }
+        }
+    }
+
+    machine clear_class_arrays(
+        cap: u64,
+        computed: @mutable [bool8],
+        rem: @mutable [u32],
+        live_flags: @mutable [bool8],
+        idx: u64
+    )
+        requires cap <= computed.length && cap <= rem.length && cap <= live_flags.length && idx <= cap
+        terminates by cap - idx {
+        match idx >= cap {
+            true -> {},
+            false -> {
+                computed[idx] = false;
+                rem[idx] = 0u32;
+                live_flags[idx] = false;
+                clear_class_arrays(cap, computed, rem, live_flags, idx + 1u64);
+            }
+        }
+    }
+
+    machine mark_computed(
+        sched: @[ScheduleNodeSpec],
+        cap: u64,
+        computed: @mutable [bool8],
+        idx: u64
+    )
+        requires cap <= computed.length && idx <= sched.length
+        terminates by sched.length - idx {
+        match idx >= sched.length {
+            true -> {},
+            false -> {
+                let node: ScheduleNodeSpec = sched[idx];
+                let pos: u64 = node.class_id as u64;
+                match !node.is_external && pos < cap {
+                    true -> {
+                        computed[pos] = true;
+                    },
+                    false -> {}
+                };
+                mark_computed(sched, cap, computed, idx + 1u64);
+            }
+        }
+    }
+
+    machine bump_child_use(
+        child: u32,
+        cap: u64,
+        computed: @[bool8],
+        rem: @mutable [u32]
+    )
+        requires cap <= computed.length && cap <= rem.length {
+        let pos: u64 = child as u64;
+        match pos < cap && computed[pos] {
+            true -> {
+                rem[pos] = rem[pos] +| 1u32;
+            },
+            false -> {}
+        }
+    }
+
+    machine count_schedule_uses(
+        sched: @[ScheduleNodeSpec],
+        cap: u64,
+        computed: @[bool8],
+        rem: @mutable [u32],
+        idx: u64
+    )
+        requires cap <= computed.length && cap <= rem.length && idx <= sched.length
+        terminates by sched.length - idx {
+        match idx >= sched.length {
+            true -> {},
+            false -> {
+                let node: ScheduleNodeSpec = sched[idx];
+                match node.arity >= 1u8 {
+                    true -> {
+                        bump_child_use(node.child0, cap, computed, rem);
+                    },
+                    false -> {}
+                };
+                let c1_new: bool8 = node.arity >= 2u8 && node.child1 != node.child0;
+                match c1_new {
+                    true -> {
+                        bump_child_use(node.child1, cap, computed, rem);
+                    },
+                    false -> {}
+                };
+                let c2_new: bool8 = node.arity >= 3u8 && node.child2 != node.child0 && node.child2 != node.child1;
+                match c2_new {
+                    true -> {
+                        bump_child_use(node.child2, cap, computed, rem);
+                    },
+                    false -> {}
+                };
+                count_schedule_uses(sched, cap, computed, rem, idx + 1u64);
+            }
+        }
+    }
+
+    machine count_root_uses(
+        root_ids: @[u32],
+        cap: u64,
+        computed: @[bool8],
+        rem: @mutable [u32],
+        idx: u64
+    )
+        requires cap <= computed.length && cap <= rem.length && idx <= root_ids.length
+        terminates by root_ids.length - idx {
+        match idx >= root_ids.length {
+            true -> {},
+            false -> {
+                bump_child_use(root_ids[idx], cap, computed, rem);
+                count_root_uses(root_ids, cap, computed, rem, idx + 1u64);
+            }
+        }
+    }
+
+    machine release_class_use(
+        child: u32,
+        cap: u64,
+        rem: @mutable [u32],
+        live_flags: @mutable [bool8],
+        cur_live: u64
+    ) -> u64
+        requires cap <= rem.length && cap <= live_flags.length {
+        let pos: u64 = child as u64;
+        match pos < cap && live_flags[pos] && rem[pos] > 0u32 {
+            false -> cur_live,
+            true -> {
+                let next_rem: u32 = rem[pos] - 1u32;
+                rem[pos] = next_rem;
+                match next_rem == 0u32 {
+                    true -> {
+                        live_flags[pos] = false;
+                        match cur_live > 0u64 {
+                            true -> cur_live - 1u64,
+                            false -> 0u64
+                        }
+                    },
+                    false -> cur_live
+                }
+            }
+        }
+    }
+
+    machine walk_schedule(
+        sched: @[ScheduleNodeSpec],
+        cap: u64,
+        computed: @[bool8],
+        rem: @mutable [u32],
+        live_flags: @mutable [bool8],
+        idx: u64,
+        cur_live: u64,
+        peak: u64
+    ) -> u64
+        requires cap <= computed.length && cap <= rem.length && cap <= live_flags.length && idx <= sched.length
+        terminates by sched.length - idx {
+        match idx >= sched.length {
+            true -> peak,
+            false -> {
+                let node: ScheduleNodeSpec = sched[idx];
+                let class_pos: u64 = node.class_id as u64;
+                let active: bool8 = class_pos < cap && computed[class_pos];
+                match !active {
+                    true -> walk_schedule(sched, cap, computed, rem, live_flags, idx + 1u64, cur_live, peak),
+                    false -> {
+                        let a0: u64 = match node.arity >= 1u8 {
+                            true -> release_class_use(node.child0, cap, rem, live_flags, cur_live),
+                            false -> cur_live
+                        };
+                        let c1_new: bool8 = node.arity >= 2u8 && node.child1 != node.child0;
+                        let a1: u64 = match c1_new {
+                            true -> release_class_use(node.child1, cap, rem, live_flags, a0),
+                            false -> a0
+                        };
+                        let c2_new: bool8 = node.arity >= 3u8 && node.child2 != node.child0 && node.child2 != node.child1;
+                        let a2: u64 = match c2_new {
+                            true -> release_class_use(node.child2, cap, rem, live_flags, a1),
+                            false -> a1
+                        };
+                        let born: bool8 = rem[class_pos] > 0u32 && !live_flags[class_pos];
+                        let next_live: u64 = match born {
+                            true -> {
+                                live_flags[class_pos] = true;
+                                a2 +| 1u64
+                            },
+                            false -> a2
+                        };
+                        let next_peak: u64 = match next_live > peak {
+                            true -> next_live,
+                            false -> peak
+                        };
+                        walk_schedule(sched, cap, computed, rem, live_flags, idx + 1u64, next_live, next_peak)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fail-closed commit gate mirroring `region.rs` proposal acceptance before
+// replacing a pure region: verifies live-unit safety, external-use preservation,
+// register-pressure cap, cycle improvement, and post-emit copy validation.
+public machine accept_region_proposal(
+    input: ProposalAdmissionInput
+) -> ProposalAdmissionResult {
+    match !input.live_units_safe {
+        true -> ProposalAdmissionResult {
+                accepted: false,
+                saved_cycles: 0i64,
+                reject_reason: REJECT_LIVE_UNITS
+            },
+        false ->
+            match !input.external_uses_safe {
+                true -> ProposalAdmissionResult {
+                        accepted: false,
+                        saved_cycles: 0i64,
+                        reject_reason: REJECT_EXTERNAL_USE
+                    },
+                false ->
+                    match input.proposed_peak > input.baseline_peak && input.proposed_peak > input.max_peak_budget {
+                        true -> ProposalAdmissionResult {
+                                accepted: false,
+                                saved_cycles: 0i64,
+                                reject_reason: REJECT_PRESSURE
+                            },
+                        false ->
+                            match input.proposed_cycles >= input.baseline_cycles {
+                                true -> ProposalAdmissionResult {
+                                        accepted: false,
+                                        saved_cycles: 0i64,
+                                        reject_reason: REJECT_NO_IMPROVEMENT
+                                    },
+                                false ->
+                                    match !input.copy_valid {
+                                        true -> ProposalAdmissionResult {
+                                                accepted: false,
+                                                saved_cycles: 0i64,
+                                                reject_reason: REJECT_COPY_INVALID
+                                            },
+                                        false -> {
+                                            let saved: u64 = input.baseline_cycles - input.proposed_cycles;
+                                            let saved_i64: i64 = match saved <= 9223372036854775807u64 {
+                                                true -> saved as i64,
+                                                false -> 9223372036854775807i64
+                                            };
+                                            ProposalAdmissionResult {
+                                                accepted: true,
+                                                saved_cycles: saved_i64,
+                                                reject_reason: REJECT_NONE
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
