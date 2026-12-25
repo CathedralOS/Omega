@@ -933,11 +933,21 @@ impl TerminalExecution<'_> {
             }
             None if region_referent.is_some() => region_referent.ok_or(malformed())?,
             None => {
-                let (view, captured) = self
-                    .resolve_live_access_projection(source)
+                let projected = self
+                    .resolve_live_projection_with_leaf_type(
+                        source.place,
+                        &source.path,
+                        source.access,
+                        None,
+                        terminal_psi::StructuralFieldType::canonical_leaf_type,
+                    )
                     .map_err(|error| error.in_reference_formation("resolve source storage"))?;
-                placed = captured;
-                view
+                placed = projected.placed;
+                byte_region = match projected.byte_region {
+                    Some(region) => Some(region),
+                    None => self.reference_byte_region(&projected.value)?,
+                };
+                projected.value
             }
         };
         if let Some(ram) = &mut placed {
@@ -2029,4 +2039,208 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
     assert!(execution.structural_values.contains_key(&dst_place));
     assert!(execution.live_affine_discard_at(dst_place).is_some());
     assert_eq!(sponsor.live_storage_cells(), baseline + 2);
+}
+
+#[test]
+fn establish_reference_to_representation_element_preserves_byte_region_for_field_reads() {
+    use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::storage::element_views::ElementView;
+    use crate::storage::element_views::representation::RepresentationView;
+    use crate::storage_providers::{ProviderStorageSlot, backing::ProviderBytes};
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, OperationId, PlaceId, ScalarType,
+        StructuralFieldId, StructuralTypeId, ValueId,
+    };
+    use std::sync::Arc;
+    use terminal_psi::{
+        BindingRelevance, Operation, OperationKind, OperationResult, StructuralAccess,
+        StructuralAffineDiscard, StructuralArgument, StructuralFieldDeclaration,
+        StructuralMultiplicity, StructuralOperationResult, StructuralPathSegment,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex, ValueDeclaration,
+    };
+
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_scalar = ScalarType::Integer(u64_ty);
+    let record_ty = StructuralTypeId::new(1).unwrap();
+    let view_ty = StructuralTypeId::new(2).unwrap();
+    let ref_ty = StructuralTypeId::new(3).unwrap();
+
+    let decl = |id, multiplicity, shape| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id,
+        identity: TerminalIdentityIndex(id.get() as u32),
+        owns_linear_claim: false,
+        multiplicity,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+    };
+    let field = |id: u64| StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: StructuralFieldId::new(id).unwrap(),
+        identity: TerminalIdentityIndex(id as u32),
+        relevance: BindingRelevance::Relevant,
+        field_type: terminal_psi::StructuralFieldType::Scalar(u64_scalar),
+        storage: None,
+    };
+
+    let mut program = empty_program();
+    let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+    module.types.structural_types = vec![
+        decl(
+            record_ty,
+            StructuralMultiplicity::Unrestricted,
+            StructuralTypeShape::Record {
+                fields: vec![field(1), field(2)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        decl(
+            view_ty,
+            StructuralMultiplicity::Unrestricted,
+            StructuralTypeShape::ElementView {
+                element: record_ty,
+                access: Some(StructuralAccess::SharedBorrow),
+            },
+        ),
+        decl(
+            ref_ty,
+            StructuralMultiplicity::Affine,
+            StructuralTypeShape::Reference {
+                referent: record_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+    ];
+
+    let mut execution = TerminalExecution::start_with_program(
+        program,
+        &[],
+        crate::TerminalStructuralInputs::default(),
+        None,
+        None,
+    )
+    .unwrap();
+
+    let layout = terminal_semantics::representation_element_layout(
+        execution.program.catalogs.types.structural_types.iter(),
+        record_ty,
+    )
+    .expect("flat record must have a representation layout");
+    let mut raw = Vec::new();
+    raw.extend_from_slice(&10u64.to_le_bytes());
+    raw.extend_from_slice(&20u64.to_le_bytes());
+    raw.extend_from_slice(&30u64.to_le_bytes());
+    raw.extend_from_slice(&40u64.to_le_bytes());
+    let allocation =
+        execution
+            .provider_storage
+            .allocations
+            .insert(ProviderStorageSlot::CoreBacking {
+                bytes: ProviderBytes::Owned(raw),
+            });
+    let rep = RepresentationView::of_provider_bytes(allocation, 0, 32, layout).unwrap();
+
+    let slice_place = PlaceId::new(1).unwrap();
+    let slice_id = execution.local_structural_identities.allocate().unwrap();
+    let descriptor = TerminalStructuralValue::minted(slice_id, view_ty, Vec::new());
+    let view = ElementView::representation(
+        rep,
+        descriptor.clone(),
+        StructuralAccess::SharedBorrow,
+        slice_place,
+    );
+    execution
+        .structural_values
+        .insert(slice_place, descriptor.clone())
+        .unwrap();
+    execution
+        .live_affine_frontier
+        .insert(StructuralAffineDiscard {
+            place: slice_place,
+            path: Vec::new(),
+            structural_type: view_ty,
+        });
+    execution
+        .structural_element_view_fields
+        .insert(StructuralRuntimePlace::from(&descriptor), view)
+        .unwrap();
+
+    let ref_place = PlaceId::new(2).unwrap();
+    let ref_source = StructuralArgument {
+        place: slice_place,
+        path: vec![StructuralPathSegment::FixedIndex(1)],
+        access: StructuralAccess::SharedBorrow,
+    };
+    let establish = Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Structural(Box::new(StructuralOperationResult {
+            place: ref_place,
+            structural_type: ref_ty,
+            multiplicity: StructuralMultiplicity::Affine,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        })),
+        OperationKind::EstablishReference {
+            source: ref_source.clone(),
+            storage: None,
+        },
+    );
+    execution
+        .establish_reference(&establish, &ref_source, None)
+        .unwrap();
+
+    let ref_home = StructuralRuntimePlace::from(execution.structural_value(ref_place).unwrap());
+    assert!(
+        execution
+            .reference_referents
+            .get(&ref_home)
+            .is_some_and(|captured| captured.byte_region.is_some()),
+        "EstablishReference on a Representation ElementView element must capture byte_region"
+    );
+
+    let read_value_id = ValueId::new(1).unwrap();
+    let read_op = Operation::unsuspended(
+        OperationId::new(2).unwrap(),
+        OperationResult::Scalar(ValueDeclaration {
+            id: read_value_id,
+            scalar_type: u64_scalar,
+            qualifications: Default::default(),
+        }),
+        OperationKind::PrimitiveScalarRead {
+            source: ref_place,
+            path: vec![
+                StructuralPathSegment::Referent,
+                StructuralPathSegment::Field(TerminalIdentityIndex(2)),
+            ],
+        },
+    );
+    execution
+        .execute_primitive_read(
+            &read_op,
+            ref_place,
+            &[
+                StructuralPathSegment::Referent,
+                StructuralPathSegment::Field(TerminalIdentityIndex(2)),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        execution.values.get(&read_value_id),
+        Some(&TerminalScalarValue::Integer {
+            scalar_type: u64_ty,
+            value: IntegerValue::Unsigned(40),
+        })
+    );
 }
