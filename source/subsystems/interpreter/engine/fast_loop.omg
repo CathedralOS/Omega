@@ -1,0 +1,2905 @@
+// Small-stack pre-decoded fast execution loop for indexed Terminal Psi modules.
+// Every fast operation validates all guest safety, access, type, multiplicity,
+// and work-budget preconditions BEFORE charging work or mutating guest state,
+// falling back cleanly to `engine.omg`'s full wire executor on any error, trap,
+// boundary call, cleanup stream, or unaccelerated instruction.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
+use engine.omg as eng;
+use engine/indexing.omg as idx;
+use engine/paths_and_views.omg as paths;
+use engine/scalar_and_atomic_ops.omg as scalar_ops;
+use engine/structural_ops.omg as struct_ops;
+use record_requests.omg as requests;
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use memory/storage.omg as st;
+use instructions/values.omg as vals;
+
+machine empty_qual_span(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> bool8 {
+    let direct: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    let projected: |wire|::ReadU32Result = match direct.status == |codec|::CODEC_OK && direct.value == 0u32 {
+        true -> |wire|::read_u32(reader, semantic),
+        false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+    };
+    let additional: |wire|::ReadU32Result = match projected.status == |codec|::CODEC_OK && projected.value == 0u32 {
+        true -> |wire|::read_u32(reader, semantic),
+        false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+    };
+    additional.status == |codec|::CODEC_OK && additional.value == 0u32
+}
+
+data DecodedStructParam [copy] {
+    ok: bool8;
+    place_id: u64;
+    type_id: u64;
+    mult: u8;
+    access: u8;
+}
+
+machine decode_one_struct_param(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    expected_pos: u32
+) -> DecodedStructParam {
+    let place_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let position: |wire|::ReadU32Result = match place_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u32(reader, semantic),
+        false -> |wire|::ReadU32Result { status: place_id.status, value: 0u32 }
+    };
+    let ty_id: |wire|::ReadU64Result = match position.status == |codec|::CODEC_OK && position.value == expected_pos {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+    };
+    let mult: |wire|::ReadU8Result = match ty_id.status == |codec|::CODEC_OK && ty_id.value != 0u64 {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
+    };
+    let access: |wire|::ReadU8Result = match mult.status == |codec|::CODEC_OK && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
+    };
+    match access.status == |codec|::CODEC_OK && empty_qual_span(reader, semantic) {
+        false -> DecodedStructParam { .. },
+        true -> DecodedStructParam {
+                ok: true,
+                place_id: place_id.value,
+                type_id: ty_id.value,
+                mult: mult.value,
+                access: access.value
+            }
+    }
+}
+
+// Decode a callee's scalar & structural parameter contract once on its first call.
+machine resolve_machine_sig(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    vm: @mutable |st|::InterpreterState,
+    machine_idx: u64
+) -> |st|::MachineParamSig {
+    let slow: |st|::MachineParamSig = |st|::MachineParamSig { status: |st|::SIG_STATUS_SLOW, .. };
+    transition machine_idx < machines.length {
+        false -> slow,
+        true -> {
+            let entry: |catalog|::MachineEntryRow = machines[machine_idx];
+            let blk: |st|::BlockSlotLookup = |st|::find_block_slot(vm, machine_idx, entry.body.entry_block);
+            let blocks_ro: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+            let entry_zero: bool8 = blk.found && blk.slot < blocks_ro.length && blk.slot < 4294967295u64 && blocks_ro[blk.slot].meta.zero_params;
+            transition !entry_zero {
+                true -> {
+                    _ = |st|::set_machine_sig(vm, machine_idx, slow);
+                    slow
+                },
+                false -> {
+                    mutable pr: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.parameters_start };
+                    let pcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable pr, semantic);
+                    transition pcnt.status == |codec|::CODEC_OK && pcnt.value <= 2u32 {
+                        false -> {
+                            _ = |st|::set_machine_sig(vm, machine_idx, slow);
+                            slow
+                        },
+                        true -> {
+                            let d0: |callable|::ScalarDeclaration = match pcnt.value >= 1u32 {
+                                true -> |callable|::decode_value_declaration(@mutable pr, semantic),
+                                false -> |callable|::ScalarDeclaration { status: |codec|::CODEC_OK, .. }
+                            };
+                            let d0_ok: bool8 = pcnt.value < 1u32 || (d0.status == |codec|::CODEC_OK && d0.qualifications == 0u64 && |vals|::is_supported_scalar_type(d0.scalar_type));
+                            let d1: |callable|::ScalarDeclaration = match d0_ok && pcnt.value >= 2u32 {
+                                true -> |callable|::decode_value_declaration(@mutable pr, semantic),
+                                false -> |callable|::ScalarDeclaration { status: |codec|::CODEC_OK, .. }
+                            };
+                            let d1_ok: bool8 = d0_ok && (pcnt.value < 2u32 || (d1.status == |codec|::CODEC_OK && d1.qualifications == 0u64 && |vals|::is_supported_scalar_type(d1.scalar_type)));
+                            mutable sr: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.structural_parameters_start };
+                            let scnt: |wire|::ReadU32Result = match d1_ok {
+                                true -> |wire|::read_u32(@mutable sr, semantic),
+                                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+                            };
+                            transition scnt.status == |codec|::CODEC_OK && scnt.value <= 3u32 {
+                                false -> {
+                                    _ = |st|::set_machine_sig(vm, machine_idx, slow);
+                                    slow
+                                },
+                                true -> {
+                                    let sp0: DecodedStructParam = match scnt.value >= 1u32 {
+                                        true -> decode_one_struct_param(@mutable sr, semantic, 0u32),
+                                        false -> DecodedStructParam { ok: true, .. }
+                                    };
+                                    let sp1: DecodedStructParam = match sp0.ok && scnt.value >= 2u32 {
+                                        true -> decode_one_struct_param(@mutable sr, semantic, 1u32),
+                                        false -> DecodedStructParam { ok: sp0.ok, .. }
+                                    };
+                                    let sp2: DecodedStructParam = match sp1.ok && scnt.value >= 3u32 {
+                                        true -> decode_one_struct_param(@mutable sr, semantic, 2u32),
+                                        false -> DecodedStructParam { ok: sp1.ok, .. }
+                                    };
+                                    let distinct: bool8 = (scnt.value < 2u32 || sp0.place_id != sp1.place_id) && (scnt.value < 3u32 || (sp0.place_id != sp2.place_id
+                                        && sp1.place_id != sp2.place_id));
+                                    transition sp2.ok && distinct {
+                                        false -> {
+                                            _ = |st|::set_machine_sig(vm, machine_idx, slow);
+                                            slow
+                                        },
+                                        true -> {
+                                            let fast_sig: |st|::MachineParamSig = |st|::MachineParamSig {
+                                                status: |st|::SIG_STATUS_FAST,
+                                                scalar_count: pcnt.value as u8,
+                                                struct_count: scnt.value as u8,
+                                                entry_block_slot: blk.slot as u32,
+                                                sc0_id: d0.identity,
+                                                sc0_ty: d0.scalar_type,
+                                                sc1_id: d1.identity,
+                                                sc1_ty: d1.scalar_type,
+                                                st0_place: sp0.place_id,
+                                                st0_type: sp0.type_id,
+                                                st0_mult: sp0.mult,
+                                                st0_acc: sp0.access,
+                                                st1_place: sp1.place_id,
+                                                st1_type: sp1.type_id,
+                                                st1_mult: sp1.mult,
+                                                st1_acc: sp1.access,
+                                                st2_place: sp2.place_id,
+                                                st2_type: sp2.type_id,
+                                                st2_mult: sp2.mult,
+                                                st2_acc: sp2.access
+                                            };
+                                            _ = |st|::set_machine_sig(vm, machine_idx, fast_sig);
+                                            fast_sig
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine can_charge_unit(
+    vm: @|st|::InterpreterState,
+    site_id: u64
+) -> bool8 {
+    site_id > 0u64 && vm.work.usage.total_units < 18446744073709551615u64 && vm.work.usage.attribution.populated < 1000000u64 && (!vm.work.has_budget
+        || vm.work.work_remaining >= 1u64)
+}
+
+machine commit_unit_charge(
+    vm: @mutable |st|::InterpreterState
+) {
+    vm.work.usage.total_units = vm.work.usage.total_units +% 1u64;
+    match vm.work.has_budget {
+        true -> {
+            vm.work.work_remaining = vm.work.work_remaining -| 1u64;
+        },
+        false -> {}
+    };
+    match vm.work.payment.charged_units < 18446744073709551615u64 {
+        true -> {
+            vm.work.payment.charged_units = vm.work.payment.charged_units + 1u64;
+        },
+        false -> {}
+    };
+}
+
+machine flush_frame_cursor(
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    block_slot: u64,
+    op_index: u64,
+    ops_remaining: u64
+) {
+    let ops_ro: @[|st|::IndexedOp] = |dyn|::as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
+    let blocks_ro: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+    let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
+    match fidx < frames_mut.length {
+        true -> {
+            frames_mut[fidx].op_index = op_index;
+            frames_mut[fidx].ops_remaining = ops_remaining;
+            match block_slot < blocks_ro.length && block_slot < 4294967295u64 {
+                true -> {
+                    frames_mut[fidx].block_slot = block_slot as u32;
+                    frames_mut[fidx].block_id = blocks_ro[block_slot].id;
+                    frames_mut[fidx].block_offset = blocks_ro[block_slot].offset;
+                    frames_mut[fidx].term_tag = blocks_ro[block_slot].meta.term_tag;
+                },
+                false -> {}
+            };
+            match ops_remaining > 0u64 {
+                true ->
+                    match op_index < ops_ro.length {
+                        true -> {
+                            frames_mut[fidx].op_offset = ops_ro[op_index].op_offset;
+                        },
+                        false -> {}
+                    },
+                false ->
+                    match block_slot < blocks_ro.length {
+                        true -> {
+                            frames_mut[fidx].op_offset = blocks_ro[block_slot].meta.term_offset;
+                        },
+                        false -> {}
+                    }
+            };
+        },
+        false -> {}
+    };
+}
+
+machine resolve_fast_literal_type(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    machine_idx: u64,
+    op_index: u64,
+    dest_place: u64
+) -> u64 {
+    transition machine_idx < machines.length {
+        false -> 0u64,
+        true -> {
+            let ty: u64 = |scalar_ops|::literal_type_for_machine(semantic, machine_idx, machines[machine_idx].body, vm, dest_place);
+            let row: |st|::IndexLookupResult = |paths|::find_structural_row_fast(vm, stypes, ty);
+            let shapes: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+            transition ty != 0u64 && row.found && row.index < shapes.length && shapes[row.index].shared_bytes {
+                false -> 0u64,
+                true -> {
+                    let ops_mut: @mutable [|st|::IndexedOp] = |dyn|::as_mut_slice::<|st|::IndexedOp>(@mutable vm.indexed_ops);
+                    match op_index < ops_mut.length {
+                        true -> {
+                            ops_mut[op_index].fast.d = ty;
+                        },
+                        false -> {}
+                    };
+                    ty
+                }
+            }
+        }
+    }
+}
+
+machine resolve_fast_scalar_read_ident(
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    op_index: u64,
+    base_type: u64,
+    leaf_id: u64,
+    zero: |vals|::ScalarVal
+) -> u64 {
+    let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, base_type, 8u64);
+    let field: u64 = |paths|::declared_field_slot(vm, owner, 0u64, leaf_id);
+    let zeros_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.field_zeros);
+    let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+    transition field < vm.field_map_count && field < zeros_ro.length && field < idents_ro.length && |paths|::same_scalar_type(zeros_ro[field], zero) {
+        false -> 0u64,
+        true -> {
+            let ident_encoded: u64 = (idents_ro[field] as u64) + 1u64;
+            let ops_mut: @mutable [|st|::IndexedOp] = |dyn|::as_mut_slice::<|st|::IndexedOp>(@mutable vm.indexed_ops);
+            match op_index < ops_mut.length {
+                true -> {
+                    ops_mut[op_index].fast.d = base_type;
+                    ops_mut[op_index].fast.e = ident_encoded;
+                },
+                false -> {}
+            };
+            ident_encoded
+        }
+    }
+}
+
+machine resolve_fast_scalar_store_ident(
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    op_index: u64,
+    base_type: u64,
+    field_id: u64
+) -> u64 {
+    let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, base_type, 8u64);
+    let ident: u64 = |struct_ops|::resolve_case_field_identity(vm, owner, 0u64, field_id);
+    transition ident < 4294967296u64 {
+        false -> 0u64,
+        true -> {
+            let ident_encoded: u64 = ident + 1u64;
+            let ops_mut: @mutable [|st|::IndexedOp] = |dyn|::as_mut_slice::<|st|::IndexedOp>(@mutable vm.indexed_ops);
+            match op_index < ops_mut.length {
+                true -> {
+                    ops_mut[op_index].fast.d = base_type;
+                    ops_mut[op_index].fast.e = ident_encoded;
+                },
+                false -> {}
+            };
+            ident_encoded
+        }
+    }
+}
+
+machine resolve_fast_byte_view_ident(
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    op_index: u64,
+    base_type: u64,
+    leaf_id: u64
+) -> u64 {
+    let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, base_type, 8u64);
+    let slot: u64 = |paths|::declared_field_slot(vm, owner, 0u64, leaf_id);
+    let shared_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_shared_byte_types);
+    let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+    transition owner != 0u64 && slot < vm.field_map_count && slot < shared_ro.length && slot < idents_ro.length && shared_ro[slot] != 0u64 {
+        false -> 0u64,
+        true -> {
+            let ident_encoded: u64 = (idents_ro[slot] as u64) + 1u64;
+            let ops_mut: @mutable [|st|::IndexedOp] = |dyn|::as_mut_slice::<|st|::IndexedOp>(@mutable vm.indexed_ops);
+            match op_index < ops_mut.length {
+                true -> {
+                    ops_mut[op_index].fast.d = base_type;
+                    ops_mut[op_index].fast.e = ident_encoded;
+                },
+                false -> {}
+            };
+            ident_encoded
+        }
+    }
+}
+
+machine exec_fast_bin_scalar(
+    vm: @mutable |st|::InterpreterState,
+    fast: @|st|::FastOp
+) -> bool8 {
+    let l0: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, fast.b);
+    let l1: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, fast.c);
+    transition l0.found && l1.found {
+        false -> false,
+        true -> {
+            let tag: u8 = fast.op_tag;
+            let u64_both: bool8 = fast.d == 0u64 && l0.val.tag == |vals|::VAL_INT && l1.val.tag == |vals|::VAL_INT && l0.val.sign == |places|::INT_WIRE_UNSIGNED
+                && l1.val.sign == |places|::INT_WIRE_UNSIGNED && l0.val.width_bits == 64u16 && l1.val.width_bits == 64u16;
+            let res_u64: bool8 = u64_both && fast.aux_c == |places|::SCALAR_INTEGER && fast.aux_d == |places|::INT_WIRE_UNSIGNED && fast.aux_u16 == 64u16;
+            transition {
+                res_u64 && tag == 3u8 -> {
+                    commit_unit_charge(vm);
+                    |st|::frame_set_scalar(vm, fast.a, |vals|::u64_val(l0.val.lo +% l1.val.lo))
+                },
+                res_u64 && tag == 5u8 -> {
+                    commit_unit_charge(vm);
+                    |st|::frame_set_scalar(vm, fast.a, |vals|::u64_val(l0.val.lo -% l1.val.lo))
+                },
+                res_u64 && tag == 7u8 -> {
+                    commit_unit_charge(vm);
+                    |st|::frame_set_scalar(vm, fast.a, |vals|::u64_val(l0.val.lo *% l1.val.lo))
+                },
+                res_u64 && tag == 24u8 && l0.val.lo <= 18446744073709551615u64 - l1.val.lo -> {
+                    commit_unit_charge(vm);
+                    |st|::frame_set_scalar(vm, fast.a, |vals|::u64_val(l0.val.lo + l1.val.lo))
+                },
+                res_u64 && tag == 25u8 && l0.val.lo >= l1.val.lo -> {
+                    commit_unit_charge(vm);
+                    |st|::frame_set_scalar(vm, fast.a, |vals|::u64_val(l0.val.lo - l1.val.lo))
+                },
+                res_u64 && tag == 14u8 -> {
+                    commit_unit_charge(vm);
+                    |st|::frame_set_scalar(vm, fast.a, |vals|::u64_val(l0.val.lo & l1.val.lo))
+                },
+                res_u64 && tag == 15u8 -> {
+                    commit_unit_charge(vm);
+                    |st|::frame_set_scalar(vm, fast.a, |vals|::u64_val(l0.val.lo | l1.val.lo))
+                },
+                res_u64 && tag == 16u8 -> {
+                    commit_unit_charge(vm);
+                    |st|::frame_set_scalar(vm, fast.a, |vals|::u64_val(l0.val.lo ^ l1.val.lo))
+                },
+                u64_both && (tag == 11u8 || tag == 12u8 || tag == 13u8) -> {
+                    let res_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                        tag: fast.aux_c,
+                        sub_tag: fast.aux_d,
+                        width_bits: fast.aux_u16,
+                        contract_id: 0u64
+                    };
+                    let truth: bool8 = match tag {
+                        11u8 -> l0.val.lo == l1.val.lo,
+                        12u8 -> l0.val.lo < l1.val.lo,
+                        _ -> l0.val.lo <= l1.val.lo
+                    };
+                    commit_unit_charge(vm);
+                    |st|::frame_set_scalar(vm, fast.a, |vals|::bool_val_from_type(res_ty, truth))
+                },
+                _ -> {
+                    let res_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                        tag: fast.aux_c,
+                        sub_tag: fast.aux_d,
+                        width_bits: fast.aux_u16,
+                        contract_id: 0u64
+                    };
+                    let ar: |vals|::ArithResult = |scalar_ops|::exec_scalar_binary_arith(tag, l0.val, l1.val, res_ty);
+                    transition ar.status == |vals|::ARITH_OK {
+                        false -> false,
+                        true -> {
+                            commit_unit_charge(vm);
+                            |st|::frame_set_scalar(vm, fast.a, |vals|::with_qualifications(ar.val, fast.d))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CheckedStructArgSlot [copy] {
+    ok: bool8;
+    slot: u64;
+    eff_type: u64;
+    req_acc: u8;
+}
+
+machine check_one_fast_struct_arg_slot(
+    places: @[|st|::PlaceSlot],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    arg_place_id: u64,
+    packed_acc: u8,
+    formal_type: u64,
+    formal_mult: u8,
+    formal_acc: u8
+) -> CheckedStructArgSlot {
+    let req_acc: u8 = packed_acc & 127u8;
+    let deref_once: bool8 = (packed_acc & 128u8) != 0u8;
+    let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, arg_place_id);
+    transition slot.found && slot.index < places.length {
+        false -> CheckedStructArgSlot { .. },
+        true -> {
+            let b_kind: u8 = places[slot.index].binding.kind;
+            let b_type: u64 = places[slot.index].binding.type_id;
+            let b_acc: u8 = places[slot.index].binding.access;
+            let b_plen: u8 = places[slot.index].binding.path.len;
+            let eff_type: u64 = match deref_once {
+                false -> b_type,
+                true -> |idx|::unwrap_ref_type_loop(stypes, b_type, 1u64)
+            };
+            let zero_copy_ok: bool8 = b_kind != |st|::PLACE_HOME || req_acc != |tags|::ACCESS_OWNED || formal_mult != |tags|::MULTIPLICITY_UNRESTRICTED;
+            let path_ok: bool8 = match deref_once {
+                false -> b_kind != |st|::PLACE_HOME || b_plen == 0u8,
+                true -> b_kind == |st|::PLACE_HOME && b_plen == 0u8
+            };
+            transition path_ok && zero_copy_ok && b_kind != |st|::PLACE_ELEM_VIEW && eff_type != 0u64 && eff_type == formal_type && req_acc == formal_acc
+                    && |paths|::permits_argument(b_acc, req_acc) {
+                false -> CheckedStructArgSlot { .. },
+                true -> CheckedStructArgSlot {
+                        ok: true,
+                        slot: slot.index,
+                        eff_type: eff_type,
+                        req_acc: req_acc
+                    }
+            }
+        }
+    }
+}
+
+machine push_fast_callee_frame(
+    machines: @[|catalog|::MachineEntryRow],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    block_slot: u64,
+    op_index: u64,
+    ops_remaining: u64,
+    fast: @|st|::FastOp,
+    sig: @|st|::MachineParamSig,
+    s0_val: |vals|::ScalarVal,
+    s1_val: |vals|::ScalarVal,
+    a0: CheckedStructArgSlot,
+    a1: CheckedStructArgSlot,
+    a2: CheckedStructArgSlot
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let next_fidx: u64 = fidx +% 1u64;
+    let entry_slot: u64 = sig.entry_block_slot as u64;
+    transition fast.a < machines.length && entry_slot < vm.blocks.length && fidx < 18446744073709551500u64 && block_slot < 4294967295u64 {
+        false -> false,
+        true -> {
+            let frames_ok: bool8 = match next_fidx < vm.frames.length {
+                true -> true,
+                false -> |dyn|::ensure_len_zeroed_in_place::<|st|::CallFrame>(@mutable vm.frames, next_fidx + 16u64)
+            };
+            transition frames_ok {
+                false -> false,
+                true -> {
+                    let ops_ro: @[|st|::IndexedOp] = |dyn|::as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
+                    let next_off: u64 = match op_index < ops_ro.length {
+                        true -> ops_ro[op_index].next_offset,
+                        false -> 0u64
+                    };
+                    let blocks_ro: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+                    transition entry_slot < blocks_ro.length && fidx < vm.frames.length && next_fidx < vm.frames.length {
+                        false -> false,
+                        true -> {
+                            let blk_id: u64 = blocks_ro[entry_slot].id;
+                            let blk_off: u64 = blocks_ro[entry_slot].offset;
+                            let op_start: u64 = blocks_ro[entry_slot].meta.op_start as u64;
+                            let op_count: u64 = blocks_ro[entry_slot].meta.op_count as u64;
+                            let body_offset: u64 = blocks_ro[entry_slot].meta.body_offset;
+                            let term_tag: u8 = blocks_ro[entry_slot].meta.term_tag;
+                            let callee_id: u64 = machines[fast.a].body.machine_id;
+                            let callee_bstart: u64 = machines[fast.a].body.blocks_start;
+                            let callee_bend: u64 = machines[fast.a].body.blocks_end;
+                            let dir_epoch: u32 = |st|::alloc_frame_dir_epoch(vm);
+                            commit_unit_charge(vm);
+                            let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
+                            transition fidx < frames_mut.length && next_fidx < frames_mut.length {
+                                false -> false,
+                                true -> {
+                                    frames_mut[fidx].block_slot = block_slot as u32;
+                                    frames_mut[fidx].op_offset = next_off;
+                                    frames_mut[fidx].op_index = op_index +% 1u64;
+                                    frames_mut[fidx].ops_remaining = ops_remaining -| 1u64;
+                                    frames_mut[fidx].has_scalar_result = fast.b != 0u64;
+                                    frames_mut[fidx].result_value_id = fast.b;
+                                    frames_mut[fidx].has_struct_result = fast.c != 0u64;
+                                    frames_mut[fidx].result_place_id = fast.c;
+                                    frames_mut[next_fidx].machine_idx = fast.a;
+                                    frames_mut[next_fidx].machine_id = callee_id;
+                                    frames_mut[next_fidx].blocks_start = callee_bstart;
+                                    frames_mut[next_fidx].blocks_end = callee_bend;
+                                    frames_mut[next_fidx].block_id = blk_id;
+                                    frames_mut[next_fidx].block_offset = blk_off;
+                                    frames_mut[next_fidx].block_slot = sig.entry_block_slot;
+                                    frames_mut[next_fidx].op_offset = body_offset;
+                                    frames_mut[next_fidx].op_index = op_start;
+                                    frames_mut[next_fidx].ops_remaining = op_count;
+                                    frames_mut[next_fidx].term_tag = term_tag;
+                                    frames_mut[next_fidx].no_normal = false;
+                                    frames_mut[next_fidx].has_scalar_result = false;
+                                    frames_mut[next_fidx].result_value_id = 0u64;
+                                    frames_mut[next_fidx].has_struct_result = false;
+                                    frames_mut[next_fidx].result_place_id = 0u64;
+                                    frames_mut[next_fidx].root_base = vm.next_root_id;
+                                    frames_mut[next_fidx].cell_base = vm.cell_count;
+                                    frames_mut[next_fidx].case_base = vm.case_count;
+                                    frames_mut[next_fidx].byte_field_base = vm.byte_field_count;
+                                    frames_mut[next_fidx].cell_epoch = vm.cell_compaction_epoch;
+                                    frames_mut[next_fidx].case_epoch = vm.case_compaction_epoch;
+                                    frames_mut[next_fidx].byte_field_epoch = vm.byte_field_compaction_epoch;
+                                    frames_mut[next_fidx].byte_field_mutation_epoch = vm.byte_field_mutation_epoch;
+                                    frames_mut[next_fidx].scalar_base = vm.scalar_top;
+                                    frames_mut[next_fidx].scalar_count = 0u64;
+                                    frames_mut[next_fidx].max_scalar_id = 0u64;
+                                    frames_mut[next_fidx].place_base = vm.place_top;
+                                    frames_mut[next_fidx].place_count = 0u64;
+                                    frames_mut[next_fidx].max_place_id = 0u64;
+                                    frames_mut[next_fidx].dir_epoch = dir_epoch;
+                                    frames_mut[next_fidx].cleanup_mode = |st|::CLEANUP_NONE;
+                                    frames_mut[next_fidx].cleanup_offset = 0u64;
+                                    frames_mut[next_fidx].cleanup_remaining = 0u64;
+                                    frames_mut[next_fidx].cleanup_invoked_owned = false;
+                                    vm.frame_depth = next_fidx + 1u64;
+                                    let bsc0: bool8 = fast.aux_a < 1u8 || |st|::frame_set_scalar(vm, sig.sc0_id, s0_val);
+                                    let bsc1: bool8 = bsc0 && (fast.aux_a < 2u8 || |st|::frame_set_scalar(vm, sig.sc1_id, s1_val));
+                                    let bst0: bool8 = bsc1 && (fast.aux_b < 1u8 || |st|::frame_copy_place_slot_fast(
+                                        vm,
+                                        a0.slot,
+                                        sig.st0_place,
+                                        a0.eff_type,
+                                        a0.req_acc
+                                    ));
+                                    let bst1: bool8 = bst0 && (fast.aux_b < 2u8 || |st|::frame_copy_place_slot_fast(
+                                        vm,
+                                        a1.slot,
+                                        sig.st1_place,
+                                        a1.eff_type,
+                                        a1.req_acc
+                                    ));
+                                    bst1 && (fast.aux_b < 3u8 || |st|::frame_copy_place_slot_fast(vm, a2.slot, sig.st2_place, a2.eff_type, a2.req_acc))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exec_fast_direct_call(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    block_slot: u64,
+    op_index: u64,
+    ops_remaining: u64,
+    fast: @|st|::FastOp
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    transition vm.has_place_quals || fast.a >= machines.length {
+        true -> false,
+        false -> {
+            let existing_sig: |st|::MachineParamSig = |st|::get_machine_sig(vm, fast.a);
+            let sig: |st|::MachineParamSig = match existing_sig.status == |st|::SIG_STATUS_UNINDEXED {
+                true -> resolve_machine_sig(semantic, machines, vm, fast.a),
+                false -> existing_sig
+            };
+            transition sig.status == |st|::SIG_STATUS_FAST && sig.scalar_count == fast.aux_a && sig.struct_count == fast.aux_b {
+                false -> false,
+                true -> {
+                    let s0: |st|::ScalarLookupResult = match fast.aux_a >= 1u8 {
+                        true -> |st|::frame_get_scalar(vm, fast.d),
+                        false -> |st|::ScalarLookupResult { found: true, val: |vals|::zero_val() }
+                    };
+                    let s0_ok: bool8 = fast.aux_a < 1u8 || (s0.found && s0.val.qualifications == 0u64 && |vals|::scalar_matches_type(s0.val, sig.sc0_ty));
+                    let s1: |st|::ScalarLookupResult = match s0_ok && fast.aux_a >= 2u8 {
+                        true -> |st|::frame_get_scalar(vm, fast.e),
+                        false -> |st|::ScalarLookupResult { found: true, val: |vals|::zero_val() }
+                    };
+                    let s1_ok: bool8 = s0_ok && (fast.aux_a < 2u8 || (s1.found && s1.val.qualifications == 0u64 && |vals|::scalar_matches_type(
+                        s1.val,
+                        sig.sc1_ty
+                    )));
+                    transition !s1_ok {
+                        true -> false,
+                        false -> {
+                            let places_ro: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+                            let a0: CheckedStructArgSlot = match fast.aux_b >= 1u8 {
+                                true -> check_one_fast_struct_arg_slot(places_ro, stypes, vm, fast.f, fast.aux_c, sig.st0_type, sig.st0_mult, sig.st0_acc),
+                                false -> CheckedStructArgSlot { ok: true, .. }
+                            };
+                            let a1: CheckedStructArgSlot = match a0.ok && fast.aux_b >= 2u8 {
+                                true -> check_one_fast_struct_arg_slot(places_ro, stypes, vm, fast.g, fast.aux_d, sig.st1_type, sig.st1_mult, sig.st1_acc),
+                                false -> CheckedStructArgSlot { ok: a0.ok, .. }
+                            };
+                            let a2: CheckedStructArgSlot = match a1.ok && fast.aux_b >= 3u8 {
+                                true ->
+                                    check_one_fast_struct_arg_slot(
+                                        places_ro,
+                                        stypes,
+                                        vm,
+                                        fast.h,
+                                        (fast.aux_u16 & 255u16) as u8,
+                                        sig.st2_type,
+                                        sig.st2_mult,
+                                        sig.st2_acc
+                                    ),
+                                false -> CheckedStructArgSlot { ok: a1.ok, .. }
+                            };
+                            transition a2.ok {
+                                false -> false,
+                                true -> push_fast_callee_frame(machines, vm, fidx, block_slot, op_index, ops_remaining, fast, @sig, s0.val, s1.val, a0, a1, a2)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_term_slot(
+    vm: @mutable |st|::InterpreterState,
+    machine_idx: u64,
+    block_slot: u64,
+    is_alt: bool8,
+    target_block_id: u64
+) -> u64 {
+    let found: |st|::BlockSlotLookup = |st|::find_block_slot(vm, machine_idx, target_block_id);
+    let blocks_mut: @mutable [|st|::IndexedBlock] = |dyn|::as_mut_slice::<|st|::IndexedBlock>(@mutable vm.blocks);
+    transition found.found && found.slot < blocks_mut.length && found.slot < 4294967294u64 && blocks_mut[found.slot].meta.zero_params {
+        false -> 0u64,
+        true -> {
+            let encoded: u32 = (found.slot + 1u64) as u32;
+            match block_slot < blocks_mut.length {
+                true ->
+                    match is_alt {
+                        false -> {
+                            blocks_mut[block_slot].meta.term_slot_a = encoded;
+                        },
+                        true -> {
+                            blocks_mut[block_slot].meta.term_slot_b = encoded;
+                        }
+                    },
+                false -> {}
+            };
+            found.slot + 1u64
+        }
+    }
+}
+
+machine deliver_fast_scalar_return(
+    vm: @mutable |st|::InterpreterState,
+    caller: u64,
+    value: |vals|::ScalarVal,
+    out_event: @mutable |eng|::RunEvent
+) -> u8
+    reaches |vmem|::OsPageMemory {
+    let frames_after: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    transition caller < frames_after.length {
+        false -> {
+            $out_event = |eng|::RunEvent::Malformed { code: 125u8 };
+            1u8
+        },
+        true ->
+            match frames_after[caller].has_scalar_result {
+                false -> 0u8,
+                true ->
+                    match |st|::frame_set_scalar(vm, frames_after[caller].result_value_id, value) {
+                        true -> 0u8,
+                        false -> {
+                            $out_event = |eng|::RunEvent::Malformed { code: 125u8 };
+                            1u8
+                        }
+                    }
+            }
+    }
+}
+
+// Execute one fast-path terminator. Returns:
+// 0 = frame changed (popped to caller), resume frame
+// 1 = yielded final event (written to `out_event`)
+// 2 = fall back to slow `exec_terminator_mode`
+// 3 = jumped within same frame (next block info written to `out_next_slot` / `out_next_op` / `out_next_rem`)
+machine exec_fast_terminator(
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    machine_idx: u64,
+    block_slot: u64,
+    out_event: @mutable |eng|::RunEvent,
+    out_next_slot: @mutable u64,
+    out_next_op: @mutable u64,
+    out_next_rem: @mutable u64
+) -> u8
+    reaches |vmem|::OsPageMemory {
+    let blocks_ro: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+    let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    transition block_slot < blocks_ro.length && fidx < frames_ro.length {
+        false -> 2u8,
+        true -> {
+            let term_kind: u8 = blocks_ro[block_slot].meta.term_fast_kind;
+            let no_normal: bool8 = frames_ro[fidx].no_normal;
+            match term_kind {
+                |st|::TERM_FAST_RETURN_UNIT -> {
+                    let clean0: u64 = blocks_ro[block_slot].meta.term_val_id;
+                    let clean1: u64 = blocks_ro[block_slot].meta.term_target_b;
+                    let edge_a: u64 = blocks_ro[block_slot].meta.term_edge_a;
+                    let c0_ok: bool8 = clean0 == 0u64 || |st|::frame_get_place_slot(vm, clean0).found;
+                    let c1_ok: bool8 = clean1 == 0u64 || (clean1 != clean0 && |st|::frame_get_place_slot(vm, clean1).found);
+                    transition !no_normal && c0_ok && c1_ok && can_charge_unit(vm, edge_a) {
+                        false -> 2u8,
+                        true -> {
+                            commit_unit_charge(vm);
+                            match clean0 != 0u64 {
+                                true -> {
+                                    _ = |st|::frame_release_place(vm, clean0);
+                                },
+                                false -> {}
+                            };
+                            match clean1 != 0u64 {
+                                true -> {
+                                    _ = |st|::frame_release_place(vm, clean1);
+                                },
+                                false -> {}
+                            };
+                            transition |st|::pop_frame(vm, fidx, 0u64) {
+                                false -> {
+                                    $out_event = |eng|::RunEvent::Malformed { code: 122u8 };
+                                    1u8
+                                },
+                                true ->
+                                    match fidx == 0u64 {
+                                        true -> {
+                                            $out_event = |eng|::RunEvent::CompleteUnit;
+                                            1u8
+                                        },
+                                        false -> 0u8
+                                    }
+                            }
+                        }
+                    }
+                },
+                |st|::TERM_FAST_RETURN_SCALAR -> {
+                    let val_id: u64 = blocks_ro[block_slot].meta.term_val_id;
+                    let edge_a: u64 = blocks_ro[block_slot].meta.term_edge_a;
+                    let caller_cleanup: bool8 = fidx > 0u64 && frames_ro[fidx - 1u64].cleanup_invoked_owned;
+                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id);
+                    transition !no_normal && !caller_cleanup && got.found && can_charge_unit(vm, edge_a) {
+                        false -> 2u8,
+                        true -> {
+                            commit_unit_charge(vm);
+                            transition |st|::pop_frame(vm, fidx, 0u64) {
+                                false -> {
+                                    $out_event = |eng|::RunEvent::Malformed { code: 124u8 };
+                                    1u8
+                                },
+                                true ->
+                                    match fidx == 0u64 {
+                                        true -> {
+                                            vm.entry_result = |st|::EntryResult::Scalar { value: got.val };
+                                            $out_event = |eng|::RunEvent::CompleteNonUnit;
+                                            1u8
+                                        },
+                                        false -> deliver_fast_scalar_return(vm, fidx - 1u64, got.val, out_event)
+                                    }
+                            }
+                        }
+                    }
+                },
+                |st|::TERM_FAST_JUMP -> {
+                    let clean0: u64 = blocks_ro[block_slot].meta.term_val_id;
+                    let clean1: u64 = blocks_ro[block_slot].meta.term_target_b;
+                    let edge_a: u64 = blocks_ro[block_slot].meta.term_edge_a;
+                    let slot_a: u32 = blocks_ro[block_slot].meta.term_slot_a;
+                    let target_a: u64 = blocks_ro[block_slot].meta.term_target_a;
+                    let c0_ok: bool8 = clean0 == 0u64 || |st|::frame_get_place_slot(vm, clean0).found;
+                    let c1_ok: bool8 = clean1 == 0u64 || (clean1 != clean0 && |st|::frame_get_place_slot(vm, clean1).found);
+                    let enc_slot: u64 = match slot_a != 0u32 {
+                        true -> slot_a as u64,
+                        false -> resolve_term_slot(vm, machine_idx, block_slot, false, target_a)
+                    };
+                    transition c0_ok && c1_ok && enc_slot != 0u64 && can_charge_unit(vm, edge_a) {
+                        false -> 2u8,
+                        true -> {
+                            let target_slot: u64 = enc_slot - 1u64;
+                            let blocks_now: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+                            transition target_slot < blocks_now.length && target_slot < 4294967295u64 && blocks_now[target_slot].meta.zero_params {
+                                false -> 2u8,
+                                true -> {
+                                    $out_next_slot = target_slot;
+                                    $out_next_op = blocks_now[target_slot].meta.op_start as u64;
+                                    $out_next_rem = blocks_now[target_slot].meta.op_count as u64;
+                                    commit_unit_charge(vm);
+                                    match clean0 != 0u64 {
+                                        true -> {
+                                            _ = |st|::frame_release_place(vm, clean0);
+                                        },
+                                        false -> {}
+                                    };
+                                    match clean1 != 0u64 {
+                                        true -> {
+                                            _ = |st|::frame_release_place(vm, clean1);
+                                        },
+                                        false -> {}
+                                    };
+                                    3u8
+                                }
+                            }
+                        }
+                    }
+                },
+                |st|::TERM_FAST_CONDITIONAL -> {
+                    let cond_id: u64 = blocks_ro[block_slot].meta.term_val_id;
+                    let edge_a: u64 = blocks_ro[block_slot].meta.term_edge_a;
+                    let edge_b: u64 = blocks_ro[block_slot].meta.term_edge_b;
+                    let slot_a: u32 = blocks_ro[block_slot].meta.term_slot_a;
+                    let slot_b: u32 = blocks_ro[block_slot].meta.term_slot_b;
+                    let target_a: u64 = blocks_ro[block_slot].meta.term_target_a;
+                    let target_b: u64 = blocks_ro[block_slot].meta.term_target_b;
+                    let cond: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, cond_id);
+                    transition cond.found {
+                        false -> 2u8,
+                        true -> {
+                            let take_true: bool8 = cond.val.lo != 0u64;
+                            let edge_id: u64 = match take_true {
+                                true -> edge_a,
+                                false -> edge_b
+                            };
+                            let enc_slot: u64 = match take_true {
+                                true ->
+                                    match slot_a != 0u32 {
+                                        true -> slot_a as u64,
+                                        false -> resolve_term_slot(vm, machine_idx, block_slot, false, target_a)
+                                    },
+                                false ->
+                                    match slot_b != 0u32 {
+                                        true -> slot_b as u64,
+                                        false -> resolve_term_slot(vm, machine_idx, block_slot, true, target_b)
+                                    }
+                            };
+                            transition enc_slot != 0u64 && can_charge_unit(vm, edge_id) {
+                                false -> 2u8,
+                                true -> {
+                                    let target_slot: u64 = enc_slot - 1u64;
+                                    let blocks_now: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+                                    transition target_slot < blocks_now.length && target_slot < 4294967295u64 && blocks_now[target_slot].meta.zero_params {
+                                        false -> 2u8,
+                                        true -> {
+                                            $out_next_slot = target_slot;
+                                            $out_next_op = blocks_now[target_slot].meta.op_start as u64;
+                                            $out_next_rem = blocks_now[target_slot].meta.op_count as u64;
+                                            commit_unit_charge(vm);
+                                            3u8
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> 2u8
+            }
+        }
+    }
+}
+
+machine exec_fast_rebind_simple(
+    vm: @mutable |st|::InterpreterState,
+    fast: @|st|::FastOp
+) -> u8
+    reaches |vmem|::OsPageMemory {
+    let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.b);
+    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+    transition slot.found && slot.index < places.length {
+        false -> 2u8,
+        true -> {
+            let b_kind: u8 = places[slot.index].binding.kind;
+            let b_acc: u8 = places[slot.index].binding.access;
+            let b_plen: u8 = places[slot.index].binding.path.len;
+            transition (b_kind != |st|::PLACE_HOME || b_plen == 0u8) && |paths|::permits_argument(b_acc, fast.aux_a) {
+                false -> 2u8,
+                true -> {
+                    mutable b: |st|::PlaceBinding = places[slot.index].binding;
+                    b.access = fast.aux_a;
+                    b.layout.writable = b.layout.writable && fast.aux_a != |tags|::ACCESS_SHARED_BORROW;
+                    commit_unit_charge(vm);
+                    match |st|::frame_set_place_ref(vm, fast.a, @b) {
+                        true -> 0u8,
+                        false -> 2u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Execute one fast op inside the active basic block (zero `PlaceBinding` stack locals!).
+// Returns: 0 = advanced within same block, 1 = pushed callee frame, 2 = fall back to slow path.
+machine exec_one_fast_op(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    machine_idx: u64,
+    block_slot: u64,
+    op_index: u64,
+    ops_remaining: u64,
+    fast: @|st|::FastOp
+) -> u8
+    reaches |vmem|::OsPageMemory {
+    transition can_charge_unit(vm, fast.site_id) {
+        false -> 2u8,
+        true ->
+            match fast.kind {
+                |st|::FAST_OP_INT_CONST -> {
+                    commit_unit_charge(vm);
+                    let val: |vals|::ScalarVal = |vals|::ScalarVal {
+                        tag: fast.aux_c,
+                        sign: fast.aux_d,
+                        width_bits: fast.aux_u16,
+                        lo: fast.e,
+                        hi: fast.f,
+                        qualifications: fast.d
+                    };
+                    match |st|::frame_set_scalar(vm, fast.a, val) {
+                        true -> 0u8,
+                        false -> 2u8
+                    }
+                },
+                |st|::FAST_OP_BOOL_CONST -> {
+                    commit_unit_charge(vm);
+                    let val: |vals|::ScalarVal = |vals|::ScalarVal {
+                        tag: fast.aux_c,
+                        sign: fast.aux_d,
+                        width_bits: fast.aux_u16,
+                        lo: fast.e,
+                        hi: fast.f,
+                        qualifications: fast.d
+                    };
+                    match |st|::frame_set_scalar(vm, fast.a, val) {
+                        true -> 0u8,
+                        false -> 2u8
+                    }
+                },
+                |st|::FAST_OP_BOOL_NOT -> {
+                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, fast.b);
+                    transition got.found {
+                        false -> 2u8,
+                        true -> {
+                            let ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                                tag: fast.aux_c,
+                                sub_tag: fast.aux_d,
+                                width_bits: fast.aux_u16,
+                                contract_id: 0u64
+                            };
+                            commit_unit_charge(vm);
+                            match |st|::frame_set_scalar(vm, fast.a, |vals|::bool_val_from_type(ty, got.val.lo == 0u64 && got.val.hi == 0u64)) {
+                                true -> 0u8,
+                                false -> 2u8
+                            }
+                        }
+                    }
+                },
+                |st|::FAST_OP_BIN_SCALAR ->
+                    match exec_fast_bin_scalar(vm, fast) {
+                        true -> 0u8,
+                        false -> 2u8
+                    },
+                |st|::FAST_OP_ESTABLISH_LITERAL -> {
+                    let ty: u64 = match fast.d != 0u64 {
+                        true -> fast.d,
+                        false -> resolve_fast_literal_type(semantic, machines, stypes, vm, machine_idx, op_index, fast.a)
+                    };
+                    let existing: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.a);
+                    transition ty != 0u64 && !existing.found {
+                        false -> 2u8,
+                        true -> {
+                            commit_unit_charge(vm);
+                            match |st|::frame_set_literal_place_fast(vm, fast.a, ty, fast.b, fast.c) {
+                                true -> 0u8,
+                                false -> 2u8
+                            }
+                        }
+                    }
+                },
+                |st|::FAST_OP_BYTE_SEQ_LEN -> {
+                    let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.b);
+                    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+                    transition slot.found && slot.index < places.length {
+                        false -> 2u8,
+                        true -> {
+                            let b_kind: u8 = places[slot.index].binding.kind;
+                            let b_plen: u8 = places[slot.index].binding.path.len;
+                            let b_acc: u8 = places[slot.index].binding.access;
+                            let b_len: u64 = places[slot.index].binding.len;
+                            transition (b_kind != |st|::PLACE_HOME || b_plen == 0u8) && |paths|::permits_argument(b_acc, fast.aux_a) {
+                                false -> 2u8,
+                                true -> {
+                                    commit_unit_charge(vm);
+                                    match |st|::frame_set_scalar(vm, fast.a, |vals|::u64_val(b_len)) {
+                                        true -> 0u8,
+                                        false -> 2u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |st|::FAST_OP_STRUCT_SCALAR_READ -> {
+                    let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.b);
+                    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+                    transition slot.found && slot.index < places.length && places[slot.index].binding.path.len == 0u8 {
+                        false -> 2u8,
+                        true -> {
+                            let base_root: u64 = places[slot.index].binding.root_id;
+                            let base_type: u64 = places[slot.index].binding.type_id;
+                            let zero: |vals|::ScalarVal = |vals|::ScalarVal {
+                                tag: fast.aux_c,
+                                sign: fast.aux_d,
+                                width_bits: fast.aux_u16,
+                                lo: 0u64,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            };
+                            let ident_enc: u64 = match fast.d == base_type && fast.e != 0u64 {
+                                true -> fast.e,
+                                false -> resolve_fast_scalar_read_ident(stypes, vm, op_index, base_type, fast.c, zero)
+                            };
+                            transition ident_enc != 0u64 {
+                                false -> 2u8,
+                                true -> {
+                                    let cell: |st|::ScalarLookupResult = |st|::cell_get_single_field(vm, base_root, ident_enc - 1u64);
+                                    let item: |vals|::ScalarVal = match cell.found {
+                                        true -> cell.val,
+                                        false -> zero
+                                    };
+                                    transition |paths|::same_scalar_type(zero, item) {
+                                        false -> 2u8,
+                                        true -> {
+                                            commit_unit_charge(vm);
+                                            match |st|::frame_set_scalar(vm, fast.a, item) {
+                                                true -> 0u8,
+                                                false -> 2u8
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |st|::FAST_OP_STRUCT_SCALAR_STORE -> {
+                    let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.a);
+                    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, fast.c);
+                    transition slot.found && slot.index < places.length && got.found && places[slot.index].binding.path.len == 0u8 && places[slot.index].binding.access != |tags|::ACCESS_SHARED_BORROW {
+                        false -> 2u8,
+                        true -> {
+                            let base_root: u64 = places[slot.index].binding.root_id;
+                            let base_type: u64 = places[slot.index].binding.type_id;
+                            let ident_enc: u64 = match fast.d == base_type && fast.e != 0u64 {
+                                true -> fast.e,
+                                false -> resolve_fast_scalar_store_ident(stypes, vm, op_index, base_type, fast.b)
+                            };
+                            transition ident_enc != 0u64 {
+                                false -> 2u8,
+                                true -> {
+                                    commit_unit_charge(vm);
+                                    match |st|::cell_set_single_field(vm, base_root, ident_enc - 1u64, got.val) {
+                                        true -> 0u8,
+                                        false -> 2u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |st|::FAST_OP_STRUCT_BYTE_VIEW_STORE -> {
+                    let dslot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.a);
+                    let sslot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.c);
+                    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+                    transition dslot.found && dslot.index < places.length && sslot.found && sslot.index < places.length && places[dslot.index].binding.path.len == 0u8
+                            && places[sslot.index].binding.path.len == 0u8 {
+                        false -> 2u8,
+                        true -> {
+                            let dest_root: u64 = places[dslot.index].binding.root_id;
+                            let dest_type: u64 = places[dslot.index].binding.type_id;
+                            let ident_enc: u64 = match fast.d == dest_type && fast.e != 0u64 {
+                                true -> fast.e,
+                                false -> resolve_fast_byte_view_ident(stypes, vm, op_index, dest_type, fast.b)
+                            };
+                            transition ident_enc != 0u64 {
+                                false -> 2u8,
+                                true -> {
+                                    commit_unit_charge(vm);
+                                    match |st|::byte_field_set_from_place_slot(vm, dest_root, ident_enc - 1u64, sslot.index) {
+                                        true -> 0u8,
+                                        false -> 2u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |st|::FAST_OP_REBIND_SIMPLE -> exec_fast_rebind_simple(vm, fast),
+                |st|::FAST_OP_RELEASE_ROOT -> {
+                    let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.a);
+                    transition slot.found {
+                        false -> 2u8,
+                        true -> {
+                            commit_unit_charge(vm);
+                            match |st|::frame_release_place(vm, fast.a) {
+                                true -> 0u8,
+                                false -> 2u8
+                            }
+                        }
+                    }
+                },
+                |st|::FAST_OP_PROJ_SCALAR_READ -> {
+                    let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.b);
+                    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+                    transition slot.found && slot.index < places.length && places[slot.index].binding.kind != |st|::PLACE_SCALAR_REFERENCE && places[slot.index].binding.path.len == 0u8 {
+                        false -> 2u8,
+                        true -> {
+                            let base_root: u64 = places[slot.index].binding.root_id;
+                            let cell: |st|::ScalarLookupResult = |st|::cell_get_single_field(vm, base_root, fast.c);
+                            let item: |vals|::ScalarVal = match cell.found {
+                                true -> cell.val,
+                                false ->
+                                    |vals|::ScalarVal {
+                                        tag: fast.aux_c,
+                                        sign: fast.aux_d,
+                                        width_bits: fast.aux_u16,
+                                        lo: 0u64,
+                                        hi: 0u64,
+                                        qualifications: 0u64
+                                    }
+                            };
+                            commit_unit_charge(vm);
+                            match |st|::frame_set_scalar(vm, fast.a, item) {
+                                true -> 0u8,
+                                false -> 2u8
+                            }
+                        }
+                    }
+                },
+                |st|::FAST_OP_LEAF_COPY_SIMPLE -> {
+                    let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.b);
+                    let places: @[|st|::PlaceSlot] = |dyn|::as_slice::<|st|::PlaceSlot>(@vm.places);
+                    transition slot.found && slot.index < places.length {
+                        false -> 2u8,
+                        true -> {
+                            let v_kind: u8 = places[slot.index].binding.kind;
+                            let v_acc: u8 = places[slot.index].binding.access;
+                            let v_type: u64 = places[slot.index].binding.type_id;
+                            let is_byte_desc: bool8 = v_kind == |st|::PLACE_BYTES_SEMANTIC || v_kind == |st|::PLACE_BYTES_ARENA;
+                            let shared_ok: bool8 = v_kind != |st|::PLACE_BYTES_ARENA || v_acc != |tags|::ACCESS_SHARED_BORROW || (v_type == fast.c
+                                && |paths|::permits_argument(v_acc, |tags|::ACCESS_SHARED_BORROW));
+                            transition is_byte_desc && shared_ok {
+                                false -> 2u8,
+                                true -> {
+                                    commit_unit_charge(vm);
+                                    match |st|::frame_copy_leaf_desc_fast(vm, slot.index, fast.a, fast.c) {
+                                        true -> 0u8,
+                                        false -> 2u8
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |st|::FAST_OP_DIRECT_CALL ->
+                    match exec_fast_direct_call(semantic, machines, stypes, vm, fidx, block_slot, op_index, ops_remaining, fast) {
+                        true -> 1u8,
+                        false -> 2u8
+                    },
+                _ -> 2u8
+            }
+    }
+}
+
+// ============================================================================
+// Hoisted-slice zero-call hot execution loop
+// ============================================================================
+
+const HOT_MAX_U64: u64 = 18446744073709551615u64;
+const HOT_MAX_U32_IDX: u64 = 4294967294u64;
+const HOT_MAX_DIR_EPOCH: u32 = 4294967290u32;
+
+data HotCursor [copy] {
+    fidx: u64;
+    machine_idx: u64;
+    block_slot: u64;
+    op_index: u64;
+    ops_remaining: u64;
+    s_base: u64;
+    s_count: u64;
+    s_max: u64;
+    p_base: u64;
+    p_count: u64;
+    p_max: u64;
+    dir_epoch: u32;
+    next_dir_epoch: u32;
+    cell_count: u64;
+    case_count: u64;
+    byte_field_count: u64;
+    cell_epoch: u64;
+    case_epoch: u64;
+    bf_epoch: u64;
+    next_root_id: u64;
+    bf_mut_epoch: u64;
+    frame_depth: u64;
+    scalar_top: u64;
+    place_top: u64;
+    work_left: u64;
+    work_spent: u64;
+}
+
+machine hot_min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine hot_permits_argument(
+    granted: u8,
+    requested: u8
+) -> bool8 {
+    let valid: bool8 = requested == |tags|::ACCESS_OWNED || requested == |tags|::ACCESS_SHARED_BORROW || requested == |tags|::ACCESS_MUTABLE_BORROW;
+    valid && (granted == |tags|::ACCESS_OWNED || granted == requested || (granted == |tags|::ACCESS_MUTABLE_BORROW && requested != |tags|::ACCESS_OWNED))
+}
+
+machine hot_scan_scalar_loop(
+    scalars: @[|st|::ScalarSlot],
+    id: u64,
+    base: u64,
+    end: u64
+) -> |st|::IndexLookupResult
+    requires base <= end && end <= scalars.length
+    terminates by end - base {
+    transition base >= end {
+        true -> |st|::IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let cur_i: u64 = end - 1u64;
+            match scalars[cur_i].id == id {
+                true -> |st|::IndexLookupResult { found: true, index: cur_i },
+                false -> hot_scan_scalar_loop(scalars, id, base, cur_i)
+            }
+        }
+    }
+}
+
+machine hot_find_scalar_slot(
+    scalars: @[|st|::ScalarSlot],
+    dir: @mutable [|st|::FrameDirPair],
+    cur: @HotCursor,
+    id: u64
+) -> |st|::IndexLookupResult {
+    transition id == 0u64 || id > cur.s_max || cur.s_base > scalars.length || cur.s_count > scalars.length - cur.s_base {
+        true -> |st|::IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let end: u64 = cur.s_base + cur.s_count;
+            let hit: bool8 = cur.dir_epoch != 0u32 && id < dir.length && dir[id].scalar.epoch == cur.dir_epoch;
+            transition hit {
+                true -> {
+                    let hint: u64 = dir[id].scalar.slot as u64;
+                    match hint >= cur.s_base && hint < end && hint < scalars.length && scalars[hint].id == id {
+                        true -> |st|::IndexLookupResult { found: true, index: hint },
+                        false -> hot_scan_scalar_loop(scalars, id, cur.s_base, end)
+                    }
+                },
+                false -> {
+                    transition id <= cur.s_count {
+                        true -> {
+                            let slot: u64 = cur.s_base +% (id - 1u64);
+                            match slot < scalars.length && scalars[slot].id == id {
+                                true -> {
+                                    match cur.dir_epoch != 0u32 && id < dir.length && slot < HOT_MAX_U32_IDX {
+                                        true -> {
+                                            dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: slot as u32 };
+                                        },
+                                        false -> {}
+                                    };
+                                    |st|::IndexLookupResult { found: true, index: slot }
+                                },
+                                false -> {
+                                    let scanned: |st|::IndexLookupResult = hot_scan_scalar_loop(scalars, id, cur.s_base, end);
+                                    match scanned.found && cur.dir_epoch != 0u32 && id < dir.length && scanned.index < HOT_MAX_U32_IDX {
+                                        true -> {
+                                            dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: scanned.index as u32 };
+                                        },
+                                        false -> {}
+                                    };
+                                    scanned
+                                }
+                            }
+                        },
+                        false -> {
+                            let scanned: |st|::IndexLookupResult = hot_scan_scalar_loop(scalars, id, cur.s_base, end);
+                            match scanned.found && cur.dir_epoch != 0u32 && id < dir.length && scanned.index < HOT_MAX_U32_IDX {
+                                true -> {
+                                    dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: scanned.index as u32 };
+                                },
+                                false -> {}
+                            };
+                            scanned
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hot_scan_place_loop(
+    places: @[|st|::PlaceSlot],
+    id: u64,
+    base: u64,
+    end: u64
+) -> |st|::IndexLookupResult
+    requires base <= end && end <= places.length
+    terminates by end - base {
+    transition base >= end {
+        true -> |st|::IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let cur_i: u64 = end - 1u64;
+            match places[cur_i].id == id {
+                true -> |st|::IndexLookupResult { found: true, index: cur_i },
+                false -> hot_scan_place_loop(places, id, base, cur_i)
+            }
+        }
+    }
+}
+
+machine hot_find_place_slot(
+    places: @[|st|::PlaceSlot],
+    dir: @mutable [|st|::FrameDirPair],
+    cur: @HotCursor,
+    id: u64
+) -> |st|::IndexLookupResult {
+    transition id == 0u64 || id > cur.p_max || cur.p_base > places.length || cur.p_count > places.length - cur.p_base {
+        true -> |st|::IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let end: u64 = cur.p_base + cur.p_count;
+            let hit: bool8 = cur.dir_epoch != 0u32 && id < dir.length && dir[id].place.epoch == cur.dir_epoch;
+            transition hit {
+                true -> {
+                    let hint: u64 = dir[id].place.slot as u64;
+                    match hint >= cur.p_base && hint < end && hint < places.length && places[hint].id == id {
+                        true -> |st|::IndexLookupResult { found: true, index: hint },
+                        false -> hot_scan_place_loop(places, id, cur.p_base, end)
+                    }
+                },
+                false -> {
+                    transition id <= cur.p_count {
+                        true -> {
+                            let slot: u64 = cur.p_base +% (id - 1u64);
+                            match slot < places.length && places[slot].id == id {
+                                true -> {
+                                    match cur.dir_epoch != 0u32 && id < dir.length && slot < HOT_MAX_U32_IDX {
+                                        true -> {
+                                            dir[id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: slot as u32 };
+                                        },
+                                        false -> {}
+                                    };
+                                    |st|::IndexLookupResult { found: true, index: slot }
+                                },
+                                false -> {
+                                    let scanned: |st|::IndexLookupResult = hot_scan_place_loop(places, id, cur.p_base, end);
+                                    match scanned.found && cur.dir_epoch != 0u32 && id < dir.length && scanned.index < HOT_MAX_U32_IDX {
+                                        true -> {
+                                            dir[id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: scanned.index as u32 };
+                                        },
+                                        false -> {}
+                                    };
+                                    scanned
+                                }
+                            }
+                        },
+                        false -> {
+                            let scanned: |st|::IndexLookupResult = hot_scan_place_loop(places, id, cur.p_base, end);
+                            match scanned.found && cur.dir_epoch != 0u32 && id < dir.length && scanned.index < HOT_MAX_U32_IDX {
+                                true -> {
+                                    dir[id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: scanned.index as u32 };
+                                },
+                                false -> {}
+                            };
+                            scanned
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hot_has_scalar_room(
+    scalars: @[|st|::ScalarSlot],
+    dir: @[|st|::FrameDirPair],
+    cur: @HotCursor,
+    id: u64
+) -> bool8 {
+    cur.s_base <= scalars.length && cur.s_count < scalars.length - cur.s_base && cur.s_base + cur.s_count < HOT_MAX_U32_IDX && cur.s_count < HOT_MAX_U64
+        && cur.dir_epoch != 0u32 && id < dir.length
+}
+
+machine hot_set_scalar(
+    scalars: @mutable [|st|::ScalarSlot],
+    dir: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    id: u64,
+    val: |vals|::ScalarVal
+) -> bool8 {
+    transition cur.s_base <= scalars.length && cur.s_count < scalars.length - cur.s_base && cur.s_base + cur.s_count < HOT_MAX_U32_IDX && cur.s_count < HOT_MAX_U64
+            && cur.dir_epoch != 0u32 && id < dir.length {
+        false -> false,
+        true -> {
+            let end: u64 = cur.s_base + cur.s_count;
+            transition id > cur.s_max {
+                true -> {
+                    scalars[end] = |st|::ScalarSlot { id: id, val: val };
+                    cur.s_count = cur.s_count + 1u64;
+                    cur.s_max = id;
+                    cur.scalar_top = end + 1u64;
+                    dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                    true
+                },
+                false -> {
+                    let found: |st|::IndexLookupResult = hot_find_scalar_slot(@scalars[..], dir, cur, id);
+                    transition found.found && found.index < scalars.length {
+                        true -> {
+                            scalars[found.index].val = val;
+                            true
+                        },
+                        false -> {
+                            scalars[end] = |st|::ScalarSlot { id: id, val: val };
+                            cur.s_count = cur.s_count + 1u64;
+                            cur.scalar_top = end + 1u64;
+                            dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hot_release_place(
+    places: @mutable [|st|::PlaceSlot],
+    dir: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    id: u64
+) -> bool8 {
+    let slot: |st|::IndexLookupResult = hot_find_place_slot(@places[..], dir, cur, id);
+    transition slot.found && cur.p_count > 0u64 && cur.place_top > 0u64 && cur.place_top <= places.length && slot.index < places.length && cur.p_base <= places.length
+            && cur.p_count <= places.length - cur.p_base && cur.place_top == cur.p_base + cur.p_count && slot.index < cur.place_top {
+        false -> false,
+        true -> {
+            let last: u64 = cur.place_top - 1u64;
+            let moved_id: u64 = places[last].id;
+            match slot.index != last {
+                true -> {
+                    places[slot.index] = places[last];
+                },
+                false -> {}
+            };
+            places[last].id = 0u64;
+            match id < dir.length && dir[id].place.epoch == cur.dir_epoch {
+                true -> {
+                    dir[id].place.epoch = 0u32;
+                },
+                false -> {}
+            };
+            match slot.index != last && moved_id != id && moved_id < dir.length && dir[moved_id].place.epoch == cur.dir_epoch && slot.index < HOT_MAX_U32_IDX {
+                true -> {
+                    dir[moved_id].place.slot = slot.index as u32;
+                },
+                false -> {}
+            };
+            cur.p_count = cur.p_count - 1u64;
+            cur.place_top = last;
+            true
+        }
+    }
+}
+
+machine hot_find_cell_single(
+    cells: @[|st|::LeafCell],
+    root_id: u64,
+    field_ident: u64,
+    index: u64,
+    end: u64
+) -> |st|::IndexLookupResult
+    requires index <= end && end <= cells.length
+    terminates by end - index {
+    transition index >= end {
+        true -> |st|::IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match cells[index].root_id == root_id && cells[index].path.len == 1u8 && (cells[index].path.tags & 255u64) == (|st|::SEG_KIND_FIELD as u64)
+                    && cells[index].path.id0 == field_ident {
+                true -> |st|::IndexLookupResult { found: true, index: index },
+                false -> hot_find_cell_single(cells, root_id, field_ident, index + 1u64, end)
+            }
+    }
+}
+
+machine hot_find_view_single(
+    views: @[|st|::ByteFieldCell],
+    root_id: u64,
+    field_ident: u64,
+    index: u64,
+    end: u64
+) -> |st|::IndexLookupResult
+    requires index <= end && end <= views.length
+    terminates by end - index {
+    transition index >= end {
+        true -> |st|::IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match views[index].root_id == root_id && views[index].path.len == 1u8 && (views[index].path.tags & 255u64) == (|st|::SEG_KIND_FIELD as u64)
+                    && views[index].path.id0 == field_ident {
+                true -> |st|::IndexLookupResult { found: true, index: index },
+                false -> hot_find_view_single(views, root_id, field_ident, index + 1u64, end)
+            }
+    }
+}
+
+machine hot_unwrap_ref_once(
+    stypes: @[|structural|::StructuralRow],
+    type_id: u64
+) -> u64 {
+    transition type_id > 0u64 && type_id <= stypes.length && stypes[type_id - 1u64].header.type_id == type_id {
+        true -> {
+            let slot: u64 = type_id - 1u64;
+            match stypes[slot].header.shape.shape_tag == |stype|::TAG_REFERENCE && stypes[slot].target_type != 0u64 {
+                true -> stypes[slot].target_type,
+                false -> type_id
+            }
+        },
+        false -> |idx|::unwrap_ref_type_loop(stypes, type_id, 1u64)
+    }
+}
+
+machine hot_check_struct_arg(
+    places: @[|st|::PlaceSlot],
+    dir: @mutable [|st|::FrameDirPair],
+    stypes: @[|structural|::StructuralRow],
+    cur: @HotCursor,
+    arg_place_id: u64,
+    packed_acc: u8,
+    formal_type: u64,
+    formal_mult: u8,
+    formal_acc: u8
+) -> CheckedStructArgSlot {
+    let req_acc: u8 = packed_acc & 127u8;
+    let deref_once: bool8 = (packed_acc & 128u8) != 0u8;
+    let slot: |st|::IndexLookupResult = hot_find_place_slot(places, dir, cur, arg_place_id);
+    transition slot.found && slot.index < places.length {
+        false -> CheckedStructArgSlot { .. },
+        true -> {
+            let b_kind: u8 = places[slot.index].binding.kind;
+            let b_type: u64 = places[slot.index].binding.type_id;
+            let b_acc: u8 = places[slot.index].binding.access;
+            let b_plen: u8 = places[slot.index].binding.path.len;
+            let eff_type: u64 = match deref_once {
+                false -> b_type,
+                true -> hot_unwrap_ref_once(stypes, b_type)
+            };
+            let zero_copy_ok: bool8 = b_kind != |st|::PLACE_HOME || req_acc != |tags|::ACCESS_OWNED || formal_mult != |tags|::MULTIPLICITY_UNRESTRICTED;
+            let path_ok: bool8 = match deref_once {
+                false -> b_kind != |st|::PLACE_HOME || b_plen == 0u8,
+                true -> b_kind == |st|::PLACE_HOME && b_plen == 0u8
+            };
+            transition path_ok && zero_copy_ok && b_kind != |st|::PLACE_ELEM_VIEW && eff_type != 0u64 && eff_type == formal_type && req_acc == formal_acc
+                    && hot_permits_argument(b_acc, req_acc) {
+                false -> CheckedStructArgSlot { .. },
+                true -> CheckedStructArgSlot {
+                        ok: true,
+                        slot: slot.index,
+                        eff_type: eff_type,
+                        req_acc: req_acc
+                    }
+            }
+        }
+    }
+}
+
+machine hot_scalar_matches(
+    val: |vals|::ScalarVal,
+    ty: |places|::ScalarTypeWire
+) -> bool8 {
+    match ty.tag == |places|::SCALAR_INTEGER && ty.sub_tag == |places|::INT_WIRE_UNSIGNED && ty.width_bits == 64u16 {
+        true -> val.tag == |vals|::VAL_INT && val.sign == |places|::INT_WIRE_UNSIGNED && val.width_bits == 64u16,
+        false -> |vals|::scalar_matches_type(val, ty)
+    }
+}
+
+machine hot_op_const(
+    scalars: @mutable [|st|::ScalarSlot],
+    dir: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    fast: @|st|::FastOp
+) -> u8 {
+    let id: u64 = fast.a;
+    transition cur.s_base <= scalars.length && cur.s_count < scalars.length - cur.s_base && cur.s_base + cur.s_count < HOT_MAX_U32_IDX && cur.s_count < HOT_MAX_U64
+            && cur.dir_epoch != 0u32 && id < dir.length {
+        false -> 2u8,
+        true -> {
+            let val: |vals|::ScalarVal = |vals|::ScalarVal {
+                tag: fast.aux_c,
+                sign: fast.aux_d,
+                width_bits: fast.aux_u16,
+                lo: fast.e,
+                hi: fast.f,
+                qualifications: fast.d
+            };
+            let end: u64 = cur.s_base + cur.s_count;
+            cur.work_left = cur.work_left -| 1u64;
+            cur.work_spent = cur.work_spent +% 1u64;
+            transition id > cur.s_max {
+                true -> {
+                    scalars[end] = |st|::ScalarSlot { id: id, val: val };
+                    cur.s_count = cur.s_count + 1u64;
+                    cur.s_max = id;
+                    cur.scalar_top = end + 1u64;
+                    dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                    0u8
+                },
+                false ->
+                    match hot_set_scalar(scalars, dir, cur, id, val) {
+                        true -> 0u8,
+                        false -> 2u8
+                    }
+            }
+        }
+    }
+}
+
+machine hot_op_bin_scalar(
+    scalars: @mutable [|st|::ScalarSlot],
+    dir: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    fast: @|st|::FastOp
+) -> u8 {
+    let dir_hit: bool8 = cur.dir_epoch != 0u32 && fast.b < dir.length && fast.c < dir.length && dir[fast.b].scalar.epoch == cur.dir_epoch && dir[fast.c].scalar.epoch == cur.dir_epoch;
+    let l0: |st|::IndexLookupResult = match dir_hit {
+        true -> |st|::IndexLookupResult { found: true, index: dir[fast.b].scalar.slot as u64 },
+        false -> hot_find_scalar_slot(@scalars[..], dir, cur, fast.b)
+    };
+    let l1: |st|::IndexLookupResult = match dir_hit {
+        true -> |st|::IndexLookupResult { found: true, index: dir[fast.c].scalar.slot as u64 },
+        false -> hot_find_scalar_slot(@scalars[..], dir, cur, fast.c)
+    };
+    transition l0.found && l1.found && l0.index < scalars.length && l1.index < scalars.length && scalars[l0.index].id == fast.b && scalars[l1.index].id == fast.c
+            && cur.s_base <= scalars.length && cur.s_count < scalars.length - cur.s_base && cur.s_base + cur.s_count < HOT_MAX_U32_IDX && cur.s_count < HOT_MAX_U64
+            && cur.dir_epoch != 0u32 && fast.a < dir.length {
+        false -> 2u8,
+        true -> {
+            let v0: |vals|::ScalarVal = scalars[l0.index].val;
+            let v1: |vals|::ScalarVal = scalars[l1.index].val;
+            let tag: u8 = fast.op_tag;
+            let u64_both: bool8 = fast.d == 0u64 && v0.tag == |vals|::VAL_INT && v1.tag == |vals|::VAL_INT && v0.sign == |places|::INT_WIRE_UNSIGNED
+                && v1.sign == |places|::INT_WIRE_UNSIGNED && v0.width_bits == 64u16 && v1.width_bits == 64u16;
+            let res_u64: bool8 = u64_both && fast.aux_c == |places|::SCALAR_INTEGER && fast.aux_d == |places|::INT_WIRE_UNSIGNED && fast.aux_u16 == 64u16;
+            let computed_ok: bool8 = (res_u64 && (tag == 3u8 || tag == 5u8 || tag == 7u8 || tag == 14u8 || tag == 15u8 || tag == 16u8 || (tag == 24u8
+                && v0.lo <= HOT_MAX_U64 - v1.lo) || (tag == 25u8 && v0.lo >= v1.lo))) || (u64_both && (tag == 11u8 || tag == 12u8 || tag == 13u8));
+            transition computed_ok {
+                false -> 2u8,
+                true -> {
+                    let out_val: |vals|::ScalarVal = match {
+                        tag == 3u8 ->
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_INT,
+                                sign: |places|::INT_WIRE_UNSIGNED,
+                                width_bits: 64u16,
+                                lo: v0.lo +% v1.lo,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            },
+                        tag == 5u8 ->
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_INT,
+                                sign: |places|::INT_WIRE_UNSIGNED,
+                                width_bits: 64u16,
+                                lo: v0.lo -% v1.lo,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            },
+                        tag == 7u8 ->
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_INT,
+                                sign: |places|::INT_WIRE_UNSIGNED,
+                                width_bits: 64u16,
+                                lo: v0.lo *% v1.lo,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            },
+                        tag == 24u8 ->
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_INT,
+                                sign: |places|::INT_WIRE_UNSIGNED,
+                                width_bits: 64u16,
+                                lo: v0.lo +% v1.lo,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            },
+                        tag == 25u8 ->
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_INT,
+                                sign: |places|::INT_WIRE_UNSIGNED,
+                                width_bits: 64u16,
+                                lo: v0.lo -% v1.lo,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            },
+                        tag == 14u8 ->
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_INT,
+                                sign: |places|::INT_WIRE_UNSIGNED,
+                                width_bits: 64u16,
+                                lo: v0.lo & v1.lo,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            },
+                        tag == 15u8 ->
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_INT,
+                                sign: |places|::INT_WIRE_UNSIGNED,
+                                width_bits: 64u16,
+                                lo: v0.lo | v1.lo,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            },
+                        tag == 16u8 ->
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_INT,
+                                sign: |places|::INT_WIRE_UNSIGNED,
+                                width_bits: 64u16,
+                                lo: v0.lo ^ v1.lo,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            },
+                        _ -> {
+                            let truth: bool8 = match tag {
+                                11u8 -> v0.lo == v1.lo,
+                                12u8 -> v0.lo < v1.lo,
+                                _ -> v0.lo <= v1.lo
+                            };
+                            let bw: u16 = match fast.aux_c == |places|::SCALAR_BOOLEAN {
+                                true -> 8u16,
+                                false -> fast.aux_u16
+                            };
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_BOOL,
+                                sign: 0u8,
+                                width_bits: bw,
+                                lo: match truth {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                },
+                                hi: 0u64,
+                                qualifications: 0u64
+                            }
+                        }
+                    };
+                    let end: u64 = cur.s_base + cur.s_count;
+                    cur.work_left = cur.work_left -| 1u64;
+                    cur.work_spent = cur.work_spent +% 1u64;
+                    transition fast.a > cur.s_max {
+                        true -> {
+                            scalars[end] = |st|::ScalarSlot { id: fast.a, val: out_val };
+                            cur.s_count = cur.s_count + 1u64;
+                            cur.s_max = fast.a;
+                            cur.scalar_top = end + 1u64;
+                            dir[fast.a].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                            0u8
+                        },
+                        false ->
+                            match hot_set_scalar(scalars, dir, cur, fast.a, out_val) {
+                                true -> 0u8,
+                                false -> 2u8
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hot_op_establish_literal(
+    places_mut: @mutable [|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    fast: @|st|::FastOp
+) -> u8 {
+    let existing: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.a);
+    transition fast.d != 0u64 && !existing.found && cur.p_base <= places_mut.length && cur.p_count < places_mut.length - cur.p_base && cur.p_base + cur.p_count < HOT_MAX_U32_IDX
+            && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && fast.a < dir_mut.length {
+        false -> 2u8,
+        true -> {
+            let end: u64 = cur.p_base + cur.p_count;
+            cur.work_left = cur.work_left -| 1u64;
+            cur.work_spent = cur.work_spent +% 1u64;
+            places_mut[end].id = fast.a;
+            places_mut[end].binding.access = |tags|::ACCESS_OWNED;
+            places_mut[end].binding.kind = |st|::PLACE_BYTES_SEMANTIC;
+            places_mut[end].binding.layout = |st|::plain_layout();
+            places_mut[end].binding.root_id = 0u64;
+            places_mut[end].binding.type_id = fast.d;
+            places_mut[end].binding.offset = fast.b;
+            places_mut[end].binding.len = fast.c;
+            places_mut[end].binding.cap = fast.c;
+            places_mut[end].binding.path.len = 0u8;
+            places_mut[end].binding.path.tags = 0u64;
+            cur.p_count = cur.p_count + 1u64;
+            match fast.a > cur.p_max {
+                true -> {
+                    cur.p_max = fast.a;
+                },
+                false -> {}
+            };
+            dir_mut[fast.a].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+            cur.place_top = end + 1u64;
+            0u8
+        }
+    }
+}
+
+machine hot_op_byte_seq_len(
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    places_mut: @[|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    fast: @|st|::FastOp
+) -> u8 {
+    let slot: |st|::IndexLookupResult = hot_find_place_slot(places_mut, dir_mut, cur, fast.b);
+    transition slot.found && slot.index < places_mut.length && hot_has_scalar_room(@scalars_mut[..], @dir_mut[..], cur, fast.a) {
+        false -> 2u8,
+        true -> {
+            let b_kind: u8 = places_mut[slot.index].binding.kind;
+            let b_plen: u8 = places_mut[slot.index].binding.path.len;
+            let b_acc: u8 = places_mut[slot.index].binding.access;
+            let b_len: u64 = places_mut[slot.index].binding.len;
+            transition (b_kind != |st|::PLACE_HOME || b_plen == 0u8) && hot_permits_argument(b_acc, fast.aux_a) {
+                false -> 2u8,
+                true -> {
+                    cur.work_left = cur.work_left -| 1u64;
+                    cur.work_spent = cur.work_spent +% 1u64;
+                    match hot_set_scalar(
+                            scalars_mut,
+                            dir_mut,
+                            cur,
+                            fast.a,
+                            |vals|::ScalarVal {
+                                tag: |vals|::VAL_INT,
+                                sign: |places|::INT_WIRE_UNSIGNED,
+                                width_bits: 64u16,
+                                lo: b_len,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            }
+                        ) {
+                        true -> 0u8,
+                        false -> 2u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hot_op_proj_scalar_read(
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    places_mut: @[|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cells_mut: @[|st|::LeafCell],
+    cur: @mutable HotCursor,
+    fast: @|st|::FastOp
+) -> u8 {
+    let slot: |st|::IndexLookupResult = hot_find_place_slot(places_mut, dir_mut, cur, fast.b);
+    transition slot.found && slot.index < places_mut.length && places_mut[slot.index].binding.kind != |st|::PLACE_SCALAR_REFERENCE && places_mut[slot.index].binding.path.len == 0u8
+            && cur.cell_count <= 16u64 && cur.cell_count <= cells_mut.length && hot_has_scalar_room(@scalars_mut[..], @dir_mut[..], cur, fast.a) {
+        false -> 2u8,
+        true -> {
+            let root: u64 = places_mut[slot.index].binding.root_id;
+            let cell: |st|::IndexLookupResult = hot_find_cell_single(cells_mut, root, fast.c, 0u64, cur.cell_count);
+            let item: |vals|::ScalarVal = match cell.found && cell.index < cells_mut.length && cells_mut[cell.index].opaque_identity == 0u64 {
+                true -> cells_mut[cell.index].val,
+                false -> |vals|::ScalarVal {
+                        tag: fast.aux_c,
+                        sign: fast.aux_d,
+                        width_bits: fast.aux_u16,
+                        lo: 0u64,
+                        hi: 0u64,
+                        qualifications: 0u64
+                    }
+            };
+            cur.work_left = cur.work_left -| 1u64;
+            cur.work_spent = cur.work_spent +% 1u64;
+            match hot_set_scalar(scalars_mut, dir_mut, cur, fast.a, item) {
+                true -> 0u8,
+                false -> 2u8
+            }
+        }
+    }
+}
+
+machine hot_op_struct_scalar_store(
+    scalars_mut: @[|st|::ScalarSlot],
+    places_mut: @[|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cells_mut: @mutable [|st|::LeafCell],
+    cur: @mutable HotCursor,
+    fast: @|st|::FastOp
+) -> u8 {
+    let slot: |st|::IndexLookupResult = hot_find_place_slot(places_mut, dir_mut, cur, fast.a);
+    let got: |st|::IndexLookupResult = hot_find_scalar_slot(scalars_mut, dir_mut, cur, fast.c);
+    transition slot.found && slot.index < places_mut.length && got.found && got.index < scalars_mut.length && places_mut[slot.index].binding.path.len == 0u8
+            && places_mut[slot.index].binding.access != |tags|::ACCESS_SHARED_BORROW && fast.d == places_mut[slot.index].binding.type_id && fast.e != 0u64
+            && cur.cell_count <= 16u64 && cur.cell_count <= cells_mut.length {
+        false -> 2u8,
+        true -> {
+            let root: u64 = places_mut[slot.index].binding.root_id;
+            let cell: |st|::IndexLookupResult = hot_find_cell_single(@cells_mut[..], root, fast.e -| 1u64, 0u64, cur.cell_count);
+            transition cell.found && cell.index < cells_mut.length && cells_mut[cell.index].opaque_identity == 0u64 {
+                false -> 2u8,
+                true -> {
+                    cur.work_left = cur.work_left -| 1u64;
+                    cur.work_spent = cur.work_spent +% 1u64;
+                    cells_mut[cell.index].val = scalars_mut[got.index].val;
+                    0u8
+                }
+            }
+        }
+    }
+}
+
+machine hot_bind_callee_place(
+    places: @mutable [|st|::PlaceSlot],
+    dir: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    src_slot: u64,
+    dst_place_id: u64,
+    eff_type: u64,
+    req_acc: u8
+) -> bool8 {
+    let end: u64 = cur.p_base +% cur.p_count;
+    transition src_slot < places.length && end < places.length && end < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32
+            && dst_place_id < dir.length {
+        false -> false,
+        true -> {
+            places[end].id = dst_place_id;
+            places[end].binding = places[src_slot].binding;
+            places[end].binding.type_id = eff_type;
+            places[end].binding.access = req_acc;
+            places[end].binding.layout.writable = places[end].binding.layout.writable && req_acc != |tags|::ACCESS_SHARED_BORROW;
+            cur.p_count = cur.p_count + 1u64;
+            match dst_place_id > cur.p_max {
+                true -> {
+                    cur.p_max = dst_place_id;
+                },
+                false -> {}
+            };
+            dir[dst_place_id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+            cur.place_top = end + 1u64;
+            true
+        }
+    }
+}
+
+machine hot_exec_direct_call(
+    ops_ro: @[|st|::IndexedOp],
+    blocks_ro: @[|st|::IndexedBlock],
+    spans_ro: @[|st|::MachineBlockSpan],
+    machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
+    frames_mut: @mutable [|st|::CallFrame],
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    places_mut: @mutable [|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    fast: @|st|::FastOp
+) -> bool8 {
+    let next_fidx: u64 = cur.fidx +% 1u64;
+    transition fast.a < spans_ro.length && fast.a < machines.length && cur.fidx < frames_mut.length && next_fidx < frames_mut.length && next_fidx < HOT_MAX_U32_IDX
+            && cur.next_dir_epoch < HOT_MAX_DIR_EPOCH && cur.block_slot < HOT_MAX_U32_IDX && cur.op_index < ops_ro.length {
+        false -> false,
+        true -> {
+            let sig: @|st|::MachineParamSig = @spans_ro[fast.a].sig;
+            let entry_slot: u64 = sig.entry_block_slot as u64;
+            let sc_room: bool8 = cur.scalar_top <= scalars_mut.length && 2u64 <= scalars_mut.length - cur.scalar_top && cur.scalar_top < HOT_MAX_U32_IDX - 4u64;
+            let pl_room: bool8 = cur.place_top <= places_mut.length && 3u64 <= places_mut.length - cur.place_top && cur.place_top < HOT_MAX_U32_IDX - 4u64;
+            let dir_ok: bool8 = (fast.aux_a < 1u8 || sig.sc0_id < dir_mut.length) && (fast.aux_a < 2u8 || sig.sc1_id < dir_mut.length) && (fast.aux_b < 1u8
+                || sig.st0_place < dir_mut.length) && (fast.aux_b < 2u8 || sig.st1_place < dir_mut.length) && (fast.aux_b < 3u8 || sig.st2_place < dir_mut.length);
+            transition sig.status == |st|::SIG_STATUS_FAST && sig.scalar_count == fast.aux_a && sig.struct_count == fast.aux_b && entry_slot < blocks_ro.length
+                    && sc_room && pl_room && dir_ok {
+                false -> false,
+                true -> {
+                    let s0_lu: |st|::IndexLookupResult = match fast.aux_a >= 1u8 {
+                        true -> hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, fast.d),
+                        false -> |st|::IndexLookupResult { found: true, index: 0u64 }
+                    };
+                    let s0_ok: bool8 = fast.aux_a < 1u8 || (s0_lu.found && s0_lu.index < scalars_mut.length && scalars_mut[s0_lu.index].val.qualifications == 0u64
+                        && hot_scalar_matches(scalars_mut[s0_lu.index].val, sig.sc0_ty));
+                    let s1_lu: |st|::IndexLookupResult = match s0_ok && fast.aux_a >= 2u8 {
+                        true -> hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, fast.e),
+                        false -> |st|::IndexLookupResult { found: true, index: 0u64 }
+                    };
+                    let s1_ok: bool8 = s0_ok && (fast.aux_a < 2u8 || (s1_lu.found && s1_lu.index < scalars_mut.length && scalars_mut[s1_lu.index].val.qualifications == 0u64
+                        && hot_scalar_matches(scalars_mut[s1_lu.index].val, sig.sc1_ty)));
+                    let a0: CheckedStructArgSlot = match s1_ok && fast.aux_b >= 1u8 {
+                        true -> hot_check_struct_arg(@places_mut[..], dir_mut, stypes, cur, fast.f, fast.aux_c, sig.st0_type, sig.st0_mult, sig.st0_acc),
+                        false -> CheckedStructArgSlot { ok: s1_ok, .. }
+                    };
+                    let a1: CheckedStructArgSlot = match a0.ok && fast.aux_b >= 2u8 {
+                        true -> hot_check_struct_arg(@places_mut[..], dir_mut, stypes, cur, fast.g, fast.aux_d, sig.st1_type, sig.st1_mult, sig.st1_acc),
+                        false -> CheckedStructArgSlot { ok: a0.ok, .. }
+                    };
+                    let a2: CheckedStructArgSlot = match a1.ok && fast.aux_b >= 3u8 {
+                        true ->
+                            hot_check_struct_arg(
+                                @places_mut[..],
+                                dir_mut,
+                                stypes,
+                                cur,
+                                fast.h,
+                                (fast.aux_u16 & 255u16) as u8,
+                                sig.st2_type,
+                                sig.st2_mult,
+                                sig.st2_acc
+                            ),
+                        false -> CheckedStructArgSlot { ok: a1.ok, .. }
+                    };
+                    transition a2.ok {
+                        false -> false,
+                        true -> {
+                            let s0_val: |vals|::ScalarVal = match fast.aux_a >= 1u8 && s0_lu.index < scalars_mut.length {
+                                true -> scalars_mut[s0_lu.index].val,
+                                false -> |vals|::zero_val()
+                            };
+                            let s1_val: |vals|::ScalarVal = match fast.aux_a >= 2u8 && s1_lu.index < scalars_mut.length {
+                                true -> scalars_mut[s1_lu.index].val,
+                                false -> |vals|::zero_val()
+                            };
+                            let caller_fidx: u64 = cur.fidx;
+                            let callee_epoch: u32 = cur.next_dir_epoch + 1u32;
+                            cur.next_dir_epoch = callee_epoch;
+                            cur.work_left = cur.work_left -| 1u64;
+                            cur.work_spent = cur.work_spent +% 1u64;
+                            frames_mut[caller_fidx].block_slot = cur.block_slot as u32;
+                            frames_mut[caller_fidx].op_offset = ops_ro[cur.op_index].next_offset;
+                            frames_mut[caller_fidx].op_index = cur.op_index +% 1u64;
+                            frames_mut[caller_fidx].ops_remaining = cur.ops_remaining -| 1u64;
+                            frames_mut[caller_fidx].scalar_count = cur.s_count;
+                            frames_mut[caller_fidx].max_scalar_id = cur.s_max;
+                            frames_mut[caller_fidx].place_count = cur.p_count;
+                            frames_mut[caller_fidx].max_place_id = cur.p_max;
+                            frames_mut[caller_fidx].has_scalar_result = fast.b != 0u64;
+                            frames_mut[caller_fidx].result_value_id = fast.b;
+                            frames_mut[caller_fidx].has_struct_result = fast.c != 0u64;
+                            frames_mut[caller_fidx].result_place_id = fast.c;
+                            frames_mut[next_fidx].machine_idx = fast.a;
+                            frames_mut[next_fidx].machine_id = machines[fast.a].body.machine_id;
+                            frames_mut[next_fidx].blocks_start = machines[fast.a].body.blocks_start;
+                            frames_mut[next_fidx].blocks_end = machines[fast.a].body.blocks_end;
+                            frames_mut[next_fidx].block_id = blocks_ro[entry_slot].id;
+                            frames_mut[next_fidx].block_offset = blocks_ro[entry_slot].offset;
+                            frames_mut[next_fidx].block_slot = sig.entry_block_slot;
+                            frames_mut[next_fidx].op_offset = blocks_ro[entry_slot].meta.body_offset;
+                            frames_mut[next_fidx].op_index = blocks_ro[entry_slot].meta.op_start as u64;
+                            frames_mut[next_fidx].ops_remaining = blocks_ro[entry_slot].meta.op_count as u64;
+                            frames_mut[next_fidx].term_tag = blocks_ro[entry_slot].meta.term_tag;
+                            frames_mut[next_fidx].no_normal = false;
+                            frames_mut[next_fidx].has_scalar_result = false;
+                            frames_mut[next_fidx].result_value_id = 0u64;
+                            frames_mut[next_fidx].has_struct_result = false;
+                            frames_mut[next_fidx].result_place_id = 0u64;
+                            frames_mut[next_fidx].root_base = cur.next_root_id;
+                            frames_mut[next_fidx].cell_base = cur.cell_count;
+                            frames_mut[next_fidx].case_base = cur.case_count;
+                            frames_mut[next_fidx].byte_field_base = cur.byte_field_count;
+                            frames_mut[next_fidx].cell_epoch = cur.cell_epoch;
+                            frames_mut[next_fidx].case_epoch = cur.case_epoch;
+                            frames_mut[next_fidx].byte_field_epoch = cur.bf_epoch;
+                            frames_mut[next_fidx].byte_field_mutation_epoch = cur.bf_mut_epoch;
+                            frames_mut[next_fidx].scalar_base = cur.scalar_top;
+                            frames_mut[next_fidx].scalar_count = 0u64;
+                            frames_mut[next_fidx].max_scalar_id = 0u64;
+                            frames_mut[next_fidx].place_base = cur.place_top;
+                            frames_mut[next_fidx].place_count = 0u64;
+                            frames_mut[next_fidx].max_place_id = 0u64;
+                            frames_mut[next_fidx].dir_epoch = callee_epoch;
+                            frames_mut[next_fidx].cleanup_mode = |st|::CLEANUP_NONE;
+                            frames_mut[next_fidx].cleanup_offset = 0u64;
+                            frames_mut[next_fidx].cleanup_remaining = 0u64;
+                            frames_mut[next_fidx].cleanup_invoked_owned = false;
+                            cur.fidx = next_fidx;
+                            cur.frame_depth = next_fidx + 1u64;
+                            cur.machine_idx = fast.a;
+                            cur.block_slot = entry_slot;
+                            cur.op_index = blocks_ro[entry_slot].meta.op_start as u64;
+                            cur.ops_remaining = blocks_ro[entry_slot].meta.op_count as u64;
+                            cur.s_base = cur.scalar_top;
+                            cur.s_count = 0u64;
+                            cur.s_max = 0u64;
+                            cur.p_base = cur.place_top;
+                            cur.p_count = 0u64;
+                            cur.p_max = 0u64;
+                            cur.dir_epoch = callee_epoch;
+                            match fast.aux_a >= 1u8 {
+                                true -> {
+                                    _ = hot_set_scalar(scalars_mut, dir_mut, cur, sig.sc0_id, s0_val);
+                                },
+                                false -> {}
+                            };
+                            match fast.aux_a >= 2u8 {
+                                true -> {
+                                    _ = hot_set_scalar(scalars_mut, dir_mut, cur, sig.sc1_id, s1_val);
+                                },
+                                false -> {}
+                            };
+                            match fast.aux_b >= 1u8 {
+                                true -> {
+                                    _ = hot_bind_callee_place(places_mut, dir_mut, cur, a0.slot, sig.st0_place, a0.eff_type, a0.req_acc);
+                                },
+                                false -> {}
+                            };
+                            match fast.aux_b >= 2u8 {
+                                true -> {
+                                    _ = hot_bind_callee_place(places_mut, dir_mut, cur, a1.slot, sig.st1_place, a1.eff_type, a1.req_acc);
+                                },
+                                false -> {}
+                            };
+                            match fast.aux_b >= 3u8 {
+                                true -> {
+                                    _ = hot_bind_callee_place(places_mut, dir_mut, cur, a2.slot, sig.st2_place, a2.eff_type, a2.req_acc);
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hot_exec_field_and_place_op(
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    places_mut: @mutable [|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cells_mut: @mutable [|st|::LeafCell],
+    views_mut: @mutable [|st|::ByteFieldCell],
+    cur: @mutable HotCursor,
+    fast: @|st|::FastOp
+) -> bool8 {
+    match fast.kind {
+        |st|::FAST_OP_BOOL_NOT -> {
+            let got: |st|::IndexLookupResult = hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, fast.b);
+            transition got.found && got.index < scalars_mut.length && hot_has_scalar_room(@scalars_mut[..], @dir_mut[..], cur, fast.a) {
+                false -> false,
+                true -> {
+                    let inv: u64 = match scalars_mut[got.index].val.lo == 0u64 && scalars_mut[got.index].val.hi == 0u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let bw: u16 = match fast.aux_c == |places|::SCALAR_BOOLEAN {
+                        true -> 8u16,
+                        false -> fast.aux_u16
+                    };
+                    cur.work_left = cur.work_left -| 1u64;
+                    cur.work_spent = cur.work_spent +% 1u64;
+                    hot_set_scalar(
+                        scalars_mut,
+                        dir_mut,
+                        cur,
+                        fast.a,
+                        |vals|::ScalarVal {
+                            tag: |vals|::VAL_BOOL,
+                            sign: 0u8,
+                            width_bits: bw,
+                            lo: inv,
+                            hi: 0u64,
+                            qualifications: 0u64
+                        }
+                    )
+                }
+            }
+        },
+        |st|::FAST_OP_STRUCT_SCALAR_READ -> {
+            let slot: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.b);
+            transition slot.found && slot.index < places_mut.length && places_mut[slot.index].binding.path.len == 0u8 && fast.d == places_mut[slot.index].binding.type_id
+                    && fast.e != 0u64 && cur.cell_count <= 16u64 && cur.cell_count <= cells_mut.length && hot_has_scalar_room(
+                    @scalars_mut[..],
+                    @dir_mut[..],
+                    cur,
+                    fast.a
+                ) {
+                false -> false,
+                true -> {
+                    let root: u64 = places_mut[slot.index].binding.root_id;
+                    let cell: |st|::IndexLookupResult = hot_find_cell_single(@cells_mut[..], root, fast.e -| 1u64, 0u64, cur.cell_count);
+                    let zero: |vals|::ScalarVal = |vals|::ScalarVal {
+                        tag: fast.aux_c,
+                        sign: fast.aux_d,
+                        width_bits: fast.aux_u16,
+                        lo: 0u64,
+                        hi: 0u64,
+                        qualifications: 0u64
+                    };
+                    let item: |vals|::ScalarVal = match cell.found && cell.index < cells_mut.length && cells_mut[cell.index].opaque_identity == 0u64 {
+                        true -> cells_mut[cell.index].val,
+                        false -> zero
+                    };
+                    transition item.tag == zero.tag && item.sign == zero.sign && item.width_bits == zero.width_bits {
+                        false -> false,
+                        true -> {
+                            cur.work_left = cur.work_left -| 1u64;
+                            cur.work_spent = cur.work_spent +% 1u64;
+                            hot_set_scalar(scalars_mut, dir_mut, cur, fast.a, item)
+                        }
+                    }
+                }
+            }
+        },
+        |st|::FAST_OP_STRUCT_BYTE_VIEW_STORE -> {
+            let dslot: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.a);
+            let sslot: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.c);
+            transition dslot.found && dslot.index < places_mut.length && sslot.found && sslot.index < places_mut.length && places_mut[dslot.index].binding.path.len == 0u8
+                    && places_mut[sslot.index].binding.path.len == 0u8 && fast.d == places_mut[dslot.index].binding.type_id && fast.e != 0u64
+                    && cur.byte_field_count <= 16u64 && cur.byte_field_count <= views_mut.length {
+                false -> false,
+                true -> {
+                    let dest_root: u64 = places_mut[dslot.index].binding.root_id;
+                    let found_v: |st|::IndexLookupResult = hot_find_view_single(@views_mut[..], dest_root, fast.e -| 1u64, 0u64, cur.byte_field_count);
+                    transition found_v.found && found_v.index < views_mut.length {
+                        false -> false,
+                        true -> {
+                            cur.work_left = cur.work_left -| 1u64;
+                            cur.work_spent = cur.work_spent +% 1u64;
+                            views_mut[found_v.index].binding = places_mut[sslot.index].binding;
+                            cur.bf_mut_epoch = cur.bf_mut_epoch +% 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        |st|::FAST_OP_LEAF_COPY_SIMPLE -> {
+            let slot: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.b);
+            let dst_existing: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.a);
+            transition slot.found && slot.index < places_mut.length && !dst_existing.found && cur.p_base <= places_mut.length && cur.p_count < places_mut.length - cur.p_base
+                    && cur.p_base + cur.p_count < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && fast.a < dir_mut.length {
+                false -> false,
+                true -> {
+                    let v_kind: u8 = places_mut[slot.index].binding.kind;
+                    let v_acc: u8 = places_mut[slot.index].binding.access;
+                    let v_type: u64 = places_mut[slot.index].binding.type_id;
+                    let is_byte_desc: bool8 = v_kind == |st|::PLACE_BYTES_SEMANTIC || v_kind == |st|::PLACE_BYTES_ARENA;
+                    let shared_ok: bool8 = v_kind != |st|::PLACE_BYTES_ARENA || v_acc != |tags|::ACCESS_SHARED_BORROW || (v_type == fast.c && hot_permits_argument(
+                        v_acc,
+                        |tags|::ACCESS_SHARED_BORROW
+                    ));
+                    transition is_byte_desc && shared_ok {
+                        false -> false,
+                        true -> {
+                            let end: u64 = cur.p_base + cur.p_count;
+                            cur.work_left = cur.work_left -| 1u64;
+                            cur.work_spent = cur.work_spent +% 1u64;
+                            places_mut[end].id = fast.a;
+                            places_mut[end].binding = places_mut[slot.index].binding;
+                            places_mut[end].binding.type_id = fast.c;
+                            cur.p_count = cur.p_count + 1u64;
+                            match fast.a > cur.p_max {
+                                true -> {
+                                    cur.p_max = fast.a;
+                                },
+                                false -> {}
+                            };
+                            dir_mut[fast.a].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                            cur.place_top = end + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        |st|::FAST_OP_REBIND_SIMPLE -> {
+            let slot: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.b);
+            let dst_existing: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.a);
+            transition slot.found && slot.index < places_mut.length && !dst_existing.found && cur.p_base <= places_mut.length && cur.p_count < places_mut.length - cur.p_base
+                    && cur.p_base + cur.p_count < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && fast.a < dir_mut.length {
+                false -> false,
+                true -> {
+                    let b_kind: u8 = places_mut[slot.index].binding.kind;
+                    let b_acc: u8 = places_mut[slot.index].binding.access;
+                    let b_plen: u8 = places_mut[slot.index].binding.path.len;
+                    transition (b_kind != |st|::PLACE_HOME || b_plen == 0u8) && hot_permits_argument(b_acc, fast.aux_a) {
+                        false -> false,
+                        true -> {
+                            let end: u64 = cur.p_base + cur.p_count;
+                            cur.work_left = cur.work_left -| 1u64;
+                            cur.work_spent = cur.work_spent +% 1u64;
+                            places_mut[end].id = fast.a;
+                            places_mut[end].binding = places_mut[slot.index].binding;
+                            places_mut[end].binding.access = fast.aux_a;
+                            places_mut[end].binding.layout.writable = places_mut[end].binding.layout.writable && fast.aux_a != |tags|::ACCESS_SHARED_BORROW;
+                            cur.p_count = cur.p_count + 1u64;
+                            match fast.a > cur.p_max {
+                                true -> {
+                                    cur.p_max = fast.a;
+                                },
+                                false -> {}
+                            };
+                            dir_mut[fast.a].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                            cur.place_top = end + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        |st|::FAST_OP_RELEASE_ROOT -> {
+            let slot: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.a);
+            transition slot.found && cur.p_count > 0u64 && cur.p_base <= places_mut.length && cur.p_count <= places_mut.length - cur.p_base && cur.place_top == cur.p_base + cur.p_count {
+                false -> false,
+                true -> {
+                    cur.work_left = cur.work_left -| 1u64;
+                    cur.work_spent = cur.work_spent +% 1u64;
+                    hot_release_place(places_mut, dir_mut, cur, fast.a)
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine hot_restore_caller_frame(
+    frames_mut: @[|st|::CallFrame],
+    cur: @mutable HotCursor,
+    caller_fidx: u64
+) -> bool8 {
+    transition caller_fidx < frames_mut.length {
+        false -> false,
+        true -> {
+            cur.fidx = caller_fidx;
+            cur.frame_depth = caller_fidx + 1u64;
+            cur.machine_idx = frames_mut[caller_fidx].machine_idx;
+            cur.block_slot = frames_mut[caller_fidx].block_slot as u64;
+            cur.op_index = frames_mut[caller_fidx].op_index;
+            cur.ops_remaining = frames_mut[caller_fidx].ops_remaining;
+            cur.s_base = frames_mut[caller_fidx].scalar_base;
+            cur.s_count = frames_mut[caller_fidx].scalar_count;
+            cur.s_max = frames_mut[caller_fidx].max_scalar_id;
+            cur.p_base = frames_mut[caller_fidx].place_base;
+            cur.p_count = frames_mut[caller_fidx].place_count;
+            cur.p_max = frames_mut[caller_fidx].max_place_id;
+            cur.dir_epoch = frames_mut[caller_fidx].dir_epoch;
+            true
+        }
+    }
+}
+
+// Execute one fast terminator directly on hoisted slices. Returns true to continue hot_loop, false to exit.
+machine hot_exec_terminator(
+    blocks_ro: @[|st|::IndexedBlock],
+    frames_mut: @mutable [|st|::CallFrame],
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    places_mut: @mutable [|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor
+) -> bool8 {
+    transition cur.block_slot < blocks_ro.length && cur.fidx < frames_mut.length && cur.work_left > 0u64 {
+        false -> false,
+        true -> {
+            let meta: @|st|::BlockMeta = @blocks_ro[cur.block_slot].meta;
+            match meta.term_fast_kind {
+                |st|::TERM_FAST_JUMP -> {
+                    let clean0: u64 = meta.term_val_id;
+                    let clean1: u64 = meta.term_target_b;
+                    let slot_a: u32 = meta.term_slot_a;
+                    let c0_ok: bool8 = clean0 == 0u64 || hot_find_place_slot(@places_mut[..], dir_mut, cur, clean0).found;
+                    let c1_ok: bool8 = clean1 == 0u64 || (clean1 != clean0 && hot_find_place_slot(@places_mut[..], dir_mut, cur, clean1).found);
+                    transition slot_a != 0u32 && c0_ok && c1_ok && meta.term_edge_a > 0u64 {
+                        false -> false,
+                        true -> {
+                            let target_slot: u64 = (slot_a as u64) - 1u64;
+                            transition target_slot < blocks_ro.length && blocks_ro[target_slot].meta.zero_params {
+                                false -> false,
+                                true -> {
+                                    cur.work_left = cur.work_left -| 1u64;
+                                    cur.work_spent = cur.work_spent +% 1u64;
+                                    match clean0 != 0u64 {
+                                        true -> {
+                                            _ = hot_release_place(places_mut, dir_mut, cur, clean0);
+                                        },
+                                        false -> {}
+                                    };
+                                    match clean1 != 0u64 {
+                                        true -> {
+                                            _ = hot_release_place(places_mut, dir_mut, cur, clean1);
+                                        },
+                                        false -> {}
+                                    };
+                                    cur.block_slot = target_slot;
+                                    cur.op_index = blocks_ro[target_slot].meta.op_start as u64;
+                                    cur.ops_remaining = blocks_ro[target_slot].meta.op_count as u64;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                },
+                |st|::TERM_FAST_CONDITIONAL -> {
+                    let cond: |st|::IndexLookupResult = hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, meta.term_val_id);
+                    transition cond.found && cond.index < scalars_mut.length {
+                        false -> false,
+                        true -> {
+                            let take_true: bool8 = scalars_mut[cond.index].val.lo != 0u64;
+                            let edge_id: u64 = match take_true {
+                                true -> meta.term_edge_a,
+                                false -> meta.term_edge_b
+                            };
+                            let slot_enc: u32 = match take_true {
+                                true -> meta.term_slot_a,
+                                false -> meta.term_slot_b
+                            };
+                            transition slot_enc != 0u32 && edge_id > 0u64 {
+                                false -> false,
+                                true -> {
+                                    let target_slot: u64 = (slot_enc as u64) - 1u64;
+                                    transition target_slot < blocks_ro.length && blocks_ro[target_slot].meta.zero_params {
+                                        false -> false,
+                                        true -> {
+                                            cur.work_left = cur.work_left -| 1u64;
+                                            cur.work_spent = cur.work_spent +% 1u64;
+                                            cur.block_slot = target_slot;
+                                            cur.op_index = blocks_ro[target_slot].meta.op_start as u64;
+                                            cur.ops_remaining = blocks_ro[target_slot].meta.op_count as u64;
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |st|::TERM_FAST_RETURN_UNIT -> {
+                    let clean0: u64 = meta.term_val_id;
+                    let clean1: u64 = meta.term_target_b;
+                    let c0_ok: bool8 = clean0 == 0u64 || hot_find_place_slot(@places_mut[..], dir_mut, cur, clean0).found;
+                    let c1_ok: bool8 = clean1 == 0u64 || (clean1 != clean0 && hot_find_place_slot(@places_mut[..], dir_mut, cur, clean1).found);
+                    transition cur.fidx > 0u64 && cur.fidx < frames_mut.length {
+                        false -> false,
+                        true -> {
+                            let caller: u64 = cur.fidx - 1u64;
+                            transition !frames_mut[cur.fidx].no_normal && frames_mut[cur.fidx].root_base == cur.next_root_id && frames_mut[caller].cleanup_mode == |st|::CLEANUP_NONE
+                                    && c0_ok && c1_ok && meta.term_edge_a > 0u64 {
+                                false -> false,
+                                true -> {
+                                    cur.work_left = cur.work_left -| 1u64;
+                                    cur.work_spent = cur.work_spent +% 1u64;
+                                    match clean0 != 0u64 {
+                                        true -> {
+                                            _ = hot_release_place(places_mut, dir_mut, cur, clean0);
+                                        },
+                                        false -> {}
+                                    };
+                                    match clean1 != 0u64 {
+                                        true -> {
+                                            _ = hot_release_place(places_mut, dir_mut, cur, clean1);
+                                        },
+                                        false -> {}
+                                    };
+                                    cur.scalar_top = cur.s_base;
+                                    cur.place_top = cur.p_base;
+                                    hot_restore_caller_frame(@frames_mut[..], cur, caller)
+                                }
+                            }
+                        }
+                    }
+                },
+                |st|::TERM_FAST_RETURN_SCALAR -> {
+                    let got: |st|::IndexLookupResult = hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, meta.term_val_id);
+                    transition cur.fidx > 0u64 && cur.fidx < frames_mut.length && got.found && got.index < scalars_mut.length {
+                        false -> false,
+                        true -> {
+                            let caller: u64 = cur.fidx - 1u64;
+                            let rval: |vals|::ScalarVal = scalars_mut[got.index].val;
+                            transition !frames_mut[cur.fidx].no_normal && frames_mut[cur.fidx].root_base == cur.next_root_id && !frames_mut[caller].cleanup_invoked_owned
+                                    && frames_mut[caller].cleanup_mode == |st|::CLEANUP_NONE && meta.term_edge_a > 0u64 {
+                                false -> false,
+                                true -> {
+                                    let want_res: bool8 = frames_mut[caller].has_scalar_result;
+                                    let res_id: u64 = frames_mut[caller].result_value_id;
+                                    let c_sbase: u64 = frames_mut[caller].scalar_base;
+                                    let c_scnt: u64 = frames_mut[caller].scalar_count;
+                                    let c_epoch: u32 = frames_mut[caller].dir_epoch;
+                                    let room_ok: bool8 = !want_res || (c_sbase <= scalars_mut.length && c_scnt < scalars_mut.length - c_sbase
+                                        && c_sbase +% c_scnt < HOT_MAX_U32_IDX && c_scnt < HOT_MAX_U64 && c_epoch != 0u32 && res_id < dir_mut.length);
+                                    transition room_ok {
+                                        false -> false,
+                                        true -> {
+                                            cur.work_left = cur.work_left -| 1u64;
+                                            cur.work_spent = cur.work_spent +% 1u64;
+                                            cur.scalar_top = cur.s_base;
+                                            cur.place_top = cur.p_base;
+                                            let restored: bool8 = hot_restore_caller_frame(@frames_mut[..], cur, caller);
+                                            match restored && want_res {
+                                                true -> hot_set_scalar(scalars_mut, dir_mut, cur, res_id, rval),
+                                                false -> restored
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Tiny zero-local tail-recursive hot loop: dispatches directly to minimal-arg leaf helpers!
+machine hot_loop(
+    ops_ro: @[|st|::IndexedOp],
+    blocks_ro: @[|st|::IndexedBlock],
+    spans_ro: @[|st|::MachineBlockSpan],
+    machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
+    frames_mut: @mutable [|st|::CallFrame],
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    places_mut: @mutable [|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cells_mut: @mutable [|st|::LeafCell],
+    views_mut: @mutable [|st|::ByteFieldCell],
+    cur: @mutable HotCursor
+) -> bool8
+    terminates? {
+    transition cur.ops_remaining == 0u64 {
+        true ->
+            match hot_exec_terminator(blocks_ro, frames_mut, scalars_mut, places_mut, dir_mut, cur) {
+                true -> hot_loop(ops_ro, blocks_ro, spans_ro, machines, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur),
+                false -> false
+            },
+        false ->
+            match cur.op_index < ops_ro.length && cur.work_left > 0u64 && ops_ro[cur.op_index].fast.site_id > 0u64 {
+                false -> false,
+                true -> {
+                    let fast: @|st|::FastOp = @ops_ro[cur.op_index].fast;
+                    let step_res: u8 = match fast.kind {
+                        |st|::FAST_OP_INT_CONST -> hot_op_const(scalars_mut, dir_mut, cur, fast),
+                        |st|::FAST_OP_BOOL_CONST -> hot_op_const(scalars_mut, dir_mut, cur, fast),
+                        |st|::FAST_OP_BIN_SCALAR -> hot_op_bin_scalar(scalars_mut, dir_mut, cur, fast),
+                        |st|::FAST_OP_ESTABLISH_LITERAL -> hot_op_establish_literal(places_mut, dir_mut, cur, fast),
+                        |st|::FAST_OP_BYTE_SEQ_LEN -> hot_op_byte_seq_len(scalars_mut, @places_mut[..], dir_mut, cur, fast),
+                        |st|::FAST_OP_PROJ_SCALAR_READ -> hot_op_proj_scalar_read(scalars_mut, @places_mut[..], dir_mut, @cells_mut[..], cur, fast),
+                        |st|::FAST_OP_STRUCT_SCALAR_STORE -> hot_op_struct_scalar_store(@scalars_mut[..], @places_mut[..], dir_mut, cells_mut, cur, fast),
+                        |st|::FAST_OP_DIRECT_CALL ->
+                            match hot_exec_direct_call(ops_ro, blocks_ro, spans_ro, machines, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cur, fast) {
+                                true -> 1u8,
+                                false -> 2u8
+                            },
+                        |st|::FAST_OP_NONE -> 2u8,
+                        _ ->
+                            match hot_exec_field_and_place_op(scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur, fast) {
+                                true -> 0u8,
+                                false -> 2u8
+                            }
+                    };
+                    transition {
+                        step_res == 0u8 -> {
+                            cur.op_index = cur.op_index +% 1u64;
+                            cur.ops_remaining = cur.ops_remaining -| 1u64;
+                            hot_loop(ops_ro, blocks_ro, spans_ro, machines, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur)
+                        },
+                        step_res == 1u8 ->
+                            hot_loop(ops_ro, blocks_ro, spans_ro, machines, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur),
+                        _ -> false
+                    }
+                }
+            }
+    }
+}
+
+machine run_hoisted_hot_burst(
+    machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64
+)
+    terminates? {
+    let ops_ro: @[|st|::IndexedOp] = |dyn|::as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
+    let blocks_ro: @[|st|::IndexedBlock] = |dyn|::as_slice::<|st|::IndexedBlock>(@vm.blocks);
+    let spans_ro: @[|st|::MachineBlockSpan] = |dyn|::as_slice::<|st|::MachineBlockSpan>(@vm.machine_blocks);
+    let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
+    let scalars_mut: @mutable [|st|::ScalarSlot] = |dyn|::as_mut_slice::<|st|::ScalarSlot>(@mutable vm.scalars);
+    let places_mut: @mutable [|st|::PlaceSlot] = |dyn|::as_mut_slice::<|st|::PlaceSlot>(@mutable vm.places);
+    let dir_mut: @mutable [|st|::FrameDirPair] = |dyn|::as_mut_slice::<|st|::FrameDirPair>(@mutable vm.top_frame_dir);
+    let cells_mut: @mutable [|st|::LeafCell] = |dyn|::as_mut_slice::<|st|::LeafCell>(@mutable vm.cells);
+    let views_mut: @mutable [|st|::ByteFieldCell] = |dyn|::as_mut_slice::<|st|::ByteFieldCell>(@mutable vm.byte_fields);
+    transition fidx < frames_mut.length && !vm.has_place_quals && frames_mut[fidx].cleanup_mode == |st|::CLEANUP_NONE && vm.work.usage.attribution.populated < 1000000u64 {
+        false -> {},
+        true -> {
+            let rem_total: u64 = HOT_MAX_U64 - vm.work.usage.total_units;
+            let rem_pay: u64 = HOT_MAX_U64 - vm.work.payment.charged_units;
+            let rem_budget: u64 = match vm.work.has_budget {
+                true -> vm.work.work_remaining,
+                false -> HOT_MAX_U64
+            };
+            let work_left: u64 = hot_min_u64(rem_total, hot_min_u64(rem_pay, rem_budget));
+            mutable cur: HotCursor = HotCursor {
+                fidx: fidx,
+                machine_idx: frames_mut[fidx].machine_idx,
+                block_slot: frames_mut[fidx].block_slot as u64,
+                op_index: frames_mut[fidx].op_index,
+                ops_remaining: frames_mut[fidx].ops_remaining,
+                s_base: frames_mut[fidx].scalar_base,
+                s_count: frames_mut[fidx].scalar_count,
+                s_max: frames_mut[fidx].max_scalar_id,
+                p_base: frames_mut[fidx].place_base,
+                p_count: frames_mut[fidx].place_count,
+                p_max: frames_mut[fidx].max_place_id,
+                dir_epoch: frames_mut[fidx].dir_epoch,
+                next_dir_epoch: vm.next_frame_dir_epoch,
+                cell_count: vm.cell_count,
+                case_count: vm.case_count,
+                byte_field_count: vm.byte_field_count,
+                cell_epoch: vm.cell_compaction_epoch,
+                case_epoch: vm.case_compaction_epoch,
+                bf_epoch: vm.byte_field_compaction_epoch,
+                next_root_id: vm.next_root_id,
+                bf_mut_epoch: vm.byte_field_mutation_epoch,
+                frame_depth: vm.frame_depth,
+                scalar_top: vm.scalar_top,
+                place_top: vm.place_top,
+                work_left: work_left,
+                work_spent: 0u64
+            };
+            _ = hot_loop(ops_ro, blocks_ro, spans_ro, machines, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, @mutable cur);
+            vm.work.usage.total_units = vm.work.usage.total_units +% cur.work_spent;
+            match vm.work.has_budget {
+                true -> {
+                    vm.work.work_remaining = vm.work.work_remaining -| cur.work_spent;
+                },
+                false -> {}
+            };
+            vm.work.payment.charged_units = vm.work.payment.charged_units +% cur.work_spent;
+            vm.frame_depth = cur.frame_depth;
+            vm.scalar_top = cur.scalar_top;
+            vm.place_top = cur.place_top;
+            vm.next_frame_dir_epoch = cur.next_dir_epoch;
+            vm.byte_field_mutation_epoch = cur.bf_mut_epoch;
+            match cur.fidx < frames_mut.length {
+                true -> {
+                    frames_mut[cur.fidx].scalar_count = cur.s_count;
+                    frames_mut[cur.fidx].max_scalar_id = cur.s_max;
+                    frames_mut[cur.fidx].place_count = cur.p_count;
+                    frames_mut[cur.fidx].max_place_id = cur.p_max;
+                    frames_mut[cur.fidx].op_index = cur.op_index;
+                    frames_mut[cur.fidx].ops_remaining = cur.ops_remaining;
+                    match cur.block_slot < blocks_ro.length && cur.block_slot < HOT_MAX_U32_IDX {
+                        true -> {
+                            frames_mut[cur.fidx].block_slot = cur.block_slot as u32;
+                            frames_mut[cur.fidx].block_id = blocks_ro[cur.block_slot].id;
+                            frames_mut[cur.fidx].block_offset = blocks_ro[cur.block_slot].offset;
+                            frames_mut[cur.fidx].term_tag = blocks_ro[cur.block_slot].meta.term_tag;
+                        },
+                        false -> {}
+                    };
+                    match cur.ops_remaining > 0u64 {
+                        true ->
+                            match cur.op_index < ops_ro.length {
+                                true -> {
+                                    frames_mut[cur.fidx].op_offset = ops_ro[cur.op_index].op_offset;
+                                },
+                                false -> {}
+                            },
+                        false ->
+                            match cur.block_slot < blocks_ro.length {
+                                true -> {
+                                    frames_mut[cur.fidx].op_offset = blocks_ro[cur.block_slot].meta.term_offset;
+                                },
+                                false -> {}
+                            }
+                    };
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
+machine resume_fast_frame(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    calls: @[|requests|::Site],
+    pending: @mutable |requests|::Pending
+) -> |eng|::RunEvent
+    reaches |vmem|::OsPageMemory
+    terminates? {
+    let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= frames_ro.length {
+        false -> |eng|::RunEvent::Malformed { code: 120u8 },
+        true -> {
+            let fidx0: u64 = vm.frame_depth - 1u64;
+            let cleanup_mode0: u8 = frames_ro[fidx0].cleanup_mode;
+            transition cleanup_mode0 != |st|::CLEANUP_NONE {
+                true -> {
+                    let outcome: |eng|::OpOutcome = |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx0);
+                    match outcome.kind >= 2u8 {
+                        true -> outcome.event,
+                        false -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                    }
+                },
+                false -> {
+                    run_hoisted_hot_burst(machines, stypes, vm, fidx0);
+                    let frames_after: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+                    transition vm.frame_depth > 0u64 && vm.frame_depth <= frames_after.length {
+                        false -> |eng|::RunEvent::Malformed { code: 120u8 },
+                        true -> {
+                            let fidx: u64 = vm.frame_depth - 1u64;
+                            let machine_idx: u64 = frames_after[fidx].machine_idx;
+                            let block_slot: u64 = frames_after[fidx].block_slot as u64;
+                            let op_index: u64 = frames_after[fidx].op_index;
+                            let ops_remaining: u64 = frames_after[fidx].ops_remaining;
+                            // Execute the single step that exited the hoisted hot loop (lazy metadata resolve, buffer grow, root return, or slow op/term), then re-enter hot loop!
+                            transition ops_remaining == 0u64 {
+                                true -> {
+                                    mutable ev: |eng|::RunEvent = |eng|::RunEvent::CompleteUnit;
+                                    mutable next_slot: u64 = 0u64;
+                                    mutable next_op: u64 = 0u64;
+                                    mutable next_rem: u64 = 0u64;
+                                    let tr: u8 = exec_fast_terminator(
+                                        vm,
+                                        fidx,
+                                        machine_idx,
+                                        block_slot,
+                                        @mutable ev,
+                                        @mutable next_slot,
+                                        @mutable next_op,
+                                        @mutable next_rem
+                                    );
+                                    transition {
+                                        tr == 3u8 -> {
+                                            flush_frame_cursor(vm, fidx, next_slot, next_op, next_rem);
+                                            resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                                        },
+                                        tr == 0u8 -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending),
+                                        tr == 1u8 -> ev,
+                                        _ -> {
+                                            flush_frame_cursor(vm, fidx, block_slot, op_index, 0u64);
+                                            let outcome: |eng|::OpOutcome = |eng|::exec_terminator_mode(semantic, summary, tables, vm, true);
+                                            match outcome.kind >= 2u8 {
+                                                true -> outcome.event,
+                                                false -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let ops_now: @[|st|::IndexedOp] = |dyn|::as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
+                                    let step_res: u8 = match op_index < ops_now.length && ops_now[op_index].fast.kind != |st|::FAST_OP_NONE {
+                                        false -> 2u8,
+                                        true -> {
+                                            let fast: |st|::FastOp = ops_now[op_index].fast;
+                                            exec_one_fast_op(semantic, machines, stypes, vm, fidx, machine_idx, block_slot, op_index, ops_remaining, @fast)
+                                        }
+                                    };
+                                    transition {
+                                        step_res == 0u8 -> {
+                                            flush_frame_cursor(vm, fidx, block_slot, op_index +% 1u64, ops_remaining - 1u64);
+                                            resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                                        },
+                                        step_res == 1u8 -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending),
+                                        _ -> {
+                                            flush_frame_cursor(vm, fidx, block_slot, op_index, ops_remaining);
+                                            let outcome: |eng|::OpOutcome = |eng|::exec_with_requests_mode(semantic, summary, tables, vm, calls, pending, true);
+                                            match outcome.kind >= 2u8 {
+                                                true -> outcome.event,
+                                                false -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine run_fast_loop(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState,
+    calls: @[|requests|::Site],
+    pending: @mutable |requests|::Pending
+) -> |eng|::RunEvent
+    reaches |vmem|::OsPageMemory
+    terminates? {
+    let mcount: u64 = summary.counts.machine_count;
+    let stcount: u64 = summary.counts.structural_type_count;
+    transition mcount <= tables.machines.length && stcount <= tables.structural_types.length {
+        false -> |eng|::RunEvent::Malformed { code: 120u8 },
+        true -> resume_fast_frame(semantic, summary, tables, @tables.machines[..mcount], @tables.structural_types[..stcount], vm, calls, pending)
+    }
+}

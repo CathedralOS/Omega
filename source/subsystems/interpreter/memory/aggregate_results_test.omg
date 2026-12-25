@@ -327,7 +327,7 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<|storage|::IndexedBlock>(@mutable bufs.vm.blocks, 7u64));
     let mbs: @mutable [|storage|::MachineBlockSpan] = |dyn|::as_mut_slice::<|storage|::MachineBlockSpan>(@mutable bufs.vm.machine_blocks);
     |fixtures|::require_ok(mbs.length >= 1u64);
-    mbs[0] = |storage|::MachineBlockSpan { start: 4u64, count: 3u64 };
+    mbs[0] = |storage|::MachineBlockSpan { start: 4u64, count: 3u64, .. };
     let blks: @mutable [|storage|::IndexedBlock] = |dyn|::as_mut_slice::<|storage|::IndexedBlock>(@mutable bufs.vm.blocks);
     |fixtures|::require_ok(blks.length >= 7u64);
     blks[4].id = 1u64;

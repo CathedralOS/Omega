@@ -201,6 +201,12 @@ public data RootSpan [copy] {
     last: u32;
 }
 
+public data RootAllSpans [copy] {
+    cell: RootSpan;
+    case_span: RootSpan;
+    view: RootSpan;
+}
+
 public const LITERAL_SPAN_UNINDEXED: u8 = 0u8;
 public const LITERAL_SPAN_VALID: u8 = 1u8;
 public const LITERAL_SPAN_INVALID: u8 = 2u8;
@@ -209,6 +215,33 @@ public data LiteralMachineSpan [copy] {
     status: u8;
     start: u32;
     count: u32;
+}
+
+public const SIG_STATUS_UNINDEXED: u8 = 0u8;
+public const SIG_STATUS_FAST: u8 = 1u8;
+public const SIG_STATUS_SLOW: u8 = 2u8;
+
+public data MachineParamSig [copy] {
+    status: u8;
+    scalar_count: u8;
+    struct_count: u8;
+    entry_block_slot: u32;
+    sc0_id: u64;
+    sc0_ty: |places|::ScalarTypeWire;
+    sc1_id: u64;
+    sc1_ty: |places|::ScalarTypeWire;
+    st0_place: u64;
+    st0_type: u64;
+    st0_mult: u8;
+    st0_acc: u8;
+    st1_place: u64;
+    st1_type: u64;
+    st1_mult: u8;
+    st1_acc: u8;
+    st2_place: u64;
+    st2_type: u64;
+    st2_mult: u8;
+    st2_acc: u8;
 }
 
 public data LiteralPlaceEntry [copy] {
@@ -245,17 +278,34 @@ public data ByteFieldCell [copy] {
     binding: PlaceBinding;
 }
 
+public const TERM_FAST_NONE: u8 = 0u8;
+public const TERM_FAST_RETURN_UNIT: u8 = 1u8;
+public const TERM_FAST_RETURN_SCALAR: u8 = 2u8;
+public const TERM_FAST_JUMP: u8 = 3u8;
+public const TERM_FAST_CONDITIONAL: u8 = 4u8;
+
 public data BlockMeta [copy] {
     op_start: u32;
     op_count: u32;
     body_offset: u64;
+    term_offset: u64;
     term_tag: u8;
     zero_params: bool8;
+    term_fast_kind: u8;
+    term_slot_a: u32;
+    term_slot_b: u32;
+    term_val_id: u64;
+    term_edge_a: u64;
+    term_edge_b: u64;
+    term_target_a: u64;
+    term_target_b: u64;
 }
 
 public data MachineBlockSpan [copy] {
     start: u64;
     count: u64;
+    literal: LiteralMachineSpan;
+    sig: MachineParamSig;
 }
 
 public data IndexedBlock [copy] {
@@ -281,10 +331,51 @@ public data FrameDirEntry [copy] {
     slot: u32;
 }
 
+public data FrameDirPair [copy] {
+    scalar: FrameDirEntry;
+    place: FrameDirEntry;
+}
+
+public const FAST_OP_NONE: u8 = 0u8;
+public const FAST_OP_INT_CONST: u8 = 1u8;
+public const FAST_OP_BOOL_CONST: u8 = 2u8;
+public const FAST_OP_BOOL_NOT: u8 = 3u8;
+public const FAST_OP_BIN_SCALAR: u8 = 4u8;
+public const FAST_OP_ESTABLISH_LITERAL: u8 = 5u8;
+public const FAST_OP_BYTE_SEQ_LEN: u8 = 6u8;
+public const FAST_OP_STRUCT_SCALAR_READ: u8 = 7u8;
+public const FAST_OP_STRUCT_SCALAR_STORE: u8 = 8u8;
+public const FAST_OP_STRUCT_BYTE_VIEW_STORE: u8 = 9u8;
+public const FAST_OP_DIRECT_CALL: u8 = 10u8;
+public const FAST_OP_REBIND_SIMPLE: u8 = 11u8;
+public const FAST_OP_RELEASE_ROOT: u8 = 12u8;
+public const FAST_OP_PROJ_SCALAR_READ: u8 = 13u8;
+public const FAST_OP_LEAF_COPY_SIMPLE: u8 = 14u8;
+
+public data FastOp [copy] {
+    kind: u8;
+    op_tag: u8;
+    aux_a: u8;
+    aux_b: u8;
+    aux_c: u8;
+    aux_d: u8;
+    aux_u16: u16;
+    site_id: u64;
+    a: u64;
+    b: u64;
+    c: u64;
+    d: u64;
+    e: u64;
+    f: u64;
+    g: u64;
+    h: u64;
+}
+
 public data IndexedOp [copy] {
     op_offset: u64;
     next_offset: u64;
     op: |operations|::Operation;
+    fast: FastOp;
 }
 
 public data CallFrame [copy] {
@@ -294,6 +385,7 @@ public data CallFrame [copy] {
     blocks_end: u64;
     block_id: u64;
     block_offset: u64;
+    block_slot: u32;
     op_offset: u64;
     op_index: u64;
     ops_remaining: u64;
@@ -460,7 +552,6 @@ data ProgramIndexBuffers [linear] {
     machine_blocks: |dyn|::DynamicBuffer<MachineBlockSpan>;
     blocks: |dyn|::DynamicBuffer<IndexedBlock>;
     indexed_ops: |dyn|::DynamicBuffer<IndexedOp>;
-    literal_machine_spans: |dyn|::DynamicBuffer<LiteralMachineSpan>;
     literal_entries: |dyn|::DynamicBuffer<LiteralPlaceEntry>;
 }
 
@@ -476,7 +567,7 @@ machine finish_program_index_literals(
     indexed_ops: |dyn|::DynamicBuffer<IndexedOp>
 ) -> ProgramIndexBuffersOutcome
     reaches |vmem|::OsPageMemory {
-    transition |dyn|::allocate::<LiteralMachineSpan>(0u64) {
+    transition |dyn|::allocate::<LiteralPlaceEntry>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<IndexedOp>(move indexed_ops);
             |dyn|::release::<IndexedBlock>(move blocks);
@@ -484,29 +575,16 @@ machine finish_program_index_literals(
             |dyn|::release::<u64>(move provider_machines);
             ProgramIndexBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as literal_machine_spans } -> {
-            transition |dyn|::allocate::<LiteralPlaceEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<LiteralMachineSpan>(move literal_machine_spans);
-                    |dyn|::release::<IndexedOp>(move indexed_ops);
-                    |dyn|::release::<IndexedBlock>(move blocks);
-                    |dyn|::release::<MachineBlockSpan>(move machine_blocks);
-                    |dyn|::release::<u64>(move provider_machines);
-                    ProgramIndexBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as literal_entries } ->
-                    ProgramIndexBuffersOutcome::Ok {
-                        part: ProgramIndexBuffers {
-                            provider_machines: move provider_machines,
-                            machine_blocks: move machine_blocks,
-                            blocks: move blocks,
-                            indexed_ops: move indexed_ops,
-                            literal_machine_spans: move literal_machine_spans,
-                            literal_entries: move literal_entries
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as literal_entries } ->
+            ProgramIndexBuffersOutcome::Ok {
+                part: ProgramIndexBuffers {
+                    provider_machines: move provider_machines,
+                    machine_blocks: move machine_blocks,
+                    blocks: move blocks,
+                    indexed_ops: move indexed_ops,
+                    literal_entries: move literal_entries
+                }
             }
-        }
     }
 }
 
@@ -519,11 +597,9 @@ machine release_program_index_buffers(
         machine_blocks,
         blocks,
         indexed_ops,
-        literal_machine_spans,
         literal_entries
     } = move part;
     |dyn|::release::<LiteralPlaceEntry>(move literal_entries);
-    |dyn|::release::<LiteralMachineSpan>(move literal_machine_spans);
     |dyn|::release::<IndexedOp>(move indexed_ops);
     |dyn|::release::<IndexedBlock>(move blocks);
     |dyn|::release::<MachineBlockSpan>(move machine_blocks);
@@ -855,8 +931,7 @@ data FrameSlotBuffers [linear] {
     scalars: |dyn|::DynamicBuffer<ScalarSlot>;
     places: |dyn|::DynamicBuffer<PlaceSlot>;
     place_quals: |dyn|::DynamicBuffer<PlaceQualificationSpans>;
-    top_scalar_dir: |dyn|::DynamicBuffer<FrameDirEntry>;
-    top_place_dir: |dyn|::DynamicBuffer<FrameDirEntry>;
+    top_frame_dir: |dyn|::DynamicBuffer<FrameDirPair>;
 }
 
 data FrameSlotBuffersOutcome {
@@ -868,16 +943,8 @@ machine release_frame_slot_buffers(
     part: FrameSlotBuffers
 )
     reaches |vmem|::OsPageMemory {
-    let {
-        frames,
-        scalars,
-        places,
-        place_quals,
-        top_scalar_dir,
-        top_place_dir
-    } = move part;
-    |dyn|::release::<FrameDirEntry>(move top_place_dir);
-    |dyn|::release::<FrameDirEntry>(move top_scalar_dir);
+    let { frames, scalars, places, place_quals, top_frame_dir } = move part;
+    |dyn|::release::<FrameDirPair>(move top_frame_dir);
     |dyn|::release::<PlaceQualificationSpans>(move place_quals);
     |dyn|::release::<PlaceSlot>(move places);
     |dyn|::release::<ScalarSlot>(move scalars);
@@ -911,7 +978,7 @@ machine allocate_frame_slot_buffers(
                                     FrameSlotBuffersOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as place_quals } -> {
-                                    transition |dyn|::allocate::<FrameDirEntry>(0u64) {
+                                    transition |dyn|::allocate::<FrameDirPair>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<PlaceQualificationSpans>(move place_quals);
                                             |dyn|::release::<PlaceSlot>(move places);
@@ -919,29 +986,16 @@ machine allocate_frame_slot_buffers(
                                             |dyn|::release::<CallFrame>(move frames);
                                             FrameSlotBuffersOutcome::Failed
                                         },
-                                        |dyn|::CreateOutcome::Ok { buffer as top_scalar_dir } -> {
-                                            transition |dyn|::allocate::<FrameDirEntry>(0u64) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<FrameDirEntry>(move top_scalar_dir);
-                                                    |dyn|::release::<PlaceQualificationSpans>(move place_quals);
-                                                    |dyn|::release::<PlaceSlot>(move places);
-                                                    |dyn|::release::<ScalarSlot>(move scalars);
-                                                    |dyn|::release::<CallFrame>(move frames);
-                                                    FrameSlotBuffersOutcome::Failed
-                                                },
-                                                |dyn|::CreateOutcome::Ok { buffer as top_place_dir } ->
-                                                    FrameSlotBuffersOutcome::Ok {
-                                                        part: FrameSlotBuffers {
-                                                            frames: move frames,
-                                                            scalars: move scalars,
-                                                            places: move places,
-                                                            place_quals: move place_quals,
-                                                            top_scalar_dir: move top_scalar_dir,
-                                                            top_place_dir: move top_place_dir
-                                                        }
-                                                    }
+                                        |dyn|::CreateOutcome::Ok { buffer as top_frame_dir } ->
+                                            FrameSlotBuffersOutcome::Ok {
+                                                part: FrameSlotBuffers {
+                                                    frames: move frames,
+                                                    scalars: move scalars,
+                                                    places: move places,
+                                                    place_quals: move place_quals,
+                                                    top_frame_dir: move top_frame_dir
+                                                }
                                             }
-                                        }
                                     }
                                 }
                             }
@@ -956,13 +1010,11 @@ machine allocate_frame_slot_buffers(
 data CellArenaBuffers [linear] {
     cells: |dyn|::DynamicBuffer<LeafCell>;
     cell_slots: |dyn|::DynamicBuffer<u32>;
-    root_cell_bounds: |dyn|::DynamicBuffer<RootSpan>;
     cases: |dyn|::DynamicBuffer<CaseCell>;
     case_slots: |dyn|::DynamicBuffer<u32>;
-    root_case_bounds: |dyn|::DynamicBuffer<RootSpan>;
     byte_fields: |dyn|::DynamicBuffer<ByteFieldCell>;
     byte_field_slots: |dyn|::DynamicBuffer<u32>;
-    root_view_bounds: |dyn|::DynamicBuffer<RootSpan>;
+    root_bounds: |dyn|::DynamicBuffer<RootAllSpans>;
     byte_arena: |dyn|::DynamicBuffer<u8>;
     out_buf: |dyn|::DynamicBuffer<u8>;
     backing_roots: |dyn|::DynamicBuffer<u64>;
@@ -985,7 +1037,7 @@ machine finish_cell_arena_buffers(
     backing_roots: |dyn|::DynamicBuffer<u64>
 ) -> CellArenaBuffersOutcome
     reaches |vmem|::OsPageMemory {
-    transition |dyn|::allocate::<RootSpan>(0u64) {
+    transition |dyn|::allocate::<RootAllSpans>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move backing_roots);
             |dyn|::release::<u8>(move out_buf);
@@ -998,58 +1050,21 @@ machine finish_cell_arena_buffers(
             |dyn|::release::<LeafCell>(move cells);
             CellArenaBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as root_cell_bounds } -> {
-            transition |dyn|::allocate::<RootSpan>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<RootSpan>(move root_cell_bounds);
-                    |dyn|::release::<u64>(move backing_roots);
-                    |dyn|::release::<u8>(move out_buf);
-                    |dyn|::release::<u8>(move byte_arena);
-                    |dyn|::release::<u32>(move byte_field_slots);
-                    |dyn|::release::<ByteFieldCell>(move byte_fields);
-                    |dyn|::release::<u32>(move case_slots);
-                    |dyn|::release::<CaseCell>(move cases);
-                    |dyn|::release::<u32>(move cell_slots);
-                    |dyn|::release::<LeafCell>(move cells);
-                    CellArenaBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as root_case_bounds } -> {
-                    transition |dyn|::allocate::<RootSpan>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<RootSpan>(move root_case_bounds);
-                            |dyn|::release::<RootSpan>(move root_cell_bounds);
-                            |dyn|::release::<u64>(move backing_roots);
-                            |dyn|::release::<u8>(move out_buf);
-                            |dyn|::release::<u8>(move byte_arena);
-                            |dyn|::release::<u32>(move byte_field_slots);
-                            |dyn|::release::<ByteFieldCell>(move byte_fields);
-                            |dyn|::release::<u32>(move case_slots);
-                            |dyn|::release::<CaseCell>(move cases);
-                            |dyn|::release::<u32>(move cell_slots);
-                            |dyn|::release::<LeafCell>(move cells);
-                            CellArenaBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as root_view_bounds } ->
-                            CellArenaBuffersOutcome::Ok {
-                                part: CellArenaBuffers {
-                                    cells: move cells,
-                                    cell_slots: move cell_slots,
-                                    root_cell_bounds: move root_cell_bounds,
-                                    cases: move cases,
-                                    case_slots: move case_slots,
-                                    root_case_bounds: move root_case_bounds,
-                                    byte_fields: move byte_fields,
-                                    byte_field_slots: move byte_field_slots,
-                                    root_view_bounds: move root_view_bounds,
-                                    byte_arena: move byte_arena,
-                                    out_buf: move out_buf,
-                                    backing_roots: move backing_roots
-                                }
-                            }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as root_bounds } ->
+            CellArenaBuffersOutcome::Ok {
+                part: CellArenaBuffers {
+                    cells: move cells,
+                    cell_slots: move cell_slots,
+                    cases: move cases,
+                    case_slots: move case_slots,
+                    byte_fields: move byte_fields,
+                    byte_field_slots: move byte_field_slots,
+                    root_bounds: move root_bounds,
+                    byte_arena: move byte_arena,
+                    out_buf: move out_buf,
+                    backing_roots: move backing_roots
                 }
             }
-        }
     }
 }
 
@@ -1060,13 +1075,11 @@ machine release_cell_arena_buffers(
     let {
         cells,
         cell_slots,
-        root_cell_bounds,
         cases,
         case_slots,
-        root_case_bounds,
         byte_fields,
         byte_field_slots,
-        root_view_bounds,
+        root_bounds,
         byte_arena,
         out_buf,
         backing_roots
@@ -1074,13 +1087,11 @@ machine release_cell_arena_buffers(
     |dyn|::release::<u64>(move backing_roots);
     |dyn|::release::<u8>(move out_buf);
     |dyn|::release::<u8>(move byte_arena);
-    |dyn|::release::<RootSpan>(move root_view_bounds);
+    |dyn|::release::<RootAllSpans>(move root_bounds);
     |dyn|::release::<u32>(move byte_field_slots);
     |dyn|::release::<ByteFieldCell>(move byte_fields);
-    |dyn|::release::<RootSpan>(move root_case_bounds);
     |dyn|::release::<u32>(move case_slots);
     |dyn|::release::<CaseCell>(move cases);
-    |dyn|::release::<RootSpan>(move root_cell_bounds);
     |dyn|::release::<u32>(move cell_slots);
     |dyn|::release::<LeafCell>(move cells);
 }
@@ -1377,7 +1388,6 @@ public data InterpreterState [linear] {
     machine_blocks: |dyn|::DynamicBuffer<MachineBlockSpan>;
     blocks: |dyn|::DynamicBuffer<IndexedBlock>;
     indexed_ops: |dyn|::DynamicBuffer<IndexedOp>;
-    literal_machine_spans: |dyn|::DynamicBuffer<LiteralMachineSpan>;
     literal_entries: |dyn|::DynamicBuffer<LiteralPlaceEntry>;
     literal_entry_count: u64;
     indexed_op_total: u64;
@@ -1417,11 +1427,10 @@ public data InterpreterState [linear] {
     next_frame_dir_epoch: u32;
 
     scalars: |dyn|::DynamicBuffer<ScalarSlot>;
-    top_scalar_dir: |dyn|::DynamicBuffer<FrameDirEntry>;
+    top_frame_dir: |dyn|::DynamicBuffer<FrameDirPair>;
     scalar_top: u64;
 
     places: |dyn|::DynamicBuffer<PlaceSlot>;
-    top_place_dir: |dyn|::DynamicBuffer<FrameDirEntry>;
     place_quals: |dyn|::DynamicBuffer<PlaceQualificationSpans>;
     has_place_quals: bool8;
     place_top: u64;
@@ -1431,7 +1440,6 @@ public data InterpreterState [linear] {
     cell_slots: |dyn|::DynamicBuffer<u32>;
     cell_indexed_count: u64;
     cell_index_dirty: bool8;
-    root_cell_bounds: |dyn|::DynamicBuffer<RootSpan>;
     root_cell_tracked_count: u64;
     root_cell_bounds_valid: bool8;
 
@@ -1440,7 +1448,6 @@ public data InterpreterState [linear] {
     case_slots: |dyn|::DynamicBuffer<u32>;
     case_indexed_count: u64;
     case_index_dirty: bool8;
-    root_case_bounds: |dyn|::DynamicBuffer<RootSpan>;
     root_case_tracked_count: u64;
     root_case_bounds_valid: bool8;
 
@@ -1449,9 +1456,9 @@ public data InterpreterState [linear] {
     byte_field_slots: |dyn|::DynamicBuffer<u32>;
     byte_field_indexed_count: u64;
     byte_field_index_dirty: bool8;
-    root_view_bounds: |dyn|::DynamicBuffer<RootSpan>;
     root_view_tracked_count: u64;
     root_view_bounds_valid: bool8;
+    root_bounds: |dyn|::DynamicBuffer<RootAllSpans>;
 
     byte_arena: |dyn|::DynamicBuffer<u8>;
     byte_arena_used: u64;
@@ -1571,7 +1578,6 @@ public machine create_interpreter_state(
                                                                         machine_blocks,
                                                                         blocks,
                                                                         indexed_ops,
-                                                                        literal_machine_spans,
                                                                         literal_entries
                                                                     } = move program_index_buffers;
                                                                     let {
@@ -1594,24 +1600,15 @@ public machine create_interpreter_state(
                                                                         field_widths,
                                                                         field_layouts
                                                                     } = move field_map_buffers;
-                                                                    let {
-                                                                        frames,
-                                                                        scalars,
-                                                                        places,
-                                                                        place_quals,
-                                                                        top_scalar_dir,
-                                                                        top_place_dir
-                                                                    } = move frame_slot_buffers;
+                                                                    let { frames, scalars, places, place_quals, top_frame_dir } = move frame_slot_buffers;
                                                                     let {
                                                                         cells,
                                                                         cell_slots,
-                                                                        root_cell_bounds,
                                                                         cases,
                                                                         case_slots,
-                                                                        root_case_bounds,
                                                                         byte_fields,
                                                                         byte_field_slots,
-                                                                        root_view_bounds,
+                                                                        root_bounds,
                                                                         byte_arena,
                                                                         out_buf,
                                                                         backing_roots
@@ -1714,7 +1711,6 @@ public machine create_interpreter_state(
                                                                             machine_blocks: move machine_blocks,
                                                                             blocks: move blocks,
                                                                             indexed_ops: move indexed_ops,
-                                                                            literal_machine_spans: move literal_machine_spans,
                                                                             literal_entries: move literal_entries,
                                                                             zero_shapes: move zero_shapes,
                                                                             struct_row_slots: move struct_row_slots,
@@ -1734,19 +1730,16 @@ public machine create_interpreter_state(
                                                                             field_layouts: move field_layouts,
                                                                             frames: move frames,
                                                                             scalars: move scalars,
-                                                                            top_scalar_dir: move top_scalar_dir,
+                                                                            top_frame_dir: move top_frame_dir,
                                                                             places: move places,
-                                                                            top_place_dir: move top_place_dir,
                                                                             place_quals: move place_quals,
                                                                             cells: move cells,
                                                                             cell_slots: move cell_slots,
-                                                                            root_cell_bounds: move root_cell_bounds,
                                                                             cases: move cases,
                                                                             case_slots: move case_slots,
-                                                                            root_case_bounds: move root_case_bounds,
                                                                             byte_fields: move byte_fields,
                                                                             byte_field_slots: move byte_field_slots,
-                                                                            root_view_bounds: move root_view_bounds,
+                                                                            root_bounds: move root_bounds,
                                                                             byte_arena: move byte_arena,
                                                                             out_buf: move out_buf,
                                                                             backing_roots: move backing_roots,
@@ -1856,7 +1849,6 @@ public machine release_interpreter_state(
         machine_blocks,
         blocks,
         indexed_ops,
-        literal_machine_spans,
         literal_entries,
         zero_shapes,
         struct_row_slots,
@@ -1876,19 +1868,16 @@ public machine release_interpreter_state(
         field_layouts,
         frames,
         scalars,
-        top_scalar_dir,
+        top_frame_dir,
         places,
-        top_place_dir,
         place_quals,
         cells,
         cell_slots,
-        root_cell_bounds,
         cases,
         case_slots,
-        root_case_bounds,
         byte_fields,
         byte_field_slots,
-        root_view_bounds,
+        root_bounds,
         byte_arena,
         out_buf,
         backing_roots,
@@ -1912,19 +1901,16 @@ public machine release_interpreter_state(
     |dyn|::release::<u64>(move backing_roots);
     |dyn|::release::<u8>(move out_buf);
     |dyn|::release::<u8>(move byte_arena);
-    |dyn|::release::<RootSpan>(move root_view_bounds);
+    |dyn|::release::<RootAllSpans>(move root_bounds);
     |dyn|::release::<u32>(move byte_field_slots);
     |dyn|::release::<ByteFieldCell>(move byte_fields);
-    |dyn|::release::<RootSpan>(move root_case_bounds);
     |dyn|::release::<u32>(move case_slots);
     |dyn|::release::<CaseCell>(move cases);
-    |dyn|::release::<RootSpan>(move root_cell_bounds);
     |dyn|::release::<u32>(move cell_slots);
     |dyn|::release::<LeafCell>(move cells);
     |dyn|::release::<PlaceQualificationSpans>(move place_quals);
-    |dyn|::release::<FrameDirEntry>(move top_place_dir);
     |dyn|::release::<PlaceSlot>(move places);
-    |dyn|::release::<FrameDirEntry>(move top_scalar_dir);
+    |dyn|::release::<FrameDirPair>(move top_frame_dir);
     |dyn|::release::<ScalarSlot>(move scalars);
     |dyn|::release::<CallFrame>(move frames);
     |dyn|::release::<ScalarViewLayout>(move field_layouts);
@@ -1944,7 +1930,6 @@ public machine release_interpreter_state(
     |dyn|::release::<u32>(move struct_row_slots);
     |dyn|::release::<ZeroShape>(move zero_shapes);
     |dyn|::release::<LiteralPlaceEntry>(move literal_entries);
-    |dyn|::release::<LiteralMachineSpan>(move literal_machine_spans);
     |dyn|::release::<IndexedOp>(move indexed_ops);
     |dyn|::release::<IndexedBlock>(move blocks);
     |dyn|::release::<MachineBlockSpan>(move machine_blocks);
@@ -2114,7 +2099,6 @@ public machine reset_run_buffers(
     |dyn|::clear::<MachineBlockSpan>(@mutable vm.machine_blocks);
     |dyn|::clear::<IndexedBlock>(@mutable vm.blocks);
     |dyn|::clear::<IndexedOp>(@mutable vm.indexed_ops);
-    |dyn|::clear::<LiteralMachineSpan>(@mutable vm.literal_machine_spans);
     |dyn|::clear::<LiteralPlaceEntry>(@mutable vm.literal_entries);
     vm.literal_entry_count = 0u64;
     vm.indexed_op_total = 0u64;
@@ -2138,24 +2122,21 @@ public machine reset_run_buffers(
     |dyn|::clear::<ScalarViewLayout>(@mutable vm.field_layouts);
     |dyn|::clear::<CallFrame>(@mutable vm.frames);
     |dyn|::clear::<ScalarSlot>(@mutable vm.scalars);
-    |dyn|::clear::<FrameDirEntry>(@mutable vm.top_scalar_dir);
+    |dyn|::clear::<FrameDirPair>(@mutable vm.top_frame_dir);
     |dyn|::clear::<PlaceSlot>(@mutable vm.places);
-    |dyn|::clear::<FrameDirEntry>(@mutable vm.top_place_dir);
     |dyn|::clear::<PlaceQualificationSpans>(@mutable vm.place_quals);
     vm.next_frame_dir_epoch = 0u32;
     |dyn|::clear::<LeafCell>(@mutable vm.cells);
     |dyn|::clear::<u32>(@mutable vm.cell_slots);
-    |dyn|::clear::<RootSpan>(@mutable vm.root_cell_bounds);
+    |dyn|::clear::<RootAllSpans>(@mutable vm.root_bounds);
     vm.root_cell_tracked_count = 0u64;
     vm.root_cell_bounds_valid = true;
     |dyn|::clear::<CaseCell>(@mutable vm.cases);
     |dyn|::clear::<u32>(@mutable vm.case_slots);
-    |dyn|::clear::<RootSpan>(@mutable vm.root_case_bounds);
     vm.root_case_tracked_count = 0u64;
     vm.root_case_bounds_valid = true;
     |dyn|::clear::<ByteFieldCell>(@mutable vm.byte_fields);
     |dyn|::clear::<u32>(@mutable vm.byte_field_slots);
-    |dyn|::clear::<RootSpan>(@mutable vm.root_view_bounds);
     vm.root_view_tracked_count = 0u64;
     vm.root_view_bounds_valid = true;
     |dyn|::clear::<u8>(@mutable vm.byte_arena);
@@ -2681,8 +2662,7 @@ public machine alloc_frame_dir_epoch(
             next
         },
         true -> {
-            |dyn|::clear::<FrameDirEntry>(@mutable vm.top_scalar_dir);
-            |dyn|::clear::<FrameDirEntry>(@mutable vm.top_place_dir);
+            |dyn|::clear::<FrameDirPair>(@mutable vm.top_frame_dir);
             vm.next_frame_dir_epoch = 1u32;
             1u32
         }
@@ -2690,7 +2670,8 @@ public machine alloc_frame_dir_epoch(
 }
 
 machine record_frame_dir_entry(
-    dir: @mutable |dyn|::DynamicBuffer<FrameDirEntry>,
+    dir: @mutable |dyn|::DynamicBuffer<FrameDirPair>,
+    is_place: bool8,
     item_id: u64,
     epoch: u32,
     slot: u64
@@ -2700,22 +2681,28 @@ machine record_frame_dir_entry(
         false -> {},
         true -> {
             let needed: u64 = item_id + 1u64;
-            let cur_len: u64 = |dyn|::len::<FrameDirEntry>(@($dir));
-            let grow_to: u64 = match needed + 64u64 <= FRAME_DIR_MAX_ID {
-                true -> needed + 64u64,
+            let cur_len: u64 = |dyn|::len::<FrameDirPair>(@($dir));
+            let grow_to: u64 = match needed + 256u64 <= FRAME_DIR_MAX_ID {
+                true -> needed + 256u64,
                 false -> FRAME_DIR_MAX_ID
             };
             let ensured: bool8 = match needed <= cur_len {
                 true -> true,
-                false -> |dyn|::ensure_len_zeroed_in_place::<FrameDirEntry>(dir, grow_to)
+                false -> |dyn|::ensure_len_zeroed_in_place::<FrameDirPair>(dir, grow_to)
             };
             match ensured {
                 true -> {
-                    let dir_mut: @mutable [FrameDirEntry] = |dyn|::as_mut_slice::<FrameDirEntry>(dir);
+                    let dir_mut: @mutable [FrameDirPair] = |dyn|::as_mut_slice::<FrameDirPair>(dir);
                     match item_id < dir_mut.length {
-                        true -> {
-                            dir_mut[item_id] = FrameDirEntry { epoch: epoch, slot: slot as u32 };
-                        },
+                        true ->
+                            match is_place {
+                                false -> {
+                                    dir_mut[item_id].scalar = FrameDirEntry { epoch: epoch, slot: slot as u32 };
+                                },
+                                true -> {
+                                    dir_mut[item_id].place = FrameDirEntry { epoch: epoch, slot: slot as u32 };
+                                }
+                            },
                         false -> {}
                     };
                 },
@@ -2747,16 +2734,16 @@ machine frame_find_scalar_slot(
 
 machine lookup_scalar_slot_in_frame(
     scalars: @[ScalarSlot],
-    dir: @[FrameDirEntry],
+    dir: @[FrameDirPair],
     dir_epoch: u32,
     value_id: u64,
     base: u64,
     end: u64
 ) -> IndexLookupResult
     requires base <= end && end <= scalars.length {
-    transition dir_epoch != 0u32 && value_id < dir.length && dir[value_id].epoch == dir_epoch {
+    transition dir_epoch != 0u32 && value_id < dir.length && dir[value_id].scalar.epoch == dir_epoch {
         true -> {
-            let hint: u64 = dir[value_id].slot as u64;
+            let hint: u64 = dir[value_id].scalar.slot as u64;
             match hint >= base && hint < end && scalars[hint].id == value_id {
                 true -> IndexLookupResult { found: true, index: hint },
                 false -> frame_find_scalar_slot(scalars, value_id, base, end)
@@ -2783,7 +2770,6 @@ public machine frame_get_scalar(
     value_id: u64
 ) -> ScalarLookupResult {
     let frames: @[CallFrame] = |dyn|::as_slice::<CallFrame>(@vm.frames);
-    let scalars: @[ScalarSlot] = |dyn|::as_slice::<ScalarSlot>(@vm.scalars);
     transition vm.frame_depth > 0u64 && vm.frame_depth <= frames.length {
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         true -> {
@@ -2792,14 +2778,33 @@ public machine frame_get_scalar(
             let base: u64 = frames[fidx].scalar_base;
             let count: u64 = frames[fidx].scalar_count;
             let dir_epoch: u32 = frames[fidx].dir_epoch;
+            let scalars: @[ScalarSlot] = |dyn|::as_slice::<ScalarSlot>(@vm.scalars);
             transition value_id == 0u64 || value_id > max_id || base > scalars.length || count > scalars.length - base {
                 true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
                 false -> {
-                    let dir: @[FrameDirEntry] = |dyn|::as_slice::<FrameDirEntry>(@vm.top_scalar_dir);
-                    let found: IndexLookupResult = lookup_scalar_slot_in_frame(scalars, dir, dir_epoch, value_id, base, base + count);
-                    transition found.found && found.index < scalars.length {
-                        true -> ScalarLookupResult { found: true, val: scalars[found.index].val },
-                        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+                    let end: u64 = base + count;
+                    let dir: @[FrameDirPair] = |dyn|::as_slice::<FrameDirPair>(@vm.top_frame_dir);
+                    transition dir_epoch != 0u32 && value_id < dir.length && dir[value_id].scalar.epoch == dir_epoch {
+                        true -> {
+                            let hint: u64 = dir[value_id].scalar.slot as u64;
+                            transition hint >= base && hint < end && hint < scalars.length && scalars[hint].id == value_id {
+                                true -> ScalarLookupResult { found: true, val: scalars[hint].val },
+                                false -> {
+                                    let found: IndexLookupResult = frame_find_scalar_slot(scalars, value_id, base, end);
+                                    transition found.found && found.index < scalars.length {
+                                        true -> ScalarLookupResult { found: true, val: scalars[found.index].val },
+                                        false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let found: IndexLookupResult = lookup_scalar_slot_in_frame(scalars, dir, dir_epoch, value_id, base, end);
+                            transition found.found && found.index < scalars.length {
+                                true -> ScalarLookupResult { found: true, val: scalars[found.index].val },
+                                false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+                            }
+                        }
                     }
                 }
             }
@@ -2823,36 +2828,57 @@ public machine frame_set_scalar(
             let count: u64 = frames_ro[fidx].scalar_count;
             let max_id: u64 = frames_ro[fidx].max_scalar_id;
             let dir_epoch: u32 = frames_ro[fidx].dir_epoch;
-            let slots_len: u64 = |dyn|::len::<ScalarSlot>(@vm.scalars);
+            let slots_len: u64 = vm.scalars.length;
             transition base <= slots_len && count <= slots_len - base {
                 false -> false,
                 true -> {
                     let end: u64 = base + count;
-                    let found: IndexLookupResult = match value_id > max_id {
-                        true -> IndexLookupResult { found: false, index: 0u64 },
-                        false ->
-                            lookup_scalar_slot_in_frame(
-                                |dyn|::as_slice::<ScalarSlot>(@vm.scalars),
-                                |dyn|::as_slice::<FrameDirEntry>(@vm.top_scalar_dir),
-                                dir_epoch,
-                                value_id,
-                                base,
-                                end
-                            )
-                    };
-                    transition found.found && found.index < slots_len {
+                    // Hot SSA append path: fresh id > max_id with pre-allocated slot and directory entry.
+                    transition value_id > max_id && end < slots_len && end < MAX_U32_ENTRY_INDEX && count < MAX_U64 && dir_epoch != 0u32 && value_id < vm.top_frame_dir.length {
                         true -> {
                             let slots_mut: @mutable [ScalarSlot] = |dyn|::as_mut_slice::<ScalarSlot>(@mutable vm.scalars);
-                            transition found.index < slots_mut.length {
+                            let frames_mut: @mutable [CallFrame] = |dyn|::as_mut_slice::<CallFrame>(@mutable vm.frames);
+                            let dir_mut: @mutable [FrameDirPair] = |dyn|::as_mut_slice::<FrameDirPair>(@mutable vm.top_frame_dir);
+                            transition end < slots_mut.length && fidx < frames_mut.length && value_id < dir_mut.length {
                                 false -> false,
                                 true -> {
-                                    slots_mut[found.index].val = value;
-                                    record_frame_dir_entry(@mutable vm.top_scalar_dir, value_id, dir_epoch, found.index);
+                                    slots_mut[end] = ScalarSlot { id: value_id, val: value };
+                                    frames_mut[fidx].scalar_count = count + 1u64;
+                                    frames_mut[fidx].max_scalar_id = value_id;
+                                    dir_mut[value_id].scalar = FrameDirEntry { epoch: dir_epoch, slot: end as u32 };
+                                    vm.scalar_top = end + 1u64;
                                     true
                                 }
                             }
                         },
-                        false -> append_frame_scalar(vm, fidx, end, count, max_id, dir_epoch, slots_len, value_id, value)
+                        false -> {
+                            let found: IndexLookupResult = match value_id > max_id {
+                                true -> IndexLookupResult { found: false, index: 0u64 },
+                                false ->
+                                    lookup_scalar_slot_in_frame(
+                                        |dyn|::as_slice::<ScalarSlot>(@vm.scalars),
+                                        |dyn|::as_slice::<FrameDirPair>(@vm.top_frame_dir),
+                                        dir_epoch,
+                                        value_id,
+                                        base,
+                                        end
+                                    )
+                            };
+                            transition found.found && found.index < slots_len {
+                                true -> {
+                                    let slots_mut: @mutable [ScalarSlot] = |dyn|::as_mut_slice::<ScalarSlot>(@mutable vm.scalars);
+                                    transition found.index < slots_mut.length {
+                                        false -> false,
+                                        true -> {
+                                            slots_mut[found.index].val = value;
+                                            record_frame_dir_entry(@mutable vm.top_frame_dir, false, value_id, dir_epoch, found.index);
+                                            true
+                                        }
+                                    }
+                                },
+                                false -> append_frame_scalar(vm, fidx, end, count, max_id, dir_epoch, slots_len, value_id, value)
+                            }
+                        }
                     }
                 }
             }
@@ -2877,8 +2903,8 @@ machine append_frame_scalar(
         true -> {
             let next_end: u64 = end + 1u64;
             let next_cnt: u64 = count + 1u64;
-            let grow_target: u64 = match next_end <= MAX_U64 - 64u64 {
-                true -> next_end + 64u64,
+            let grow_target: u64 = match next_end <= MAX_U64 - 256u64 {
+                true -> next_end + 256u64,
                 false -> next_end
             };
             let ensured: bool8 = match next_end <= slots_len {
@@ -2902,7 +2928,7 @@ machine append_frame_scalar(
                                 false -> {}
                             };
                             vm.scalar_top = next_end;
-                            record_frame_dir_entry(@mutable vm.top_scalar_dir, value_id, dir_epoch, end);
+                            record_frame_dir_entry(@mutable vm.top_frame_dir, false, value_id, dir_epoch, end);
                             true
                         }
                     }
@@ -2934,16 +2960,16 @@ machine frame_find_place_slot(
 
 machine lookup_place_slot_in_frame(
     places: @[PlaceSlot],
-    dir: @[FrameDirEntry],
+    dir: @[FrameDirPair],
     dir_epoch: u32,
     place_id: u64,
     base: u64,
     end: u64
 ) -> IndexLookupResult
     requires base <= end && end <= places.length {
-    transition dir_epoch != 0u32 && place_id < dir.length && dir[place_id].epoch == dir_epoch {
+    transition dir_epoch != 0u32 && place_id < dir.length && dir[place_id].place.epoch == dir_epoch {
         true -> {
-            let hint: u64 = dir[place_id].slot as u64;
+            let hint: u64 = dir[place_id].place.slot as u64;
             match hint >= base && hint < end && places[hint].id == place_id {
                 true -> IndexLookupResult { found: true, index: hint },
                 false -> frame_find_place_slot(places, place_id, base, end)
@@ -2970,7 +2996,6 @@ public machine frame_get_place_slot(
     place_id: u64
 ) -> IndexLookupResult {
     let frames: @[CallFrame] = |dyn|::as_slice::<CallFrame>(@vm.frames);
-    let places: @[PlaceSlot] = |dyn|::as_slice::<PlaceSlot>(@vm.places);
     transition vm.frame_depth > 0u64 && vm.frame_depth <= frames.length {
         false -> IndexLookupResult { found: false, index: 0u64 },
         true -> {
@@ -2979,11 +3004,22 @@ public machine frame_get_place_slot(
             let base: u64 = frames[fidx].place_base;
             let count: u64 = frames[fidx].place_count;
             let dir_epoch: u32 = frames[fidx].dir_epoch;
+            let places: @[PlaceSlot] = |dyn|::as_slice::<PlaceSlot>(@vm.places);
             transition place_id == 0u64 || place_id > max_id || base > places.length || count > places.length - base {
                 true -> IndexLookupResult { found: false, index: 0u64 },
                 false -> {
-                    let dir: @[FrameDirEntry] = |dyn|::as_slice::<FrameDirEntry>(@vm.top_place_dir);
-                    lookup_place_slot_in_frame(places, dir, dir_epoch, place_id, base, base + count)
+                    let end: u64 = base + count;
+                    let dir: @[FrameDirPair] = |dyn|::as_slice::<FrameDirPair>(@vm.top_frame_dir);
+                    transition dir_epoch != 0u32 && place_id < dir.length && dir[place_id].place.epoch == dir_epoch {
+                        true -> {
+                            let hint: u64 = dir[place_id].place.slot as u64;
+                            transition hint >= base && hint < end && hint < places.length && places[hint].id == place_id {
+                                true -> IndexLookupResult { found: true, index: hint },
+                                false -> frame_find_place_slot(places, place_id, base, end)
+                            }
+                        },
+                        false -> lookup_place_slot_in_frame(places, dir, dir_epoch, place_id, base, end)
+                    }
                 }
             }
         }
@@ -3013,7 +3049,7 @@ public machine frame_release_place(
     let has_quals: bool8 = vm.has_place_quals;
     let frames_mut: @mutable [CallFrame] = |dyn|::as_mut_slice::<CallFrame>(@mutable vm.frames);
     let places_mut: @mutable [PlaceSlot] = |dyn|::as_mut_slice::<PlaceSlot>(@mutable vm.places);
-    let dir_mut: @mutable [FrameDirEntry] = |dyn|::as_mut_slice::<FrameDirEntry>(@mutable vm.top_place_dir);
+    let dir_mut: @mutable [FrameDirPair] = |dyn|::as_mut_slice::<FrameDirPair>(@mutable vm.top_frame_dir);
     let place_quals: @mutable [PlaceQualificationSpans] = |dyn|::as_mut_slice::<PlaceQualificationSpans>(@mutable vm.place_quals);
     transition {
         place_id == 0 || depth == 0 || depth > frames_mut.length || end == 0 || end > places_mut.length || (has_quals && end > place_quals.length) -> false,
@@ -3031,17 +3067,22 @@ public machine frame_release_place(
                         _ -> {
                             let last: u64 = end - 1u64;
                             let moved_id: u64 = places_mut[last].id;
-                            places_mut[slot.index] = places_mut[last];
-                            places_mut[last] = PlaceSlot { id: 0u64, binding: empty_place() };
-                            match place_id < dir_mut.length && dir_mut[place_id].epoch == dir_epoch {
+                            match slot.index != last {
                                 true -> {
-                                    dir_mut[place_id].epoch = 0u32;
+                                    places_mut[slot.index] = places_mut[last];
                                 },
                                 false -> {}
                             };
-                            match moved_id != place_id && moved_id < dir_mut.length && dir_mut[moved_id].epoch == dir_epoch && slot.index < MAX_U32_ENTRY_INDEX {
+                            places_mut[last].id = 0u64;
+                            match place_id < dir_mut.length && dir_mut[place_id].place.epoch == dir_epoch {
                                 true -> {
-                                    dir_mut[moved_id].slot = slot.index as u32;
+                                    dir_mut[place_id].place.epoch = 0u32;
+                                },
+                                false -> {}
+                            };
+                            match moved_id != place_id && moved_id < dir_mut.length && dir_mut[moved_id].place.epoch == dir_epoch && slot.index < MAX_U32_ENTRY_INDEX {
+                                true -> {
+                                    dir_mut[moved_id].place.slot = slot.index as u32;
                                 },
                                 false -> {}
                             };
@@ -3089,49 +3130,71 @@ public machine frame_set_place_ref(
             let count: u64 = frames_ro[fidx].place_count;
             let max_id: u64 = frames_ro[fidx].max_place_id;
             let dir_epoch: u32 = frames_ro[fidx].dir_epoch;
-            let slots_len: u64 = |dyn|::len::<PlaceSlot>(@vm.places);
-            let quals_ok: bool8 = !has_quals || (base <= slots_len && count <= slots_len - base && base + count <= |dyn|::len::<PlaceQualificationSpans>(@vm.place_quals));
+            let slots_len: u64 = vm.places.length;
+            let quals_ok: bool8 = !has_quals || (base <= slots_len && count <= slots_len - base && base + count <= vm.place_quals.length);
             transition base <= slots_len && count <= slots_len - base && quals_ok {
                 false -> false,
                 true -> {
                     let end: u64 = base + count;
-                    let found: IndexLookupResult = match place_id > max_id {
-                        true -> IndexLookupResult { found: false, index: 0u64 },
-                        false ->
-                            lookup_place_slot_in_frame(
-                                |dyn|::as_slice::<PlaceSlot>(@vm.places),
-                                |dyn|::as_slice::<FrameDirEntry>(@vm.top_place_dir),
-                                dir_epoch,
-                                place_id,
-                                base,
-                                end
-                            )
-                    };
-                    transition found.found && found.index < end {
+                    // Hot SSA append path: fresh place_id > max_id without quals.
+                    transition !has_quals && place_id > max_id && end < slots_len && end < MAX_U32_ENTRY_INDEX && count < MAX_U64 && dir_epoch != 0u32
+                            && place_id < vm.top_frame_dir.length {
                         true -> {
                             let slots_mut: @mutable [PlaceSlot] = |dyn|::as_mut_slice::<PlaceSlot>(@mutable vm.places);
-                            transition found.index < slots_mut.length {
+                            let frames_mut: @mutable [CallFrame] = |dyn|::as_mut_slice::<CallFrame>(@mutable vm.frames);
+                            let dir_mut: @mutable [FrameDirPair] = |dyn|::as_mut_slice::<FrameDirPair>(@mutable vm.top_frame_dir);
+                            transition end < slots_mut.length && fidx < frames_mut.length && place_id < dir_mut.length {
                                 false -> false,
                                 true -> {
-                                    slots_mut[found.index].binding = $binding;
-                                    record_frame_dir_entry(@mutable vm.top_place_dir, place_id, dir_epoch, found.index);
-                                    match has_quals {
-                                        true -> {
-                                            let q_mut: @mutable [PlaceQualificationSpans] = |dyn|::as_mut_slice::<PlaceQualificationSpans>(@mutable vm.place_quals);
-                                            match found.index < q_mut.length {
-                                                true -> {
-                                                    q_mut[found.index] = PlaceQualificationSpans { .. };
-                                                    true
-                                                },
-                                                false -> false
-                                            }
-                                        },
-                                        false -> true
-                                    }
+                                    slots_mut[end] = PlaceSlot { id: place_id, binding: $binding };
+                                    frames_mut[fidx].place_count = count + 1u64;
+                                    frames_mut[fidx].max_place_id = place_id;
+                                    dir_mut[place_id].place = FrameDirEntry { epoch: dir_epoch, slot: end as u32 };
+                                    vm.place_top = end + 1u64;
+                                    true
                                 }
                             }
                         },
-                        false -> append_frame_place_ref(vm, fidx, end, count, max_id, dir_epoch, has_quals, slots_len, place_id, binding)
+                        false -> {
+                            let found: IndexLookupResult = match place_id > max_id {
+                                true -> IndexLookupResult { found: false, index: 0u64 },
+                                false ->
+                                    lookup_place_slot_in_frame(
+                                        |dyn|::as_slice::<PlaceSlot>(@vm.places),
+                                        |dyn|::as_slice::<FrameDirPair>(@vm.top_frame_dir),
+                                        dir_epoch,
+                                        place_id,
+                                        base,
+                                        end
+                                    )
+                            };
+                            transition found.found && found.index < end {
+                                true -> {
+                                    let slots_mut: @mutable [PlaceSlot] = |dyn|::as_mut_slice::<PlaceSlot>(@mutable vm.places);
+                                    transition found.index < slots_mut.length {
+                                        false -> false,
+                                        true -> {
+                                            slots_mut[found.index].binding = $binding;
+                                            record_frame_dir_entry(@mutable vm.top_frame_dir, true, place_id, dir_epoch, found.index);
+                                            match has_quals {
+                                                true -> {
+                                                    let q_mut: @mutable [PlaceQualificationSpans] = |dyn|::as_mut_slice::<PlaceQualificationSpans>(@mutable vm.place_quals);
+                                                    match found.index < q_mut.length {
+                                                        true -> {
+                                                            q_mut[found.index] = PlaceQualificationSpans { .. };
+                                                            true
+                                                        },
+                                                        false -> false
+                                                    }
+                                                },
+                                                false -> true
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> append_frame_place_ref(vm, fidx, end, count, max_id, dir_epoch, has_quals, slots_len, place_id, binding)
+                            }
+                        }
                     }
                 }
             }
@@ -3157,8 +3220,8 @@ machine append_frame_place_ref(
         true -> {
             let next_end: u64 = end + 1u64;
             let next_cnt: u64 = count + 1u64;
-            let grow_target: u64 = match next_end <= MAX_U64 - 32u64 {
-                true -> next_end + 32u64,
+            let grow_target: u64 = match next_end <= MAX_U64 - 128u64 {
+                true -> next_end + 128u64,
                 false -> next_end
             };
             let core_ensured: bool8 = match next_end <= slots_len {
@@ -3198,7 +3261,7 @@ machine append_frame_place_ref(
                                 false -> {}
                             };
                             vm.place_top = next_end;
-                            record_frame_dir_entry(@mutable vm.top_place_dir, place_id, dir_epoch, end);
+                            record_frame_dir_entry(@mutable vm.top_frame_dir, true, place_id, dir_epoch, end);
                             true
                         }
                     }
@@ -3686,34 +3749,34 @@ machine record_root_cell_bound(
                 },
                 true -> {
                     let needed: u64 = root_id + 1u64;
-                    let cur_len: u64 = |dyn|::len::<RootSpan>(@vm.root_cell_bounds);
+                    let cur_len: u64 = |dyn|::len::<RootAllSpans>(@vm.root_bounds);
                     let grow_to: u64 = needed + 128u64;
                     let ensured: bool8 = match needed <= cur_len {
                         true -> true,
-                        false -> |dyn|::ensure_len_zeroed_in_place::<RootSpan>(@mutable vm.root_cell_bounds, grow_to)
+                        false -> |dyn|::ensure_len_zeroed_in_place::<RootAllSpans>(@mutable vm.root_bounds, grow_to)
                     };
                     transition ensured {
                         false -> {
                             vm.root_cell_bounds_valid = false;
                         },
                         true -> {
-                            let bounds_mut: @mutable [RootSpan] = |dyn|::as_mut_slice::<RootSpan>(@mutable vm.root_cell_bounds);
+                            let bounds_mut: @mutable [RootAllSpans] = |dyn|::as_mut_slice::<RootAllSpans>(@mutable vm.root_bounds);
                             transition root_id < bounds_mut.length {
                                 false -> {
                                     vm.root_cell_bounds_valid = false;
                                 },
                                 true -> {
                                     let encoded: u32 = (cell_index + 1u64) as u32;
-                                    let cur: RootSpan = bounds_mut[root_id];
+                                    let cur: RootSpan = bounds_mut[root_id].cell;
                                     match cur.first == 0u32 || encoded < cur.first {
                                         true -> {
-                                            bounds_mut[root_id].first = encoded;
+                                            bounds_mut[root_id].cell.first = encoded;
                                         },
                                         false -> {}
                                     };
                                     match encoded > cur.last {
                                         true -> {
-                                            bounds_mut[root_id].last = encoded;
+                                            bounds_mut[root_id].cell.last = encoded;
                                         },
                                         false -> {}
                                     };
@@ -3736,11 +3799,11 @@ machine root_cell_span(
     transition !vm.root_cell_bounds_valid || vm.root_cell_tracked_count != vm.cell_count {
         true -> FieldRange { start: 0u64, end: orig_count },
         false -> {
-            let bounds_ro: @[RootSpan] = |dyn|::as_slice::<RootSpan>(@vm.root_cell_bounds);
+            let bounds_ro: @[RootAllSpans] = |dyn|::as_slice::<RootAllSpans>(@vm.root_bounds);
             transition root_id < bounds_ro.length {
                 false -> FieldRange { start: 0u64, end: 0u64 },
                 true -> {
-                    let span: RootSpan = bounds_ro[root_id];
+                    let span: RootSpan = bounds_ro[root_id].cell;
                     let f: u64 = span.first as u64;
                     let l: u64 = span.last as u64;
                     transition f == 0u64 || l < f {
@@ -4044,37 +4107,37 @@ machine record_root_case_bound(
                 },
                 true -> {
                     let needed: u64 = root_id + 1u64;
-                    let cur_len: u64 = |dyn|::len::<RootSpan>(@vm.root_case_bounds);
+                    let cur_len: u64 = |dyn|::len::<RootAllSpans>(@vm.root_bounds);
                     let grow_to: u64 = match needed <= MAX_U32_ENTRY_INDEX - 256u64 {
                         true -> needed + 256u64,
                         false -> needed
                     };
                     let ensured: bool8 = match needed <= cur_len {
                         true -> true,
-                        false -> |dyn|::ensure_len_zeroed_in_place::<RootSpan>(@mutable vm.root_case_bounds, grow_to)
+                        false -> |dyn|::ensure_len_zeroed_in_place::<RootAllSpans>(@mutable vm.root_bounds, grow_to)
                     };
                     transition ensured {
                         false -> {
                             vm.root_case_bounds_valid = false;
                         },
                         true -> {
-                            let bounds_mut: @mutable [RootSpan] = |dyn|::as_mut_slice::<RootSpan>(@mutable vm.root_case_bounds);
+                            let bounds_mut: @mutable [RootAllSpans] = |dyn|::as_mut_slice::<RootAllSpans>(@mutable vm.root_bounds);
                             transition root_id < bounds_mut.length {
                                 false -> {
                                     vm.root_case_bounds_valid = false;
                                 },
                                 true -> {
                                     let encoded: u32 = (case_index + 1u64) as u32;
-                                    let cur: RootSpan = bounds_mut[root_id];
+                                    let cur: RootSpan = bounds_mut[root_id].case_span;
                                     match cur.first == 0u32 || encoded < cur.first {
                                         true -> {
-                                            bounds_mut[root_id].first = encoded;
+                                            bounds_mut[root_id].case_span.first = encoded;
                                         },
                                         false -> {}
                                     };
                                     match encoded > cur.last {
                                         true -> {
-                                            bounds_mut[root_id].last = encoded;
+                                            bounds_mut[root_id].case_span.last = encoded;
                                         },
                                         false -> {}
                                     };
@@ -4097,11 +4160,11 @@ machine root_case_span(
     transition !vm.root_case_bounds_valid || vm.root_case_tracked_count != vm.case_count {
         true -> FieldRange { start: 0u64, end: orig_count },
         false -> {
-            let bounds_ro: @[RootSpan] = |dyn|::as_slice::<RootSpan>(@vm.root_case_bounds);
+            let bounds_ro: @[RootAllSpans] = |dyn|::as_slice::<RootAllSpans>(@vm.root_bounds);
             transition root_id < bounds_ro.length {
                 false -> FieldRange { start: 0u64, end: 0u64 },
                 true -> {
-                    let span: RootSpan = bounds_ro[root_id];
+                    let span: RootSpan = bounds_ro[root_id].case_span;
                     let f: u64 = span.first as u64;
                     let l: u64 = span.last as u64;
                     transition f == 0u64 || l < f {
@@ -4139,37 +4202,37 @@ machine record_root_view_bound(
                 },
                 true -> {
                     let needed: u64 = root_id + 1u64;
-                    let cur_len: u64 = |dyn|::len::<RootSpan>(@vm.root_view_bounds);
+                    let cur_len: u64 = |dyn|::len::<RootAllSpans>(@vm.root_bounds);
                     let grow_to: u64 = match needed <= MAX_U32_ENTRY_INDEX - 256u64 {
                         true -> needed + 256u64,
                         false -> needed
                     };
                     let ensured: bool8 = match needed <= cur_len {
                         true -> true,
-                        false -> |dyn|::ensure_len_zeroed_in_place::<RootSpan>(@mutable vm.root_view_bounds, grow_to)
+                        false -> |dyn|::ensure_len_zeroed_in_place::<RootAllSpans>(@mutable vm.root_bounds, grow_to)
                     };
                     transition ensured {
                         false -> {
                             vm.root_view_bounds_valid = false;
                         },
                         true -> {
-                            let bounds_mut: @mutable [RootSpan] = |dyn|::as_mut_slice::<RootSpan>(@mutable vm.root_view_bounds);
+                            let bounds_mut: @mutable [RootAllSpans] = |dyn|::as_mut_slice::<RootAllSpans>(@mutable vm.root_bounds);
                             transition root_id < bounds_mut.length {
                                 false -> {
                                     vm.root_view_bounds_valid = false;
                                 },
                                 true -> {
                                     let encoded: u32 = (view_index + 1u64) as u32;
-                                    let cur: RootSpan = bounds_mut[root_id];
+                                    let cur: RootSpan = bounds_mut[root_id].view;
                                     match cur.first == 0u32 || encoded < cur.first {
                                         true -> {
-                                            bounds_mut[root_id].first = encoded;
+                                            bounds_mut[root_id].view.first = encoded;
                                         },
                                         false -> {}
                                     };
                                     match encoded > cur.last {
                                         true -> {
-                                            bounds_mut[root_id].last = encoded;
+                                            bounds_mut[root_id].view.last = encoded;
                                         },
                                         false -> {}
                                     };
@@ -4192,11 +4255,11 @@ machine root_view_span(
     transition !vm.root_view_bounds_valid || vm.root_view_tracked_count != vm.byte_field_count {
         true -> FieldRange { start: 0u64, end: orig_count },
         false -> {
-            let bounds_ro: @[RootSpan] = |dyn|::as_slice::<RootSpan>(@vm.root_view_bounds);
+            let bounds_ro: @[RootAllSpans] = |dyn|::as_slice::<RootAllSpans>(@vm.root_bounds);
             transition root_id < bounds_ro.length {
                 false -> FieldRange { start: 0u64, end: 0u64 },
                 true -> {
-                    let span: RootSpan = bounds_ro[root_id];
+                    let span: RootSpan = bounds_ro[root_id].view;
                     let f: u64 = span.first as u64;
                     let l: u64 = span.last as u64;
                     transition f == 0u64 || l < f {
@@ -5026,7 +5089,7 @@ machine prepare_cells_range(
         true -> true,
         false -> {
             let cells_mut: @mutable [LeafCell] = |dyn|::as_mut_slice::<LeafCell>(@mutable vm.cells);
-            let root_bounds_mut: @mutable [RootSpan] = |dyn|::as_mut_slice::<RootSpan>(@mutable vm.root_cell_bounds);
+            let root_bounds_mut: @mutable [RootAllSpans] = |dyn|::as_mut_slice::<RootAllSpans>(@mutable vm.root_bounds);
             let backing_all: @[u64] = |dyn|::as_slice::<u64>(@vm.backing_roots);
             let backing_len: u64 = match use_backing {
                 true -> backing_all.length,
@@ -5072,7 +5135,7 @@ machine prepare_cells_range(
 
     machine compact_cells(
         cells_mut: @mutable [LeafCell],
-        root_bounds_mut: @mutable [RootSpan],
+        root_bounds_mut: @mutable [RootAllSpans],
         scope: @Retirement,
         backing: @[u64],
         replace: bool8,
@@ -5105,10 +5168,10 @@ machine prepare_cells_range(
                                         match kept < MAX_U32_ENTRY_INDEX && moved_root < root_bounds_mut.length {
                                             true -> {
                                                 let encoded: u32 = (kept + 1u64) as u32;
-                                                let cur_f: u32 = root_bounds_mut[moved_root].first;
+                                                let cur_f: u32 = root_bounds_mut[moved_root].cell.first;
                                                 match cur_f == 0u32 || encoded < cur_f {
                                                     true -> {
-                                                        root_bounds_mut[moved_root].first = encoded;
+                                                        root_bounds_mut[moved_root].cell.first = encoded;
                                                     },
                                                     false -> {}
                                                 };
@@ -5143,7 +5206,7 @@ machine prepare_cases_range(
         true -> true,
         false -> {
             let cases_mut: @mutable [CaseCell] = |dyn|::as_mut_slice::<CaseCell>(@mutable vm.cases);
-            let root_bounds_mut: @mutable [RootSpan] = |dyn|::as_mut_slice::<RootSpan>(@mutable vm.root_case_bounds);
+            let root_bounds_mut: @mutable [RootAllSpans] = |dyn|::as_mut_slice::<RootAllSpans>(@mutable vm.root_bounds);
             let backing_all: @[u64] = |dyn|::as_slice::<u64>(@vm.backing_roots);
             let backing_len: u64 = match use_backing {
                 true -> backing_all.length,
@@ -5189,7 +5252,7 @@ machine prepare_cases_range(
 
     machine compact_cases(
         cases_mut: @mutable [CaseCell],
-        root_bounds_mut: @mutable [RootSpan],
+        root_bounds_mut: @mutable [RootAllSpans],
         scope: @Retirement,
         backing: @[u64],
         replace: bool8,
@@ -5222,10 +5285,10 @@ machine prepare_cases_range(
                                         match kept < MAX_U32_ENTRY_INDEX && moved_root < root_bounds_mut.length {
                                             true -> {
                                                 let encoded: u32 = (kept + 1u64) as u32;
-                                                let cur_f: u32 = root_bounds_mut[moved_root].first;
+                                                let cur_f: u32 = root_bounds_mut[moved_root].case_span.first;
                                                 match cur_f == 0u32 || encoded < cur_f {
                                                     true -> {
-                                                        root_bounds_mut[moved_root].first = encoded;
+                                                        root_bounds_mut[moved_root].case_span.first = encoded;
                                                     },
                                                     false -> {}
                                                 };
@@ -5260,7 +5323,7 @@ machine prepare_views_range(
         true -> true,
         false -> {
             let views_mut: @mutable [ByteFieldCell] = |dyn|::as_mut_slice::<ByteFieldCell>(@mutable vm.byte_fields);
-            let root_bounds_mut: @mutable [RootSpan] = |dyn|::as_mut_slice::<RootSpan>(@mutable vm.root_view_bounds);
+            let root_bounds_mut: @mutable [RootAllSpans] = |dyn|::as_mut_slice::<RootAllSpans>(@mutable vm.root_bounds);
             let backing_all: @[u64] = |dyn|::as_slice::<u64>(@vm.backing_roots);
             let backing_len: u64 = match use_backing {
                 true -> backing_all.length,
@@ -5307,7 +5370,7 @@ machine prepare_views_range(
 
     machine compact_views(
         views_mut: @mutable [ByteFieldCell],
-        root_bounds_mut: @mutable [RootSpan],
+        root_bounds_mut: @mutable [RootAllSpans],
         scope: @Retirement,
         backing: @[u64],
         replace: bool8,
@@ -5340,10 +5403,10 @@ machine prepare_views_range(
                                         match kept < MAX_U32_ENTRY_INDEX && moved_root < root_bounds_mut.length {
                                             true -> {
                                                 let encoded: u32 = (kept + 1u64) as u32;
-                                                let cur_f: u32 = root_bounds_mut[moved_root].first;
+                                                let cur_f: u32 = root_bounds_mut[moved_root].view.first;
                                                 match cur_f == 0u32 || encoded < cur_f {
                                                     true -> {
-                                                        root_bounds_mut[moved_root].first = encoded;
+                                                        root_bounds_mut[moved_root].view.first = encoded;
                                                     },
                                                     false -> {}
                                                 };
@@ -9153,9 +9216,9 @@ public machine get_literal_machine_span(
     machine_idx: u64
 ) -> LiteralMachineSpan
     reaches none {
-    let spans: @[LiteralMachineSpan] = |dyn|::as_slice::<LiteralMachineSpan>(@vm.literal_machine_spans);
+    let spans: @[MachineBlockSpan] = |dyn|::as_slice::<MachineBlockSpan>(@vm.machine_blocks);
     transition machine_idx < spans.length {
-        true -> spans[machine_idx],
+        true -> spans[machine_idx].literal,
         false -> LiteralMachineSpan { status: LITERAL_SPAN_UNINDEXED, start: 0u32, count: 0u32 }
     }
 }
@@ -9170,22 +9233,557 @@ public machine set_literal_machine_span(
         false -> false,
         true -> {
             let needed: u64 = machine_idx + 1u64;
-            let ensured: bool8 = match needed <= |dyn|::len::<LiteralMachineSpan>(@vm.literal_machine_spans) {
+            let ensured: bool8 = match needed <= |dyn|::len::<MachineBlockSpan>(@vm.machine_blocks) {
                 true -> true,
-                false -> |dyn|::ensure_len_zeroed_in_place::<LiteralMachineSpan>(@mutable vm.literal_machine_spans, needed)
+                false -> |dyn|::ensure_len_zeroed_in_place::<MachineBlockSpan>(@mutable vm.machine_blocks, needed)
             };
             transition ensured {
                 false -> false,
                 true -> {
-                    let spans_mut: @mutable [LiteralMachineSpan] = |dyn|::as_mut_slice::<LiteralMachineSpan>(@mutable vm.literal_machine_spans);
+                    let spans_mut: @mutable [MachineBlockSpan] = |dyn|::as_mut_slice::<MachineBlockSpan>(@mutable vm.machine_blocks);
                     transition machine_idx < spans_mut.length {
                         false -> false,
                         true -> {
-                            spans_mut[machine_idx] = span;
+                            spans_mut[machine_idx].literal = span;
                             true
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+public machine get_machine_sig(
+    vm: @InterpreterState,
+    machine_idx: u64
+) -> MachineParamSig
+    reaches none {
+    let spans: @[MachineBlockSpan] = |dyn|::as_slice::<MachineBlockSpan>(@vm.machine_blocks);
+    transition machine_idx < spans.length {
+        true -> spans[machine_idx].sig,
+        false -> MachineParamSig { .. }
+    }
+}
+
+public machine set_machine_sig(
+    vm: @mutable InterpreterState,
+    machine_idx: u64,
+    sig: MachineParamSig
+) -> bool8
+    reaches none {
+    let spans_mut: @mutable [MachineBlockSpan] = |dyn|::as_mut_slice::<MachineBlockSpan>(@mutable vm.machine_blocks);
+    transition machine_idx < spans_mut.length {
+        false -> false,
+        true -> {
+            spans_mut[machine_idx].sig = sig;
+            true
+        }
+    }
+}
+
+// Zero-copy fast structural argument bind: copies directly from caller slot
+// into callee slot without an intermediate 160B stack `PlaceBinding`.
+public machine frame_copy_place_slot_fast(
+    vm: @mutable InterpreterState,
+    src_slot: u64,
+    dst_place_id: u64,
+    eff_type: u64,
+    req_acc: u8
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let depth: u64 = vm.frame_depth;
+    let frames_ro: @[CallFrame] = |dyn|::as_slice::<CallFrame>(@vm.frames);
+    transition !vm.has_place_quals && depth > 0u64 && depth <= frames_ro.length {
+        false -> false,
+        true -> {
+            let fidx: u64 = depth - 1u64;
+            let base: u64 = frames_ro[fidx].place_base;
+            let count: u64 = frames_ro[fidx].place_count;
+            let max_id: u64 = frames_ro[fidx].max_place_id;
+            let dir_epoch: u32 = frames_ro[fidx].dir_epoch;
+            let end: u64 = base +% count;
+            let ensured_places: bool8 = match end < vm.places.length {
+                true -> true,
+                false -> |dyn|::ensure_len_zeroed_in_place::<PlaceSlot>(@mutable vm.places, end +% 128u64)
+            };
+            let ensured_dir: bool8 = ensured_places && match dst_place_id < vm.top_frame_dir.length || dst_place_id >= FRAME_DIR_MAX_ID {
+                true -> true,
+                false -> {
+                    let grow_dir: u64 = match dst_place_id + 256u64 <= FRAME_DIR_MAX_ID {
+                        true -> dst_place_id + 256u64,
+                        false -> FRAME_DIR_MAX_ID
+                    };
+                    |dyn|::ensure_len_zeroed_in_place::<FrameDirPair>(@mutable vm.top_frame_dir, grow_dir)
+                }
+            };
+            transition ensured_dir && end < MAX_U32_ENTRY_INDEX && count < MAX_U64 {
+                false -> false,
+                true -> {
+                    let slots_mut: @mutable [PlaceSlot] = |dyn|::as_mut_slice::<PlaceSlot>(@mutable vm.places);
+                    let frames_mut: @mutable [CallFrame] = |dyn|::as_mut_slice::<CallFrame>(@mutable vm.frames);
+                    let dir_mut: @mutable [FrameDirPair] = |dyn|::as_mut_slice::<FrameDirPair>(@mutable vm.top_frame_dir);
+                    transition src_slot < slots_mut.length && end < slots_mut.length && fidx < frames_mut.length {
+                        false -> false,
+                        true -> {
+                            slots_mut[end].id = dst_place_id;
+                            slots_mut[end].binding = slots_mut[src_slot].binding;
+                            slots_mut[end].binding.type_id = eff_type;
+                            slots_mut[end].binding.access = req_acc;
+                            slots_mut[end].binding.layout.writable = slots_mut[end].binding.layout.writable && req_acc != |tags|::ACCESS_SHARED_BORROW;
+                            frames_mut[fidx].place_count = count + 1u64;
+                            match dst_place_id > max_id {
+                                true -> {
+                                    frames_mut[fidx].max_place_id = dst_place_id;
+                                },
+                                false -> {}
+                            };
+                            match dir_epoch != 0u32 && dst_place_id < dir_mut.length {
+                                true -> {
+                                    dir_mut[dst_place_id].place = FrameDirEntry { epoch: dir_epoch, slot: end as u32 };
+                                },
+                                false -> {}
+                            };
+                            vm.place_top = end + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine frame_copy_leaf_desc_fast(
+    vm: @mutable InterpreterState,
+    src_slot: u64,
+    dst_place_id: u64,
+    new_type: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let depth: u64 = vm.frame_depth;
+    let frames_ro: @[CallFrame] = |dyn|::as_slice::<CallFrame>(@vm.frames);
+    transition !vm.has_place_quals && depth > 0u64 && depth <= frames_ro.length {
+        false -> false,
+        true -> {
+            let fidx: u64 = depth - 1u64;
+            let base: u64 = frames_ro[fidx].place_base;
+            let count: u64 = frames_ro[fidx].place_count;
+            let max_id: u64 = frames_ro[fidx].max_place_id;
+            let dir_epoch: u32 = frames_ro[fidx].dir_epoch;
+            let end: u64 = base +% count;
+            transition dst_place_id > max_id && end < vm.places.length && end < MAX_U32_ENTRY_INDEX && count < MAX_U64 && dir_epoch != 0u32 && dst_place_id < vm.top_frame_dir.length {
+                false -> {
+                    let places_ro: @[PlaceSlot] = |dyn|::as_slice::<PlaceSlot>(@vm.places);
+                    transition src_slot < places_ro.length {
+                        false -> false,
+                        true -> {
+                            mutable view: PlaceBinding = places_ro[src_slot].binding;
+                            view.type_id = new_type;
+                            frame_set_place_ref(vm, dst_place_id, @view)
+                        }
+                    }
+                },
+                true -> {
+                    let slots_mut: @mutable [PlaceSlot] = |dyn|::as_mut_slice::<PlaceSlot>(@mutable vm.places);
+                    let frames_mut: @mutable [CallFrame] = |dyn|::as_mut_slice::<CallFrame>(@mutable vm.frames);
+                    let dir_mut: @mutable [FrameDirPair] = |dyn|::as_mut_slice::<FrameDirPair>(@mutable vm.top_frame_dir);
+                    transition src_slot < slots_mut.length && end < slots_mut.length && fidx < frames_mut.length && dst_place_id < dir_mut.length {
+                        false -> false,
+                        true -> {
+                            slots_mut[end].id = dst_place_id;
+                            slots_mut[end].binding = slots_mut[src_slot].binding;
+                            slots_mut[end].binding.type_id = new_type;
+                            frames_mut[fidx].place_count = count + 1u64;
+                            frames_mut[fidx].max_place_id = dst_place_id;
+                            dir_mut[dst_place_id].place = FrameDirEntry { epoch: dir_epoch, slot: end as u32 };
+                            vm.place_top = end + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine frame_set_literal_place_fast(
+    vm: @mutable InterpreterState,
+    dst_place_id: u64,
+    type_id: u64,
+    span_start: u64,
+    span_len: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let depth: u64 = vm.frame_depth;
+    let frames_ro: @[CallFrame] = |dyn|::as_slice::<CallFrame>(@vm.frames);
+    transition !vm.has_place_quals && depth > 0u64 && depth <= frames_ro.length {
+        false -> {
+            let view: PlaceBinding = PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
+                kind: PLACE_BYTES_SEMANTIC,
+                type_id: type_id,
+                layout: plain_layout(),
+                offset: span_start,
+                len: span_len,
+                cap: span_len,
+                path: empty_path(),
+                ..
+            };
+            frame_set_place_ref(vm, dst_place_id, @view)
+        },
+        true -> {
+            let fidx: u64 = depth - 1u64;
+            let base: u64 = frames_ro[fidx].place_base;
+            let count: u64 = frames_ro[fidx].place_count;
+            let max_id: u64 = frames_ro[fidx].max_place_id;
+            let dir_epoch: u32 = frames_ro[fidx].dir_epoch;
+            let end: u64 = base +% count;
+            transition dst_place_id > max_id && end < vm.places.length && end < MAX_U32_ENTRY_INDEX && count < MAX_U64 && dir_epoch != 0u32 && dst_place_id < vm.top_frame_dir.length {
+                false -> {
+                    let view: PlaceBinding = PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
+                        kind: PLACE_BYTES_SEMANTIC,
+                        type_id: type_id,
+                        layout: plain_layout(),
+                        offset: span_start,
+                        len: span_len,
+                        cap: span_len,
+                        path: empty_path(),
+                        ..
+                    };
+                    frame_set_place_ref(vm, dst_place_id, @view)
+                },
+                true -> {
+                    let slots_mut: @mutable [PlaceSlot] = |dyn|::as_mut_slice::<PlaceSlot>(@mutable vm.places);
+                    let frames_mut: @mutable [CallFrame] = |dyn|::as_mut_slice::<CallFrame>(@mutable vm.frames);
+                    let dir_mut: @mutable [FrameDirPair] = |dyn|::as_mut_slice::<FrameDirPair>(@mutable vm.top_frame_dir);
+                    transition end < slots_mut.length && fidx < frames_mut.length && dst_place_id < dir_mut.length {
+                        false -> false,
+                        true -> {
+                            slots_mut[end].id = dst_place_id;
+                            slots_mut[end].binding.access = |tags|::ACCESS_OWNED;
+                            slots_mut[end].binding.kind = PLACE_BYTES_SEMANTIC;
+                            slots_mut[end].binding.layout = plain_layout();
+                            slots_mut[end].binding.root_id = 0u64;
+                            slots_mut[end].binding.type_id = type_id;
+                            slots_mut[end].binding.offset = span_start;
+                            slots_mut[end].binding.len = span_len;
+                            slots_mut[end].binding.cap = span_len;
+                            slots_mut[end].binding.path.len = 0u8;
+                            slots_mut[end].binding.path.tags = 0u64;
+                            frames_mut[fidx].place_count = count + 1u64;
+                            frames_mut[fidx].max_place_id = dst_place_id;
+                            dir_mut[dst_place_id].place = FrameDirEntry { epoch: dir_epoch, slot: end as u32 };
+                            vm.place_top = end + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_update_single_byte_field_from_slot(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    field_ident: u64,
+    src_place_slot: u64
+) -> bool8
+    reaches none {
+    let count: u64 = vm.byte_field_count;
+    let views_mut: @mutable [ByteFieldCell] = |dyn|::as_mut_slice::<ByteFieldCell>(@mutable vm.byte_fields);
+    let places_ro: @[PlaceSlot] = |dyn|::as_slice::<PlaceSlot>(@vm.places);
+    transition count == 1u64 && count <= views_mut.length && src_place_slot < places_ro.length && views_mut[0u64].root_id == root_id && views_mut[0u64].path.len == 1u8
+            && (views_mut[0u64].path.tags & 255u64) == (SEG_KIND_FIELD as u64) && views_mut[0u64].path.id0 == field_ident {
+        true -> {
+            views_mut[0u64].binding = places_ro[src_place_slot].binding;
+            vm.byte_field_mutation_epoch = vm.byte_field_mutation_epoch +% 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine byte_field_set_from_place_slot(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    field_ident: u64,
+    src_place_slot: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    transition try_update_single_byte_field_from_slot(vm, root_id, field_ident, src_place_slot) {
+        true -> true,
+        false -> {
+            let places_ro: @[PlaceSlot] = |dyn|::as_slice::<PlaceSlot>(@vm.places);
+            transition src_place_slot < places_ro.length {
+                false -> false,
+                true -> {
+                    let b: PlaceBinding = places_ro[src_place_slot].binding;
+                    byte_field_set_single_field(vm, root_id, field_ident, @b)
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Single-field fast lookup/update without 72-byte PathKey construction
+// ============================================================================
+
+machine cell_find_single_field_loop(
+    cells: @[LeafCell],
+    root_id: u64,
+    field_ident: u64,
+    index: u64,
+    end: u64
+) -> IndexLookupResult
+    requires index <= end && end <= cells.length
+    terminates by end - index {
+    transition index >= end {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match cells[index].root_id == root_id && cells[index].path.len == 1u8 && (cells[index].path.tags & 255u64) == (SEG_KIND_FIELD as u64)
+                    && cells[index].path.id0 == field_ident {
+                true -> IndexLookupResult { found: true, index: index },
+                false -> cell_find_single_field_loop(cells, root_id, field_ident, index + 1u64, end)
+            }
+    }
+}
+
+machine cell_probe_single_field_loop(
+    cells: @[LeafCell],
+    slots: @[u32],
+    root_id: u64,
+    field_ident: u64,
+    count: u64,
+    slot_pos: u64,
+    step: u64
+) -> IndexLookupResult
+    requires count <= cells.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
+    terminates by slots.length - step {
+    match step == slots.length {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let encoded: u64 = slots[slot_pos] as u64;
+            transition encoded > 0u64 {
+                false -> IndexLookupResult { found: false, index: 0u64 },
+                true -> {
+                    let candidate: u64 = encoded - 1u64;
+                    match candidate < count && cells[candidate].root_id == root_id && cells[candidate].path.len == 1u8 && (cells[candidate].path.tags & 255u64) == (SEG_KIND_FIELD as u64)
+                            && cells[candidate].path.id0 == field_ident {
+                        true -> IndexLookupResult { found: true, index: candidate },
+                        false -> {
+                            let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
+                            transition next_pos < slots.length {
+                                true -> cell_probe_single_field_loop(cells, slots, root_id, field_ident, count, next_pos, step + 1u64),
+                                false -> IndexLookupResult { found: false, index: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cell_lookup_single_field(
+    vm: @InterpreterState,
+    root_id: u64,
+    field_ident: u64,
+    count: u64
+) -> IndexLookupResult {
+    let cells: @[LeafCell] = |dyn|::as_slice::<LeafCell>(@vm.cells);
+    transition count <= cells.length {
+        false -> IndexLookupResult { found: false, index: 0u64 },
+        true ->
+            match count <= SMALL_INDEX_THRESHOLD {
+                true -> {
+                    let span: FieldRange = root_cell_span(vm, root_id, count);
+                    cell_find_single_field_loop(cells, root_id, field_ident, span.start, span.end)
+                },
+                false -> {
+                    let slots: @[u32] = |dyn|::as_slice::<u32>(@vm.cell_slots);
+                    match root_id != 0u64 && !vm.cell_index_dirty && vm.cell_indexed_count == count && slots.length >= MIN_HASH_SLOTS && is_power_of_two(slots.length) {
+                        true -> {
+                            let h0: u64 = mix_u64_limbs(mix_u64_limbs(0u64, root_id), (SEG_KIND_FIELD as u64) ^ 256u64);
+                            let slot_pos: u64 = mix_u64_limbs(h0, field_ident) & (slots.length - 1u64);
+                            cell_probe_single_field_loop(cells, slots, root_id, field_ident, count, slot_pos, 0u64)
+                        },
+                        false -> {
+                            let span: FieldRange = root_cell_span(vm, root_id, count);
+                            cell_find_single_field_loop(cells, root_id, field_ident, span.start, span.end)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine cell_get_single_field(
+    vm: @InterpreterState,
+    root_id: u64,
+    field_ident: u64
+) -> ScalarLookupResult {
+    let count: u64 = vm.cell_count;
+    transition count == 0u64 {
+        true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+        false -> {
+            let cells: @[LeafCell] = |dyn|::as_slice::<LeafCell>(@vm.cells);
+            let found: IndexLookupResult = cell_lookup_single_field(vm, root_id, field_ident, count);
+            transition found.found && found.index < cells.length && cells[found.index].opaque_identity == 0u64 {
+                true -> ScalarLookupResult { found: true, val: cells[found.index].val },
+                false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+            }
+        }
+    }
+}
+
+public machine cell_set_single_field(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    field_ident: u64,
+    value: |vals|::ScalarVal
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let count: u64 = vm.cell_count;
+    let cells_len: u64 = |dyn|::len::<LeafCell>(@vm.cells);
+    transition count <= cells_len {
+        false -> false,
+        true -> {
+            match count > SMALL_INDEX_THRESHOLD && (vm.cell_index_dirty || vm.cell_indexed_count != count || !hash_slots_ready(@vm.cell_slots, count)) {
+                true -> rebuild_cell_slots(vm, count),
+                false -> {}
+            };
+            let found: IndexLookupResult = cell_lookup_single_field(vm, root_id, field_ident, count);
+            transition found.found {
+                true -> {
+                    let cells_mut: @mutable [LeafCell] = |dyn|::as_mut_slice::<LeafCell>(@mutable vm.cells);
+                    transition found.index < cells_mut.length && cells_mut[found.index].opaque_identity == 0u64 {
+                        false -> false,
+                        true -> {
+                            cells_mut[found.index].val = value;
+                            true
+                        }
+                    }
+                },
+                false -> {
+                    let leaf: LeafCell = LeafCell {
+                        root_id: root_id,
+                        path: single_seg_path(SEG_KIND_FIELD, field_ident),
+                        val: value,
+                        ..
+                    };
+                    append_leaf_ref(vm, @leaf)
+                }
+            }
+        }
+    }
+}
+
+machine byte_field_find_single_field_loop(
+    views: @[ByteFieldCell],
+    root_id: u64,
+    field_ident: u64,
+    index: u64,
+    end: u64
+) -> IndexLookupResult
+    requires index <= end && end <= views.length
+    terminates by end - index {
+    transition index >= end {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match views[index].root_id == root_id && views[index].path.len == 1u8 && (views[index].path.tags & 255u64) == (SEG_KIND_FIELD as u64)
+                    && views[index].path.id0 == field_ident {
+                true -> IndexLookupResult { found: true, index: index },
+                false -> byte_field_find_single_field_loop(views, root_id, field_ident, index + 1u64, end)
+            }
+    }
+}
+
+machine byte_field_probe_single_field_loop(
+    views: @[ByteFieldCell],
+    slots: @[u32],
+    root_id: u64,
+    field_ident: u64,
+    count: u64,
+    slot_pos: u64,
+    step: u64
+) -> IndexLookupResult
+    requires count <= views.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
+    terminates by slots.length - step {
+    match step == slots.length {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let encoded: u64 = slots[slot_pos] as u64;
+            transition encoded > 0u64 {
+                false -> IndexLookupResult { found: false, index: 0u64 },
+                true -> {
+                    let candidate: u64 = encoded - 1u64;
+                    match candidate < count && views[candidate].root_id == root_id && views[candidate].path.len == 1u8 && (views[candidate].path.tags & 255u64) == (SEG_KIND_FIELD as u64)
+                            && views[candidate].path.id0 == field_ident {
+                        true -> IndexLookupResult { found: true, index: candidate },
+                        false -> {
+                            let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
+                            transition next_pos < slots.length {
+                                true -> byte_field_probe_single_field_loop(views, slots, root_id, field_ident, count, next_pos, step + 1u64),
+                                false -> IndexLookupResult { found: false, index: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine byte_field_set_single_field(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    field_ident: u64,
+    binding: @PlaceBinding
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let count: u64 = vm.byte_field_count;
+    let views_len: u64 = |dyn|::len::<ByteFieldCell>(@vm.byte_fields);
+    transition count <= views_len {
+        false -> false,
+        true -> {
+            match count > SMALL_INDEX_THRESHOLD && (vm.byte_field_index_dirty || vm.byte_field_indexed_count != count || !hash_slots_ready(
+                    @vm.byte_field_slots,
+                    count
+                )) {
+                true -> rebuild_byte_field_slots(vm, count),
+                false -> {}
+            };
+            let views: @[ByteFieldCell] = |dyn|::as_slice::<ByteFieldCell>(@vm.byte_fields);
+            let slots: @[u32] = |dyn|::as_slice::<u32>(@vm.byte_field_slots);
+            let found: IndexLookupResult = match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.byte_field_index_dirty && vm.byte_field_indexed_count == count
+                    && slots.length >= MIN_HASH_SLOTS && is_power_of_two(slots.length) {
+                true -> {
+                    let h0: u64 = mix_u64_limbs(mix_u64_limbs(0u64, root_id), (SEG_KIND_FIELD as u64) ^ 256u64);
+                    let slot_pos: u64 = mix_u64_limbs(h0, field_ident) & (slots.length - 1u64);
+                    byte_field_probe_single_field_loop(views, slots, root_id, field_ident, count, slot_pos, 0u64)
+                },
+                false -> {
+                    let span: FieldRange = root_view_span(vm, root_id, count);
+                    byte_field_find_single_field_loop(views, root_id, field_ident, span.start, span.end)
+                }
+            };
+            transition found.found {
+                true -> {
+                    let views_mut: @mutable [ByteFieldCell] = |dyn|::as_mut_slice::<ByteFieldCell>(@mutable vm.byte_fields);
+                    transition found.index < views_mut.length {
+                        false -> false,
+                        true -> {
+                            views_mut[found.index].binding = $binding;
+                            vm.byte_field_mutation_epoch = vm.byte_field_mutation_epoch +% 1u64;
+                            true
+                        }
+                    }
+                },
+                false -> append_view(vm, ByteFieldCell { root_id: root_id, path: single_seg_path(SEG_KIND_FIELD, field_ident), binding: $binding })
             }
         }
     }
