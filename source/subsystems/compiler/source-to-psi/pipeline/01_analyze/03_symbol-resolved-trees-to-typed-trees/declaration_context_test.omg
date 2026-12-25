@@ -1314,3 +1314,40 @@ public machine test_domain_cast_and_element_policy_rules()
     let split: |dcq_osa|::SplitElementQualification = |casts|::dcq_split_and_merge_scalar_element_qualification(true, true);
     check(split.keep_policy_on_primitive_scalar && split.move_domains_to_collection_view && split.merged_has_policy && split.merged_has_domains);
 }
+
+public machine test_live_dependency_extends_typed_symbols()
+    satisfies DeclarationContextTests::wiring
+    crashes? Trap {
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as initial } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move initial;
+            |symbols|::init_side_table(@mutable resolved);
+            let original: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Original", 0);
+            check(original != 0);
+            match |types|::typed_syntax_side_table_create() {
+                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as empty } -> {
+                    mutable typed: |types|::TypedSyntaxSideTable = move empty;
+                    |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                    let prior: u32 = |types|::sym_types_get(@typed, (original as u64) - 1);
+                    check(prior != |types|::TYPE_NONE);
+                    let first: u64 = resolved.symbol_count as u64;
+                    let added: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Dependency", 1);
+                    check(added as u64 > first);
+                    |declarations|::extend_typed_side_table(@resolved, @mutable typed, first);
+                    check(|types|::is_ok(@typed) && typed.data_parameters.length >= added as u64);
+                    check(|types|::sym_types_get(@typed, (original as u64) - 1) == prior);
+                    let next: u32 = |types|::sym_types_get(@typed, (added as u64) - 1);
+                    check(next != |types|::TYPE_NONE && next != prior);
+                    |types|::typed_syntax_side_table_release(move typed);
+                }
+            };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}
