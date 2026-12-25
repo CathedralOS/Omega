@@ -110,13 +110,15 @@ public machine test_arithmetic_result_carrier_resolution()
         arithmetic_policy: |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING
     };
 
-    mutable visited: [bool8; 3];
+    mutable visited: [|arithmetic_and_constraint_subjects|::EpochSlot; 3];
+    mutable epoch_state: |arithmetic_and_constraint_subjects|::EpochTable;
     let wrapped: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier_into(
         @type_nodes[..],
         @constraint_nodes[..],
         0u32,
         |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE,
-        @mutable visited[..]
+        @mutable visited[..],
+        @mutable epoch_state
     );
     assert_equal_bool(wrapped.is_numeric_carrier, true);
     assert_equal_u32(wrapped.carrier_symbol, 42u32);
@@ -128,7 +130,8 @@ public machine test_arithmetic_result_carrier_resolution()
         @constraint_nodes[..],
         2u32,
         |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_SATURATING,
-        @mutable visited[..]
+        @mutable visited[..],
+        @mutable epoch_state
     );
     assert_equal_bool(cyclic.is_numeric_carrier, false);
 }
@@ -736,22 +739,6 @@ machine init_deep_constrained_chain_step(
     }
 }
 
-machine fill_bool_dirty_trl(
-    destination: @mutable [bool8],
-    value: bool8,
-    index: u64
-)
-    requires index <= destination.length
-    terminates by destination.length - index {
-    match index == destination.length {
-        true -> {},
-        false -> {
-            destination[index] = value;
-            fill_bool_dirty_trl(destination, value, index + 1u64)
-        }
-    }
-}
-
 public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins()
     satisfies Stage03TypeReferenceLoweringTests::run
     crashes? Trap {
@@ -764,16 +751,17 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
         arithmetic_policy: |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING
     };
 
-    mutable visited_24: [bool8; 24];
-    fill_bool_dirty_trl(@mutable visited_24[..], true, 0u64);
+    mutable visited_24: [|arithmetic_and_constraint_subjects|::EpochSlot; 24];
+    mutable epoch_24: |arithmetic_and_constraint_subjects|::EpochTable;
 
-    // Positive twin: caller-owned visited slice resolves depth-20 wrapper chain with dirty scratch.
+    // Positive twin: caller-owned EpochTable visited slice resolves depth-20 wrapper chain with O(1) reset.
     let ok_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
         @type_nodes[..],
         @constraint_nodes[..],
         0u32,
         |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE,
-        @mutable visited_24[..]
+        @mutable visited_24[..],
+        @mutable epoch_24
     );
     assert_equal_bool(ok_res.is_numeric_carrier, true);
     assert_equal_u32(ok_res.carrier_symbol, 42u32);
@@ -782,13 +770,15 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
     assert_equal_bool(ok_res.should_wrap_base_carrier, true);
 
     // Negative twin 1: undersized 16-entry visited slice fails closed for 20 type nodes.
-    mutable visited_16: [bool8; 16];
+    mutable visited_16: [|arithmetic_and_constraint_subjects|::EpochSlot; 16];
+    mutable epoch_16: |arithmetic_and_constraint_subjects|::EpochTable;
     let short_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
         @type_nodes[..],
         @constraint_nodes[..],
         0u32,
         |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE,
-        @mutable visited_16[..]
+        @mutable visited_16[..],
+        @mutable epoch_16
     );
     assert_equal_bool(short_res.is_numeric_carrier, false);
 
@@ -799,7 +789,8 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
         @constraint_nodes[..],
         0u32,
         |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE,
-        @mutable visited_24[..]
+        @mutable visited_24[..],
+        @mutable epoch_24
     );
     assert_equal_bool(cyc_res.is_numeric_carrier, false);
 }

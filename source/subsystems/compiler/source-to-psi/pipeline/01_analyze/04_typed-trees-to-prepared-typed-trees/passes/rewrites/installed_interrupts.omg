@@ -274,11 +274,26 @@ machine clear_visited_bools(
     requires count <= visited.length
     requires index <= count
     terminates by count - index {
-    transition index < count {
-        false -> {},
+    transition count >= 8u64 && index <= count - 8u64 {
         true -> {
             visited[index] = false;
-            clear_visited_bools(visited, count, index + 1u64)
+            visited[index + 1u64] = false;
+            visited[index + 2u64] = false;
+            visited[index + 3u64] = false;
+            visited[index + 4u64] = false;
+            visited[index + 5u64] = false;
+            visited[index + 6u64] = false;
+            visited[index + 7u64] = false;
+            clear_visited_bools(visited, count, index + 8u64)
+        },
+        false -> {
+            transition index < count {
+                true -> {
+                    visited[index] = false;
+                    clear_visited_bools(visited, count, index + 1u64)
+                },
+                false -> {}
+            }
         }
     }
 }

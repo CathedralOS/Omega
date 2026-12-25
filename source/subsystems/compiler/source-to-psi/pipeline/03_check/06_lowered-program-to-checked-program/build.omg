@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use check_lowered_test.omg as check_tests;
 use result_proofs_test.omg as result_tests;
 use arithmetic_safety_test.omg as safety_tests;
@@ -18,6 +19,8 @@ machine build(
     // check_lowered.omg imports the private checker files in this package.
     // The dependencies below supply the shared representations and stage packages.
     builder.product = BuildProduct::Package { name: "lowered_program_to_checked_program" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }));
@@ -66,6 +69,7 @@ machine build(
     _ = builder.tests.group::<|fact_dag_tests|::FactDagTests::run>();
     _ = builder.tests.group::<|proof_read_dep_tests|::ProofReadDepsTests::run>();
     _ = builder.tests.group::<|wiring_tests|::Stage06WiringTests::run>();
+    _ = builder.tests.group::<|wiring_tests|::Stage06DynamicWaveTests::run>();
     _ = builder.tests.group::<|check_tests|::DisjointParamFieldTests::run>();
     _ = builder.tests.group::<|check_tests|::LiteralWindowQualificationTests::run>();
     _ = builder.tests.group::<|check_tests|::PolicyFieldProjectionTests::run>();

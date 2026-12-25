@@ -5,6 +5,8 @@ use {compiler_foundation}/graphs/proof_dag_waves.omg as waves;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects_check}/operational.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 use invocations/call_progress.omg as calls;
 
@@ -138,9 +140,681 @@ public machine check(
     }
 }
 
+// Tier 6A wave-scheduled waiting check using demand-zeroed `DynamicBuffer`
+// storage for any program exceeding `SMALL_WAIT_BLOCKS` / `SMALL_WAIT_MACHINES`.
+// Every machine (including 26,864+ compiler machines) executes through
+// `KindBuckets` + `ProofDagWaves` with zero `converge_slices` fallback and zero
+// new fixed-capacity array fields.
+public machine check_dynamic(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    count: u64,
+    waits: @mutable Waiting,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    requires count <= |ir|::MAX_LOWERED_MACHINES
+    reaches |vm|::OsPageMemory {
+    let blocks: u64 = program.block_count as u64;
+    transition blocks <= SMALL_WAIT_BLOCKS && count <= SMALL_WAIT_MACHINES {
+        true -> {
+            mutable small: SmallScratch;
+            mutable small_waves: SmallWaveScratch;
+            match converge_in_waves_only(
+                    program,
+                    graph,
+                    count,
+                    waits,
+                    @mutable small.blocks[..],
+                    @mutable small.successors[..],
+                    @mutable small.reachable[..],
+                    @mutable small.incoming[..],
+                    @mutable small.queued[..],
+                    @mutable small.worklist[..],
+                    @mutable small_waves.sources[..],
+                    @mutable small_waves.targets[..],
+                    @mutable small_waves.dep_offsets[..],
+                    @mutable small_waves.dep_items[..],
+                    @mutable small_waves.nodes[..],
+                    @mutable small_waves.comp_offsets[..],
+                    @mutable small_waves.wave_offsets[..],
+                    @mutable small_waves.schedule[..]
+                ) {
+                WAVE_DONE -> verify(waits, 0, count, verdict),
+                _ -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
+            }
+        },
+        false -> check_dynamic_large(program, graph, count, blocks, waits, verdict)
+    }
+}
+
+machine check_dynamic_large(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    count: u64,
+    blocks: u64,
+    waits: @mutable Waiting,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    requires count <= |ir|::MAX_LOWERED_MACHINES
+    reaches |vm|::OsPageMemory {
+    transition blocks > |ir|::MAX_LOWERED_BLOCKS || count == 0u64 {
+        true -> {
+            transition count == 0u64 {
+                true -> verify(waits, 0, count, verdict),
+                false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
+            }
+        },
+        false -> {
+            let counted: WaveEdges = count_wave_edges(program, graph, count, blocks);
+            transition !counted.ok {
+                true -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                false -> {
+                    let edge_cap: u64 = match counted.count == 0u64 {
+                        true -> 1u64,
+                        false -> counted.count
+                    };
+                    let ok: bool8 = run_dynamic_wave_core(program, graph, count, blocks, edge_cap, waits);
+                    transition ok {
+                        true -> verify(waits, 0, count, verdict),
+                        false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_dynamic_wave_core(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    count: u64,
+    blocks: u64,
+    edge_cap: u64,
+    waits: @mutable Waiting
+) -> bool8
+    requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES &&
+    blocks <= |ir|::MAX_LOWERED_BLOCKS && edge_cap >= 1u64
+    reaches |vm|::OsPageMemory {
+    let block_cap: u64 = match blocks == 0u64 {
+        true -> 1u64,
+        false -> blocks
+    };
+    transition |dyn|::allocate_zeroed::<|operational|::OpEffectBlock>(block_cap) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer as b_blocks } -> {
+            mutable s_blocks: |dyn|::DynamicBuffer<|operational|::OpEffectBlock> = move b_blocks;
+            let ok: bool8 = with_succs(program, graph, count, block_cap, edge_cap, waits, @mutable s_blocks);
+            |dyn|::release::<|operational|::OpEffectBlock>(move s_blocks);
+            ok
+        }
+    }
+
+    machine with_succs(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        block_cap: u64,
+        edge_cap: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES && block_cap >= 1u64 && block_cap <= |ir|::MAX_LOWERED_BLOCKS && edge_cap >= 1u64
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(block_cap * 2u64) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_succs } -> {
+                mutable s_succs: |dyn|::DynamicBuffer<u32> = move b_succs;
+                let ok: bool8 = with_reach(program, graph, count, block_cap, edge_cap, waits, s_blocks, @mutable s_succs);
+                |dyn|::release::<u32>(move s_succs);
+                ok
+            }
+        }
+    }
+
+    machine with_reach(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        block_cap: u64,
+        edge_cap: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES && block_cap >= 1u64 && block_cap <= |ir|::MAX_LOWERED_BLOCKS && edge_cap >= 1u64
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<bool8>(block_cap) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_reach } -> {
+                mutable s_reach: |dyn|::DynamicBuffer<bool8> = move b_reach;
+                let ok: bool8 = with_incoming(program, graph, count, block_cap, edge_cap, waits, s_blocks, s_succs, @mutable s_reach);
+                |dyn|::release::<bool8>(move s_reach);
+                ok
+            }
+        }
+    }
+
+    machine with_incoming(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        block_cap: u64,
+        edge_cap: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES && block_cap >= 1u64 && block_cap <= |ir|::MAX_LOWERED_BLOCKS && edge_cap >= 1u64
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u8>(block_cap) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_inc } -> {
+                mutable s_inc: |dyn|::DynamicBuffer<u8> = move b_inc;
+                let ok: bool8 = with_queued(program, graph, count, block_cap, edge_cap, waits, s_blocks, s_succs, s_reach, @mutable s_inc);
+                |dyn|::release::<u8>(move s_inc);
+                ok
+            }
+        }
+    }
+
+    machine with_queued(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        block_cap: u64,
+        edge_cap: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES && block_cap >= 1u64 && block_cap <= |ir|::MAX_LOWERED_BLOCKS && edge_cap >= 1u64
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<bool8>(block_cap) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_queued } -> {
+                mutable s_queued: |dyn|::DynamicBuffer<bool8> = move b_queued;
+                let ok: bool8 = with_worklist(program, graph, count, block_cap, edge_cap, waits, s_blocks, s_succs, s_reach, s_inc, @mutable s_queued);
+                |dyn|::release::<bool8>(move s_queued);
+                ok
+            }
+        }
+    }
+
+    machine with_worklist(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        block_cap: u64,
+        edge_cap: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>,
+        s_queued: @mutable |dyn|::DynamicBuffer<bool8>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES && block_cap >= 1u64 && block_cap <= |ir|::MAX_LOWERED_BLOCKS && edge_cap >= 1u64
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(block_cap) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_wl } -> {
+                mutable s_wl: |dyn|::DynamicBuffer<u32> = move b_wl;
+                let ok: bool8 = with_sources(program, graph, count, edge_cap, waits, s_blocks, s_succs, s_reach, s_inc, s_queued, @mutable s_wl);
+                |dyn|::release::<u32>(move s_wl);
+                ok
+            }
+        }
+    }
+
+    machine with_sources(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        edge_cap: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>,
+        s_queued: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_wl: @mutable |dyn|::DynamicBuffer<u32>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES && edge_cap >= 1u64
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(edge_cap) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_src } -> {
+                mutable sources: |dyn|::DynamicBuffer<u32> = move b_src;
+                let ok: bool8 = with_targets(program, graph, count, edge_cap, waits, s_blocks, s_succs, s_reach, s_inc, s_queued, s_wl, @mutable sources);
+                |dyn|::release::<u32>(move sources);
+                ok
+            }
+        }
+    }
+
+    machine with_targets(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        edge_cap: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>,
+        s_queued: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_wl: @mutable |dyn|::DynamicBuffer<u32>,
+        sources: @mutable |dyn|::DynamicBuffer<u32>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES && edge_cap >= 1u64
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(edge_cap) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_tgt } -> {
+                mutable targets: |dyn|::DynamicBuffer<u32> = move b_tgt;
+                let ok: bool8 = with_dep_offsets(
+                    program,
+                    graph,
+                    count,
+                    edge_cap,
+                    waits,
+                    s_blocks,
+                    s_succs,
+                    s_reach,
+                    s_inc,
+                    s_queued,
+                    s_wl,
+                    sources,
+                    @mutable targets
+                );
+                |dyn|::release::<u32>(move targets);
+                ok
+            }
+        }
+    }
+
+    machine with_dep_offsets(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        edge_cap: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>,
+        s_queued: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_wl: @mutable |dyn|::DynamicBuffer<u32>,
+        sources: @mutable |dyn|::DynamicBuffer<u32>,
+        targets: @mutable |dyn|::DynamicBuffer<u32>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES && edge_cap >= 1u64
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(count + 1u64) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_doff } -> {
+                mutable dep_offsets: |dyn|::DynamicBuffer<u32> = move b_doff;
+                let ok: bool8 = with_dep_items(
+                    program,
+                    graph,
+                    count,
+                    edge_cap,
+                    waits,
+                    s_blocks,
+                    s_succs,
+                    s_reach,
+                    s_inc,
+                    s_queued,
+                    s_wl,
+                    sources,
+                    targets,
+                    @mutable dep_offsets
+                );
+                |dyn|::release::<u32>(move dep_offsets);
+                ok
+            }
+        }
+    }
+
+    machine with_dep_items(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        edge_cap: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>,
+        s_queued: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_wl: @mutable |dyn|::DynamicBuffer<u32>,
+        sources: @mutable |dyn|::DynamicBuffer<u32>,
+        targets: @mutable |dyn|::DynamicBuffer<u32>,
+        dep_offsets: @mutable |dyn|::DynamicBuffer<u32>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES && edge_cap >= 1u64
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(edge_cap) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_ditem } -> {
+                mutable dep_items: |dyn|::DynamicBuffer<u32> = move b_ditem;
+                let ok: bool8 = with_nodes(
+                    program,
+                    graph,
+                    count,
+                    waits,
+                    s_blocks,
+                    s_succs,
+                    s_reach,
+                    s_inc,
+                    s_queued,
+                    s_wl,
+                    sources,
+                    targets,
+                    dep_offsets,
+                    @mutable dep_items
+                );
+                |dyn|::release::<u32>(move dep_items);
+                ok
+            }
+        }
+    }
+
+    machine with_nodes(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>,
+        s_queued: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_wl: @mutable |dyn|::DynamicBuffer<u32>,
+        sources: @mutable |dyn|::DynamicBuffer<u32>,
+        targets: @mutable |dyn|::DynamicBuffer<u32>,
+        dep_offsets: @mutable |dyn|::DynamicBuffer<u32>,
+        dep_items: @mutable |dyn|::DynamicBuffer<u32>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<|waves|::ProofDagNode>(count) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_nodes } -> {
+                mutable nodes: |dyn|::DynamicBuffer<|waves|::ProofDagNode> = move b_nodes;
+                let ok: bool8 = with_comp_offsets(
+                    program,
+                    graph,
+                    count,
+                    waits,
+                    s_blocks,
+                    s_succs,
+                    s_reach,
+                    s_inc,
+                    s_queued,
+                    s_wl,
+                    sources,
+                    targets,
+                    dep_offsets,
+                    dep_items,
+                    @mutable nodes
+                );
+                |dyn|::release::<|waves|::ProofDagNode>(move nodes);
+                ok
+            }
+        }
+    }
+
+    machine with_comp_offsets(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>,
+        s_queued: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_wl: @mutable |dyn|::DynamicBuffer<u32>,
+        sources: @mutable |dyn|::DynamicBuffer<u32>,
+        targets: @mutable |dyn|::DynamicBuffer<u32>,
+        dep_offsets: @mutable |dyn|::DynamicBuffer<u32>,
+        dep_items: @mutable |dyn|::DynamicBuffer<u32>,
+        nodes: @mutable |dyn|::DynamicBuffer<|waves|::ProofDagNode>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(count + 1u64) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_coff } -> {
+                mutable comp_offsets: |dyn|::DynamicBuffer<u32> = move b_coff;
+                let ok: bool8 = with_wave_offsets(
+                    program,
+                    graph,
+                    count,
+                    waits,
+                    s_blocks,
+                    s_succs,
+                    s_reach,
+                    s_inc,
+                    s_queued,
+                    s_wl,
+                    sources,
+                    targets,
+                    dep_offsets,
+                    dep_items,
+                    nodes,
+                    @mutable comp_offsets
+                );
+                |dyn|::release::<u32>(move comp_offsets);
+                ok
+            }
+        }
+    }
+
+    machine with_wave_offsets(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>,
+        s_queued: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_wl: @mutable |dyn|::DynamicBuffer<u32>,
+        sources: @mutable |dyn|::DynamicBuffer<u32>,
+        targets: @mutable |dyn|::DynamicBuffer<u32>,
+        dep_offsets: @mutable |dyn|::DynamicBuffer<u32>,
+        dep_items: @mutable |dyn|::DynamicBuffer<u32>,
+        nodes: @mutable |dyn|::DynamicBuffer<|waves|::ProofDagNode>,
+        comp_offsets: @mutable |dyn|::DynamicBuffer<u32>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(count + 1u64) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_woff } -> {
+                mutable wave_offsets: |dyn|::DynamicBuffer<u32> = move b_woff;
+                let ok: bool8 = with_schedule(
+                    program,
+                    graph,
+                    count,
+                    waits,
+                    s_blocks,
+                    s_succs,
+                    s_reach,
+                    s_inc,
+                    s_queued,
+                    s_wl,
+                    sources,
+                    targets,
+                    dep_offsets,
+                    dep_items,
+                    nodes,
+                    comp_offsets,
+                    @mutable wave_offsets
+                );
+                |dyn|::release::<u32>(move wave_offsets);
+                ok
+            }
+        }
+    }
+
+    machine with_schedule(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+        s_succs: @mutable |dyn|::DynamicBuffer<u32>,
+        s_reach: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_inc: @mutable |dyn|::DynamicBuffer<u8>,
+        s_queued: @mutable |dyn|::DynamicBuffer<bool8>,
+        s_wl: @mutable |dyn|::DynamicBuffer<u32>,
+        sources: @mutable |dyn|::DynamicBuffer<u32>,
+        targets: @mutable |dyn|::DynamicBuffer<u32>,
+        dep_offsets: @mutable |dyn|::DynamicBuffer<u32>,
+        dep_items: @mutable |dyn|::DynamicBuffer<u32>,
+        nodes: @mutable |dyn|::DynamicBuffer<|waves|::ProofDagNode>,
+        comp_offsets: @mutable |dyn|::DynamicBuffer<u32>,
+        wave_offsets: @mutable |dyn|::DynamicBuffer<u32>
+    ) -> bool8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<u32>(count) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as b_sched } -> {
+                mutable schedule: |dyn|::DynamicBuffer<u32> = move b_sched;
+                let status: u8 = converge_in_waves_only(
+                    program,
+                    graph,
+                    count,
+                    waits,
+                    |dyn|::as_mut_slice::<|operational|::OpEffectBlock>(s_blocks),
+                    |dyn|::as_mut_slice::<u32>(s_succs),
+                    |dyn|::as_mut_slice::<bool8>(s_reach),
+                    |dyn|::as_mut_slice::<u8>(s_inc),
+                    |dyn|::as_mut_slice::<bool8>(s_queued),
+                    |dyn|::as_mut_slice::<u32>(s_wl),
+                    |dyn|::as_mut_slice::<u32>(sources),
+                    |dyn|::as_mut_slice::<u32>(targets),
+                    |dyn|::as_mut_slice::<u32>(dep_offsets),
+                    |dyn|::as_mut_slice::<u32>(dep_items),
+                    |dyn|::as_mut_slice::<|waves|::ProofDagNode>(nodes),
+                    |dyn|::as_mut_slice::<u32>(comp_offsets),
+                    |dyn|::as_mut_slice::<u32>(wave_offsets),
+                    |dyn|::as_mut_slice::<u32>(@mutable schedule)
+                );
+                |dyn|::release::<u32>(move schedule);
+                status == WAVE_DONE
+            }
+        }
+    }
+}
+
+const WAVE_DONE: u8 = 0u8;
+const WAVE_NEED_FALLBACK: u8 = 1u8;
+const WAVE_FAILED: u8 = 2u8;
+
 data WaveEdges [copy] {
     ok: bool8;
     count: u64;
+}
+
+machine count_wave_edges(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    machine_count: u64,
+    block_count: u64
+) -> WaveEdges
+    requires machine_count <= |ir|::MAX_LOWERED_MACHINES && block_count <= |ir|::MAX_LOWERED_BLOCKS {
+    walk_machines(program, graph, 0u64, machine_count, block_count, 0u64)
+
+    machine walk_machines(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        slot: u64,
+        limit: u64,
+        blocks: u64,
+        edge_count: u64
+    ) -> WaveEdges
+        requires slot <= limit && limit <= |ir|::MAX_LOWERED_MACHINES &&
+        blocks <= |ir|::MAX_LOWERED_BLOCKS
+        terminates by limit - slot {
+        transition slot < limit {
+            false -> WaveEdges { ok: true, count: edge_count },
+            true -> {
+                let block_start: u64 = program.machines[slot].block_start as u64;
+                let block_len: u64 = program.machines[slot].block_count as u64;
+                transition block_start <= blocks && block_len <= blocks - block_start {
+                    false -> WaveEdges { ok: false, count: 0u64 },
+                    true -> {
+                        let block_end: u64 = block_start + block_len;
+                        transition block_start <= block_end && block_end <= blocks {
+                            false -> WaveEdges { ok: false, count: 0u64 },
+                            true -> {
+                                let next: WaveEdges = walk_blocks(graph, limit, block_start, block_end, edge_count);
+                                transition next.ok {
+                                    false -> WaveEdges { ok: false, count: 0u64 },
+                                    true -> walk_machines(program, graph, slot + 1u64, limit, blocks, next.count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_blocks(
+        graph: @|calls|::CallGraph,
+        machine_count: u64,
+        index: u64,
+        end: u64,
+        edge_count: u64
+    ) -> WaveEdges
+        requires index <= end && end <= |ir|::MAX_LOWERED_BLOCKS
+        terminates by end - index {
+        transition index < end {
+            false -> WaveEdges { ok: true, count: edge_count },
+            true -> {
+                let next: WaveEdges = walk_calls(graph, machine_count, |calls|::block_call_head_at(graph, index), edge_count, |calls|::MAX_CALL_EDGES);
+                transition next.ok {
+                    false -> WaveEdges { ok: false, count: 0u64 },
+                    true -> walk_blocks(graph, machine_count, index + 1u64, end, next.count)
+                }
+            }
+        }
+    }
+
+    machine walk_calls(
+        graph: @|calls|::CallGraph,
+        machine_count: u64,
+        head: u32,
+        edge_count: u64,
+        remaining: u64
+    ) -> WaveEdges
+        terminates by remaining {
+        transition {
+            head == 0u32 -> WaveEdges { ok: true, count: edge_count },
+            remaining == 0u64 -> WaveEdges { ok: false, count: 0u64 },
+            (head as u64) > graph.block_call_count || (head as u64) > graph.block_call_callee.length || (head as u64) > graph.block_call_next.length ->
+                WaveEdges { ok: false, count: 0u64 },
+            edge_count == 18446744073709551615u64 -> WaveEdges { ok: false, count: 0u64 },
+            _ -> {
+                let node: u64 = (head as u64) - 1u64;
+                let callee_id: u64 = graph.block_call_callee[node] as u64;
+                transition callee_id == 0u64 || callee_id > machine_count {
+                    true -> WaveEdges { ok: false, count: 0u64 },
+                    false -> walk_calls(graph, machine_count, graph.block_call_next[node], edge_count + 1u64, remaining - 1u64)
+                }
+            }
+        }
+    }
 }
 
 machine collect_wave_edges(
@@ -347,55 +1021,157 @@ machine converge_in_waves(
     schedule: @mutable [u32]
 ) -> bool8
     requires count <= |ir|::MAX_LOWERED_MACHINES {
+    let status: u8 = converge_in_waves_only(
+        program,
+        graph,
+        count,
+        waits,
+        s_blocks,
+        s_successors,
+        s_reachable,
+        s_incoming,
+        s_queued,
+        s_worklist,
+        sources,
+        targets,
+        dep_offsets,
+        dep_items,
+        nodes,
+        comp_offsets,
+        wave_offsets,
+        schedule
+    );
+    match status {
+        WAVE_DONE -> true,
+        WAVE_FAILED -> false,
+        _ -> converge_slices(program, graph, count, waits, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist, 2u64 * count + 1u64)
+    }
+}
+
+machine converge_in_waves_only(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    count: u64,
+    waits: @mutable Waiting,
+    s_blocks: @mutable [|operational|::OpEffectBlock],
+    s_successors: @mutable [u32],
+    s_reachable: @mutable [bool8],
+    s_incoming: @mutable [u8],
+    s_queued: @mutable [bool8],
+    s_worklist: @mutable [u32],
+    sources: @mutable [u32],
+    targets: @mutable [u32],
+    dep_offsets: @mutable [u32],
+    dep_items: @mutable [u32],
+    nodes: @mutable [|waves|::ProofDagNode],
+    comp_offsets: @mutable [u32],
+    wave_offsets: @mutable [u32],
+    schedule: @mutable [u32]
+) -> u8
+    requires count <= |ir|::MAX_LOWERED_MACHINES {
     let blocks: u64 = program.block_count as u64;
     transition {
-        count == 0u64 -> true,
+        count == 0u64 -> WAVE_DONE,
         blocks > |ir|::MAX_LOWERED_BLOCKS || blocks > s_blocks.length || blocks > s_reachable.length || blocks > s_incoming.length || blocks > s_queued.length || blocks > s_worklist.length ->
-            false,
+            WAVE_FAILED,
         count >= dep_offsets.length || count >= comp_offsets.length || count >= wave_offsets.length || count > nodes.length || count > schedule.length ->
-            converge_slices(program, graph, count, waits, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist, 2u64 * count + 1u64),
+            WAVE_NEED_FALLBACK,
         _ -> {
             let edges: WaveEdges = collect_wave_edges(program, graph, count, blocks, sources, targets);
             transition !edges.ok || edges.count > sources.length || edges.count > targets.length || edges.count > dep_items.length {
-                true ->
-                    converge_slices(program, graph, count, waits, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist, 2u64 * count + 1u64),
-                false -> {
-                    let bucketed: |buckets|::BucketOutcome = |buckets|::bucket_edges_by_source(
-                        @sources[0u64..edges.count],
-                        @targets[0u64..edges.count],
-                        @mutable dep_offsets[0u64..count + 1u64],
-                        @mutable dep_items[0u64..edges.count]
-                    );
-                    transition bucketed.status != |buckets|::BUCKETS_OK {
-                        true ->
-                            converge_slices(
-                                program,
-                                graph,
-                                count,
-                                waits,
-                                s_blocks,
-                                s_successors,
-                                s_reachable,
-                                s_incoming,
-                                s_queued,
-                                s_worklist,
-                                2u64 * count + 1u64
-                            ),
-                        false -> {
-                            let plan: |waves|::ProofDagSchedule = |waves|::schedule_proof_dag(
-                                @dep_offsets[0u64..count + 1u64],
-                                @dep_items[0u64..edges.count],
-                                @mutable nodes[0u64..count],
-                                @mutable comp_offsets[0u64..count + 1u64],
-                                @mutable wave_offsets[0u64..count + 1u64],
-                                @mutable schedule[0u64..count]
-                            );
-                            transition plan.status != |waves|::WAVES_OK {
-                                true ->
-                                    converge_slices(
+                true -> WAVE_NEED_FALLBACK,
+                false ->
+                    bucket_and_run_waves(
+                        program,
+                        graph,
+                        count,
+                        blocks,
+                        edges.count,
+                        waits,
+                        s_blocks,
+                        s_successors,
+                        s_reachable,
+                        s_incoming,
+                        s_queued,
+                        s_worklist,
+                        sources,
+                        targets,
+                        dep_offsets,
+                        dep_items,
+                        nodes,
+                        comp_offsets,
+                        wave_offsets,
+                        schedule
+                    )
+            }
+        }
+    }
+
+    machine bucket_and_run_waves(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        blocks: u64,
+        edge_count: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable [|operational|::OpEffectBlock],
+        s_successors: @mutable [u32],
+        s_reachable: @mutable [bool8],
+        s_incoming: @mutable [u8],
+        s_queued: @mutable [bool8],
+        s_worklist: @mutable [u32],
+        sources: @[u32],
+        targets: @[u32],
+        dep_offsets: @mutable [u32],
+        dep_items: @mutable [u32],
+        nodes: @mutable [|waves|::ProofDagNode],
+        comp_offsets: @mutable [u32],
+        wave_offsets: @mutable [u32],
+        schedule: @mutable [u32]
+    ) -> u8
+        requires count > 0u64 && count <= |ir|::MAX_LOWERED_MACHINES &&
+        blocks <= |ir|::MAX_LOWERED_BLOCKS &&
+        blocks <= s_blocks.length &&
+        blocks <= s_reachable.length &&
+        blocks <= s_incoming.length &&
+        blocks <= s_queued.length &&
+        blocks <= s_worklist.length
+            && count < dep_offsets.length
+            && count < comp_offsets.length
+            && count < wave_offsets.length
+            && count <= nodes.length
+            && count <= schedule.length
+            && edge_count <= sources.length
+            && edge_count <= targets.length
+            && edge_count <= dep_items.length {
+        let bucketed: |buckets|::BucketOutcome = |buckets|::bucket_edges_by_source(
+            @sources[0u64..edge_count],
+            @targets[0u64..edge_count],
+            @mutable dep_offsets[0u64..count + 1u64],
+            @mutable dep_items[0u64..edge_count]
+        );
+        transition bucketed.status != |buckets|::BUCKETS_OK {
+            true -> WAVE_NEED_FALLBACK,
+            false -> {
+                let plan: |waves|::ProofDagSchedule = |waves|::schedule_proof_dag(
+                    @dep_offsets[0u64..count + 1u64],
+                    @dep_items[0u64..edge_count],
+                    @mutable nodes[0u64..count],
+                    @mutable comp_offsets[0u64..count + 1u64],
+                    @mutable wave_offsets[0u64..count + 1u64],
+                    @mutable schedule[0u64..count]
+                );
+                transition plan.status != |waves|::WAVES_OK {
+                    true -> WAVE_NEED_FALLBACK,
+                    false -> {
+                        transition !fill(program, graph, waits, 0u64, blocks, s_blocks, s_successors) {
+                            true -> WAVE_FAILED,
+                            false ->
+                                match run_waves(
                                         program,
                                         graph,
                                         count,
+                                        blocks,
                                         waits,
                                         s_blocks,
                                         s_successors,
@@ -403,33 +1179,15 @@ machine converge_in_waves(
                                         s_incoming,
                                         s_queued,
                                         s_worklist,
-                                        2u64 * count + 1u64
-                                    ),
-                                false -> {
-                                    transition !fill(program, graph, waits, 0u64, blocks, s_blocks, s_successors) {
-                                        true -> false,
-                                        false ->
-                                            run_waves(
-                                                program,
-                                                graph,
-                                                count,
-                                                blocks,
-                                                waits,
-                                                s_blocks,
-                                                s_successors,
-                                                s_reachable,
-                                                s_incoming,
-                                                s_queued,
-                                                s_worklist,
-                                                @comp_offsets[0u64..count + 1u64],
-                                                @wave_offsets[0u64..count + 1u64],
-                                                @schedule[0u64..count],
-                                                plan,
-                                                0u64
-                                            )
-                                    }
+                                        @comp_offsets[0u64..count + 1u64],
+                                        @wave_offsets[0u64..count + 1u64],
+                                        @schedule[0u64..count],
+                                        plan,
+                                        0u64
+                                    ) {
+                                    true -> WAVE_DONE,
+                                    false -> WAVE_FAILED
                                 }
-                            }
                         }
                     }
                 }

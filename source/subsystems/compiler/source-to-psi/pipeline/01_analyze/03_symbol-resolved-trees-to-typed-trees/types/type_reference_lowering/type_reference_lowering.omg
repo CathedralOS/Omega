@@ -36,9 +36,10 @@ public machine trl_resolve_arithmetic_result_carrier_into(
     constraint_nodes: @[|acs|::ArithmeticConstraintNode],
     root_type_node: u32,
     cast_policy: u32,
-    visited: @mutable [bool8]
+    visited: @mutable [|acs|::EpochSlot],
+    epoch_state: @mutable |acs|::EpochTable
 ) -> |acs|::ArithmeticCarrierResolution {
-    |acs|::resolve_arithmetic_result_carrier_into(type_nodes, constraint_nodes, root_type_node, cast_policy, visited)
+    |acs|::resolve_arithmetic_result_carrier_into(type_nodes, constraint_nodes, root_type_node, cast_policy, visited, epoch_state)
 }
 
 // 3. const_argument_normalization.omg

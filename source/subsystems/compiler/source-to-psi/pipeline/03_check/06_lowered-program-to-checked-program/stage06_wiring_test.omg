@@ -51,11 +51,18 @@ use {stage06_storage_reaching}/reaching.omg as s6_reach_entry;
 use {stage06_storage}/storage.omg as s6_storage;
 use {stage06_verdict_checks}/verdict_checks.omg as s6_vc_entry;
 use {stage06_verdict}/verdict.omg as s6_verdict;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Trap {}
 
 public trait Stage06WiringTests {
     machine run()
+        crashes? Trap;
+}
+
+public trait Stage06DynamicWaveTests {
+    machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -551,4 +558,129 @@ public machine test_boundary_termination_requires_caller_coverage()
     require_ok(|call_progress|::permits_requirement(@program, @program.types, 1, 1));
     program.types.boundary_count = 0;
     require_ok(!|call_progress|::permits_requirement(@program, @program.types, 1, 1));
+}
+
+// Verifies Tier 6A `ProofDagWaves` runs natively through demand-zeroed
+// `DynamicBuffer` storage for > 256 machines (512-machine chain + 3-node SCC).
+// Positive twin: leaf 511 preserves MUST_SUSPEND -> root 0 admitted.
+// Negative twin: leaf 511 loses MUST_SUSPEND -> propagates across all 512 waves and refuses root 0.
+public machine test_waiting_guarantees_dynamic_512_dag()
+    satisfies Stage06DynamicWaveTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    mutable graph: |s6_call_progress|::CallGraph;
+    mutable waits: |s6_waiting|::Waiting;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    run_512_case(@mutable program, @mutable graph, @mutable waits, @mutable verdict);
+
+    machine seed_512_chain(
+        program: @mutable |lpir|::LoweredProgram,
+        graph: @mutable |s6_call_progress|::CallGraph,
+        waits: @mutable |s6_waiting|::Waiting,
+        slot: u64,
+        total: u64
+    )
+        requires slot <= total && total <= 512u64
+        terminates by total - slot {
+        transition slot < total {
+            false -> {},
+            true -> {
+                program.machines[slot] = |lpir|::LoweredMachine {
+                    sym_id: (slot + 1u64) as u32,
+                    block_start: slot as u32,
+                    block_count: 1u32,
+                    entry_block: (slot + 1u64) as u32,
+                    ..
+                };
+                program.blocks[slot] = |lpir|::LoweredBlock { terminator_kind: |lpir|::TERM_RETURN, .. };
+                waits.required[slot] = 0u8;
+                waits.summaries[slot] = |s6_eff_op|::MUST_SUSPEND;
+                match slot + 1u64 < total {
+                    true -> |s6_call_progress|::record_block_call_edge(graph, slot, slot + 1u64),
+                    false -> {}
+                };
+                seed_512_chain(program, graph, waits, slot + 1u64, total)
+            }
+        }
+    }
+
+    machine run_512_case(
+        program: @mutable |lpir|::LoweredProgram,
+        graph: @mutable |s6_call_progress|::CallGraph,
+        waits: @mutable |s6_waiting|::Waiting,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        let total: u64 = 512u64;
+        program.machine_count = total as u32;
+        program.block_count = total as u32;
+        seed_512_chain(program, graph, waits, 0u64, total);
+        // Non-tail self-call at leaf 511 so its normal return preserves MUST_SUSPEND.
+        |s6_call_progress|::record_block_call_edge(graph, total - 1u64, total - 1u64);
+        waits.required[0u64] = |s6_eff_op|::MUST_SUSPEND;
+
+        // Positive twin: leaf 511 preserves MUST_SUSPEND -> entire 512-machine chain proves MUST_SUSPEND.
+        |cverdict|::init_checked_verdict_for_values(verdict, 0u64);
+        |s6_waiting|::check_dynamic(program, graph, total, waits, verdict);
+        require_ok(|cverdict|::is_ok(verdict) && waits.summaries[0u64] == |s6_eff_op|::MUST_SUSPEND);
+
+        // Negative twin: leaf 511 loses MUST_SUSPEND -> propagates through all 512 waves and refuses root 0.
+        waits.summaries[total - 1u64] = 0u8;
+        |cverdict|::init_checked_verdict_for_values(verdict, 0u64);
+        |s6_waiting|::check_dynamic(program, graph, total, waits, verdict);
+        require_ok(!|cverdict|::is_ok(verdict) && waits.summaries[0u64] == 0u8 && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_MUST_SUSPEND);
+    }
+}
+
+public machine test_waiting_guarantees_dynamic_512_with_scc()
+    satisfies Stage06DynamicWaveTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    mutable graph: |s6_call_progress|::CallGraph;
+    mutable waits: |s6_waiting|::Waiting;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    let total: u64 = 512u64;
+    program.machine_count = total as u32;
+    program.block_count = total as u32;
+    seed_scc_chain(@mutable program, @mutable graph, @mutable waits, 0u64, total);
+    // 3-node SCC (500 -> 501 -> 502 -> 500) exercises Tarjan SCC condensation inside `ProofDagWaves`.
+    |s6_call_progress|::record_block_call_edge(@mutable graph, 502u64, 500u64);
+    waits.required[0u64] = |s6_eff_op|::MUST_SUSPEND;
+    |cverdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
+    |s6_waiting|::check_dynamic(@program, @graph, total, @mutable waits, @mutable verdict);
+    require_ok(|cverdict|::is_ok(@verdict) && waits.summaries[0u64] == |s6_eff_op|::MUST_SUSPEND);
+
+    machine seed_scc_chain(
+        program: @mutable |lpir|::LoweredProgram,
+        graph: @mutable |s6_call_progress|::CallGraph,
+        waits: @mutable |s6_waiting|::Waiting,
+        slot: u64,
+        total: u64
+    )
+        requires slot <= total && total <= 512u64
+        terminates by total - slot {
+        transition slot < total {
+            false -> {},
+            true -> {
+                program.machines[slot] = |lpir|::LoweredMachine {
+                    sym_id: (slot + 1u64) as u32,
+                    block_start: slot as u32,
+                    block_count: 1u32,
+                    entry_block: (slot + 1u64) as u32,
+                    ..
+                };
+                program.blocks[slot] = |lpir|::LoweredBlock { terminator_kind: |lpir|::TERM_RETURN, .. };
+                waits.required[slot] = 0u8;
+                waits.summaries[slot] = |s6_eff_op|::MUST_SUSPEND;
+                match slot + 1u64 < total {
+                    true -> |s6_call_progress|::record_block_call_edge(graph, slot, slot + 1u64),
+                    false -> {}
+                };
+                seed_scc_chain(program, graph, waits, slot + 1u64, total)
+            }
+        }
+    }
 }

@@ -79,7 +79,9 @@ public data StreamingScratchArenaCreateOutcome {
     case Failed;
 }
 
-public machine streaming_scratch_arena_create() -> StreamingScratchArenaCreateOutcome reaches |vm|::OsPageMemory {
+public machine streaming_scratch_arena_create(
+) -> StreamingScratchArenaCreateOutcome
+    reaches |vm|::OsPageMemory {
     transition |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> StreamingScratchArenaCreateOutcome::Failed,
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
@@ -111,8 +113,20 @@ public machine streaming_scratch_arena_create() -> StreamingScratchArenaCreateOu
     }
 }
 
-public machine streaming_scratch_arena_release(arena: StreamingScratchArena) reaches |vm|::OsPageMemory {
-    let { root_syms as _, manifest as _, checkpoint as _, metrics as _, resolved, typed, prepared, lowering as _ } = move arena;
+public machine streaming_scratch_arena_release(
+    arena: StreamingScratchArena
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        root_syms as _,
+        manifest as _,
+        checkpoint as _,
+        metrics as _,
+        resolved,
+        typed,
+        prepared,
+        lowering as _
+    } = move arena;
     |pside|::prepared_syntax_side_table_release(move prepared);
     |tside|::typed_syntax_side_table_release(move typed);
     |rside|::resolved_syntax_side_table_release(move resolved);
@@ -179,20 +193,18 @@ machine reset_body_scratch(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires index <= limit
-        terminates by limit - index {
-        transition index < limit && index < resolved.symbol_parent.length && index < typed.sym_types.length && index < prepared.sym_flags.length {
+        requires index <= limit {
+        transition index < limit {
             false -> {},
             true -> {
-                |rside|::symbol_parent_set(resolved, index, 0u32);
-                |rside|::symbol_kind_set(resolved, index, 0u8);
-                |rside|::symbol_name_set(resolved, index, 0u32);
-                |rside|::symbol_decl_index_set(resolved, index, 0u32);
-                |tside|::sym_types_set(typed, index, 0u32);
-                |pside|::sym_flags_set(prepared, index, 0u8);
-                |pside|::sym_param_count_set(prepared, index, 0u32);
-                |pside|::bodies_set(prepared, index, |pside|::BodyDemand::Unselected);
-                clear_symbol_slots(index + 1u64, limit, resolved, typed, prepared)
+                |tside|::clear_u32_range(|rside|::symbol_parent_mut_slice(resolved), index, limit);
+                |tside|::clear_u8_range(|rside|::symbol_kind_mut_slice(resolved), index, limit);
+                |tside|::clear_u32_range(|rside|::symbol_name_mut_slice(resolved), index, limit);
+                |tside|::clear_u32_range(|rside|::symbol_decl_index_mut_slice(resolved), index, limit);
+                |tside|::clear_u32_range(|tside|::sym_types_mut_slice(typed), index, limit);
+                |pside|::clear_u8_range(|pside|::sym_flags_mut_slice(prepared), index, limit);
+                |tside|::clear_u32_range(|pside|::sym_param_count_mut_slice(prepared), index, limit);
+                |pside|::clear_bodies_range(|pside|::bodies_mut_slice(prepared), index, limit);
             }
         }
     }

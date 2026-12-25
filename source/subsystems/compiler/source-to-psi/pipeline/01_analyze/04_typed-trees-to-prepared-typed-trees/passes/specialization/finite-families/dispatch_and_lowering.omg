@@ -507,11 +507,26 @@ machine clear_identity_slots(
 )
     requires position <= slots.length
     terminates by slots.length - position {
-    transition position < slots.length {
-        false -> {},
+    transition slots.length >= 8u64 && position <= slots.length - 8u64 {
         true -> {
             slots[position] = 0u32;
-            clear_identity_slots(slots, position + 1u64)
+            slots[position + 1u64] = 0u32;
+            slots[position + 2u64] = 0u32;
+            slots[position + 3u64] = 0u32;
+            slots[position + 4u64] = 0u32;
+            slots[position + 5u64] = 0u32;
+            slots[position + 6u64] = 0u32;
+            slots[position + 7u64] = 0u32;
+            clear_identity_slots(slots, position + 8u64)
+        },
+        false -> {
+            transition position < slots.length {
+                true -> {
+                    slots[position] = 0u32;
+                    clear_identity_slots(slots, position + 1u64)
+                },
+                false -> {}
+            }
         }
     }
 }

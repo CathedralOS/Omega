@@ -1832,23 +1832,21 @@ machine clear_expression_tail_in_page(
     from: u64,
     to: u64
 )
-    requires from <= to && to <= |tside|::MAX_EXPR_TYPES
-    terminates by to - from {
+    requires from <= to && to <= |tside|::MAX_EXPR_TYPES {
     transition from < to {
+        false -> {},
         true -> {
-            page.expr_types[from] = 0u32;
-            page.member_fields[from] = 0u32;
-            page.initializer_fields[from] = 0u32;
-            page.call_targets[from] = 0u32;
-            page.selection_ids[from] = 0u32;
-            page.inferred_calls[from] = 0u32;
-            page.default_trait_applications[from] = 0u32;
-            page.membership_domains[from] = 0u32;
-            page.expr_meaning_kinds[from] = 0u8;
-            page.expr_result_routes[from] = 0u8;
-            clear_expression_tail_in_page(page, from + 1u64, to)
-        },
-        false -> {}
+            |tside|::clear_u32_range(@mutable page.expr_types[..], from, to);
+            |tside|::clear_u32_range(@mutable page.member_fields[..], from, to);
+            |tside|::clear_u32_range(@mutable page.initializer_fields[..], from, to);
+            |tside|::clear_u32_range(@mutable page.call_targets[..], from, to);
+            |tside|::clear_u32_range(@mutable page.selection_ids[..], from, to);
+            |tside|::clear_u32_range(@mutable page.inferred_calls[..], from, to);
+            |tside|::clear_u32_range(@mutable page.default_trait_applications[..], from, to);
+            |tside|::clear_u32_range(@mutable page.membership_domains[..], from, to);
+            |tside|::clear_u8_range(@mutable page.expr_meaning_kinds[..], from, to);
+            |tside|::clear_u8_range(@mutable page.expr_result_routes[..], from, to);
+        }
     }
 }
 
@@ -1857,15 +1855,8 @@ machine clear_expression_tail_in_typed(
     from: u64,
     to: u64
 )
-    requires from <= to && to <= |tside|::MAX_EXPR_TYPES
-    terminates by to - from {
-    transition from < to {
-        true -> {
-            |tside|::clear_expression(typed, from);
-            clear_expression_tail_in_typed(typed, from + 1u64, to)
-        },
-        false -> {}
-    }
+    requires from <= to && to <= |tside|::MAX_EXPR_TYPES {
+    |tside|::clear_expression_range(typed, from, to);
 }
 
 public machine save_page(
@@ -2287,6 +2278,19 @@ machine clear_rows(
         transition {
             count == 0 -> true,
             count > indices.length || count > values.length -> false,
+            count >= 4u64 -> {
+                let empty_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
+                let empty_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
+                indices[count - 1u64] = empty_span;
+                indices[count - 2u64] = empty_span;
+                indices[count - 3u64] = empty_span;
+                indices[count - 4u64] = empty_span;
+                values[count - 1u64] = empty_handle;
+                values[count - 2u64] = empty_handle;
+                values[count - 3u64] = empty_handle;
+                values[count - 4u64] = empty_handle;
+                clear_facts(indices, values, count - 4u64)
+            },
             _ -> {
                 indices[count - 1] = |rel|::PageHandleSpan { .. };
                 values[count - 1] = |rel|::PageHandle { .. };

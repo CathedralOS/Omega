@@ -151,15 +151,8 @@ machine clear_u8_prefix(
     index: u64,
     limit: u64
 )
-    requires index <= limit && limit <= values.length
-    terminates by limit - index {
-    transition index < limit {
-        true -> {
-            values[index] = 0u8;
-            clear_u8_prefix(values, index + 1u64, limit)
-        },
-        false -> {}
-    }
+    requires index <= limit && limit <= values.length {
+    |typed|::clear_u8_range(values, index, limit);
 }
 
 machine clear_handle_spans(
@@ -169,12 +162,24 @@ machine clear_handle_spans(
 )
     requires index <= limit && limit <= values.length
     terminates by limit - index {
-    transition index < limit {
+    transition limit >= 4u64 && index <= limit - 4u64 {
         true -> {
-            values[index] = |rel|::PageHandleSpan { .. };
-            clear_handle_spans(values, index + 1u64, limit)
+            let empty: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
+            values[index] = empty;
+            values[index + 1u64] = empty;
+            values[index + 2u64] = empty;
+            values[index + 3u64] = empty;
+            clear_handle_spans(values, index + 4u64, limit)
         },
-        false -> {}
+        false -> {
+            transition index < limit {
+                true -> {
+                    values[index] = |rel|::PageHandleSpan { .. };
+                    clear_handle_spans(values, index + 1u64, limit)
+                },
+                false -> {}
+            }
+        }
     }
 }
 
@@ -185,12 +190,24 @@ machine clear_handles(
 )
     requires index <= limit && limit <= values.length
     terminates by limit - index {
-    transition index < limit {
+    transition limit >= 4u64 && index <= limit - 4u64 {
         true -> {
-            values[index] = |rel|::PageHandle { .. };
-            clear_handles(values, index + 1u64, limit)
+            let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
+            values[index] = empty;
+            values[index + 1u64] = empty;
+            values[index + 2u64] = empty;
+            values[index + 3u64] = empty;
+            clear_handles(values, index + 4u64, limit)
         },
-        false -> {}
+        false -> {
+            transition index < limit {
+                true -> {
+                    values[index] = |rel|::PageHandle { .. };
+                    clear_handles(values, index + 1u64, limit)
+                },
+                false -> {}
+            }
+        }
     }
 }
 
@@ -419,7 +436,10 @@ machine bind_in(
                         row.root_index >= root_syms.length -> missing,
                         !index_helpers(source, roots, row.root_index, @mutable root_syms[..], table, 0) -> missing,
                         _ -> {
-                            root_syms[row.root_index] = row.machine;
+                            root_syms[row.root_index] = row.
+
+                            machine;
+
                             forwarding_body(source, roots, row, root_syms, next, scope, vocabulary_id, table, typed)
                         }
                     }

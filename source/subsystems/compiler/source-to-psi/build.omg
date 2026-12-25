@@ -71,7 +71,11 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "compiler_source_to_psi" };
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vmem|::OsPageMemory>(builder)];
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/statements/statements_and_transitions" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/statements/statements_and_transitions" }),
+        @vm_reach[..]
+    );
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
     _ = Build::dependency(
         builder,
@@ -102,7 +106,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/compile_product/entries/entry_targets_and_contracts" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "representations/symbol-resolved-trees/symbol-table" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/symbol-resolved-trees/source_inputs" }));
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/type_records/type_system_indices" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "representations/typed-trees/type_records/type_system_indices" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/storage/region_scopes_and_projection" }));
     _ = Build::dependency(
         builder,
@@ -117,38 +125,114 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/complexity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/rewrite_analysis" }));
     _ = builder.tests.group::<|rewrite_tests|::AnalysisTests::run, |rewrite_tests|::with_workspace>();
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/expressions" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/expressions" }),
+        @vm_reach[..]
+    );
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/types" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/file_qualifiers" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "representations/syntax-trees/names/display_and_root_bindings" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/file_qualifiers" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "representations/syntax-trees/names/display_and_root_bindings" }),
+        @vm_reach[..]
+    );
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "representations/syntax-trees" }), @vm_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/assembly" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/dispatch" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/domain_propositions_and_namespaces" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/parameters" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/dispatch" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/domain_propositions_and_namespaces" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/parameters" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path {
             location: "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/specialization/const_value_substitution"
         })
     );
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/types" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/types" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/bitmask_index" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/simd_masks" }));
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/patterns/destructuring_and_local_data" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/nested_data_and_bodies" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/patterns/destructuring_and_local_data" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/nested_data_and_bodies" }),
+        @vm_reach[..]
+    );
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/patterns" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts/signature_clauses_and_facts" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" }), @vm_reach[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts/signature_clauses_and_facts" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi/build/custody" }));
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/bignum" }));

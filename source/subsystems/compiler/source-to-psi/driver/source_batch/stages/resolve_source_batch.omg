@@ -26,6 +26,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {symbol_table}/boundary_primitives.omg as primitives;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {syntax_trees_to_symbol_resolved_trees}/lookup/spelled_integers.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine resolve_parsed_file(
@@ -44,8 +45,7 @@ public machine resolve_parsed_file(
             mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms[..], PageOrigin::User, false, resolved);
             transition |stage02_resolve|::work_stack_create() {
-                |stage02_resolve|::WorkStackCreateOutcome::Failed ->
-                    |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                |stage02_resolve|::WorkStackCreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                 |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
                     mutable work_stack: |stage02_resolve|::WorkStack = move created_work_stack;
                     resolve_roots_with_stack(
@@ -87,8 +87,7 @@ public machine resolve_file_headers(
         true -> {
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, false, resolved);
             transition |stage02_resolve|::work_stack_create() {
-                |stage02_resolve|::WorkStackCreateOutcome::Failed ->
-                    |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                |stage02_resolve|::WorkStackCreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                 |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
                     mutable work_stack: |stage02_resolve|::WorkStack = move created_work_stack;
                     resolve_roots_with_stack(
@@ -537,7 +536,10 @@ machine predicate_carrier(
         remaining == 0 || remaining > domains.length || slot >= |rside|::MAX_SYMBOLS -> false,
         _ -> {
             let domain: |rside|::MembershipDomain = domains[remaining - 1];
-            transition domain.has_predicate && domain.owner_name == |rside|::symbol_name_get(resolved, slot) && domain.owner_scope == |rside|::symbol_parent_get(resolved, slot) {
+            transition domain.has_predicate && domain.owner_name == |rside|::symbol_name_get(resolved, slot) && domain.owner_scope == |rside|::symbol_parent_get(
+                    resolved,
+                    slot
+                ) {
                 true -> true,
                 false -> predicate_carrier(resolved, symbol, remaining - 1)
             }
@@ -560,8 +562,7 @@ machine resolve_roots(
 )
     requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length {
     transition |stage02_resolve|::work_stack_create() {
-        |stage02_resolve|::WorkStackCreateOutcome::Failed ->
-            |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+        |stage02_resolve|::WorkStackCreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
         |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
             mutable work_stack: |stage02_resolve|::WorkStack = move created_work_stack;
             resolve_roots_with_stack(
@@ -969,7 +970,17 @@ public machine resolve_with_entry(
                 |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
                     mutable scratch: |syntax|::ParsedText = move created_scratch;
-                    let result: ModuleResult = resolve_with_entry_scratch(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, @mutable scratch);
+                    let result: ModuleResult = resolve_with_entry_scratch(
+                        entry,
+                        entry_id,
+                        roots,
+                        bytes,
+                        additional,
+                        entry_binding,
+                        bindings,
+                        resolved,
+                        @mutable scratch
+                    );
                     |syntax|::parsed_text_release(move scratch);
                     result
                 }
@@ -1230,7 +1241,13 @@ machine load_syntax_rows(
             _ = |slice|::copy_range::<u32>(@binding.static_syms[..], |rside|::static_syms_mut_slice(resolved), 0, 0, binding.static_syms.length);
             _ = |slice|::copy_range::<u32>(@binding.type_syms[..], |rside|::type_syms_mut_slice(resolved), 0, 0, binding.type_syms.length);
             _ = |slice|::copy_range::<u32>(@binding.local_syms[..], |rside|::local_syms_mut_slice(resolved), 0, 0, binding.local_syms.length);
-            _ = |slice|::copy_range::<u32>(@binding.scalar_guarantee_owner[..], |rside|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, binding.scalar_guarantee_owner.length);
+            _ = |slice|::copy_range::<u32>(
+                @binding.scalar_guarantee_owner[..],
+                |rside|::scalar_guarantee_owner_mut_slice(resolved),
+                0,
+                0,
+                binding.scalar_guarantee_owner.length
+            );
             _ = |slice|::copy_range::<u32>(@binding.fact_syms[..], |rside|::fact_syms_mut_slice(resolved), 0, 0, binding.fact_syms.length);
         }
     };
@@ -1246,8 +1263,13 @@ machine save_syntax_rows(
     let copied: bool8 = match resolved.syntax_extent {
         |rside|::SyntaxExtent::Unknown -> false,
         |rside|::SyntaxExtent::Rows { rows } ->
-            clear_saved_rows(binding) && |slice|::copy_range::<u32>(|rside|::static_syms_slice(resolved), @mutable binding.static_syms[..], 0, 0, rows.static_arguments)
-                && |slice|::copy_range::<u32>(|rside|::type_syms_slice(resolved), @mutable binding.type_syms[..], 0, 0, rows.type_references) && |slice|::copy_range::<u32>(
+            clear_saved_rows(binding) && |slice|::copy_range::<u32>(
+                |rside|::static_syms_slice(resolved),
+                @mutable binding.static_syms[..],
+                0,
+                0,
+                rows.static_arguments
+            ) && |slice|::copy_range::<u32>(|rside|::type_syms_slice(resolved), @mutable binding.type_syms[..], 0, 0, rows.type_references) && |slice|::copy_range::<u32>(
                 |rside|::local_syms_slice(resolved),
                 @mutable binding.local_syms[..],
                 0,
@@ -1446,7 +1468,21 @@ public machine resolve_imported_with_entry(
         |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
             mutable scratch: |syntax|::ParsedText = move created_scratch;
-            let result: ModuleResult = resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, false, "", @mutable scratch);
+            let result: ModuleResult = resolve_imports(
+                entry,
+                entry_file,
+                roots,
+                bytes,
+                additional,
+                selection,
+                imports,
+                entry_binding,
+                bindings,
+                resolved,
+                false,
+                "",
+                @mutable scratch
+            );
             |syntax|::parsed_text_release(move scratch);
             result
         }
@@ -1473,7 +1509,21 @@ public machine resolve_imported_headers(
         |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
             mutable scratch: |syntax|::ParsedText = move created_scratch;
-            let result: ModuleResult = resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, true, "", @mutable scratch);
+            let result: ModuleResult = resolve_imports(
+                entry,
+                entry_file,
+                roots,
+                bytes,
+                additional,
+                selection,
+                imports,
+                entry_binding,
+                bindings,
+                resolved,
+                true,
+                "",
+                @mutable scratch
+            );
             |syntax|::parsed_text_release(move scratch);
             result
         }
@@ -1504,7 +1554,21 @@ public machine resolve_imported_member_headers(
                 |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
                     mutable scratch: |syntax|::ParsedText = move created_scratch;
-                    let result: ModuleResult = resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, true, name, @mutable scratch);
+                    let result: ModuleResult = resolve_imports(
+                        entry,
+                        entry_file,
+                        roots,
+                        bytes,
+                        additional,
+                        selection,
+                        imports,
+                        entry_binding,
+                        bindings,
+                        resolved,
+                        true,
+                        name,
+                        @mutable scratch
+                    );
                     |syntax|::parsed_text_release(move scratch);
                     result
                 }
@@ -1760,10 +1824,24 @@ machine resolve_exact(
                         !|rside|::is_ok(resolved) -> ModuleResult::Capacity,
                         _ -> ModuleResult::Complete
                     },
-                false -> match imports.length <= resolved.file_aliases.length {
-                    true -> configure_indexed_batch(entry, entry_file, roots, bytes, additional, @selection, imports, bindings, resolved, scratch, product_entry),
-                    false -> ModuleResult::Capacity
-                }
+                false ->
+                    match imports.length <= resolved.file_aliases.length {
+                        true ->
+                            configure_indexed_batch(
+                                entry,
+                                entry_file,
+                                roots,
+                                bytes,
+                                additional,
+                                @selection,
+                                imports,
+                                bindings,
+                                resolved,
+                                scratch,
+                                product_entry
+                            ),
+                        false -> ModuleResult::Capacity
+                    }
             };
             transition configured in ModuleResult::Complete {
                 false -> configured,
@@ -1869,19 +1947,20 @@ machine resolve_exact(
                             true -> ModuleResult::InvalidPage { index: 0 },
                             false ->
                                 match imports.length <= resolved.file_aliases.length {
-                                    true -> register_all(
-                                        entry,
-                                        entry_file,
-                                        roots,
-                                        bytes,
-                                        additional,
-                                        imports,
-                                        @page_slots[..page_capacity],
-                                        @bindings[..],
-                                        resolved,
-                                        scratch,
-                                        product_entry
-                                    ),
+                                    true ->
+                                        register_all(
+                                            entry,
+                                            entry_file,
+                                            roots,
+                                            bytes,
+                                            additional,
+                                            imports,
+                                            @page_slots[..page_capacity],
+                                            @bindings[..],
+                                            resolved,
+                                            scratch,
+                                            product_entry
+                                        ),
                                     false -> ModuleResult::Capacity
                                 }
                         }
@@ -1985,9 +2064,17 @@ machine resolve_exact(
                         // assembly/toolchain.rs::append_build_prelude selects by
                         // dependency scope, including files reached through imports.
                         |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IN_BUILD_SCOPE, (owner - 1) as u64);
-                        |rside|::module_in_build_scope_set(resolved, (owner - 1) as u64, |packed|::source_file(pages, index).dependency_scope == |provenance|::DEP_SCOPE_BUILD);
+                        |rside|::module_in_build_scope_set(
+                            resolved,
+                            (owner - 1) as u64,
+                            |packed|::source_file(pages, index).dependency_scope == |provenance|::DEP_SCOPE_BUILD
+                        );
                         |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IS_TOOLCHAIN, (owner - 1) as u64);
-                        |rside|::module_is_toolchain_set(resolved, (owner - 1) as u64, |custody|::source_origin_is_toolchain(|packed|::source_file(pages, index).origin));
+                        |rside|::module_is_toolchain_set(
+                            resolved,
+                            (owner - 1) as u64,
+                            |custody|::source_origin_is_toolchain(|packed|::source_file(pages, index).origin)
+                        );
                         |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IS_FOUNDATION, (owner - 1) as u64);
                         |rside|::module_is_foundation_set(resolved, (owner - 1) as u64, |foundation|::is_foundation(bytes, |packed|::source_file(pages, index)));
                         match |foundation|::is_assembly_model(bytes, |packed|::source_file(pages, index)) {
@@ -1999,7 +2086,11 @@ machine resolve_exact(
                             false -> {}
                         };
                         |rside|::mark_cold(resolved, |rside|::COLD_MODULE_INTRINSIC_FILE, (owner - 1) as u64);
-                        |rside|::module_intrinsic_file_set(resolved, (owner - 1) as u64, |foundation|::intrinsic_file(bytes, |packed|::source_file(pages, index)));
+                        |rside|::module_intrinsic_file_set(
+                            resolved,
+                            (owner - 1) as u64,
+                            |foundation|::intrinsic_file(bytes, |packed|::source_file(pages, index))
+                        );
                     },
                     false -> {}
                 };
@@ -2446,21 +2537,25 @@ machine resolve_exact(
                                 transition back && (rooted || !access.visible || !access.same_instance || importer.resolution_stratum != |custody|::STRATUM_BASE) {
                                     true -> ModuleResult::InvalidPage { index: at },
                                     false -> {
-                                        |rside|::file_aliases_set(resolved, entry_index, |rside|::FileAlias {
-                                            importer: row.importer_source_id,
-                                            import_ordinal: row.import_ordinal,
-                                            generation: match at < bindings.length {
-                                                true -> restored.roots.tables.text.sources[0].generation,
-                                                false -> roots.tables.text.sources[0].generation
-                                            },
-                                            name: name,
-                                            scope: match {
-                                                !access.visible -> |rside|::SYMBOL_NONE,
-                                                target < bindings.length -> bindings[target].module_scope,
-                                                _ -> |rside|::ROOT_SYMBOL
-                                            },
-                                            same_instance: access.same_instance && !anonymous_dependency
-                                        });
+                                        |rside|::file_aliases_set(
+                                            resolved,
+                                            entry_index,
+                                            |rside|::FileAlias {
+                                                importer: row.importer_source_id,
+                                                import_ordinal: row.import_ordinal,
+                                                generation: match at < bindings.length {
+                                                    true -> restored.roots.tables.text.sources[0].generation,
+                                                    false -> roots.tables.text.sources[0].generation
+                                                },
+                                                name: name,
+                                                scope: match {
+                                                    !access.visible -> |rside|::SYMBOL_NONE,
+                                                    target < bindings.length -> bindings[target].module_scope,
+                                                    _ -> |rside|::ROOT_SYMBOL
+                                                },
+                                                same_instance: access.same_instance && !anonymous_dependency
+                                            }
+                                        );
                                         resolved.file_alias_count = entry_index + 1;
                                         transition imports.length <= resolved.file_aliases.length {
                                             false -> ModuleResult::InvalidPage { index: at },
@@ -2774,16 +2869,7 @@ public machine bind_all_parsed_imports_from_entry(
                 transition start <= end && end <= bytes.length && byte_length == end - start && |packed|::read(additional, page_index, scratch) {
                     false -> ImportBindResult::Unmatched { import_ordinal: 0 },
                     true -> {
-                        let next: ImportBindResult = bind_page_imports(
-                            @bytes[start..end],
-                            page_file,
-                            @scratch.roots,
-                            bytes,
-                            additional,
-                            imports,
-                            0,
-                            written
-                        );
+                        let next: ImportBindResult = bind_page_imports(@bytes[start..end], page_file, @scratch.roots, bytes, additional, imports, 0, written);
                         transition next {
                             ImportBindResult::Complete { count } -> {
                                 transition count <= imports.length {
@@ -3161,27 +3247,37 @@ machine restore_occurrences(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     index: u64
 )
-    requires index <= binding.occurrence_count
-    terminates by binding.occurrence_count - index {
+    requires index <= binding.occurrence_count {
     let start: u64 = binding.occurrence_start;
+    let count: u64 = binding.occurrence_count;
     transition {
-        start > resolved.occurrence_count || binding.occurrence_count > resolved.occurrence_count - start || resolved.occurrence_count > |rside|::RETAINED_EXPRESSIONS || binding.occurrence_count > |rside|::MAX_EXPR_SYMS ->
+        start > resolved.occurrence_count || count > resolved.occurrence_count - start || resolved.occurrence_count > |rside|::RETAINED_EXPRESSIONS || count > |rside|::MAX_EXPR_SYMS ->
             |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-        index == binding.occurrence_count -> {},
+        index == count -> {},
         _ -> {
-            let slot: u64 = start + index;
-            match slot < resolved.occurrence_symbols.length && slot < resolved.occurrence_owners.length && slot < resolved.occurrence_routes.length {
-                true -> {
-                    let occ_sym: u32 = |rside|::resolved_syntax_side_table_occurrence_symbols(resolved)[slot];
-                    let occ_owner: u32 = |rside|::resolved_syntax_side_table_occurrence_owners(resolved)[slot];
-                    let occ_route: |rside|::CallRoute = |rside|::resolved_syntax_side_table_occurrence_routes(resolved)[slot];
-                    |rside|::expr_syms_set(resolved, index, occ_sym);
-                    |rside|::result_owner_set(resolved, index, occ_owner);
-                    |rside|::call_routes_set(resolved, index, occ_route);
-                },
-                false -> {}
-            };
-            restore_occurrences(binding, resolved, index + 1)
+            let copy_len: u64 = count - index;
+            let src_start: u64 = start + index;
+            _ = |slice|::copy_range::<u32>(
+                |dyn|::as_slice::<u32>(@resolved.occurrence_symbols),
+                |dyn|::as_mut_slice::<u32>(@mutable resolved.expr_syms),
+                src_start,
+                index,
+                copy_len
+            );
+            _ = |slice|::copy_range::<u32>(
+                |dyn|::as_slice::<u32>(@resolved.occurrence_owners),
+                |dyn|::as_mut_slice::<u32>(@mutable resolved.result_owner),
+                src_start,
+                index,
+                copy_len
+            );
+            _ = |slice|::copy_range::<|rside|::CallRoute>(
+                |dyn|::as_slice::<|rside|::CallRoute>(@resolved.occurrence_routes),
+                |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable resolved.call_routes),
+                src_start,
+                index,
+                copy_len
+            );
         }
     }
 }
@@ -3191,17 +3287,37 @@ machine retain_occurrences(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     index: u64
 )
-    requires index <= binding.occurrence_count
-    terminates by binding.occurrence_count - index {
+    requires index <= binding.occurrence_count {
     let start: u64 = binding.occurrence_start;
+    let count: u64 = binding.occurrence_count;
     transition {
-        start > resolved.occurrence_count || binding.occurrence_count > resolved.occurrence_count - start || resolved.occurrence_count > |rside|::RETAINED_EXPRESSIONS || binding.occurrence_count > |rside|::MAX_EXPR_SYMS ->
+        start > resolved.occurrence_count || count > resolved.occurrence_count - start || resolved.occurrence_count > |rside|::RETAINED_EXPRESSIONS || count > |rside|::MAX_EXPR_SYMS ->
             |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-        index == binding.occurrence_count -> {},
+        index == count -> {},
         _ -> {
-            let slot: u64 = start + index;
-            |rside|::resolved_syntax_side_table_set_occurrence(resolved, slot, |rside|::expr_syms_get(resolved, index), |rside|::result_owner_get(resolved, index), |rside|::call_routes_get(resolved, index));
-            retain_occurrences(binding, resolved, index + 1)
+            let copy_len: u64 = count - index;
+            let dst_start: u64 = start + index;
+            _ = |slice|::copy_range::<u32>(
+                |dyn|::as_slice::<u32>(@resolved.expr_syms),
+                |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_symbols),
+                index,
+                dst_start,
+                copy_len
+            );
+            _ = |slice|::copy_range::<u32>(
+                |dyn|::as_slice::<u32>(@resolved.result_owner),
+                |dyn|::as_mut_slice::<u32>(@mutable resolved.occurrence_owners),
+                index,
+                dst_start,
+                copy_len
+            );
+            _ = |slice|::copy_range::<|rside|::CallRoute>(
+                |dyn|::as_slice::<|rside|::CallRoute>(@resolved.call_routes),
+                |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable resolved.occurrence_routes),
+                index,
+                dst_start,
+                copy_len
+            );
         }
     }
 }
