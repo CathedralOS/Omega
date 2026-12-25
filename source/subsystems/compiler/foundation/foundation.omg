@@ -54,7 +54,11 @@ use optimization-selections/psi_selections.omg as osel;
 use semantic-records/proofs/float_meaning_clauses.omg as fmc;
 use semantic-records/proofs/proof_terms.omg as pterm;
 use semantic-records/proofs/propositions.omg as props;
-use semantic-records/scalars/expression_ops.omg as eops;
+use semantic-records/scalars/expression_ops/expression_ops.omg as eops;
+use semantic-records/scalars/expression_ops/scalar_ord.omg as expr_scalar_ord;
+use semantic-records/scalars/expression_ops/scalar_hash.omg as expr_scalar_hash;
+use semantic-records/scalars/expression_ops/integer_math.omg as expr_int_math;
+use semantic-records/scalars/expression_ops/arena_transforms.omg as expr_arena_tx;
 use semantic-records/scalars/scalar_terms.omg as sterms;
 use semantic-records/storage/content.omg as scont;
 use semantic-records/storage/value_ids.omg as vids;
@@ -1666,7 +1670,7 @@ public machine fe_scalar_term_cmp_into(
     steps: @mutable [|eops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> u8 {
-    |eops|::scalar_term_cmp_into(
+    |expr_scalar_ord|::scalar_term_cmp_into(
         left_nodes,
         left_projections,
         left_path_segments,
@@ -1702,7 +1706,7 @@ public machine fe_scalar_term_eq_into(
     steps: @mutable [|eops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> bool8 {
-    |eops|::scalar_term_eq_into(
+    |expr_scalar_ord|::scalar_term_eq_into(
         left_nodes,
         left_projections,
         left_path_segments,
@@ -1733,7 +1737,7 @@ public machine fe_scalar_term_hash_into_slice(
     hash_stack: @mutable [u16],
     overflowed: @mutable bool8
 ) -> u64 {
-    |eops|::scalar_term_hash_into_slice(seed, nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
+    |expr_scalar_hash|::scalar_term_hash_into_slice(seed, nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
 }
 
 public machine fe_scalar_term_hash_slice(
@@ -1747,7 +1751,7 @@ public machine fe_scalar_term_hash_slice(
     hash_stack: @mutable [u16],
     overflowed: @mutable bool8
 ) -> u64 {
-    |eops|::scalar_term_hash_slice(nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
+    |expr_scalar_hash|::scalar_term_hash_slice(nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
 }
 
 public machine fe_integer_math_cmp_into(
@@ -1770,7 +1774,7 @@ public machine fe_integer_math_cmp_into(
     scalar_steps: @mutable [|eops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> u8 {
-    |eops|::integer_math_cmp_into(
+    |expr_int_math|::integer_math_cmp_into(
         left_math_nodes,
         left_scalar_nodes,
         left_scalar_projections,
@@ -1812,7 +1816,7 @@ public machine fe_integer_math_eq_into(
     scalar_steps: @mutable [|eops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> bool8 {
-    |eops|::integer_math_eq_into(
+    |expr_int_math|::integer_math_eq_into(
         left_math_nodes,
         left_scalar_nodes,
         left_scalar_projections,
@@ -1848,7 +1852,7 @@ public machine fe_integer_math_hash_into_slice(
     scalar_hash_stack: @mutable [u16],
     overflowed: @mutable bool8
 ) -> u64 {
-    |eops|::integer_math_hash_into_slice(
+    |expr_int_math|::integer_math_hash_into_slice(
         seed,
         math_nodes,
         scalar_nodes,
@@ -1877,7 +1881,7 @@ public machine fe_integer_math_hash_slice(
     scalar_hash_stack: @mutable [u16],
     overflowed: @mutable bool8
 ) -> u64 {
-    |eops|::integer_math_hash_slice(
+    |expr_int_math|::integer_math_hash_slice(
         math_nodes,
         scalar_nodes,
         scalar_projections,
@@ -1914,7 +1918,7 @@ public machine fe_clone_or_substitute_scalar_arena_into(
     replace_value_id: u64,
     replacement_dest_node: u16
 ) -> u8 {
-    |eops|::clone_or_substitute_scalar_arena_into(
+    |expr_arena_tx|::clone_or_substitute_scalar_arena_into(
         src_nodes,
         src_projections,
         src_path_segments,
@@ -1957,7 +1961,7 @@ public machine fe_normalize_scalar_arena_into(
     steps: @mutable [|eops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> u64 {
-    |eops|::normalize_scalar_arena_into(
+    |expr_arena_tx|::normalize_scalar_arena_into(
         nodes,
         node_len,
         projections,

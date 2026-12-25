@@ -1,0 +1,400 @@
+// Deterministic FNV-1a 64-bit structural hashing for `ScalarTerm` arenas.
+// Mirrors `proposition/expression_ops/scalar_hash.rs`.
+
+use semantic-records/scalars/scalar_terms.omg;
+use semantic-records/scalars/expression_ops/expression_ops.omg as eops;
+
+public machine scalar_term_hash_into_slice(
+    seed: u64,
+    nodes: @[|scalar_terms|::FullScalarNode],
+    projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    hash_stack: @mutable [u16],
+    overflowed: @mutable bool8
+) -> u64 {
+    $overflowed = false;
+    match hash_stack.length == 0u64 {
+        true -> {
+            $overflowed = true;
+            seed
+        },
+        false -> {
+            hash_stack[0u64] = root;
+            loop_hash(seed, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, 1u64, step_budget)
+        }
+    }
+
+    machine loop_hash(
+        state: u64,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        arguments: @[u16],
+        limbs: @[u64],
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool8,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires stack_len <= hash_stack.length
+        terminates by remaining_steps {
+        match remaining_steps == 0u64 || stack_len == 0u64 {
+            true -> state,
+            false -> {
+                let top_index: u64 = stack_len - 1u64;
+                let node_idx: u64 = hash_stack[top_index] as u64;
+                match node_idx >= nodes.length {
+                    true ->
+                        loop_hash(
+                            |eops|::hash_mix_u8(state, 255u8),
+                            nodes,
+                            projections,
+                            path_segments,
+                            arguments,
+                            limbs,
+                            hash_stack,
+                            overflowed,
+                            top_index,
+                            remaining_steps - 1u64
+                        ),
+                    false ->
+                        hash_node(
+                            state,
+                            nodes,
+                            projections,
+                            path_segments,
+                            arguments,
+                            limbs,
+                            node_idx,
+                            hash_stack,
+                            overflowed,
+                            top_index,
+                            remaining_steps - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine hash_node(
+        state: u64,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        arguments: @[u16],
+        limbs: @[u64],
+        node_idx: u64,
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool8,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u64
+        requires node_idx < nodes.length && stack_len < hash_stack.length {
+        let kind: u8 = nodes[node_idx].kind;
+        let with_kind: u64 = |eops|::hash_mix_u8(state, kind);
+        match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
+            true ->
+                loop_hash(
+                    hash_leaf(with_kind, nodes, path_segments, limbs, node_idx, kind),
+                    nodes,
+                    projections,
+                    path_segments,
+                    arguments,
+                    limbs,
+                    hash_stack,
+                    overflowed,
+                    stack_len,
+                    next_steps
+                ),
+            false ->
+                match |scalar_terms|::full_scalar_is_unary_kind(kind) {
+                    true -> {
+                        let next_state: u64 = hash_unary_head(with_kind, nodes, node_idx, kind);
+                        let next_len: u64 = |eops|::push_hash_node_slice(hash_stack, overflowed, stack_len, nodes[node_idx].left_node);
+                        loop_hash(next_state, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, next_len, next_steps)
+                    },
+                    false ->
+                        match |scalar_terms|::full_scalar_is_binary_kind(kind) {
+                            true -> {
+                                let next_state: u64 = hash_binary_head(with_kind, nodes, node_idx, kind);
+                                let after_right: u64 = |eops|::push_hash_node_slice(hash_stack, overflowed, stack_len, nodes[node_idx].right_node);
+                                let after_left: u64 = |eops|::push_hash_node_slice(hash_stack, overflowed, after_right, nodes[node_idx].left_node);
+                                loop_hash(next_state, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, after_left, next_steps)
+                            },
+                            false ->
+                                hash_variadic(
+                                    with_kind,
+                                    nodes,
+                                    projections,
+                                    path_segments,
+                                    arguments,
+                                    limbs,
+                                    node_idx,
+                                    kind,
+                                    hash_stack,
+                                    overflowed,
+                                    stack_len,
+                                    next_steps
+                                )
+                        }
+                }
+        }
+    }
+
+    machine hash_leaf(
+        state: u64,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        limbs: @[u64],
+        node_idx: u64,
+        kind: u8
+    ) -> u64
+        requires node_idx < nodes.length {
+        match kind {
+            1u8 -> |eops|::hash_scalar_type(|eops|::hash_mix_u64(state, nodes[node_idx].identifier), nodes[node_idx].scalar_type),
+            3u8 -> |eops|::hash_mix_u64(|eops|::hash_mix_u8(state, nodes[node_idx].float_format), nodes[node_idx].float_bits),
+            4u8 -> |eops|::hash_scalar_type(|eops|::hash_mix_u64(state, nodes[node_idx].identifier), nodes[node_idx].scalar_type),
+            5u8 -> hash_versioned_path(state, nodes, path_segments, node_idx),
+            6u8 -> |eops|::hash_integer_type(hash_versioned_path(state, nodes, path_segments, node_idx), nodes[node_idx].primary_int_type),
+            7u8 -> |eops|::hash_mix_u8(hash_versioned_path(state, nodes, path_segments, node_idx), nodes[node_idx].float_format),
+            8u8 -> {
+                let after_path: u64 = |eops|::hash_path_slice_range_slice(
+                    |eops|::hash_mix_u64(state, nodes[node_idx].identifier),
+                    path_segments,
+                    nodes[node_idx].child_start as u64,
+                    nodes[node_idx].child_len as u64
+                );
+                |eops|::hash_integer_type(after_path, nodes[node_idx].primary_int_type)
+            },
+            9u8 ->
+                match nodes[node_idx].bool_value {
+                    true -> |eops|::hash_mix_u8(state, 1u8),
+                    false -> |eops|::hash_mix_u8(state, 0u8)
+                },
+            34u8 -> |eops|::hash_integer_val(|eops|::hash_integer_type(state, nodes[node_idx].primary_int_type), nodes[node_idx].integer_value),
+            41u8 ->
+                |eops|::hash_path_slice_range_slice(
+                    |eops|::hash_mix_u64(|eops|::hash_mix_u8(state, nodes[node_idx].byte_predicate), nodes[node_idx].identifier),
+                    path_segments,
+                    nodes[node_idx].child_start as u64,
+                    nodes[node_idx].child_len as u64
+                ),
+            42u8 -> {
+                let after_ty: u64 = |eops|::hash_integer_type(state, nodes[node_idx].primary_int_type);
+                let sign_byte: u8 = match nodes[node_idx].wide_is_negative {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                let mag: @[u64] = |scalar_terms|::wide_magnitude_slice(limbs, nodes[node_idx].child_start, nodes[node_idx].child_len);
+                hash_limbs(|eops|::hash_mix_u64(|eops|::hash_mix_u8(after_ty, sign_byte), mag.length), mag, mag.length)
+            },
+            _ -> state
+        }
+    }
+
+    machine hash_limbs(
+        state: u64,
+        limbs: @[u64],
+        remaining: u64
+    ) -> u64
+        requires remaining <= limbs.length
+        terminates by remaining {
+        transition {
+            remaining == 0u64 -> state,
+            _ -> hash_limbs(|eops|::hash_mix_u64(state, limbs[remaining - 1u64]), limbs, remaining - 1u64)
+        }
+    }
+
+    machine hash_versioned_path(
+        state: u64,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        node_idx: u64
+    ) -> u64
+        requires node_idx < nodes.length {
+        let after_root: u64 = |eops|::hash_mix_u64(|eops|::hash_mix_u8(state, nodes[node_idx].field_version), nodes[node_idx].identifier);
+        |eops|::hash_path_slice_range_slice(after_root, path_segments, nodes[node_idx].child_start as u64, nodes[node_idx].child_len as u64)
+    }
+
+    machine hash_unary_head(
+        state: u64,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        node_idx: u64,
+        kind: u8
+    ) -> u64
+        requires node_idx < nodes.length {
+        match kind {
+            10u8 -> state,
+            16u8 -> |eops|::hash_integer_type(state, nodes[node_idx].primary_int_type),
+            17u8 -> |eops|::hash_integer_type(|eops|::hash_integer_type(state, nodes[node_idx].primary_int_type), nodes[node_idx].secondary_int_type),
+            18u8 -> |eops|::hash_integer_type(|eops|::hash_integer_type(state, nodes[node_idx].primary_int_type), nodes[node_idx].secondary_int_type),
+            43u8 -> |eops|::hash_mix_u8(state, nodes[node_idx].float_format),
+            _ -> state
+        }
+    }
+
+    machine hash_binary_head(
+        state: u64,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        node_idx: u64,
+        kind: u8
+    ) -> u64
+        requires node_idx < nodes.length {
+        match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
+            true -> state,
+            false ->
+                match |scalar_terms|::full_scalar_is_shift_kind(kind) {
+                    true -> |eops|::hash_integer_type(|eops|::hash_integer_type(state, nodes[node_idx].primary_int_type), nodes[node_idx].secondary_int_type),
+                    false -> |eops|::hash_integer_type(state, nodes[node_idx].primary_int_type)
+                }
+        }
+    }
+
+    machine hash_variadic(
+        state: u64,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        arguments: @[u16],
+        limbs: @[u64],
+        node_idx: u64,
+        kind: u8,
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool8,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u64
+        requires node_idx < nodes.length && stack_len < hash_stack.length {
+        let start: u64 = nodes[node_idx].child_start as u64;
+        let count: u64 = nodes[node_idx].child_len as u64;
+        let header: u64 = |eops|::hash_scalar_type(
+            |eops|::hash_mix_u64(|eops|::hash_mix_u64(state, nodes[node_idx].identifier), count),
+            nodes[node_idx].scalar_type
+        );
+        match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
+            true -> {
+                let next_len: u64 = push_args_rev(arguments, start, count, hash_stack, overflowed, stack_len);
+                loop_hash(header, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, next_len, next_steps)
+            },
+            false -> {
+                let with_proj_tags: u64 = hash_proj_headers(header, projections, start, count);
+                let next_len: u64 = push_proj_indices_rev(projections, start, count, hash_stack, overflowed, stack_len);
+                loop_hash(with_proj_tags, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, next_len, next_steps)
+            }
+        }
+    }
+
+    machine push_args_rev(
+        arguments: @[u16],
+        start: u64,
+        remaining: u64,
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool8,
+        stack_len: u64
+    ) -> u64
+        requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
+        ensures result <= hash_stack.length
+        terminates by remaining {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let pos: u64 = start + offset;
+                match pos < arguments.length {
+                    false -> stack_len,
+                    true -> {
+                        let next_len: u64 = |eops|::push_hash_node_slice(hash_stack, overflowed, stack_len, arguments[pos]);
+                        push_args_rev(arguments, start, offset, hash_stack, overflowed, next_len)
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_proj_headers(
+        state: u64,
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        start: u64,
+        count: u64
+    ) -> u64 {
+        match start <= projections.length && count <= projections.length - start {
+            false -> state,
+            true -> scan_headers(state, projections, start, start + count)
+        }
+    }
+
+    machine scan_headers(
+        acc: u64,
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        position: u64,
+        end: u64
+    ) -> u64
+        requires position <= end && end <= projections.length
+        terminates by end - position {
+        match position < end {
+            false -> acc,
+            true -> {
+                let entry: |scalar_terms|::ScalarReadProjectionEntry = projections[position];
+                let with_rank: u64 = |eops|::hash_mix_u8(acc, |eops|::scalar_read_projection_rank(entry.kind));
+                let next_acc: u64 = match entry.kind == |scalar_terms|::PROJ_STATIC {
+                    true -> |eops|::hash_canonical_segment(with_rank, entry.static_segment),
+                    false -> with_rank
+                };
+                scan_headers(next_acc, projections, position + 1u64, end)
+            }
+        }
+    }
+
+    machine push_proj_indices_rev(
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        start: u64,
+        remaining: u64,
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool8,
+        stack_len: u64
+    ) -> u64
+        requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
+        ensures result <= hash_stack.length
+        terminates by remaining {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let pos: u64 = start + offset;
+                match pos < projections.length {
+                    false -> stack_len,
+                    true ->
+                        match projections[pos].kind == |scalar_terms|::PROJ_INDEX {
+                            true -> {
+                                let next_len: u64 = |eops|::push_hash_node_slice(hash_stack, overflowed, stack_len, projections[pos].index_node);
+                                push_proj_indices_rev(projections, start, offset, hash_stack, overflowed, next_len)
+                            },
+                            false -> push_proj_indices_rev(projections, start, offset, hash_stack, overflowed, stack_len)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_term_hash_slice(
+    nodes: @[|scalar_terms|::FullScalarNode],
+    projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    hash_stack: @mutable [u16],
+    overflowed: @mutable bool8
+) -> u64 {
+    scalar_term_hash_into_slice(|eops|::HASH_OFFSET_BASIS, nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
+}
+
+// ---------------------------------------------------------------------------
+// Iterative IntegerMathTerm eq / cmp / hash (`expression_ops.rs` 1:1)
+// ---------------------------------------------------------------------------
