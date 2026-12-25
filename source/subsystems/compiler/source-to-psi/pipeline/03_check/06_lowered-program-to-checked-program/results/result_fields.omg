@@ -1,12 +1,19 @@
 // Prove result equations over immutable inputs. Start with no
 // assumptions at the block boundary. Follow only definitions in this block,
 // stopping at an unmodelled effect instead of reusing a pre-write fact.
+use bounds/embed_equations.omg;
+use engine/check_workspace.omg as flow;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
+use {checked_program}/checked_program_verdict.omg as checks;
 
 public machine proves(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
     owner: u64,
     block: |ir|::LoweredBlock
 ) -> bool8 {
@@ -14,12 +21,16 @@ public machine proves(
         owner >= program.machines.length || owner >= program.result_binary.length -> false,
         !proves_embedding(program, facts, owner, block) -> false,
         program.result_binary[owner].left != 0 && !proves_binary(program, facts, program.machines[owner], block, program.result_binary[owner]) -> false,
-        _ -> proves_all_field_identities(program, facts, owner, block, 0u64)
+        _ -> proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, 0u64)
     }
 
     machine proves_all_field_identities(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local_slot: u64,
         owner: u64,
         block: |ir|::LoweredBlock,
         index: u64
@@ -28,9 +39,10 @@ public machine proves(
         terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
         transition {
             index >= program.result_field_identity_count || index >= program.result_field_identities.length -> true,
-            program.result_field_identities[index].owner != owner -> proves_all_field_identities(program, facts, owner, block, index + 1u64),
-            proves_one_field_identity(program, facts, owner, block, program.result_field_identities[index]) ->
-                proves_all_field_identities(program, facts, owner, block, index + 1u64),
+            program.result_field_identities[index].owner != owner ->
+                proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, index + 1u64),
+            proves_one_field_identity(program, facts, owner, block, program.result_field_identities[index]) || |embed_equations|::proves_result_field_identity(program, facts, verdict, workspace, machine_idx, block_local_slot, block.term_val_a, program.result_field_identities[index]) ->
+                proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, index + 1u64),
             _ -> false
         }
     }
