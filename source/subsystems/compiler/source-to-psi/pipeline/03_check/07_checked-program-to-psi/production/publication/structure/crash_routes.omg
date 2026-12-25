@@ -42,12 +42,22 @@ machine declared_crashes(
     machine_id: u64,
     index: u64,
     routes: DeclaredCrashes
-) -> DeclaredCrashes
-    requires index <= |lowered_ir|::MAX_CRASH_ROUTES
-    terminates by |lowered_ir|::MAX_CRASH_ROUTES - index {
-    transition index == 0u64 && machine_id > 0u64 && machine_id <= |lowered_ir|::MAX_LOWERED_MACHINES && |lowered_ir|::crash_route_index_ready(program, false) {
-        true -> walk_chain(program, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), routes, |lowered_ir|::MAX_CRASH_ROUTES),
-        false -> scan_linear(program, machine_id, index, routes)
+) -> DeclaredCrashes {
+    let route_limit: u64 = match program.crash_route_count <= program.crash_routes.length {
+        true -> program.crash_route_count,
+        false -> program.crash_routes.length
+    };
+    transition index == 0u64 && machine_id > 0u64 && machine_id <= program.machines.length && machine_id <= 4294967295u64 && |lowered_ir|::crash_route_index_ready(
+            program,
+            false
+        ) {
+        true -> walk_chain(program, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), routes, route_limit, route_limit),
+        false -> {
+            transition index > route_limit {
+                true -> DeclaredCrashes { invalid: true, .. },
+                false -> scan_linear(program, machine_id, index, route_limit, routes)
+            }
+        }
     }
 
     machine route_permitted(
@@ -89,12 +99,13 @@ machine declared_crashes(
         program: @|lowered_ir|::LoweredProgram,
         slot_one_based: u64,
         routes: DeclaredCrashes,
+        route_limit: u64,
         fuel: u64
     ) -> DeclaredCrashes
         terminates by fuel {
         transition {
             slot_one_based == 0u64 || routes.invalid -> routes,
-            fuel == 0u64 || slot_one_based > |lowered_ir|::MAX_CRASH_ROUTES -> DeclaredCrashes { invalid: true, .. },
+            fuel == 0u64 || slot_one_based > route_limit -> DeclaredCrashes { invalid: true, .. },
             _ -> {
                 let slot: u64 = slot_one_based - 1u64;
                 let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, slot);
@@ -103,7 +114,7 @@ machine declared_crashes(
                     true -> DeclaredCrashes { invalid: true, .. },
                     false -> {
                         let next_slot: u64 = |lowered_ir|::next_crash_route_for_machine(program, slot_one_based);
-                        walk_chain(program, next_slot, updated, fuel - 1u64)
+                        walk_chain(program, next_slot, updated, route_limit, fuel - 1u64)
                     }
                 }
             }
@@ -114,21 +125,22 @@ machine declared_crashes(
         program: @|lowered_ir|::LoweredProgram,
         machine_id: u64,
         index: u64,
+        route_limit: u64,
         routes: DeclaredCrashes
     ) -> DeclaredCrashes
-        requires index <= |lowered_ir|::MAX_CRASH_ROUTES
-        terminates by |lowered_ir|::MAX_CRASH_ROUTES - index {
+        requires index <= route_limit
+        terminates by route_limit - index {
         transition {
             index == program.crash_route_count || routes.invalid -> routes,
-            index >= |lowered_ir|::MAX_CRASH_ROUTES -> DeclaredCrashes { invalid: true, .. },
+            index >= route_limit -> DeclaredCrashes { invalid: true, .. },
             _ -> {
                 let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, index);
                 let updated: DeclaredCrashes = include_route(routes, route);
                 transition {
                     route.machine_id == 0 || route.machine_id > program.machine_count || !route_permitted(program, index, route) || updated.invalid ->
                         DeclaredCrashes { invalid: true, .. },
-                    route.machine_id as u64 != machine_id -> scan_linear(program, machine_id, index + 1, routes),
-                    _ -> scan_linear(program, machine_id, index + 1, updated)
+                    route.machine_id as u64 != machine_id -> scan_linear(program, machine_id, index + 1, route_limit, routes),
+                    _ -> scan_linear(program, machine_id, index + 1, route_limit, updated)
                 }
             }
         }

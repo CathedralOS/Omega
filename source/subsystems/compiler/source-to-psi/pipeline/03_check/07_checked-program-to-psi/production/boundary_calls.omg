@@ -361,7 +361,7 @@ machine owner_of(
     let primitive: bool8 = service != 0;
     let core_memory: bool8 = lookup_core_memory_execution(@resolved.primitives, row.symbol).found;
     transition {
-        id == 0 || id > resolved.symbol_kind.length || id > |types|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> 0,
+        id == 0 || id > resolved.symbol_kind.length || id >(resolved.symbol_count as u64) -> 0,
         row.receiver != 0 && (primitive || core_memory || applied || row.member_arguments != 0) -> 0,
         (primitive || core_memory) && |symbols|::symbol_kind_at(resolved, id - 1) != |symbols|::KIND_MACHINE -> 0,
         !primitive && !core_memory && |symbols|::symbol_kind_at(resolved, id - 1) != |symbols|::KIND_STATE -> 0,
@@ -523,7 +523,7 @@ public machine is_process_exit_call(
         false -> {
             let member: u32 = |types|::boundary_application_at(typed, application - 1).symbol;
             let slot: u64 = (member as u64) -| 1;
-            let owner: u32 = match member != 0 && slot < |types|::MAX_SYMBOLS {
+            let owner: u32 = match member != 0 {
                 true -> |types|::boundary_owner_at(typed, slot),
                 false -> 0
             };
@@ -568,10 +568,7 @@ public machine declare_process_exit(
             let order: u64 = input.boundary_param_order_count;
             let scalars: u64 = input.boundary_scalar_param_count;
             let structural: u64 = input.boundary_struct_param_count;
-            let may_block: bool8 = row.symbol > 0 && (row.symbol as u64) <= |types|::MAX_SYMBOLS && |semantics|::modality_is_possible(|types|::waiting_at(
-                typed,
-                (row.symbol - 1) as u64
-            ).block_modality);
+            let may_block: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).block_modality);
             let outcome: |calling|::BoundaryCallResultWire = |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. };
             transition {
                 owner == 0 || owner == resolved.selection_protocol || !|scalar|::same_type(carrier, |scalar|::signed_type(32u16)) -> 0,
@@ -663,7 +660,7 @@ public machine emit(
                 },
                 binding || selecting || grouping || recording -> |requests|::Request::Unsupported,
                 selected -> selection_request(resolved, typed, inst.selection, inst.arg_a, catalog, input),
-                catalog.collect_requests && row.symbol > 0 && (row.symbol as u64) <= |types|::MAX_SYMBOLS ->
+                catalog.collect_requests && row.symbol > 0 ->
                     |requests|::classify(resolved, typed, |types|::declaration_at(@program.types, (row.symbol - 1) as u64).request, row.symbol, signature),
                 catalog.collect_requests -> |requests|::Request::Unsupported,
                 _ -> |requests|::Request::Unsupported
@@ -709,10 +706,7 @@ public machine emit(
                 old == 0 && outcome.tag == |tags|::CALL_RESULT_SCALAR && |codec|::scalar_storage_type(input, result.scalar_type, false, 0) == 0 ->
                     |args|::Emitted { .. },
                 _ -> {
-                    let may_block: bool8 = row.symbol > 0 && (row.symbol as u64) <= |types|::MAX_SYMBOLS && |semantics|::modality_is_possible(|types|::waiting_at(
-                        typed,
-                        (row.symbol - 1) as u64
-                    ).block_modality);
+                    let may_block: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).block_modality);
                     let id: u64 = match old == 0 {
                         false -> old,
                         true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, rows.first_param, may_block, catalog, input)

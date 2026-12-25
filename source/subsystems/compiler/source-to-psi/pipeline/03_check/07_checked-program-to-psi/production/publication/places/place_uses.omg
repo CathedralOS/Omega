@@ -1,4 +1,5 @@
 use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/values/value_bindings.omg;
 use production/publication/structure/block_state.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -17,17 +18,18 @@ public machine writable_record_root(
     program: @|lowered_ir|::LoweredProgram,
     root: |lowered_ir|::LoweredInst,
     place: u64,
-    workspace: @|publisher|::CanonicalPsiPublishWorkspace
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> bool8 {
     let id: u64 = root.arg_a as u64;
     // Projection tracing can reach a load outside the current machine.
     // Its old place ID must never authorize a write here.
     transition root.op == |lowered_ir|::OP_LOAD_LOCAL && id > workspace.local_start && id <= workspace.local_end && id <= program.local_count
-            && id <= program.locals.length && id <= workspace.local_places.length {
+            && id <= program.locals.length && id <= arenas.local_places.length {
         false -> false,
         true -> {
             let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, id - 1);
-            local.is_mutable && !local.is_param && local.type_id == root.type_id && place != 0 && workspace.local_places[id - 1].id == place
+            local.is_mutable && !local.is_param && local.type_id == root.type_id && place != 0 && |arenas_mod|::local_places_at(arenas, id - 1).id == place
         }
     }
 }
@@ -36,18 +38,18 @@ public machine writable_record_root(
 // A projected read must have been captured before its parent can change.
 machine byte_view_source(
     program: @|lowered_ir|::LoweredProgram,
-    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
     slot: u64,
     inst: |lowered_ir|::LoweredInst
 ) -> u64 {
     let id: u64 = inst.arg_b as u64;
     let ty: u64 = inst.type_id as u64;
     transition {
-        id == 0 || id > slot || id > program.insts.length || id > workspace.value_places.length -> 0,
-        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || ty == 0 || ty > workspace.storage_types.ids.length -> 0,
+        id == 0 || id > slot || id > program.insts.length || id > arenas.value_places.length -> 0,
+        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || ty == 0 || ty > arenas.storage_types.ids.length -> 0,
         _ -> {
-            let place: |projection|::Place = workspace.value_places[id - 1];
-            match place.storage != 0 && place.storage == workspace.storage_types.ids[ty - 1] && place.access == |declaration|::ACCESS_SHARED_BORROW {
+            let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, id - 1);
+            match place.storage != 0 && place.storage == |storage|::id_at(@arenas.storage_types, ty - 1) && place.access == |declaration|::ACCESS_SHARED_BORROW {
                 true -> |projection|::whole(place),
                 false -> 0
             }
@@ -60,6 +62,7 @@ machine byte_view_source(
 machine replacement_place(
     program: @|lowered_ir|::LoweredProgram,
     workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
     slot: u64,
     inst: |lowered_ir|::LoweredInst
 ) -> u64 {
@@ -69,10 +72,10 @@ machine replacement_place(
     };
     let ty: u64 = inst.type_id as u64;
     transition {
-        id == 0 || id > slot || id > program.insts.length || id > workspace.value_places.length -> 0,
-        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || ty == 0 || ty > workspace.storage_types.ids.length -> 0,
+        id == 0 || id > slot || id > program.insts.length || id > arenas.value_places.length -> 0,
+        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || ty == 0 || ty > arenas.storage_types.ids.length -> 0,
         _ -> {
-            let storage: u64 = workspace.storage_types.ids[ty - 1];
+            let storage: u64 = |storage|::id_at(@arenas.storage_types, ty - 1);
             transition {
                 storage == 0 || storage > workspace.input.structural_type_count || storage > workspace.input.structural_types.length -> 0,
                 _ -> {
@@ -82,7 +85,7 @@ machine replacement_place(
                     transition {
                         row.owns_linear_claim || !row.descriptor_cleanup -> 0,
                         row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |declaration|::MULTIPLICITY_AFFINE ->
-                            |projection|::whole(workspace.value_places[id - 1]),
+                            |projection|::whole(|arenas_mod|::value_places_at(arenas, id - 1)),
                         _ -> 0
                     }
                 }
@@ -108,14 +111,13 @@ machine mark_value_uses(
     last_storage_use: @mutable [u32],
     index: u64,
     has_callback: bool8
-) -> bool8
-    requires index <= |lowered_ir|::MAX_LOWERED_INSTS {
+) -> bool8 {
     let args: @[u32] = |lowered_ir|::args_slice(program);
     let blocks: @[|lowered_ir|::LoweredBlock] = |lowered_ir|::blocks_slice(program);
     let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
-    let arg_limit: u64 = min_three(program.arg_count as u64, args.length, |lowered_ir|::MAX_LOWERED_INSTS);
-    let block_limit: u64 = min_three(program.block_count as u64, blocks.length, |lowered_ir|::MAX_LOWERED_INSTS);
-    let inst_limit: u64 = min_three(program.inst_count as u64, insts.length, |lowered_ir|::MAX_LOWERED_INSTS);
+    let arg_limit: u64 = min_two(program.arg_count as u64, args.length);
+    let block_limit: u64 = min_two(program.block_count as u64, blocks.length);
+    let inst_limit: u64 = min_three(program.inst_count as u64, insts.length, 4294967294u64);
     match index < arg_limit {
         true -> mark_args(args, needed, index, arg_limit),
         false -> {}
@@ -198,7 +200,7 @@ machine mark_value_uses(
         limit: u64,
         has_callback: bool8
     ) -> bool8
-        requires cursor <= limit && limit <= insts.length && limit <= |lowered_ir|::MAX_LOWERED_INSTS
+        requires cursor <= limit && limit <= insts.length && limit <= 4294967294u64
         terminates by limit - cursor {
         transition cursor >= limit {
             true -> has_callback,
@@ -220,7 +222,7 @@ machine mark_value_uses(
         cursor: u64,
         opcode: u8
     ) -> bool8
-        requires cursor < insts.length && cursor < |lowered_ir|::MAX_LOWERED_INSTS {
+        requires cursor < insts.length && cursor < 4294967294u64 {
         match opcode {
             |lowered_ir|::OP_BORROW -> {
                 mark_borrow_or_query(insts, needed, last_storage_use, cursor, opcode);
@@ -279,7 +281,7 @@ machine mark_value_uses(
         cursor: u64,
         opcode: u8
     )
-        requires cursor < insts.length && cursor < |lowered_ir|::MAX_LOWERED_INSTS {
+        requires cursor < insts.length && cursor < 4294967294u64 {
         let arg_a: u32 = insts[cursor].arg_a;
         let arg_id: u64 = arg_a as u64;
         let source_slot: u64 = arg_id -| 1u64;
@@ -325,7 +327,7 @@ machine mark_value_uses(
         last_storage_use: @mutable [u32],
         cursor: u64
     )
-        requires cursor < insts.length && cursor < |lowered_ir|::MAX_LOWERED_INSTS {
+        requires cursor < insts.length && cursor < 4294967294u64 {
         let instruction: |lowered_ir|::LoweredInst = insts[cursor];
         match instruction.imm_u64 <= 4294967295u64 {
             true -> mark(needed, instruction.imm_u64 as u32),
@@ -351,8 +353,7 @@ machine mark_value_uses(
         insts: @[|lowered_ir|::LoweredInst],
         index: u64,
         instruction: |lowered_ir|::LoweredInst
-    ) -> bool8
-        requires index < |lowered_ir|::MAX_LOWERED_INSTS {
+    ) -> bool8 {
         let subject_id: u64 = instruction.arg_a as u64;
         transition instruction.op == |lowered_ir|::OP_CASE_TEST && subject_id > 0u64 && subject_id <= index && subject_id <= insts.length {
             false -> false,
@@ -409,13 +410,13 @@ machine move_local(
     source: u64,
     original: |projection|::Place,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires source < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     let key: u64 = (ty as u64) -| 1;
     let first: u64 = workspace.input.path_seg_count;
     transition {
-        ty == 0 || key >= workspace.storage_types.ids.length || workspace.storage_types.ids[key] != original.storage ->
+        ty == 0 || key >= arenas.storage_types.ids.length || |storage|::id_at(@arenas.storage_types, key) != original.storage ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             let place: u64 = |canonical_publish|::push_projected_move(
@@ -428,12 +429,16 @@ machine move_local(
             transition place == 0 {
                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                 false -> {
-                    workspace.value_places[source] = |projection|::Place {
-                        id: place,
-                        storage: original.storage,
-                        access: |declaration|::ACCESS_OWNED,
-                        ..
-                    };
+                    |arenas_mod|::set_value_places(
+                        arenas,
+                        source,
+                        |projection|::Place {
+                            id: place,
+                            storage: original.storage,
+                            access: |declaration|::ACCESS_OWNED,
+                            ..
+                        }
+                    );
                     |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
                 }
             }
@@ -448,12 +453,12 @@ machine capture_field(
     source: u64,
     path: @|projection|::Projection,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     let key: u64 = (ty as u64) -| 1;
-    let id: u64 = match key < |typed_table|::MAX_TYPES {
-        true -> workspace.storage_types.ids[key],
+    let id: u64 = match key < arenas.storage_types.ids.length {
+        true -> |storage|::id_at(@arenas.storage_types, key),
         false -> 0
     };
     let first: u64 = workspace.input.path_seg_count;
@@ -466,7 +471,7 @@ machine capture_field(
             transition place != 0 {
                 false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 true -> {
-                    workspace.value_places[slot] = |projection|::Place { id: place, storage: id, access: access, .. };
+                    |arenas_mod|::set_value_places(arenas, slot, |projection|::Place { id: place, storage: id, access: access,.. });
                     |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
                 }
             }
@@ -479,7 +484,7 @@ machine capture_field(
 machine element_value(
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
-    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
     slot: u64,
     inst: |lowered_ir|::LoweredInst
 ) -> u64 {
@@ -489,10 +494,10 @@ machine element_value(
     };
     let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id as u32);
     transition {
-        id == 0 || id > slot || id > program.insts.length || id > workspace.val_remap.length || id > workspace.val_types.length -> 0,
-        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || !|scalar_body|::same_type(scalar, |value_bindings|::unpack_scalar_type(workspace.val_types[id - 1])) ->
+        id == 0 || id > slot || id > program.insts.length || id > arenas.val_remap.length || id > arenas.val_types.length -> 0,
+        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || !|scalar_body|::same_type(scalar, |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, id - 1))) ->
             0,
-        _ -> workspace.val_remap[id - 1]
+        _ -> |arenas_mod|::val_remap_at(arenas, id - 1)
     }
 }
 

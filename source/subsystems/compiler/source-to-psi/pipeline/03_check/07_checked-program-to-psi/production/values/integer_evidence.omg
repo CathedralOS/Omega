@@ -50,7 +50,7 @@ public machine fact(
 ) -> |evidence|::OperandFact {
     let id: u64 = operand as u64;
     let unknown: |evidence|::OperandFact = |evidence|::OperandFact { .. };
-    transition id > 0 && id <= |checked|::MAX_CHECKED_VALUES && value != 0 && first <= input.op_count && input.op_count <= input.ops.length {
+    transition id > 0 && id <= verdict.value_rows.length && value != 0 && first <= input.op_count && input.op_count <= input.ops.length {
         false -> unknown,
         true -> {
             let def: |scalar|::ScalarOperation = producer(@input.ops[first..input.op_count], value, input.op_count - first);

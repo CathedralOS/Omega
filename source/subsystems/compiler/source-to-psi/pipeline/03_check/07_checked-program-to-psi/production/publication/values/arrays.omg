@@ -1,4 +1,5 @@
 use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
 use production/publication/values/value_bindings.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -89,7 +90,8 @@ machine emit_array(
     inst: |lowered_ir|::LoweredInst,
     id: u64,
     producer: u64,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> u64 {
     let first: u64 = workspace.input.struct_id_count;
     let count: u64 = inst.arg_b as u64;
@@ -104,7 +106,7 @@ machine emit_array(
             };
             transition {
                 array.array_length != count -> 0,
-                !emit_array_elements(verdict, program, element, storage, array.multiplicity == |declaration|::MULTIPLICITY_AFFINE, inst.arg_a as u64, count, workspace) ->
+                !emit_array_elements(verdict, program, element, storage, array.multiplicity == |declaration|::MULTIPLICITY_AFFINE, inst.arg_a as u64, count, workspace, arenas) ->
                     0,
                 _ -> |canonical_publish|::push_fixed_array(@mutable workspace.input, producer, id, first, count)
             }
@@ -120,7 +122,8 @@ machine emit_array_elements(
     consume: bool8,
     first: u64,
     count: u64,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> bool8
     terminates by count {
     let slot: u64 = workspace.input.struct_id_count;
@@ -134,14 +137,14 @@ machine emit_array_elements(
         _ -> {
             let source: u64 = |lowered_ir|::args_at(program, first) as u64;
             let value: u64 = match {
-                source == 0 || source > program.insts.length || source > workspace.value_places.length || |lowered_ir|::insts_at(program, source - 1).type_id != element ->
+                source == 0 || source > program.insts.length || source > arenas.value_places.length || |lowered_ir|::insts_at(program, source - 1).type_id != element ->
                     0,
-                storage == 0 -> |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], |lowered_ir|::args_at(program, first)),
+                storage == 0 -> |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), |lowered_ir|::args_at(program, first)),
                 |checked_verdict|::moved_into_local_at(verdict, source - 1u64) != 0u32 -> 0,
                 consume && (|checked_verdict|::moved_into_argument_at(verdict, source - 1u64) as u64) != first + 1u64 -> 0,
                 !consume && |checked_verdict|::moved_into_argument_at(verdict, source - 1u64) != 0u32 -> 0,
                 _ -> {
-                    let place: |projection|::Place = workspace.value_places[source - 1];
+                    let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source - 1);
                     match place.storage == storage && place.access == |declaration|::ACCESS_OWNED {
                         true -> |projection|::whole(place),
                         false -> 0
@@ -153,7 +156,7 @@ machine emit_array_elements(
                 true -> {
                     workspace.input.struct_ids[slot] = value;
                     workspace.input.struct_id_count = slot + 1;
-                    emit_array_elements(verdict, program, element, storage, consume, first + 1, count - 1, workspace)
+                    emit_array_elements(verdict, program, element, storage, consume, first + 1, count - 1, workspace, arenas)
                 }
             }
         }

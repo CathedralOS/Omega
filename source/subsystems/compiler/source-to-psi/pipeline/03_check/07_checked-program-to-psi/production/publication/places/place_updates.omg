@@ -1,4 +1,5 @@
 use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
 use production/publication/places/place_uses.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -61,17 +62,17 @@ machine emit_replacement(
     destination: u64,
     path: @|projection|::Projection,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let scalar: bool8 = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::owned_call_type(
         @typed.pool,
         inst.type_id as u32
     );
     let replacement: u64 = match scalar {
-        true -> |place_uses|::element_value(typed, program, workspace, slot, inst),
-        false -> |place_uses|::replacement_place(program, workspace, slot, inst)
+        true -> |place_uses|::element_value(typed, program, arenas, slot, inst),
+        false -> |place_uses|::replacement_place(program, workspace, arenas, slot, inst)
     };
     let first: u64 = workspace.input.path_seg_count;
     let argument: u64 = workspace.input.struct_arg_count;
@@ -138,22 +139,26 @@ machine observe_projection(
     access: u8,
     path: @|projection|::Projection,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     let first: u64 = workspace.input.path_seg_count;
     transition {
         place == 0 || access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
-            workspace.value_places[slot] = |projection|::Place {
-                id: place,
-                access: access,
-                first_seg: first as u32,
-                seg_count: path.count as u32,
-                ..
-            };
+            |arenas_mod|::set_value_places(
+                arenas,
+                slot,
+                |projection|::Place {
+                    id: place,
+                    access: access,
+                    first_seg: first as u32,
+                    seg_count: path.count as u32,
+                    ..
+                }
+            );
             state
         }
     }

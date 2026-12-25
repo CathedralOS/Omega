@@ -34,7 +34,7 @@ machine tests_field(
     let plan: u64 = resolved.build_plan as u64;
     transition {
         loan.op != |ir|::OP_BORROW || loan.arg_b != |types|::REF_ACCESS_SHARED || field == 0 || field >= value || field > program.insts.length -> false,
-        plan == 0 || plan > |ir|::MAX_RECORD_SYMBOLS || plan > |symbols|::MAX_SYMBOLS || !|symbols|::build_prelude_data_at(resolved, plan - 1) -> false,
+        plan == 0 || plan > resolved.symbol_kind.length || !|symbols|::build_prelude_data_at(resolved, plan - 1) -> false,
         _ -> {
             let read: |ir|::LoweredInst = |ir|::insts_at(program, field - 1);
             let base: u64 = read.arg_a as u64;
@@ -61,7 +61,7 @@ machine field_type(
 ) -> u32 {
     let id: u64 = owner as u64;
     transition {
-        id == 0 || id > |ir|::MAX_RECORD_SYMBOLS -> 0,
+        id == 0 -> 0,
         _ ->
             match |ir|::record_at(program, id - 1) {
                 |ir|::SourceRecord::Fields { first, count } -> {
@@ -92,7 +92,7 @@ machine field_count(
 ) -> u32 {
     let id: u64 = symbol as u64;
     transition {
-        id == 0 || id > |ir|::MAX_RECORD_SYMBOLS -> 0,
+        id == 0 -> 0,
         _ ->
             match |ir|::record_at(program, id - 1) {
                 |ir|::SourceRecord::Fields { count,.. } -> count,

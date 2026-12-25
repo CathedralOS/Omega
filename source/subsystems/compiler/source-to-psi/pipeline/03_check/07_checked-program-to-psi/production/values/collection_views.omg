@@ -66,11 +66,12 @@ public machine declare_scalar_slice(
         _ -> {
             let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, element);
             let id: u64 = |codec|::scalar_storage_type(input, carrier, false, 0);
+            let existing_id: u64 = |storage|::id_at(map, index);
             transition {
-                id == 0 || (map.ids[index] != 0 && map.ids[index] != id) -> 0,
+                id == 0 || (existing_id != 0 && existing_id != id) -> 0,
                 _ -> {
-                    map.ids[index] = id;
-                    sequence(@mutable map.ids[..], slice, input, id, |codec|::NominalSequence::Slice)
+                    |storage|::set_id(map, index, id);
+                    sequence(|storage|::ids_mut_slice(map), slice, input, id, |codec|::NominalSequence::Slice)
                 }
             }
         }
@@ -105,10 +106,10 @@ public machine declared_element(
         |projection|::whole(source) == 0 || source.access != expected_access -> 0,
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
         slice == 0 || (slice as u64) > map.ids.length || element == 0 || (element as u64) > map.ids.length -> 0,
-        map.ids[(slice as u64) - 1] != storage -> 0,
+        |storage|::id_at(map, (slice as u64) - 1) != storage -> 0,
         _ -> {
             let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
-            let id: u64 = map.ids[(element as u64) - 1];
+            let id: u64 = |storage|::id_at(map, (element as u64) - 1);
             match row.id == storage && row.shape_tag == |wire|::TAG_ELEMENT_VIEW && !row.has_target_access && row.target_type == id && id < storage {
                 true -> id,
                 false -> 0
@@ -198,7 +199,7 @@ public machine shared_descriptor(
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
-    sequence(@mutable map.ids[..], ty, input, element, |codec|::NominalSequence::SharedView)
+    sequence(|storage|::ids_mut_slice(map), ty, input, element, |codec|::NominalSequence::SharedView)
 }
 
 public machine mutable_descriptor(
@@ -207,7 +208,7 @@ public machine mutable_descriptor(
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
-    sequence(@mutable map.ids[..], ty, input, element, |codec|::NominalSequence::MutableView)
+    sequence(|storage|::ids_mut_slice(map), ty, input, element, |codec|::NominalSequence::MutableView)
 }
 
 public machine establish(
@@ -281,7 +282,7 @@ machine establish_with_window(
             };
             let array_storage: u64 = match {
                 whole_source -> source.storage,
-                array_ty > 0u32 && (array_ty as u64) <= map.ids.length -> map.ids[(array_ty - 1u32) as u64],
+                array_ty > 0u32 && (array_ty as u64) <= map.ids.length -> |storage|::id_at(map, (array_ty - 1u32) as u64),
                 _ -> 0
             };
             let source_ok: bool8 = match mutable_view {
@@ -295,14 +296,14 @@ machine establish_with_window(
                 |types|::type_kind(@typed.pool, array_ty) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array_ty) != element -> false,
                 element == 0 || index >= map.ids.length -> false,
                 scalar_slice(@typed.pool, inst.type_id as u32) && declare_scalar_slice(typed, inst.type_id as u32, map, input) == 0 -> false,
-                map.ids[index] == 0 && !shared_byte_seq -> false,
+                |storage|::id_at(map, index) == 0 && !shared_byte_seq -> false,
                 _ -> {
-                    let id: u64 = map.ids[index];
+                    let id: u64 = |storage|::id_at(map, index);
                     // A shared byte sequence is its own parameter storage.
                     // Other views (including @mutable [u8]) borrow a bare slice.
                     let formal: u64 = match shared_byte_seq {
-                        true -> |views|::declare(@typed.pool, inst.type_id as u32, @mutable map.ids[..], input),
-                        false -> sequence(@mutable map.ids[..], slice, input, id, |codec|::NominalSequence::Slice)
+                        true -> |views|::declare(@typed.pool, inst.type_id as u32, |storage|::ids_mut_slice(map), input),
+                        false -> sequence(|storage|::ids_mut_slice(map), slice, input, id, |codec|::NominalSequence::Slice)
                     };
                     let descriptor: u64 = match {
                         shared_byte_seq -> formal,

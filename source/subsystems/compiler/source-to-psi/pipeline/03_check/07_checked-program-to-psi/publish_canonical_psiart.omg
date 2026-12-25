@@ -10,18 +10,13 @@ use test_invocation.omg;
 use production/publication/structure/publication_checks.omg;
 use production/publication/values/native_bindings.omg;
 use production/publication/structure/machines.omg;
+use production/publication/translation_arenas.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use production/machines/machine_order.omg;
-use production/machines/boolean_edges.omg;
-use cleanup.omg;
 use production/boundary_calls.omg;
 use production/providers/provider_candidates.omg;
 use production/providers/selected_providers.omg;
-use production/machines/callbacks.omg;
-use production/machines/call_arguments.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
-use production/storage_types.omg as storage;
-use production/values/field_projection.omg as projection;
 use production/machines/build_entry.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
@@ -60,7 +55,7 @@ public machine program_size_status(
 ) -> u8 {
     transition {
         machine_count == 0 -> CANONICAL_PUB_EMPTY,
-        machine_count <= |canonical_publish|::CANONICAL_MAX_MACHINES && machine_count <= |lowered_ir|::MAX_LOWERED_MACHINES -> CANONICAL_PUB_OK,
+        machine_count <= |canonical_publish|::CANONICAL_MAX_MACHINES -> CANONICAL_PUB_OK,
         _ -> CANONICAL_PUB_CAPACITY
     }
 }
@@ -148,36 +143,19 @@ public data CanonicalPsiPublishWorkspace {
     published_native_bytes_used: u64;
     reopen: |report|::ReopenWorkspace;
     input: |canonical_publish|::CanonicalPublishInput;
-    layout: |boolean_edges|::Layout;
-    ownership: |cleanup|::ParameterFlow;
-    storage_types: |storage|::TypeMap;
     boundaries: |boundary_calls|::Catalog;
     providers: |selected_providers|::Workspace;
-    callbacks: |callbacks|::Bindings;
-    callers: [|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES];
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
     block_byte_values: [u64; BLOCK_BYTE_VALUE_CAPACITY];
-    value_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_INSTS];
-    last_storage_use: [u32; |lowered_ir|::MAX_LOWERED_LOCALS];
-    needs_value: [bool8; |lowered_ir|::MAX_LOWERED_INSTS];
     changed_homes: [bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES];
     join_moved: [bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES];
     // Local IDs are program-wide. Only this machine's slice holds live bindings.
     local_start: u64;
     local_end: u64;
-    local_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS];
-    val_remap: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
-    val_types: [u16; |lowered_ir|::MAX_LOWERED_INSTS];
-    local_val: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
-    local_types: [u16; |lowered_ir|::MAX_LOWERED_LOCALS];
     // High-water marks of touched scratch prefixes so fresh OS demand-zero
     // workspaces stay unfaulted and reused workspaces clear O(dirty).
-    dirty_inst_count: u64;
-    dirty_local_count: u64;
     dirty_place_count: u64;
-    dirty_machine_count: u64;
-    dirty_type_count: u64;
     dirty_join_place_count: u64;
     block_byte_values_dirty: bool8;
     value_places_dirty: bool8;
@@ -603,13 +581,13 @@ machine same_test_file(
     let body: u64 = (test as u64) -| 1;
     let runner: u64 = (adapter as u64) -| 1;
     transition {
-        body >= |resolved_table|::MAX_SYMBOLS || runner >= |resolved_table|::MAX_SYMBOLS -> false,
+        test == 0 || adapter == 0 || body >= resolved.symbol_kind.length || runner >= resolved.symbol_kind.length -> false,
         |resolved_table|::machine_origin_at(resolved, body).source_id != |resolved_table|::machine_origin_at(resolved, runner).source_id -> false,
         _ -> {
             let scope: u32 = |resolved_table|::symbol_parent_at(resolved, body);
             let slot: u64 = (scope as u64) -| 1;
             transition {
-                scope != |resolved_table|::symbol_parent_at(resolved, runner) || scope == 0 || scope > resolved.symbol_count || slot >= |resolved_table|::MAX_SYMBOLS ->
+                scope != |resolved_table|::symbol_parent_at(resolved, runner) || scope == 0 || scope > resolved.symbol_count || slot >= resolved.symbol_kind.length ->
                     false,
                 |resolved_table|::symbol_flag_at(resolved, slot, |resolved_table|::PUB_FLAG_MODULE_IN_BUILD_SCOPE) -> false,
                 scope == |resolved_table|::ROOT_SYMBOL -> true,
@@ -633,7 +611,7 @@ machine test_inputs(
 ) -> bool8 {
     let slot: u64 = (row.sym_id as u64) -| 1;
     transition {
-        row.sym_id <= |resolved_table|::ROOT_SYMBOL || slot >= |resolved_table|::MAX_SYMBOLS || slot >= typed.sym_types.length || row.spec_id == 0 -> false,
+        row.sym_id <= |resolved_table|::ROOT_SYMBOL || slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length || row.spec_id == 0 -> false,
         |resolved_table|::machine_attached_data_at(resolved, slot) != 0 || |typed_table|::boundary_owner_at(typed, slot) != 0 -> false,
         _ -> {
             let signature: u32 = |typed_table|::sym_type_at(typed, slot) as u32;
@@ -804,6 +782,38 @@ public data RetainedCallable [copy] {
     case Refused(status: u8);
 }
 
+machine max_machine_blocks_in_program(
+    program: @|lowered_ir|::LoweredProgram
+) -> u64 {
+    let machine_count: u64 = program.machine_count as u64;
+    let limit: u64 = match machine_count <= program.machines.length {
+        true -> machine_count,
+        false -> program.machines.length
+    };
+    scan(program, 0u64, limit, 1u64)
+
+    machine scan(
+        program: @|lowered_ir|::LoweredProgram,
+        index: u64,
+        limit: u64,
+        best: u64
+    ) -> u64
+        requires limit <= program.machines.length
+        terminates by limit -| index {
+        transition index >= limit {
+            true -> best,
+            false -> {
+                let count: u64 = |lowered_ir|::machines_at(program, index).block_count as u64;
+                let next_best: u64 = match count > best {
+                    true -> count,
+                    false -> best
+                };
+                scan(program, index + 1u64, limit, next_best)
+            }
+        }
+    }
+}
+
 public machine append_checked_callable(
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
@@ -833,26 +843,47 @@ public machine append_checked_callable(
             RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED }
         },
         _ -> {
-            let translated: u8 = |machines|::translate_program(
-                resolved,
-                typed,
-                verdict,
-                program,
-                custody,
-                machine_id as u64,
-                |machine_order|::Numbering { base: base, .. },
-                workspace
-            );
-            transition translated == CANONICAL_PUB_OK {
-                true -> RetainedCallable::Appended { machine_id: base +| (machine_id as u64) },
-                false -> {
-                    // The caller still owns the original sealed bytes. Never
-                    // expose a partially translated program for publication.
+            let max_blocks: u64 = max_machine_blocks_in_program(program);
+            match |translation_arenas|::create(
+                    program.inst_count as u64,
+                    program.local_count as u64,
+                    typed.pool.count as u64,
+                    program.machine_count as u64,
+                    max_blocks
+                ) {
+                |translation_arenas|::TranslationArenasCreateOutcome::Failed -> {
                     workspace.diagnostic_step = 14u8;
-                    workspace.diagnostic_code = refusal_status(translated, workspace.input.exhausted);
+                    workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
                     |canonical_publish|::reset_publish_input(@mutable workspace.input);
                     workspace.application_target = 0;
-                    RetainedCallable::Refused { status: translated }
+                    RetainedCallable::Refused { status: CANONICAL_PUB_CAPACITY }
+                },
+                |translation_arenas|::TranslationArenasCreateOutcome::Ok { arenas } -> {
+                    mutable active_arenas: |translation_arenas|::Stage07TranslationArenas = move arenas;
+                    let translated: u8 = |machines|::translate_program(
+                        resolved,
+                        typed,
+                        verdict,
+                        program,
+                        custody,
+                        machine_id as u64,
+                        |machine_order|::Numbering { base: base, .. },
+                        workspace,
+                        @mutable active_arenas
+                    );
+                    |translation_arenas|::release(move active_arenas);
+                    transition translated == CANONICAL_PUB_OK {
+                        true -> RetainedCallable::Appended { machine_id: base +| (machine_id as u64) },
+                        false -> {
+                            // The caller still owns the original sealed bytes. Never
+                            // expose a partially translated program for publication.
+                            workspace.diagnostic_step = 14u8;
+                            workspace.diagnostic_code = refusal_status(translated, workspace.input.exhausted);
+                            |canonical_publish|::reset_publish_input(@mutable workspace.input);
+                            workspace.application_target = 0;
+                            RetainedCallable::Refused { status: translated }
+                        }
+                    }
                 }
             }
         }
@@ -866,6 +897,47 @@ public machine all_boundaries_discharged(
     workspace: @CanonicalPsiPublishWorkspace
 ) -> bool8 {
     |publication_checks|::all_boundaries_discharged(workspace, workspace.application_target)
+}
+
+data StageTranslationOutcome [copy] {
+    error_code: u8;
+    receiver_matches: bool8;
+}
+
+machine translate_with_arenas(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    checked_entry: u64,
+    entry_id: u64,
+    receiver_type: u32,
+    numbering: |machine_order|::Numbering,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    arenas: |translation_arenas|::Stage07TranslationArenas
+) -> StageTranslationOutcome {
+    mutable active_arenas: |translation_arenas|::Stage07TranslationArenas = move arenas;
+    let translate_error: u8 = |machines|::translate_program(
+        resolved,
+        typed,
+        verdict,
+        program,
+        custody,
+        checked_entry,
+        numbering,
+        workspace,
+        @mutable active_arenas
+    );
+    let receiver_matches: bool8 = match receiver_type != |typed_table|::TYPE_NONE && translate_error == CANONICAL_PUB_OK {
+        true -> |build_entry|::matches_parameter(@workspace.input, @active_arenas.storage_types, entry_id, receiver_type),
+        false -> true
+    };
+    |translation_arenas|::release(move active_arenas);
+    StageTranslationOutcome {
+        error_code: translate_error,
+        receiver_matches: receiver_matches
+    }
 }
 
 machine stage_selected(
@@ -908,6 +980,18 @@ machine stage_selected(
             workspace.diagnostic_code = size;
             failed_publish_result(size, 0u64, 0u64)
         },
+        checked_entry == 0 || checked_entry > machine_count -> {
+            |canonical_publish|::reset_publish_input(@mutable workspace.input);
+            workspace.published_native_binding_count = 0u64;
+            workspace.published_native_bytes_used = 0u64;
+            workspace.diagnostic_step = 1u8;
+            workspace.diagnostic_code = CANONICAL_PUB_INVALID_ENTRY;
+            workspace.diagnostic_machine = 0u64;
+            workspace.diagnostic_inst = 0u64;
+            workspace.diagnostic_op = 0u8;
+            |boundary_calls|::reset(@mutable workspace.boundaries, custody.package_key, receiver_type != |typed_table|::TYPE_NONE);
+            failed_publish_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0)
+        },
         _ -> {
             |canonical_publish|::reset_publish_input(@mutable workspace.input);
             workspace.published_native_binding_count = 0u64;
@@ -918,10 +1002,21 @@ machine stage_selected(
             workspace.diagnostic_inst = 0u64;
             workspace.diagnostic_op = 0u8;
             |boundary_calls|::reset(@mutable workspace.boundaries, custody.package_key, receiver_type != |typed_table|::TYPE_NONE);
-            let translate_error: u8 = match checked_entry == 0 || checked_entry > machine_count {
-                true -> CANONICAL_PUB_INVALID_ENTRY,
-                false -> |machines|::translate_program(resolved, typed, verdict, program, custody, checked_entry, numbering, workspace)
+            let max_blocks: u64 = max_machine_blocks_in_program(program);
+            let outcome: StageTranslationOutcome = match |translation_arenas|::create(
+                    program.inst_count as u64,
+                    program.local_count as u64,
+                    typed.pool.count as u64,
+                    program.machine_count as u64,
+                    max_blocks
+                ) {
+                |translation_arenas|::TranslationArenasCreateOutcome::Failed ->
+                    StageTranslationOutcome { error_code: CANONICAL_PUB_CAPACITY, receiver_matches: false },
+                |translation_arenas|::TranslationArenasCreateOutcome::Ok { arenas } ->
+                    translate_with_arenas(resolved, typed, verdict, program, custody, checked_entry, entry_id, receiver_type, numbering, workspace, move arenas)
             };
+            let translate_error: u8 = outcome.error_code;
+            let receiver_matches: bool8 = outcome.receiver_matches;
             let boundary_count: u64 = workspace.input.boundary_machine_count;
             transition {
                 translate_error != CANONICAL_PUB_OK -> {
@@ -959,7 +1054,7 @@ machine stage_selected(
                     workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
                     failed_publish_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0)
                 },
-                receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) -> {
+                receiver_type != |typed_table|::TYPE_NONE && !receiver_matches -> {
                     workspace.diagnostic_step = 8u8;
                     workspace.diagnostic_code = CANONICAL_PUB_INVALID_ENTRY;
                     failed_publish_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0)

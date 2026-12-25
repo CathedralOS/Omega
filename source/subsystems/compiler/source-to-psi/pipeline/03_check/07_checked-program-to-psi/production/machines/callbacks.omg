@@ -4,32 +4,96 @@
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/publication_facts.omg as symbols;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data Bindings {
+public data Bindings [linear] {
     entry: u64;
-    target: [u32; |ir|::MAX_LOWERED_LOCALS];
-    selected: [bool8; |ir|::MAX_LOWERED_MACHINES];
+    target: |dyn|::DynamicBuffer<u32>;
+    selected: |dyn|::DynamicBuffer<bool8>;
     dirty_locals: u64;
     dirty_machines: u64;
+}
+
+public data BindingsCreateOutcome {
+    case Ok(bindings: Bindings);
+    case Failed;
+}
+
+public machine create(
+    local_capacity: u64,
+    machine_capacity: u64
+) -> BindingsCreateOutcome
+    reaches |vm|::OsPageMemory {
+    let lcap: u64 = match local_capacity == 0u64 {
+        true -> 1u64,
+        false -> local_capacity
+    };
+    let mcap: u64 = match machine_capacity == 0u64 {
+        true -> 1u64,
+        false -> machine_capacity
+    };
+    match |dyn|::allocate_zeroed::<u32>(lcap) {
+        |dyn|::CreateOutcome::Failed -> BindingsCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as target } ->
+            match |dyn|::allocate_zeroed::<bool8>(mcap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move target);
+                    BindingsCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as selected } ->
+                    BindingsCreateOutcome::Ok {
+                        bindings: Bindings {
+                            entry: 0u64,
+                            target: move target,
+                            selected: move selected,
+                            dirty_locals: 0u64,
+                            dirty_machines: 0u64
+                        }
+                    }
+            }
+    }
+}
+
+public machine release(
+    bindings: Bindings
+)
+    reaches |vm|::OsPageMemory {
+    let { target, selected, .. } = move bindings;
+    |dyn|::release::<bool8>(move selected);
+    |dyn|::release::<u32>(move target);
+}
+
+public machine target_at(
+    bindings: @Bindings,
+    slot: u64
+) -> u32 {
+    let slice: @[u32] = |dyn|::as_slice::<u32>(@bindings.target);
+    match slot < slice.length {
+        true -> slice[slot],
+        false -> 0u32
+    }
 }
 
 public machine reset(
     bindings: @mutable Bindings,
     entry: u64
 ) {
-    let local_limit: u64 = match bindings.dirty_locals <= bindings.target.length {
+    let target_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bindings.target);
+    let selected_mut: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bindings.selected);
+    let local_limit: u64 = match bindings.dirty_locals <= target_mut.length {
         true -> bindings.dirty_locals,
-        false -> bindings.target.length
+        false -> target_mut.length
     };
-    let machine_limit: u64 = match bindings.dirty_machines <= bindings.selected.length {
+    let machine_limit: u64 = match bindings.dirty_machines <= selected_mut.length {
         true -> bindings.dirty_machines,
-        false -> bindings.selected.length
+        false -> selected_mut.length
     };
-    clear_u32(@mutable bindings.target [..local_limit], 0);
-    clear_bool(@mutable bindings.selected[..machine_limit], 0);
+    clear_u32(@mutable target_mut[..local_limit], 0u64);
+    clear_bool(@mutable selected_mut[..machine_limit], 0u64);
     bindings.entry = entry;
-    bindings.dirty_locals = 0;
-    bindings.dirty_machines = 0;
+    bindings.dirty_locals = 0u64;
+    bindings.dirty_machines = 0u64;
 
     machine clear_u32(
         slots: @mutable [u32],
@@ -113,8 +177,10 @@ machine accepts_target(
         true -> |types|::type_data_a(@typed.pool, local.type_id as u32) as u64,
         false -> 0
     };
-    let closed: bool8 = (binding > 0 && binding <= |types|::MAX_SYMBOLS && |types|::callable_contract_at(typed, binding - 1).plain_closed) || (alias > 0
-        && alias <= |types|::MAX_SYMBOLS && |types|::callable_contract_at(typed, alias - 1).plain_closed);
+    let closed: bool8 = (binding > 0 && |types|::callable_contract_at(typed, binding - 1).plain_closed) || (alias > 0 && |types|::callable_contract_at(
+        typed,
+        alias - 1
+    ).plain_closed);
     let machine_id: u64 = |ir|::find_machine_by_spec(program, target) as u64;
     transition {
         machine_id == 0 || machine_id > program.machines.length -> false,
@@ -153,9 +219,10 @@ public machine collect(
             let ok: bool8 = match (inst.op == |ir|::OP_MACHINE_VALUE) {
                 true -> {
                     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
-                    match id > 0 && id <= bindings.selected.length && named(typed, program, inst) != 0 {
+                    let selected_mut: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bindings.selected);
+                    match id > 0 && id <= selected_mut.length && named(typed, program, inst) != 0 {
                         true -> {
-                            bindings.selected[id - 1] = true;
+                            selected_mut[id - 1] = true;
                             match id > bindings.dirty_machines {
                                 true -> {
                                     bindings.dirty_machines = id;
@@ -172,14 +239,15 @@ public machine collect(
                         true -> {
                             let local: u64 = inst.arg_a as u64;
                             let value: u64 = inst.arg_b as u64;
+                            let target_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bindings.target);
                             match {
-                                local == 0 || local > bindings.target.length || local > program.local_count as u64 || bindings.target [local - 1] != 0 -> false,
+                                local == 0 || local > target_mut.length || local > program.local_count as u64 || target_mut[local - 1] != 0 -> false,
                                 value == 0 || value > slot || |ir|::locals_at(program, local - 1).is_mutable || |ir|::locals_at(program, local - 1).is_param ->
                                     false,
                                 signature(typed, inst.type_id as u32) != signature(typed, |ir|::insts_at(program, value - 1).type_id as u32) -> false,
                                 _ -> {
                                     let target: u32 = named(typed, program, |ir|::insts_at(program, value - 1));
-                                    bindings.target [local - 1] = target;
+                                    target_mut[local - 1] = target;
                                     match local > bindings.dirty_locals {
                                         true -> {
                                             bindings.dirty_locals = local;
@@ -224,9 +292,10 @@ machine bind_arguments(
     terminates by call.imm_u64 - index {
     let formal: u64 = (callee.param_start as u64) +| index;
     let argument: u64 = (call.arg_b as u64) +| index;
+    let target_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bindings.target);
     transition {
         index == call.imm_u64 -> true,
-        formal >= program.locals.length || formal >= bindings.target.length || argument >= program.args.length || argument >= program.arg_count as u64 -> false,
+        formal >= program.locals.length || formal >= target_mut.length || argument >= program.args.length || argument >= program.arg_count as u64 -> false,
         signature(typed, |ir|::locals_at(program, formal).type_id as u32) == 0 -> bind_arguments(typed, program, bindings, slot, callee, call, index + 1),
         _ -> {
             let value: u64 = |ir|::args_at(program, argument) as u64;
@@ -237,16 +306,22 @@ machine bind_arguments(
                     let source: |ir|::LoweredInst = |ir|::insts_at(program, actual_slot);
                     let local: u64 = source.arg_a as u64;
                     let target: u32 = match {
-                        source.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= bindings.target.length && !|ir|::locals_at(program, local - 1).is_param ->
-                            bindings.target [local - 1],
+                        source.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= target_mut.length && !|ir|::locals_at(program, local - 1).is_param ->
+                            target_mut[local - 1],
                         _ -> named(typed, program, source)
                     };
                     transition {
-                        target == 0 || (bindings.target [formal] != 0 && bindings.target [formal] != target) -> false,
+                        target == 0 || (target_mut[formal] != 0 && target_mut[formal] != target) -> false,
                         signature(typed, source.type_id as u32) != signature(typed, |ir|::locals_at(program, formal).type_id as u32) -> false,
                         !accepts_target(typed, program, |ir|::locals_at(program, formal), target) -> false,
                         _ -> {
-                            bindings.target [formal] = target;
+                            target_mut[formal] = target;
+                            match formal +| 1u64 > bindings.dirty_locals {
+                                true -> {
+                                    bindings.dirty_locals = formal +| 1u64;
+                                },
+                                false -> {}
+                            };
                             bind_arguments(typed, program, bindings, slot, callee, call, index + 1)
                         }
                     }
@@ -262,8 +337,9 @@ public machine private_owner(
     bindings: @Bindings,
     machine_slot: u64
 ) -> bool8 {
+    let selected_ro: @[bool8] = |dyn|::as_slice::<bool8>(@bindings.selected);
     transition {
-        machine_slot >= program.machines.length || machine_slot >= bindings.selected.length || machine_slot + 1 == bindings.entry || bindings.selected[machine_slot] ->
+        machine_slot >= program.machines.length || machine_slot >= selected_ro.length || machine_slot + 1 == bindings.entry || selected_ro[machine_slot] ->
             false,
         _ -> {
             let symbol: u64 = |ir|::machines_at(program, machine_slot).sym_id as u64;
@@ -279,6 +355,7 @@ public machine parameter_target(
     operand: u64,
     slot: u64
 ) -> u32 {
+    let target_ro: @[u32] = |dyn|::as_slice::<u32>(@bindings.target);
     transition {
         operand == 0 || operand > slot || operand > program.insts.length -> 0,
         _ -> {
@@ -286,8 +363,8 @@ public machine parameter_target(
             let local: u64 = load.arg_a as u64;
             transition {
                 load.op != |ir|::OP_LOAD_LOCAL && load.op != |ir|::OP_PARAM -> 0,
-                local == 0 || local > bindings.target.length || !|ir|::locals_at(program, local - 1).is_param -> 0,
-                _ -> bindings.target [local - 1]
+                local == 0 || local > target_ro.length || !|ir|::locals_at(program, local - 1).is_param -> 0,
+                _ -> target_ro[local - 1]
             }
         }
     }
@@ -301,10 +378,11 @@ public machine erased_operand(
     count: u64
 ) -> bool8 {
     let id: u64 = inst.arg_a as u64;
+    let target_ro: @[u32] = |dyn|::as_slice::<u32>(@bindings.target);
     transition {
         inst.selection != 0 || inst.imm_u64 != 0 -> false,
         inst.op == |ir|::OP_MACHINE_VALUE -> true,
-        id == 0 || id <= first || id - first > count || id > bindings.target.length || bindings.target [id - 1] == 0 -> false,
+        id == 0 || id <= first || id - first > count || id > target_ro.length || target_ro[id - 1] == 0 -> false,
         |ir|::locals_at(program, id - 1).type_id != inst.type_id || |ir|::locals_at(program, id - 1).is_mutable -> false,
         inst.op == |ir|::OP_PARAM -> |ir|::locals_at(program, id - 1).is_param && inst.arg_b == 0,
         inst.op == |ir|::OP_LOAD_LOCAL -> inst.arg_b == 0,
@@ -325,14 +403,14 @@ machine bound_matches_target(
     let target: u64 = |ir|::find_machine_by_spec(program, stored) as u64;
     transition {
         target == 0 || target > program.machines.length || target > program.machine_meta.length || target > program.machine_meta.length -> false,
-        binding >= |types|::MAX_SYMBOLS || binding >= typed.sym_types.length || |types|::sym_type_at(typed, binding) as u32 != local.type_id -> false,
+        binding >= typed.sym_types.length || |types|::sym_type_at(typed, binding) as u32 != local.type_id -> false,
         _ -> {
             let contract: |types|::CallableContract = |types|::callable_contract_at(typed, binding);
             let scope: u64 = contract.signature as u64;
             let row: |ir|::LoweredMachine = |ir|::machines_at(program, target -1);
             let position: u64 = row.param_start as u64;
             transition {
-                !contract.service_reach_is_explicit || scope == 0 || scope > |ir|::MAX_RECORD_SYMBOLS || scope > typed.sym_types.length -> false,
+                !contract.service_reach_is_explicit || scope == 0 || scope > typed.sym_types.length -> false,
                 |types|::sym_type_at(typed, scope - 1) as u32 != local.type_id || row.param_count != 1 || position >= program.locals.length || position >= program.local_count as u64 ->
                     false,
                 !|ir|::locals_at(program, position).is_param || |ir|::local_entry_multiple_at(program, position) != 0 -> false,
@@ -370,14 +448,15 @@ machine verified_local(
     stored: u32,
     checked: bool8
 ) -> u32 {
+    let target_ro: @[u32] = |dyn|::as_slice::<u32>(@bindings.target);
     transition {
-        id == 0 || id > program.locals.length || id > bindings.target.length -> 0,
-        bindings.target [id - 1] != stored -> 0,
+        id == 0 || id > program.locals.length || id > target_ro.length -> 0,
+        target_ro[id - 1] != stored -> 0,
         _ -> {
             let symbol: u64 = |ir|::locals_at(program, id - 1).sym_id as u64;
             let symbol_slot: u64 = symbol -| 1;
             transition {
-                symbol == 0 || symbol_slot >= |types|::MAX_SYMBOLS -> 0,
+                symbol == 0 || symbol_slot >= typed.sym_types.length -> 0,
                 |types|::callable_contract_at(typed, symbol_slot).plain_closed -> stored,
                 checked && bound_matches_target(typed, program, |ir|::locals_at(program, id - 1), symbol_slot, stored) -> stored,
                 _ -> 0

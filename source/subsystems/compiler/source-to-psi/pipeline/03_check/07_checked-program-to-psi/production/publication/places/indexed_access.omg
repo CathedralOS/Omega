@@ -1,6 +1,7 @@
 use production/values/collection_views.omg;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/places/place_uses.omg;
@@ -19,6 +20,7 @@ use {psi_wire_block_wire}/block_wire.omg;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 // Trace collects segments from the leaf back to the root. Start at
 // the selected element for both reads and writes.
@@ -29,9 +31,9 @@ machine emit_selected_element(
     collection: u64,
     index: |canonical_publish|::ArrayIndex,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     mutable path: |projection|::Projection;
     path.segments[0] = match index {
         |canonical_publish|::ArrayIndex::Fixed { offset } -> |canonical_publish|::PublishedPathSeg { tag: |declaration|::SEG_FIXED_INDEX, u64_a: offset, .. },
@@ -44,13 +46,21 @@ machine emit_selected_element(
             }
     };
     path.count = 1;
-    let valid: bool8 = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, @workspace.value_places[..], collection, @mutable path);
+    let valid: bool8 = |projection|::trace(
+        typed,
+        program,
+        @arenas.storage_types,
+        @workspace.input,
+        |dyn|::as_slice::<|projection|::Place>(@arenas.value_places),
+        collection,
+        @mutable path
+    );
     let root: u64 = path.root;
     transition {
-        !valid || root >= program.insts.length || root >= workspace.value_places.length ->
+        !valid || root >= program.insts.length || root >= arenas.value_places.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
-            let destination: |projection|::Place = workspace.value_places[root];
+            let destination: |projection|::Place = |arenas_mod|::value_places_at(arenas, root);
             let place: u64 = |projection|::projected_root(@workspace.input, destination, @mutable path);
             let base: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, root);
             let borrowed: bool8 = (destination.access == |declaration|::ACCESS_MUTABLE_BORROW || destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW)
@@ -63,12 +73,13 @@ machine emit_selected_element(
             transition {
                 place == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                 inst.op == |lowered_ir|::OP_INDEX_WRITE -> {
-                    transition borrowed || |place_uses|::writable_record_root(program, base, place, workspace) {
-                        true -> |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace),
+                    transition borrowed || |place_uses|::writable_record_root(program, base, place, workspace, arenas) {
+                        true -> |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace, arenas),
                         false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
                     }
                 },
-                |place_uses|::observes_place(program, slot) -> |place_updates|::observe_projection(slot, place, destination.access, @path, state, workspace),
+                |place_uses|::observes_place(program, slot) ->
+                    |place_updates|::observe_projection(slot, place, destination.access, @path, state, workspace, arenas),
                 !(|projection|::nominal(@typed.pool, inst.type_id as u32) || |typed_table|::type_kind(@typed.pool, inst.type_id as u32) == |typed_table|::TY_KIND_ARRAY) -> {
                     transition destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
@@ -83,24 +94,26 @@ machine emit_selected_element(
                                 !|canonical_publish|::push_indexed_scalar_read(@mutable workspace.input, state.next_op_id, place, segment, result) ->
                                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                 _ -> {
-                                    workspace.val_remap[slot] = result.id;
-                                    workspace.val_types[slot] = |value_bindings|::pack_scalar_type(result.scalar_type);
+                                    |arenas_mod|::set_val_remap(arenas, slot, result.id);
+                                    |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(result.scalar_type));
                                     // An immediately following loan selects the same cell,
                                     // including the checked selector and its obligation.
                                     match path.count == 1 && segment < workspace.input.path_segs.length && |place_uses|::writable_record_root(
                                             program,
                                             base,
                                             place,
-                                            workspace
+                                            workspace,
+                                            arenas
                                         ) {
                                         true -> {
-                                            workspace.value_places[slot] = |projection|::Place {
+                                            let cell: |projection|::Place = |projection|::Place {
                                                 id: place,
                                                 first_seg: segment as u32,
                                                 seg_count: 1,
                                                 access: |declaration|::ACCESS_MUTABLE_BORROW,
                                                 ..
                                             };
+                                            |arenas_mod|::set_value_places(arenas, slot, cell);
                                         },
                                         false -> {}
                                     };
@@ -114,10 +127,10 @@ machine emit_selected_element(
                         }
                     }
                 },
-                workspace.needs_value[slot] ->
+                |arenas_mod|::needs_value_at(arenas, slot) ->
                     match destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-                        false -> |place_uses|::capture_field(inst.type_id as u32, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace)
+                        false -> |place_uses|::capture_field(inst.type_id as u32, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace, arenas)
                     },
                 segment >= workspace.input.path_segs.length -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 _ -> {
@@ -125,7 +138,7 @@ machine emit_selected_element(
                     // descendant field or loan traces through this segment.
                     workspace.input.path_segs[segment] = path.segments[0];
                     workspace.input.path_seg_count = segment + 1;
-                    workspace.value_places[slot] = |projection|::Place { first_seg: segment as u32, seg_count: 1, .. };
+                    |arenas_mod|::set_value_places(arenas, slot, |projection|::Place { first_seg: segment as u32, seg_count: 1,.. });
                     state
                 }
             }
@@ -141,9 +154,9 @@ machine emit_array_access(
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let left: u64 = inst.arg_a as u64;
     let right: u64 = inst.arg_b as u64;
@@ -162,8 +175,8 @@ machine emit_array_access(
                 _ -> 0
             };
             let fixed: bool8 = index.op == |lowered_ir|::OP_CONST_UINT || index.op == |lowered_ir|::OP_CONST_INT || index.op == |lowered_ir|::OP_CONST_INTEGER128;
-            let selector: u64 = workspace.val_remap[right - 1];
-            let ty: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(workspace.val_types[right - 1]);
+            let selector: u64 = |arenas_mod|::val_remap_at(arenas, right - 1);
+            let ty: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, right - 1));
             let fact: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, selector, @workspace.input, @workspace.changed_homes[..], state.first_op);
             let path: |canonical_publish|::ArrayIndex = match fixed {
                 true -> |canonical_publish|::ArrayIndex::Fixed { offset: index.imm_u64 },
@@ -186,7 +199,7 @@ machine emit_array_access(
                         },
                         false -> {}
                     };
-                    emit_selected_element(typed, program, slot, left - 1, path, next, workspace)
+                    emit_selected_element(typed, program, slot, left - 1, path, next, workspace, arenas)
                 }
             }
         }
@@ -207,9 +220,9 @@ machine emit_measured_read(
     argument: u64,
     length: u64,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     let item: u64 = workspace.input.struct_op_count;
     let target: u64 = workspace.input.op_count;
     let obligation: u64 = state.next_obligation_id;
@@ -240,7 +253,7 @@ machine emit_measured_read(
             };
             mutable next: |block_state|::MachineBlockState = state;
             next.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
-            emit_measured_scalar(slot, scalar, operation, next, workspace)
+            emit_measured_scalar(slot, scalar, operation, next, workspace, arenas)
         }
     }
 }
@@ -253,9 +266,9 @@ public machine emit_byte_sequence_equal(
     right_source: |projection|::Place,
     result_type: |scalar_body|::ScalarType,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     let left_arg: u64 = workspace.input.struct_arg_count;
     let left_len: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
         id: state.next_value_id,
@@ -303,7 +316,7 @@ public machine emit_byte_sequence_equal(
                         id_b: right_len.id,
                         ..
                     };
-                    emit_measured_scalar(slot, result_type, op, after_right, workspace)
+                    emit_measured_scalar(slot, result_type, op, after_right, workspace, arenas)
                 }
             }
         }
@@ -318,9 +331,9 @@ machine emit_measured_predicate(
     length: u64,
     predicate: u64,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     transition {
         predicate >= |predicates|::PRED_COUNT || argument >= workspace.input.struct_args.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
@@ -334,7 +347,7 @@ machine emit_measured_predicate(
                 id_b: length,
                 ..
             };
-            emit_measured_scalar(slot, |scalar_body|::boolean_type(), operation, state, workspace)
+            emit_measured_scalar(slot, |scalar_body|::boolean_type(), operation, state, workspace, arenas)
         }
     }
 }
@@ -344,9 +357,9 @@ machine emit_measured_scalar(
     scalar: |scalar_body|::ScalarType,
     operation: |canonical_publish|::PublishedStructOp,
     state: |block_state|::MachineBlockState,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> |block_state|::MachineBlockState
-    requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
     let item: u64 = workspace.input.struct_op_count;
     let target: u64 = workspace.input.op_count;
     transition {
@@ -364,8 +377,8 @@ machine emit_measured_scalar(
                 ..
             };
             workspace.input.op_count = target + 1;
-            workspace.val_remap[slot] = result.id;
-            workspace.val_types[slot] = |value_bindings|::pack_scalar_type(result.scalar_type);
+            |arenas_mod|::set_val_remap(arenas, slot, result.id);
+            |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(result.scalar_type));
             |block_state|::block_state_with_op_and_value(
                 state,
                 |block_state|::increment_u64_clamped(state.next_op_id),
