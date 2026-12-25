@@ -1,0 +1,557 @@
+// Single-pass source ratchet counting arbitrary fixed-capacity array fields
+// (`[T; MAX_*]` and `[T; |mod|::MAX_*]`) inside `data` declarations across
+// non-test `.omg` files under `source/`.
+//
+// Comments (`// ...` and nested `/* ... */`) and quoted/raw string literals
+// are skipped so text inside documentation or fixtures never inflates counts.
+
+use bootstrap_subset.omg as subset;
+use bytes_core.omg as byte_helpers;
+
+data ScanState [copy] {
+    brace_depth: u64;
+    bracket_depth: u64;
+    // 0 = outside `data`, 1 = `data` header, 2 = inside `data { ... }` body, 3 = `data Name = ...;` alias.
+    data_state: u64;
+    data_brace_depth: u64;
+    count: u64;
+}
+
+machine initial_state(
+) -> ScanState
+    reaches none {
+    ScanState {
+        brace_depth: 0,
+        bracket_depth: 0,
+        data_state: 0,
+        data_brace_depth: 0,
+        count: 0
+    }
+}
+
+machine is_upper_ascii(
+    byte: u8
+) -> bool8
+    reaches none {
+    byte >= 65 && byte <= 90
+}
+
+machine skip_ws(
+    text: @[u8],
+    position: u64
+) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    reaches none
+    terminates by text.length - position {
+    transition position < text.length {
+        false -> position,
+        true ->
+            match |byte_helpers|::is_ascii_whitespace(text[position]) {
+                true -> skip_ws(text, position + 1),
+                false -> position
+            }
+    }
+}
+
+machine skip_ident(
+    text: @[u8],
+    position: u64
+) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    reaches none
+    terminates by text.length - position {
+    transition position < text.length {
+        false -> position,
+        true ->
+            match |subset|::is_ident_byte(text[position]) {
+                true -> skip_ident(text, position + 1),
+                false -> position
+            }
+    }
+}
+
+machine skip_line_comment(
+    text: @[u8],
+    position: u64
+) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    reaches none
+    terminates by text.length - position {
+    transition position < text.length {
+        false -> position,
+        true ->
+            match text[position] == 10 {
+                true -> position + 1,
+                false -> skip_line_comment(text, position + 1)
+            }
+    }
+}
+
+machine skip_block_comment(
+    text: @[u8],
+    position: u64,
+    depth: u64
+) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    reaches none
+    terminates by text.length - position {
+    transition position < text.length && depth > 0 {
+        false -> position,
+        true -> step_block_comment(text, position, depth)
+    }
+
+    machine step_block_comment(
+        text: @[u8],
+        position: u64,
+        depth: u64
+    ) -> u64
+        requires position < text.length && depth > 0
+        ensures result >= position && result <= text.length
+        reaches none
+        terminates by text.length - position {
+        let has_next: bool8 = position + 1 < text.length;
+        let is_open: bool8 = has_next && text[position] == 47 && text[position + 1] == 42;
+        let is_close: bool8 = has_next && text[position] == 42 && text[position + 1] == 47;
+        transition is_open {
+            true -> skip_block_comment(text, position + 2, depth +| 1),
+            false ->
+                match is_close {
+                    true -> skip_block_comment(text, position + 2, depth - 1),
+                    false -> skip_block_comment(text, position + 1, depth)
+                }
+        }
+    }
+}
+
+machine skip_quoted_string(
+    text: @[u8],
+    position: u64
+) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    reaches none
+    terminates by text.length - position {
+    transition position < text.length {
+        false -> position,
+        true -> step_quoted(text, position)
+    }
+
+    machine step_quoted(
+        text: @[u8],
+        position: u64
+    ) -> u64
+        requires position < text.length
+        ensures result >= position && result <= text.length
+        reaches none
+        terminates by text.length - position {
+        let byte: u8 = text[position];
+        transition byte == 34 {
+            true -> position + 1,
+            false ->
+                match byte == 92 && position + 1 < text.length {
+                    true -> skip_quoted_string(text, position + 2),
+                    false ->
+                        match byte == 10 {
+                            true -> position + 1,
+                            false -> skip_quoted_string(text, position + 1)
+                        }
+                }
+        }
+    }
+}
+
+machine skip_hashes(
+    text: @[u8],
+    position: u64
+) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    reaches none
+    terminates by text.length - position {
+    transition position < text.length && text[position] == 35 {
+        true -> skip_hashes(text, position + 1),
+        false -> position
+    }
+}
+
+machine skip_raw_string(
+    text: @[u8],
+    hash_start: u64
+) -> u64
+    requires hash_start <= text.length
+    ensures result <= text.length
+    reaches none
+    terminates by text.length - hash_start {
+    let quote_pos: u64 = skip_hashes(text, hash_start);
+    let hashes: u64 = quote_pos - hash_start;
+    transition quote_pos < text.length && text[quote_pos] == 34 {
+        false -> hash_start,
+        true -> scan_raw_body(text, quote_pos + 1, hashes)
+    }
+
+    machine scan_raw_body(
+        text: @[u8],
+        position: u64,
+        hashes: u64
+    ) -> u64
+        requires position <= text.length
+        ensures result <= text.length
+        reaches none
+        terminates by text.length - position {
+        transition position < text.length {
+            false -> position,
+            true ->
+                match text[position] == 34 {
+                    false -> scan_raw_body(text, position + 1, hashes),
+                    true -> {
+                        let after_quote: u64 = position + 1;
+                        let after_hashes: u64 = skip_hashes(text, after_quote);
+                        let end_pos: u64 = after_quote +| hashes;
+                        match after_hashes - after_quote >= hashes && end_pos <= text.length {
+                            true -> end_pos,
+                            false -> scan_raw_body(text, after_quote, hashes)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine next_starts_uppercase(
+    text: @[u8],
+    position: u64
+) -> bool8
+    requires position <= text.length
+    reaches none {
+    let next_pos: u64 = skip_ws(text, position);
+    next_pos < text.length && is_upper_ascii(text[next_pos])
+}
+
+machine skip_path_qualifiers(
+    text: @[u8],
+    position: u64
+) -> u64
+    requires position <= text.length
+    ensures result <= text.length
+    reaches none
+    terminates by text.length - position {
+    let start: u64 = skip_ws(text, position);
+    transition start < text.length {
+        false -> start,
+        true -> {
+            let next_pos: u64 = match text[start] == 124 {
+                true -> advance_alias_prefix(text, start),
+                false -> advance_ident_prefix(text, start)
+            };
+            match next_pos > start {
+                true -> skip_path_qualifiers(text, next_pos),
+                false -> start
+            }
+        }
+    }
+
+    machine advance_alias_prefix(
+        text: @[u8],
+        bar_start: u64
+    ) -> u64
+        requires bar_start < text.length && text[bar_start] == 124
+        ensures result >= bar_start && result <= text.length
+        reaches none {
+        let name_end: u64 = skip_ident(text, bar_start + 1);
+        let has_close_colon: bool8 = text.length >= 3 && name_end <= text.length - 3 && text[name_end] == 124 && text[name_end + 1] == 58 && text[name_end + 2] == 58;
+        transition has_close_colon {
+            true -> name_end + 3,
+            false -> bar_start
+        }
+    }
+
+    machine advance_ident_prefix(
+        text: @[u8],
+        ident_start: u64
+    ) -> u64
+        requires ident_start < text.length
+        ensures result >= ident_start && result <= text.length
+        reaches none {
+        let name_end: u64 = skip_ident(text, ident_start);
+        let has_colon: bool8 = name_end > ident_start && text.length >= 2 && name_end <= text.length - 2 && text[name_end] == 58 && text[name_end + 1] == 58;
+        transition has_colon {
+            true -> name_end + 2,
+            false -> ident_start
+        }
+    }
+}
+
+// Returns true when `position` (immediately after `;` inside `[...]`) begins
+// an arbitrary `MAX_*` constant array length followed by `]`.
+machine is_max_array_length_close(
+    text: @[u8],
+    position: u64
+) -> bool8
+    requires position <= text.length
+    reaches none {
+    let name_start: u64 = skip_path_qualifiers(text, position);
+    let name_end: u64 = skip_ident(text, name_start);
+    let name: @[u8] = @text[name_start..name_end];
+    transition name.length > 4 && |byte_helpers|::starts_with(name, "MAX_") {
+        false -> false,
+        true -> {
+            let close_pos: u64 = skip_ws(text, name_end);
+            close_pos < text.length && text[close_pos] == 93
+        }
+    }
+}
+
+machine is_standalone_equals(
+    text: @[u8],
+    equals_pos: u64
+) -> bool8
+    requires equals_pos < text.length && text[equals_pos] == 61
+    reaches none {
+    let prev_ok: bool8 = match equals_pos == 0 {
+        true -> true,
+        false -> {
+            let previous: u8 = text[equals_pos - 1];
+            previous != 61 && previous != 33 && previous != 60 && previous != 62
+        }
+    };
+    let next_ok: bool8 = match equals_pos + 1 < text.length {
+        false -> true,
+        true -> text[equals_pos + 1] != 61 && text[equals_pos + 1] != 62
+    };
+    prev_ok && next_ok
+}
+
+machine apply_punctuation(
+    text: @[u8],
+    offset: u64,
+    state: ScanState
+) -> ScanState
+    requires offset < text.length
+    reaches none {
+    let byte: u8 = text[offset];
+    transition byte {
+        123 -> apply_open_brace(state),
+        125 -> apply_close_brace(state),
+        91 ->
+            ScanState {
+                brace_depth: state.brace_depth,
+                bracket_depth: state.bracket_depth +| 1,
+                data_state: state.data_state,
+                data_brace_depth: state.data_brace_depth,
+                count: state.count
+            },
+        93 ->
+            ScanState {
+                brace_depth: state.brace_depth,
+                bracket_depth: match state.bracket_depth > 0 {
+                    true -> state.bracket_depth - 1,
+                    false -> 0
+                },
+                data_state: state.data_state,
+                data_brace_depth: state.data_brace_depth,
+                count: state.count
+            },
+        61 -> apply_equals(text, offset, state),
+        59 -> apply_semicolon(text, offset, state),
+        _ -> state
+    }
+
+    machine apply_open_brace(
+        state: ScanState
+    ) -> ScanState
+        reaches none {
+        let next_brace: u64 = state.brace_depth +| 1;
+        let entering: bool8 = state.data_state == 1;
+        ScanState {
+            brace_depth: next_brace,
+            bracket_depth: state.bracket_depth,
+            data_state: match entering {
+                true -> 2,
+                false -> state.data_state
+            },
+            data_brace_depth: match entering {
+                true -> next_brace,
+                false -> state.data_brace_depth
+            },
+            count: state.count
+        }
+    }
+
+    machine apply_close_brace(
+        state: ScanState
+    ) -> ScanState
+        reaches none {
+        let exiting: bool8 = state.data_state == 2 && state.brace_depth == state.data_brace_depth;
+        let next_brace: u64 = match
+        state.brace_depth > 0 {
+            true -> state.brace_depth - 1, false -> 0
+        }
+        ;
+        ScanState {
+            brace_depth: next_brace,
+            bracket_depth: state.bracket_depth,
+            data_state: match exiting {
+                true -> 0,
+                false -> state.data_state
+            },
+            data_brace_depth: match exiting {
+                true -> 0,
+                false -> state.data_brace_depth
+            },
+            count: state.count
+        }
+    }
+
+    machine apply_equals(
+        text: @[u8],
+        offset: u64,
+        state: ScanState
+    ) -> ScanState
+        requires offset < text.length && text[offset] == 61
+        reaches none {
+        let entering_alias: bool8 = state.data_state == 1 && state.bracket_depth == 0 && is_standalone_equals(text, offset);
+        ScanState {
+            brace_depth: state.brace_depth,
+            bracket_depth: state.bracket_depth,
+            data_state: match entering_alias {
+                true -> 3,
+                false -> state.data_state
+            },
+            data_brace_depth: state.data_brace_depth,
+            count: state.count
+        }
+    }
+
+    machine apply_semicolon(
+        text: @[u8],
+        offset: u64,
+        state: ScanState
+    ) -> ScanState
+        requires offset < text.length
+        reaches none {
+        let in_data_type: bool8 = state.data_state == 2 || state.data_state == 3;
+        let matched: bool8 = in_data_type && state.bracket_depth > 0 && is_max_array_length_close(text, offset + 1);
+        let inc: u64 = match matched {
+            true -> 1,
+            false -> 0
+        };
+        let ending_header: bool8 = (state.data_state == 1 || state.data_state == 3) && state.bracket_depth == 0;
+        ScanState {
+            brace_depth: state.brace_depth,
+            bracket_depth: state.bracket_depth,
+            data_state: match ending_header {
+                true -> 0,
+                false -> state.data_state
+            },
+            data_brace_depth: state.data_brace_depth,
+            count: state.count +| inc
+        }
+    }
+}
+
+public machine count_fixed_capacity_array_fields(
+    text: @[u8]
+) -> u64
+    reaches none
+    terminates? {
+    scan(text, 0, initial_state())
+
+    machine scan(
+        text: @[u8],
+        offset: u64,
+        state: ScanState
+    ) -> u64
+        requires offset <= text.length
+        reaches none
+        terminates by text.length - offset {
+        transition offset < text.length {
+            false -> state.count,
+            true -> step(text, offset, state)
+        }
+    }
+
+    machine step(
+        text: @[u8],
+        offset: u64,
+        state: ScanState
+    ) -> u64
+        requires offset < text.length
+        reaches none
+        terminates by text.length - offset {
+        let current_byte: u8 = text[offset];
+        let is_line_comment: bool8 = current_byte == 47 && offset + 1 < text.length && text[offset + 1] == 47;
+        let is_block_comment: bool8 = current_byte == 47 && offset + 1 < text.length && text[offset + 1] == 42;
+        transition is_line_comment {
+            true -> scan(text, skip_line_comment(text, offset + 2), state),
+            false ->
+                match is_block_comment {
+                    true -> scan(text, skip_block_comment(text, offset + 2, 1), state),
+                    false ->
+                        match current_byte == 34 {
+                            true -> scan(text, skip_quoted_string(text, offset + 1), state),
+                            false -> step_code(text, offset, state)
+                        }
+                }
+        }
+    }
+
+    machine step_code(
+        text: @[u8],
+        offset: u64,
+        state: ScanState
+    ) -> u64
+        requires offset < text.length
+        reaches none
+        terminates by text.length - offset {
+        let current_byte: u8 = text[offset];
+        transition |subset|::is_ident_byte(current_byte) {
+            true -> step_ident(text, offset, state),
+            false -> scan(text, offset + 1, apply_punctuation(text, offset, state))
+        }
+    }
+
+    machine step_ident(
+        text: @[u8],
+        offset: u64,
+        state: ScanState
+    ) -> u64
+        requires offset < text.length
+        reaches none
+        terminates by text.length - offset {
+        let word_end: u64 = skip_ident(text, offset);
+        let word: @[u8] = @text[offset..word_end];
+        let is_raw_str: bool8 = |byte_helpers|::slice_equal(word, "r") && word_end < text.length && (text[word_end] == 35 || text[word_end] == 34);
+        transition is_raw_str {
+            true -> {
+                let after_raw: u64 = skip_raw_string(text, word_end);
+                let next_pos: u64 = match after_raw > offset {
+                    true -> after_raw,
+                    false -> offset + 1
+                };
+                scan(text, next_pos, state)
+            },
+            false -> {
+                let starts_data: bool8 = state.data_state == 0 && |byte_helpers|::slice_equal(word, "data") && next_starts_uppercase(text, word_end);
+                let next_state: ScanState = ScanState {
+                    brace_depth: state.brace_depth,
+                    bracket_depth: state.bracket_depth,
+                    data_state: match starts_data {
+                        true -> 1,
+                        false -> state.data_state
+                    },
+                    data_brace_depth: state.data_brace_depth,
+                    count: state.count
+                };
+                let next_pos: u64 = match word_end > offset {
+                    true -> word_end,
+                    false -> offset + 1
+                };
+                scan(text, next_pos, next_state)
+            }
+        }
+    }
+}

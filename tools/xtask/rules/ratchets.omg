@@ -7,6 +7,7 @@ use bootstrap_subset.omg as subset;
 use data_layout_ratchets.omg as layout;
 use diff_hygiene.omg as hygiene;
 use dynamic_storage.omg as dyn;
+use fixed_capacity_arrays.omg as fixed_arrays;
 use nesting_indent.omg as nesting;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
@@ -14,7 +15,7 @@ use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg as fs_api;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
-public const RATCHET_COUNT: u64 = 18;
+public const RATCHET_COUNT: u64 = 19;
 
 public machine rust_root(
 ) -> @[u8]
@@ -137,6 +138,7 @@ public machine ratchet_baseline_path(
         15 -> "tools/ratchets/hash_and_btree_sets.txt",
         16 -> "tools/ratchets/lock_and_atomic_ledgers.txt",
         17 -> "tools/ratchets/hot_dyn_dispatch.txt",
+        18 -> "tools/ratchets/fixed_capacity_arrays.txt",
         _ -> ""
     }
 }
@@ -164,6 +166,7 @@ public machine ratchet_flag(
         15 -> "update-hash-and-btree-sets",
         16 -> "update-lock-and-atomic-ledgers",
         17 -> "update-hot-dyn-dispatch",
+        18 -> "update-fixed-capacity-arrays",
         _ -> ""
     }
 }
@@ -216,6 +219,7 @@ machine ratchet_noun(
         15 -> "HashSet/BTreeMap/BTreeSet/FxHashSet/IndexSet uses",
         16 -> "RwLock/Mutex ledgers and Atomic*::fetch_* operations",
         17 -> "dyn Trait dispatch in hot pipeline/interpreter crates",
+        18 -> "fixed-capacity [T; MAX_*] array fields in Omega data declarations",
         _ -> ""
     }
 }
@@ -248,6 +252,7 @@ machine ratchet_advice(
         15 -> "Replace HashSet/BTreeMap/BTreeSet with dense-ID bitsets, epoch arrays, flat sorted slices, or CSR graphs indexed by dense IDs.",
         16 -> "Replace RwLock/Mutex lookup ledgers and Atomic*::fetch_* counters with thread-local/per-worker arenas merged once after the parallel phase.",
         17 -> "Replace hot `dyn Trait` dispatch with closed enums or onion-peeled monomorphic `api_raw` calls in compiler/interpreter pipelines.",
+        18 -> "Replace arbitrary fixed-capacity `[T; MAX_*]` fields in `source/` data types with dynamically grown page-backed buffers (`PageBuffer`/`Arena`).",
         _ -> ""
     }
 }
@@ -3168,6 +3173,7 @@ machine release_pattern_ratchet_maps(
 public data AllRatchetMaps [linear] {
     patterns: PatternRatchetMaps;
     nesting_indents: |dyn|::StringMap;
+    fixed_capacity_arrays: |dyn|::StringMap;
 }
 
 public machine release_all_ratchet_maps(
@@ -3176,9 +3182,10 @@ public machine release_all_ratchet_maps(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    let AllRatchetMaps { patterns, nesting_indents } = move maps;
+    let AllRatchetMaps { patterns, nesting_indents, fixed_capacity_arrays } = move maps;
     release_pattern_ratchet_maps(move patterns);
     |dyn|::string_map_release(move nesting_indents);
+    |dyn|::string_map_release(move fixed_capacity_arrays);
 }
 
 public data AllRatchetOutcome {
@@ -3206,6 +3213,7 @@ data OmegaFileMeasure [copy] {
     case AllWildcardDefaults;
     case ZeroDefaults;
     case NestingIndent;
+    case FixedCapacityArrays;
 }
 
 data ContractScanOutcome {
@@ -3625,10 +3633,10 @@ public machine compute_all_ratchet_counts(
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
     transition blocks? compute_ratchet_counts(repo_root, 10, semantic_ids) {
         SingleRatchetOutcome::Failed { error_message } -> AllRatchetOutcome::Failed { error_message: move error_message },
-        SingleRatchetOutcome::Ok { counts as nesting_indents } -> blocks? add_patterns(repo_root, semantic_ids, move nesting_indents)
+        SingleRatchetOutcome::Ok { counts as nesting_indents } -> blocks? add_fixed_capacity(repo_root, semantic_ids, move nesting_indents)
     }
 
-    machine add_patterns(
+    machine add_fixed_capacity(
         repo_root: @[u8],
         semantic_ids: @|dyn|::StringMap,
         nesting_indents: |dyn|::StringMap
@@ -3638,16 +3646,39 @@ public machine compute_all_ratchet_counts(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition blocks? compute_ratchet_counts(repo_root, 18, semantic_ids) {
+            SingleRatchetOutcome::Failed { error_message } -> {
+                |dyn|::string_map_release(move nesting_indents);
+                AllRatchetOutcome::Failed { error_message: move error_message }
+            },
+            SingleRatchetOutcome::Ok { counts as fixed_capacity_arrays } ->
+                blocks? add_patterns(repo_root, semantic_ids, move nesting_indents, move fixed_capacity_arrays)
+        }
+    }
+
+    machine add_patterns(
+        repo_root: @[u8],
+        semantic_ids: @|dyn|::StringMap,
+        nesting_indents: |dyn|::StringMap,
+        fixed_capacity_arrays: |dyn|::StringMap
+    ) -> AllRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         transition blocks? compute_pattern_ratchet_counts(repo_root, semantic_ids) {
             PatternRatchetOutcome::Failed { error_message } -> {
                 |dyn|::string_map_release(move nesting_indents);
+                |dyn|::string_map_release(move fixed_capacity_arrays);
                 AllRatchetOutcome::Failed { error_message: move error_message }
             },
             PatternRatchetOutcome::Ok { counts as patterns, interior_violations } ->
                 AllRatchetOutcome::Ok {
                     counts: AllRatchetMaps {
                         patterns: move patterns,
-                        nesting_indents: move nesting_indents
+                        nesting_indents: move nesting_indents,
+                        fixed_capacity_arrays: move fixed_capacity_arrays
                     },
                     interior_violations: move interior_violations
                 }
@@ -4874,7 +4905,8 @@ public machine compute_ratchet_counts(
                 7 -> blocks? count_fail_open_single(repo_root, false),
                 8 -> blocks? count_fail_open_single(repo_root, true),
                 9 -> blocks? count_wildcard_defaults_single(repo_root),
-                10 -> blocks? measure_nesting_single(repo_root),
+                10 -> blocks? measure_omega_source_single(repo_root, OmegaFileMeasure::NestingIndent),
+                18 -> blocks? measure_omega_source_single(repo_root, OmegaFileMeasure::FixedCapacityArrays),
                 _ -> blocks? count_files_single(repo_root, index, semantic_ids)
             }
     }
@@ -4948,8 +4980,9 @@ public machine compute_ratchet_counts(
         }
     }
 
-    machine measure_nesting_single(
-        repo_root: @[u8]
+    machine measure_omega_source_single(
+        repo_root: @[u8],
+        measure: OmegaFileMeasure
     ) -> SingleRatchetOutcome
         blocks?
         crashes? Trap
@@ -4958,10 +4991,10 @@ public machine compute_ratchet_counts(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         transition |dyn|::string_map_new() {
             |dyn|::StringMapOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
-            |dyn|::StringMapOutcome::Ok { map as nesting_indents } ->
+            |dyn|::StringMapOutcome::Ok { map as measures } ->
                 match |byte_helpers|::buffer_allocate(65536) {
                     |byte_helpers|::BufferCreateOutcome::Failed -> {
-                        |dyn|::string_map_release(move nesting_indents);
+                        |dyn|::string_map_release(move measures);
                         SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                     },
                     |byte_helpers|::BufferCreateOutcome::Ok { buffer as read_storage } -> {
@@ -4969,8 +5002,8 @@ public machine compute_ratchet_counts(
                             repo_root,
                             omega_source_root(),
                             ".omg",
-                            OmegaFileMeasure::NestingIndent,
-                            move nesting_indents,
+                            measure,
+                            move measures,
                             move read_storage
                         );
                         finish_scan(move outcome)
@@ -5122,7 +5155,8 @@ public machine compute_ratchet_counts(
                                             OmegaFileMeasure::AllWildcardDefaults ->
                                                 count_fail_open_patterns_omega(text) +| count_fail_open_silent_drops_omega(text) +| count_zero_defaults(text),
                                             OmegaFileMeasure::ZeroDefaults -> count_zero_defaults(text),
-                                            OmegaFileMeasure::NestingIndent -> |nesting|::nesting_indent_over_ceiling(text)
+                                            OmegaFileMeasure::NestingIndent -> |nesting|::nesting_indent_over_ceiling(text),
+                                            OmegaFileMeasure::FixedCapacityArrays -> |fixed_arrays|::count_fixed_capacity_array_fields(text)
                                         };
                                         let next_map: |dyn|::StringMap = match total > 0 {
                                             false -> move measures,
