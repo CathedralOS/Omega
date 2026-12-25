@@ -309,9 +309,8 @@ public machine data_parent(
 const SMALL_PARAM_ROWS: u64 = 128;
 const SMALL_DATA_ROWS: u64 = 128;
 const SMALL_EDGE_ROWS: u64 = 256;
-const WIDE_PARAM_ROWS: u64 = 4096;
-const WIDE_DATA_ROWS: u64 = 4096;
-const WIDE_EDGE_ROWS: u64 = 8192;
+const MIN_WIDE_DATA_ROWS: u64 = 4096u64;
+const MIN_WIDE_EDGE_ROWS: u64 = 8192u64;
 const MAX_PACKED_PARAM_INDEX: u64 = 65535;
 
 data NonPosParamRow [copy] {
@@ -620,14 +619,17 @@ machine field_needs_cross_check(
                     kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_GENERIC_PARAM -> true,
                     kind == |types|::TY_KIND_DATA && first != owner && is_data_symbol(resolved, first) -> true,
                     _ -> {
-                        let ok: bool8 = match kind {
-                            |types|::TY_KIND_MACHINE ->
-                                (third == 0 || enqueue(rows, pending, third, false)) && arguments(pool, rows, pending, first as u64, second as u64, false),
-                            |types|::TY_KIND_TUPLE -> arguments(pool, rows, pending, first as u64, second as u64, false),
-                            |types|::TY_KIND_REFERENCE -> enqueue(rows, pending, first, false),
-                            |types|::TY_KIND_SLICE -> enqueue(rows, pending, first, false),
-                            |types|::TY_KIND_ARRAY -> enqueue(rows, pending, first, false),
-                            _ -> true
+                        let ok: bool8 = match kind == |types|::TY_KIND_MACHINE {
+                            true -> (third == 0 || enqueue(rows, pending, third, false)) && arguments(pool, rows, pending, first as u64, second as u64, false),
+                            false ->
+                                match kind == |types|::TY_KIND_TUPLE {
+                                    true -> arguments(pool, rows, pending, first as u64, second as u64, false),
+                                    false ->
+                                        match kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY {
+                                            true -> enqueue(rows, pending, first, false),
+                                            false -> true
+                                        }
+                                }
                         };
                         transition !ok || pending.table_full {
                             true -> pending.table_full,
@@ -703,24 +705,40 @@ machine visit_param_polarity_field(
                 let first: u32 = |types|::type_data_a(pool, subject);
                 let second: u32 = |types|::type_data_b(pool, subject);
                 let third: u32 = |types|::type_data_c(pool, subject);
-                match kind {
-                    |types|::TY_KIND_MACHINE -> {
-                        let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(
-                            pool,
-                            rows,
-                            pending,
-                            first as u64,
-                            second as u64,
-                            true
-                        );
-                        match pending.table_full {
-                            true -> {
-                                state.full = true;
-                            },
-                            false -> {}
-                        };
+                step_polarity_kind(resolved, pool, params, state, rows, pending, kind, first, second, third, input);
+                let next: u32 = rows[slot].next;
+                walk(resolved, pool, params, state, rows, pending, next, remaining - 1u64)
+            }
+        }
+    }
+
+    machine step_polarity_kind(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        params: @mutable [NonPosParamRow],
+        state: @mutable GraphState,
+        rows: @mutable [PendingRow],
+        pending: @mutable Pending,
+        kind: u8,
+        first: u32,
+        second: u32,
+        third: u32,
+        input: bool8
+    ) {
+        let is_ref_like: bool8 = kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
+        match kind == |types|::TY_KIND_MACHINE {
+            true -> {
+                let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(pool, rows, pending, first as u64, second as u64, true);
+                match pending.table_full {
+                    true -> {
+                        state.full = true;
                     },
-                    |types|::TY_KIND_TUPLE -> {
+                    false -> {}
+                };
+            },
+            false ->
+                match kind == |types|::TY_KIND_TUPLE {
+                    true -> {
                         let _ok: bool8 = arguments(pool, rows, pending, first as u64, second as u64, input);
                         match pending.table_full {
                             true -> {
@@ -729,67 +747,67 @@ machine visit_param_polarity_field(
                             false -> {}
                         };
                     },
-                    |types|::TY_KIND_GENERIC_INSTANCE -> {
-                        let _ok: bool8 = enqueue_generic_instance_args(pool, rows, pending, @params[..], first, second as u64, 0u64, third as u64, input);
-                        match pending.table_full {
+                    false ->
+                        match kind == |types|::TY_KIND_GENERIC_INSTANCE {
                             true -> {
-                                state.full = true;
-                            },
-                            false -> {}
-                        };
-                    },
-                    |types|::TY_KIND_REFERENCE -> {
-                        let _ok: bool8 = enqueue(rows, pending, first, input);
-                        match pending.table_full {
-                            true -> {
-                                state.full = true;
-                            },
-                            false -> {}
-                        };
-                    },
-                    |types|::TY_KIND_SLICE -> {
-                        let _ok: bool8 = enqueue(rows, pending, first, input);
-                        match pending.table_full {
-                            true -> {
-                                state.full = true;
-                            },
-                            false -> {}
-                        };
-                    },
-                    |types|::TY_KIND_ARRAY -> {
-                        let _ok: bool8 = enqueue(rows, pending, first, input);
-                        match pending.table_full {
-                            true -> {
-                                state.full = true;
-                            },
-                            false -> {}
-                        };
-                    },
-                    |types|::TY_KIND_GENERIC_PARAM -> {
-                        match input {
-                            true -> {
-                                let p_slot: u64 = (first as u64) -| 1u64;
-                                match first != 0 && first <= resolved.symbol_count && p_slot < resolved.symbol_kind.length && p_slot < resolved.symbol_parent.length
-                                        && p_slot < resolved.symbol_decl_index.length && |symbols|::symbol_kind_get(resolved, p_slot) == |symbols|::KIND_GENERIC_PARAM {
+                                let _ok: bool8 = enqueue_generic_instance_args(
+                                    pool,
+                                    rows,
+                                    pending,
+                                    @params[..],
+                                    first,
+                                    second as u64,
+                                    0u64,
+                                    third as u64,
+                                    input
+                                );
+                                match pending.table_full {
                                     true -> {
-                                        let p_owner: u32 = data_parent(resolved, |symbols|::symbol_parent_get(resolved, p_slot));
-                                        match p_owner != 0 {
-                                            true -> {
-                                                let _ok: bool8 = mark_param_non_positive(params, state, p_owner, |symbols|::symbol_decl_index_get(resolved, p_slot));
-                                            },
-                                            false -> {}
-                                        };
+                                        state.full = true;
                                     },
                                     false -> {}
                                 };
                             },
-                            false -> {}
-                        };
-                    },
-                    _ -> {}
+                            false ->
+                                match is_ref_like {
+                                    true -> {
+                                        let _ok: bool8 = enqueue(rows, pending, first, input);
+                                        match pending.table_full {
+                                            true -> {
+                                                state.full = true;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false ->
+                                        match kind == |types|::TY_KIND_GENERIC_PARAM && input {
+                                            true -> record_non_positive_param(resolved, params, state, first),
+                                            false -> {}
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine record_non_positive_param(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        params: @mutable [NonPosParamRow],
+        state: @mutable GraphState,
+        first: u32
+    ) {
+        let p_slot: u64 = (first as u64) -| 1u64;
+        match first != 0 && first <= resolved.symbol_count && p_slot < resolved.symbol_kind.length && p_slot < resolved.symbol_parent.length && p_slot < resolved.symbol_decl_index.length
+                && |symbols|::symbol_kind_get(resolved, p_slot) == |symbols|::KIND_GENERIC_PARAM {
+            false -> {},
+            true -> {
+                let p_owner: u32 = data_parent(resolved, |symbols|::symbol_parent_get(resolved, p_slot));
+                match p_owner != 0 {
+                    false -> {},
+                    true -> {
+                        let _ok: bool8 = mark_param_non_positive(params, state, p_owner, |symbols|::symbol_decl_index_get(resolved, p_slot));
+                    }
                 };
-                let next: u32 = rows[slot].next;
-                walk(resolved, pool, params, state, rows, pending, next, remaining - 1u64)
             }
         }
     }
@@ -943,7 +961,7 @@ machine collect_field_edges(
                                     false -> {}
                                 };
                             },
-                            _ -> {}
+                            |types|::TY_KIND_NONE | |types|::TY_KIND_UNIT | |types|::TY_KIND_BOOL | |types|::TY_KIND_INT | |types|::TY_KIND_FLOAT | |types|::TY_KIND_CHAR | |types|::TY_KIND_NEVER | |types|::TY_KIND_DATA | |types|::TY_KIND_GENERIC_PARAM | |types|::TY_KIND_MATHEMATICAL_SORT | |types|::TY_KIND_MATHEMATICAL_INTEGER | |types|::TY_KIND_ADDRESS | |types|::TY_KIND_OPAQUE_HANDLE -> {}
                         };
                         let next: u32 = rows[slot].next;
                         walk(resolved, pool, params, heads, edges, neg_edges, state, rows, pending, owner, field_slot, next, remaining - 1u64)
@@ -1092,11 +1110,13 @@ machine run_mutual_and_generic(
                 _ -> {
                     // Pass C: verify no negative edge can reach its own source data.
                     let cycle_slot: u64 = check_neg_edges(@heads[..], @edges[..], @neg_edges[..], visited, state, 0u64, state.neg_count);
-                    transition {
-                        cycle_slot != 18446744073709551615u64 && cycle_slot < 4294967295u64 ->
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, (cycle_slot + 1u64) as u32),
-                        cycle_slot != 18446744073709551615u64 -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-                        _ -> {}
+                    transition cycle_slot == 18446744073709551615u64 {
+                        true -> {},
+                        false ->
+                            match cycle_slot < 4294967295u64 {
+                                true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, (cycle_slot + 1u64) as u32),
+                                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
+                            }
                     }
                 }
             }
@@ -1266,41 +1286,138 @@ machine check_mutual_and_generic(
         program: @mutable |ir|::LoweredProgram
     )
         reaches |vm|::OsPageMemory {
-        mutable params: [NonPosParamRow; WIDE_PARAM_ROWS];
-        mutable heads: [DataHeadRow; WIDE_DATA_ROWS];
-        mutable edges: [DataEdgeRow; WIDE_EDGE_ROWS];
-        mutable neg_edges: [NegEdgeRow; WIDE_EDGE_ROWS];
-        mutable visited: [VisitRow; WIDE_DATA_ROWS];
-        let pool_entries: u64 = match (typed.pool.count as u64) <= |types|::MAX_TYPES {
-            true -> typed.pool.count as u64,
-            false -> |types|::MAX_TYPES
+        let sym_count: u64 = resolved.symbol_count as u64;
+        let data_cap: u64 = match sym_count > MIN_WIDE_DATA_ROWS {
+            true -> sym_count,
+            false -> MIN_WIDE_DATA_ROWS
+        };
+        let pool_entries: u64 = typed.pool.count as u64;
+        let raw_edges: u64 = (data_cap +| pool_entries) *| 4u64;
+        let edge_cap: u64 = match raw_edges > MIN_WIDE_EDGE_ROWS {
+            true -> raw_edges,
+            false -> MIN_WIDE_EDGE_ROWS
         };
         let row_count: u64 = match pool_entries == 0u64 {
             true -> 2u64,
-            false -> pool_entries * 2u64
+            false -> pool_entries *| 2u64
         };
-        match |dyn|::allocate_zeroed::<PendingRow>(row_count) {
+        transition |dyn|::allocate_zeroed::<NonPosParamRow>(data_cap) {
             |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-            |dyn|::CreateOutcome::Ok { buffer } -> {
-                mutable rows: |dyn|::DynamicBuffer<PendingRow> = move buffer;
-                mutable state: GraphState;
-                run_mutual_and_generic(
-                    resolved,
-                    typed,
-                    program,
-                    @mutable params[..],
-                    @mutable heads[..],
-                    @mutable edges[..],
-                    @mutable neg_edges[..],
-                    @mutable visited[..],
-                    |dyn|::as_mut_slice::<PendingRow>(@mutable rows),
-                    @mutable state
-                );
-                |dyn|::release::<PendingRow>(move rows);
-                transition |ir|::is_ok(program) && (state.full || state.overflow) {
-                    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-                    false -> {}
-                }
+            |dyn|::CreateOutcome::Ok { buffer as p_buf } -> {
+                mutable params_buf: |dyn|::DynamicBuffer<NonPosParamRow> = move p_buf;
+                run_wide_with_params(resolved, typed, program, @mutable params_buf, data_cap, edge_cap, row_count);
+                |dyn|::release::<NonPosParamRow>(move params_buf);
+            }
+        }
+    }
+
+    machine run_wide_with_params(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram,
+        params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
+        data_cap: u64,
+        edge_cap: u64,
+        row_count: u64
+    )
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<DataHeadRow>(data_cap) {
+            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dyn|::CreateOutcome::Ok { buffer as h_buf } -> {
+                mutable heads_buf: |dyn|::DynamicBuffer<DataHeadRow> = move h_buf;
+                run_wide_with_heads(resolved, typed, program, params_buf, @mutable heads_buf, data_cap, edge_cap, row_count);
+                |dyn|::release::<DataHeadRow>(move heads_buf);
+            }
+        }
+    }
+
+    machine run_wide_with_heads(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram,
+        params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
+        heads_buf: @mutable |dyn|::DynamicBuffer<DataHeadRow>,
+        data_cap: u64,
+        edge_cap: u64,
+        row_count: u64
+    )
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<DataEdgeRow>(edge_cap) {
+            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dyn|::CreateOutcome::Ok { buffer as e_buf } -> {
+                mutable edges_buf: |dyn|::DynamicBuffer<DataEdgeRow> = move e_buf;
+                run_wide_with_edges(resolved, typed, program, params_buf, heads_buf, @mutable edges_buf, data_cap, edge_cap, row_count);
+                |dyn|::release::<DataEdgeRow>(move edges_buf);
+            }
+        }
+    }
+
+    machine run_wide_with_edges(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram,
+        params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
+        heads_buf: @mutable |dyn|::DynamicBuffer<DataHeadRow>,
+        edges_buf: @mutable |dyn|::DynamicBuffer<DataEdgeRow>,
+        data_cap: u64,
+        edge_cap: u64,
+        row_count: u64
+    )
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<NegEdgeRow>(edge_cap) {
+            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dyn|::CreateOutcome::Ok { buffer as n_buf } -> {
+                mutable neg_buf: |dyn|::DynamicBuffer<NegEdgeRow> = move n_buf;
+                run_wide_with_neg(resolved, typed, program, params_buf, heads_buf, edges_buf, @mutable neg_buf, data_cap, row_count);
+                |dyn|::release::<NegEdgeRow>(move neg_buf);
+            }
+        }
+    }
+
+    machine run_wide_with_neg(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram,
+        params_buf: @mutable |dyn|::DynamicBuffer<NonPosParamRow>,
+        heads_buf: @mutable |dyn|::DynamicBuffer<DataHeadRow>,
+        edges_buf: @mutable |dyn|::DynamicBuffer<DataEdgeRow>,
+        neg_buf: @mutable |dyn|::DynamicBuffer<NegEdgeRow>,
+        data_cap: u64,
+        row_count: u64
+    )
+        reaches |vm|::OsPageMemory {
+        transition |dyn|::allocate_zeroed::<VisitRow>(data_cap) {
+            |dyn|::CreateOutcome::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            |dyn|::CreateOutcome::Ok { buffer as v_buf } -> {
+                mutable visited_buf: |dyn|::DynamicBuffer<VisitRow> = move v_buf;
+                match |dyn|::allocate_zeroed::<PendingRow>(row_count) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<VisitRow>(move visited_buf);
+                        |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as r_buf } -> {
+                        mutable rows_buf: |dyn|::DynamicBuffer<PendingRow> = move r_buf;
+                        mutable state: GraphState;
+                        run_mutual_and_generic(
+                            resolved,
+                            typed,
+                            program,
+                            |dyn|::as_mut_slice::<NonPosParamRow>(params_buf),
+                            |dyn|::as_mut_slice::<DataHeadRow>(heads_buf),
+                            |dyn|::as_mut_slice::<DataEdgeRow>(edges_buf),
+                            |dyn|::as_mut_slice::<NegEdgeRow>(neg_buf),
+                            |dyn|::as_mut_slice::<VisitRow>(@mutable visited_buf),
+                            |dyn|::as_mut_slice::<PendingRow>(@mutable rows_buf),
+                            @mutable state
+                        );
+                        |dyn|::release::<PendingRow>(move rows_buf);
+                        |dyn|::release::<VisitRow>(move visited_buf);
+                        match |ir|::is_ok(program) && (state.full || state.overflow) {
+                            true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                            false -> {}
+                        };
+                    }
+                };
             }
         }
     }

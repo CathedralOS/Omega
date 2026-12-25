@@ -1,6 +1,7 @@
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_effects}/crashes.omg as s6_crash;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine/check_workspace.omg;
 
 // Checks every lowered machine, CFG topology, block, instruction, local, loan,
@@ -75,8 +76,8 @@ machine collect_contracts(
         }
     }
 
-    // 1-step recursion barrier keeps the ~98 KiB `MAX_CRASH_ROUTES` frame off
-    // `summarize`'s hot per-machine prologue.
+    // 1-step recursion barrier keeps dynamic allocation out of `summarize`'s
+    // hot per-machine prologue.
     machine summarize_large(
         program: @|lpir|::LoweredProgram,
         machine_id: u32,
@@ -90,10 +91,37 @@ machine collect_contracts(
         transition enter == 0u8 {
             true -> summarize_large(program, machine_id, indexed, first, verdict, 1u8),
             false -> {
-                mutable rows: [|s6_crash|::CrashRouteRow; |lpir|::MAX_CRASH_ROUTES];
-                transition indexed {
-                    true -> gather_chain(program, @mutable rows[..], first, 0u64, false),
-                    false -> gather(program, machine_id, @mutable rows[..], 0, 0, false, verdict)
+                let needed: u64 = match program.crash_route_count == 0u64 {
+                    true -> 1u64,
+                    false -> program.crash_route_count
+                };
+                transition |dyn|::allocate_zeroed::<|s6_crash|::CrashRouteRow>(needed) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                        |check_workspace|::CrashContract {
+                            trap: |s6_crash|::RouteLookupOut { .. },
+                            abort: |s6_crash|::RouteLookupOut { .. },
+                            guaranteed: false
+                        }
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer } -> {
+                        mutable rows: |dyn|::DynamicBuffer<|s6_crash|::CrashRouteRow> = move buffer;
+                        let slice: @mutable [|s6_crash|::CrashRouteRow] = |dyn|::as_mut_slice::<|s6_crash|::CrashRouteRow>(@mutable rows);
+                        let summary: |check_workspace|::CrashContract = match {
+                            indexed -> gather_chain(program, slice, first, 0u64, false),
+                            program.crash_route_count <= slice.length -> gather(program, machine_id, slice, 0, 0, false, verdict),
+                            _ -> {
+                                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                                |check_workspace|::CrashContract {
+                                    trap: |s6_crash|::RouteLookupOut { .. },
+                                    abort: |s6_crash|::RouteLookupOut { .. },
+                                    guaranteed: false
+                                }
+                            }
+                        };
+                        |dyn|::release::<|s6_crash|::CrashRouteRow>(move rows);
+                        summary
+                    }
                 }
             }
         }

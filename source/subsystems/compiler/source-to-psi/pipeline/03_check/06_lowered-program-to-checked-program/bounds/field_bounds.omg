@@ -4,6 +4,7 @@ use proofs/bounds/ordering/value_origins.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine/check_workspace.omg;
 use invocations/call_guarantees.omg;
 
@@ -299,31 +300,101 @@ machine ref_param_unmodified_in_entry_block(
                     let owner: |lpir|::LoweredMachine = |lpir|::machines_at(program, m_slot);
                     let b_start: u64 = owner.block_start as u64;
                     let b_count: u64 = owner.block_count as u64;
-                    transition b_count == 0u64 || b_count > 512u64 || b_start > |lpir|::MAX_LOWERED_BLOCKS || b_count > |lpir|::MAX_LOWERED_BLOCKS - b_start
-                            || b_start > program.blocks.length || b_count > program.blocks.length - b_start || blk_slot < b_start || blk_slot >= b_start + b_count {
+                    transition b_count == 0u64 || b_start > 4294967295u64 || b_count > 4294967295u64 - b_start || b_start > |lpir|::MAX_LOWERED_BLOCKS
+                            || b_count > |lpir|::MAX_LOWERED_BLOCKS - b_start || b_start > program.blocks.length || b_count > program.blocks.length - b_start
+                            || blk_slot < b_start || blk_slot >= b_start + b_count {
                         true -> false,
-                        false -> {
-                            mutable visited: [bool8; 512];
-                            mutable queue: [u32; 512];
-                            queue[0] = block_idx;
-                            walk_predecessors(
-                                program,
-                                facts,
-                                b_start,
-                                b_count,
-                                block_idx,
-                                param_local,
-                                field_offset_plus_one,
-                                @mutable visited[..],
-                                @mutable queue[..],
-                                0u64,
-                                1u64,
-                                512u64
-                            )
-                        }
+                        false ->
+                            match b_count <= 64u64 {
+                                true -> {
+                                    mutable visited: [bool8; 64];
+                                    mutable queue: [u32; 64];
+                                    queue[0] = block_idx;
+                                    walk_predecessors(
+                                        program,
+                                        facts,
+                                        b_start,
+                                        b_count,
+                                        block_idx,
+                                        param_local,
+                                        field_offset_plus_one,
+                                        @mutable visited[..],
+                                        @mutable queue[..],
+                                        0u64,
+                                        1u64,
+                                        b_count
+                                    )
+                                },
+                                false -> walk_predecessors_large(program, facts, b_start, b_count, block_idx, param_local, field_offset_plus_one, 0u8)
+                            }
                     }
                 }
             }
+        }
+    }
+
+    machine walk_predecessors_large(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        b_start: u64,
+        b_count: u64,
+        block_idx: u32,
+        param_local: u32,
+        field_offset_plus_one: u64,
+        enter: u8
+    ) -> bool8
+        requires b_count > 0u64
+            && b_start <= 4294967295u64
+            && b_count <= 4294967295u64 - b_start
+            && b_start <= |lpir|::MAX_LOWERED_BLOCKS
+            && b_count <= |lpir|::MAX_LOWERED_BLOCKS - b_start
+            && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start && b_count < 18446744073709551615u64 && enter <= 1u8
+        terminates by 1u8 - enter {
+        transition enter == 0u8 {
+            true -> walk_predecessors_large(program, facts, b_start, b_count, block_idx, param_local, field_offset_plus_one, 1u8),
+            false ->
+                match |dyn|::allocate_zeroed::<bool8>(b_count) {
+                    |dyn|::CreateOutcome::Failed -> false,
+                    |dyn|::CreateOutcome::Ok { buffer as visited_buf } -> {
+                        mutable visited_dyn: |dyn|::DynamicBuffer<bool8> = move visited_buf;
+                        match |dyn|::allocate_zeroed::<u32>(b_count) {
+                            |dyn|::CreateOutcome::Failed -> {
+                                |dyn|::release::<bool8>(move visited_dyn);
+                                false
+                            },
+                            |dyn|::CreateOutcome::Ok { buffer as queue_buf } -> {
+                                mutable queue_dyn: |dyn|::DynamicBuffer<u32> = move queue_buf;
+                                let visited: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable visited_dyn);
+                                let queue: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable queue_dyn);
+                                let res: bool8 = match b_count <= visited.length && b_count <= queue.length && queue.length < 18446744073709551615u64 {
+                                    false -> false,
+                                    true -> {
+                                        queue[0] = block_idx;
+                                        walk_predecessors(
+                                            program,
+                                            facts,
+                                            b_start,
+                                            b_count,
+                                            block_idx,
+                                            param_local,
+                                            field_offset_plus_one,
+                                            visited,
+                                            queue,
+                                            0u64,
+                                            1u64,
+                                            b_count
+                                        )
+                                    }
+                                };
+                                |dyn|::release::<u32>(move queue_dyn);
+                                |dyn|::release::<bool8>(move visited_dyn);
+                                res
+                            }
+                        }
+                    }
+                }
         }
     }
 
@@ -376,13 +447,23 @@ machine ref_param_unmodified_in_entry_block(
         queue: @mutable [u32],
         tail: u64
     ) -> u64
-        requires b_start <= |lpir|::MAX_LOWERED_BLOCKS && b_count <= |lpir|::MAX_LOWERED_BLOCKS - b_start && b_start <= program.
+        requires b_start <= 4294967295u64
+            && b_count <= 4294967295u64 - b_start
+            && b_start <= |lpir|::MAX_LOWERED_BLOCKS
+            && b_count <= |lpir|::MAX_LOWERED_BLOCKS - b_start
+            && b_start <= program.
         blocks.length && b_count <= program.
-        blocks.length - b_start && b_count <= visited.length && b_count <= queue.length && queue.length <= 512u64 && offset <= b_count && tail <= queue.length
+        blocks.length - b_start
+            && b_count <= visited.length
+            && b_count <= queue.length
+            && queue.length < 18446744073709551615u64
+            && offset <= b_count
+            && tail <= queue.length
         terminates by b_count - offset {
-        transition offset >= b_count {
-            true -> tail + 1u64,
-            false -> {
+        transition {
+            offset >= b_count -> tail + 1u64,
+            b_start + offset >= 4294967295u64 -> 0u64,
+            _ -> {
                 let cand_slot: u64 = b_start + offset;
                 let cand_id: u32 = (cand_slot + 1u64) as u32;
                 let connects: bool8 = block_edges_to(|lpir|::blocks_at(program, cand_slot), target_block);
@@ -464,9 +545,18 @@ machine ref_param_unmodified_in_entry_block(
         tail: u64,
         fuel: u64
     ) -> bool8
-        requires b_start <= |lpir|::MAX_LOWERED_BLOCKS && b_count <= |lpir|::MAX_LOWERED_BLOCKS - b_start && b_start <= program.
+        requires b_start <= 4294967295u64
+            && b_count <= 4294967295u64 - b_start
+            && b_start <= |lpir|::MAX_LOWERED_BLOCKS
+            && b_count <= |lpir|::MAX_LOWERED_BLOCKS - b_start
+            && b_start <= program.
         blocks.length && b_count <= program.
-        blocks.length - b_start && b_count <= visited.length && b_count <= queue.length && queue.length <= 512u64 && head <= tail && tail <= queue.length
+        blocks.length - b_start
+            && b_count <= visited.length
+            && b_count <= queue.length
+            && queue.length < 18446744073709551615u64
+            && head <= tail
+            && tail <= queue.length
         terminates by fuel {
         transition {
             head >= tail -> true,

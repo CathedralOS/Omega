@@ -12740,9 +12740,45 @@ public machine test_predicate_bindings_restore_shadowed_values()
     require_ok(|lowerer|::predicate_value(@values, 8) == |lpir|::VALUE_NONE && |lowerer|::predicate_value(@values, 7) == 11);
     require_ok(|lowerer|::pop_predicate_binding(@mutable values, 7));
     require_ok(|lowerer|::predicate_value(@values, 7) == |lpir|::VALUE_NONE && |lowerer|::predicate_value(@values, 0) == |lpir|::VALUE_NONE);
-    values.binding_count = |lowerer|::WORKLIST_CAP;
-    require_ok(!|lowerer|::push_predicate_binding(@mutable values, 9, 14));
+    // Dynamic predicate binding stack grows past the former WORKLIST_CAP (512).
+    push_many_bindings(@mutable values, 0u64, |lowerer|::WORKLIST_CAP + 88u64);
+    require_ok(|lowerer|::predicate_value(@values, (|lowerer|::WORKLIST_CAP + 88u64) as u32) == (|lowerer|::WORKLIST_CAP + 1088u64) as u32);
+    pop_many_bindings(@mutable values, |lowerer|::WORKLIST_CAP + 88u64);
+    require_ok(values.binding_count == 0u64);
     |lowerer|::expr_value_map_release(move values);
+
+    machine push_many_bindings(
+        values: @mutable |lowerer|::ExprValueMap,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 10000u64
+        terminates by limit - index
+        crashes? Trap {
+        transition index == limit {
+            true -> {},
+            false -> {
+                require_ok(|lowerer|::push_predicate_binding(values, (index + 1u64) as u32, (index + 1001u64) as u32));
+                push_many_bindings(values, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine pop_many_bindings(
+        values: @mutable |lowerer|::ExprValueMap,
+        remaining: u64
+    )
+        requires remaining <= 10000u64
+        terminates by remaining
+        crashes? Trap {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                require_ok(|lowerer|::pop_predicate_binding(values, remaining as u32));
+                pop_many_bindings(values, remaining - 1u64)
+            }
+        }
+    }
 }
 
 machine declare_symbol(

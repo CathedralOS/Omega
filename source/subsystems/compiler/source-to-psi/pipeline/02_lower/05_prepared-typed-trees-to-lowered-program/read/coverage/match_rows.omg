@@ -677,7 +677,7 @@ machine check_coverage_small(
     collect_small(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row, @mutable matrix, budget)
 }
 
-// Keep the 7 MiB fallback out of the hot small-path prologue.
+// Keep dynamic allocation out of the hot small-path prologue.
 machine check_coverage_large(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -691,29 +691,36 @@ machine check_coverage_large(
     transition enter > 1u8 {
         true -> check_coverage_large(tables, resolved, typed, dispatch, budget, enter - 1u8),
         false -> {
-            mutable matrix: |coverage|::Matrix;
-            clear_matrix_headers(@mutable matrix.used[..], @mutable matrix.assignment[..], 0u64);
-            matrix.axes = 0u64;
-            matrix.first_stable = 0u64;
-            matrix.count = 0u64;
-            transition row_create(|ir|::MAX_LOWERED_BLOCKS) {
-                RowCreateOutcome::Failed -> |ir|::LOWER_REFUSAL_CAPACITY,
-                RowCreateOutcome::Ok { row as created_row } -> {
-                    mutable row: Row = move created_row;
-                    mutable state: RowState;
-                    let status: u8 = collect_large(
-                        tables,
-                        resolved,
-                        typed,
-                        dispatch,
-                        dispatch.arms.count,
-                        |dyn|::as_mut_slice::<Selector>(@mutable row.selectors),
-                        @mutable state,
-                        @mutable matrix,
-                        budget
-                    );
-                    row_release(move row);
-                    status
+            let subj_hint: u64 = (dispatch.subjects.count as u64) +| 64u64;
+            let arm_hint: u64 = (dispatch.arms.count as u64) +| 256u64;
+            transition |coverage|::matrix_create(subj_hint, arm_hint) {
+                |coverage|::MatrixCreateOutcome::Failed -> |ir|::LOWER_REFUSAL_CAPACITY,
+                |coverage|::MatrixCreateOutcome::Ok { matrix as created_matrix } -> {
+                    mutable matrix: |coverage|::Matrix = move created_matrix;
+                    match row_create(arm_hint) {
+                        RowCreateOutcome::Failed -> {
+                            |coverage|::matrix_release(move matrix);
+                            |ir|::LOWER_REFUSAL_CAPACITY
+                        },
+                        RowCreateOutcome::Ok { row as created_row } -> {
+                            mutable row: Row = move created_row;
+                            mutable state: RowState;
+                            let res: u8 = collect_large(
+                                tables,
+                                resolved,
+                                typed,
+                                dispatch,
+                                dispatch.arms.count,
+                                |dyn|::as_mut_slice::<Selector>(@mutable row.selectors),
+                                @mutable state,
+                                @mutable matrix,
+                                budget
+                            );
+                            row_release(move row);
+                            |coverage|::matrix_release(move matrix);
+                            res
+                        }
+                    }
                 }
             }
         }
@@ -807,7 +814,7 @@ machine collect_large(
             let first_stable: u64 = matrix.first_stable;
             let refusal: u8 = match {
                 state.refusal != 0 -> state.refusal,
-                first_stable > |exprs|::SUBJECT_CAPTURE_CAPACITY -> |ir|::LOWER_REFUSAL_CAPACITY,
+                first_stable > matrix.axes -> |ir|::LOWER_REFUSAL_CAPACITY,
                 literal != 0 -> |ir|::LOWER_REFUSAL_NONE,
                 state.guard.expected != 0 -> bind_guard_large(@tables.expressions, resolved, typed, state.guard, matrix, first_stable),
                 state.finite && state.count > 0 -> bind_large(typed, @selectors[..], state.count, matrix),
@@ -857,20 +864,42 @@ machine bind_guard_large(
     matrix: @mutable |coverage|::Matrix,
     axis: u64
 ) -> u8
-    requires axis <= |exprs|::SUBJECT_CAPTURE_CAPACITY
-    terminates by |exprs|::SUBJECT_CAPTURE_CAPACITY - axis {
-    transition {
-        axis >= |exprs|::SUBJECT_CAPTURE_CAPACITY -> |ir|::LOWER_REFUSAL_CAPACITY,
-        axis < matrix.axes && !|guards|::same(table, resolved, typed, test, matrix.guards[axis]) ->
-            bind_guard_large(table, resolved, typed, test, matrix, axis + 1),
-        _ -> {
-            matrix.guards[axis] = test;
-            let refusal: u8 = |coverage|::constrain(matrix, axis as u32, 0, test.expected);
-            match refusal == 0 {
-                true -> |coverage|::end_row(matrix),
-                false -> {}
-            };
-            refusal
+    requires axis <= matrix.axes
+    terminates by matrix.axes - axis {
+    transition axis < matrix.axes {
+        true -> {
+            let guard_slice: @[|guards|::Test] = |dyn|::as_slice::<|guards|::Test>(@matrix.guards);
+            transition axis < guard_slice.length && |guards|::same(table, resolved, typed, test, guard_slice[axis]) {
+                true -> {
+                    let refusal: u8 = |coverage|::constrain(matrix, axis as u32, 0, test.expected);
+                    match refusal == 0 {
+                        true -> |coverage|::end_row(matrix),
+                        false -> {}
+                    };
+                    refusal
+                },
+                false -> bind_guard_large(table, resolved, typed, test, matrix, axis + 1)
+            }
+        },
+        false -> {
+            transition axis >= 4294967295u64 || !|coverage|::matrix_ensure_subjects(matrix, axis + 1u64) {
+                true -> |ir|::LOWER_REFUSAL_CAPACITY,
+                false -> {
+                    let guard_slice: @mutable [|guards|::Test] = |dyn|::as_mut_slice::<|guards|::Test>(@mutable matrix.guards);
+                    transition axis < guard_slice.length {
+                        false -> |ir|::LOWER_REFUSAL_CAPACITY,
+                        true -> {
+                            guard_slice[axis] = test;
+                            let refusal: u8 = |coverage|::constrain(matrix, axis as u32, 0, test.expected);
+                            match refusal == 0 {
+                                true -> |coverage|::end_row(matrix),
+                                false -> {}
+                            };
+                            refusal
+                        }
+                    }
+                }
+            }
         }
     }
 }

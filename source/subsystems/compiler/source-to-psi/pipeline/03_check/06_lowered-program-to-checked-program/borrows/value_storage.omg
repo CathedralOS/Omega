@@ -3,6 +3,7 @@
 // including every payload of a sum and the applied fields of an instance.
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 // The active path is threaded through the type IDs themselves. An unseen
 // carrier has no parent. A completed carrier can be shared by any later field.
@@ -81,7 +82,7 @@ machine walk(
     }
 
     // 1-step recursion barrier prevents acyclic call inlining from hoisting
-    // the 1.25 MiB `MAX_TYPES` frame into `walk`'s hot prologue.
+    // dynamic allocation setup into `walk`'s hot small-path prologue.
     machine walk_large(
         program: @|lpir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -95,10 +96,28 @@ machine walk(
         transition enter == 0u8 {
             true -> walk_large(program, facts, root, allow_shared_refs, steps, 1u8),
             false -> {
-                mutable visits: [Visit; |types|::MAX_TYPES];
-                visits[(root as u64) - 1].parent = root;
-                let max_steps: u64 = (|lpir|::MAX_RECORD_CASES + 1) * (|lpir|::MAX_RECORD_FIELDS + 1) + |types|::MAX_TYPE_ARGS + 2;
-                visit(program, facts, @mutable visits[..], root, allow_shared_refs, |types|::MAX_TYPES * max_steps)
+                let root_u64: u64 = root as u64;
+                let pool_count: u64 = facts.pool.count as u64;
+                let needed: u64 = match root_u64 >= pool_count {
+                    true -> root_u64,
+                    false -> pool_count
+                };
+                transition |dyn|::allocate_zeroed::<Visit>(needed) {
+                    |dyn|::CreateOutcome::Failed -> false,
+                    |dyn|::CreateOutcome::Ok { buffer } -> {
+                        mutable visits: |dyn|::DynamicBuffer<Visit> = move buffer;
+                        let slots: @mutable [Visit] = |dyn|::as_mut_slice::<Visit>(@mutable visits);
+                        let ok: bool8 = match root_u64 - 1u64 < slots.length {
+                            false -> false,
+                            true -> {
+                                slots[root_u64 - 1u64].parent = root;
+                                visit(program, facts, slots, root, allow_shared_refs, needed *| steps)
+                            }
+                        };
+                        |dyn|::release::<Visit>(move visits);
+                        ok
+                    }
+                }
             }
         }
     }
