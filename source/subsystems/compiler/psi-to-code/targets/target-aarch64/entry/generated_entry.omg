@@ -333,31 +333,61 @@ machine decode_word(
                                             control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
                                             field_byte_offset: 0u32
                                         },
-                                    _ -> {
-                                        transition (word & 4292935648u32) == 2852127712u32 {
-                                            true -> {
-                                                let rm: u8 = ((word >> 16u32) & 31u32) as u8;
-                                                OneWordRes {
-                                                    ok: true,
-                                                    effects: eff_write(eff_read(e0, rm, false, false), destination, false, false),
-                                                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
-                                                    field_byte_offset: 0u32
-                                                }
-                                            },
-                                            _ -> OneWordRes {
-                                                    ok: false,
-                                                    effects: e0,
-                                                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
-                                                    field_byte_offset: 0u32
-                                                }
-                                        }
-                                    }
+                                    _ -> decode_word_c(word, source, destination, e0)
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine decode_word_c(
+        word: u32,
+        source: u8,
+        destination: u8,
+        e0: WordEffects
+    ) -> OneWordRes {
+        let rm: u8 = ((word >> 16u32) & 31u32) as u8;
+        transition {
+            (word & 0xffe0_ffe0u32) == 0xaa00_03e0u32 ->
+                OneWordRes {
+                    ok: true,
+                    effects: eff_write(eff_read(e0, rm, false, false), destination, false, false),
+                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                    field_byte_offset: 0u32
+                },
+            (word & 0xbfe0_fc00u32) == 0x8b20_6000u32 ->
+                // 64-bit ADD/SUB (extended register, UXTX #0): Rn and Rd accept SP; Rm is a GPR.
+                OneWordRes {
+                    ok: true,
+                    effects: eff_write(eff_read(eff_read(e0, source, true, false), rm, false, false), destination, true, false),
+                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                    field_byte_offset: 0u32
+                },
+            (word & 0xffff_ffe0u32) == 0xd53b_4400u32 && destination != 31u8 ->
+                // mrs x<rd>, fpcr saves FPCR into GPR rd (xzr is rejected).
+                OneWordRes {
+                    ok: true,
+                    effects: eff_write(e0, destination, false, false),
+                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                    field_byte_offset: 0u32
+                },
+            (word & 0xffff_ffe0u32) == 0xd51b_4400u32 ->
+                // msr fpcr, x<rt> installs FPCR from GPR rt (or xzr for canonical 0).
+                OneWordRes {
+                    ok: true,
+                    effects: eff_read(e0, destination, false, false),
+                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                    field_byte_offset: 0u32
+                },
+            _ -> OneWordRes {
+                    ok: false,
+                    effects: e0,
+                    control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+                    field_byte_offset: 0u32
+                }
         }
     }
 }

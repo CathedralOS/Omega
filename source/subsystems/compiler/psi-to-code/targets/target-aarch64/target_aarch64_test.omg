@@ -401,8 +401,29 @@ public machine test_form_effects(
     assert_true(|fe|::address_word_count(4097u64) == 2u64);
     assert_true(|fe|::address_word_count(16773120u64) == 1u64);
     assert_true(|fe|::address_word_count(4294967295u64) * 4u64 == |fe|::MAX_ADDRESS_BYTES as u64);
-    assert_true((|fe|::address_word_count(4294963200u64) + 5u64) * 4u64 == |fe|::MAX_FPCR_SEQUENCE_BYTES as u64);
-    assert_true((|fe|::address_word_count(4294963200u64) + 1u64) * 4u64 == |fe|::MAX_STORE64_BYTES as u64);
+    assert_true((|fe|::non_aliasing_page_step_word_count(4294967295u64 >> 12u64) + 5u64) * 4u64 == |fe|::MAX_FPCR_SEQUENCE_BYTES as u64);
+    assert_true((|fe|::non_aliasing_page_step_word_count(4294967295u64 >> 12u64) + 1u64) * 4u64 == |fe|::MAX_STORE64_BYTES as u64);
+    assert_true(|fe|::MAX_FPCR_SEQUENCE_BYTES == 32u16 && |fe|::MAX_STORE64_BYTES == 16u16);
+    assert_true(|fe|::non_aliasing_address_word_count(0u64) == 1u64);
+    assert_true(|fe|::non_aliasing_address_word_count(0x00ff_ffffu64) == 2u64);
+    assert_true(|fe|::non_aliasing_address_word_count(0x0100_0000u64) == 2u64);
+    assert_true(|fe|::non_aliasing_address_word_count(0x0100_0001u64) == 3u64);
+    assert_true(|fe|::non_aliasing_address_word_count(0xffff_ffffu64) == 3u64);
+    assert_true(|fe|::non_aliasing_page_step_word_count(0u64) == 0u64);
+    assert_true(|fe|::non_aliasing_page_step_word_count(4095u64) == 1u64);
+    assert_true(|fe|::non_aliasing_page_step_word_count(4096u64) == 2u64);
+    assert_true(|fe|::non_aliasing_page_step_word_count(4097u64) == 3u64);
+    assert_true(|fe|::non_aliasing_page_step_word_count(0x000f_ffffu64) == 3u64);
+    assert_true(|fe|::non_aliasing_page_step_word_count(0x0010_0000u64) == 257u64);
+
+    // CpuFeatureProbe (`form_effects/register_access.rs`).
+    let probe: |fe|::FormEffectDeclaration = |fe|::cpu_probe(15u32);
+    assert_true(|fe|::PROBE_BYTES == 352u16 && probe.semantic_kind == |fe|::SEM_CPU_FEATURE_PROBE);
+    assert_true(probe.size.kind == |fe|::SIZE_EXACT && probe.size.minimum_bytes == 352u16 && probe.size.maximum_bytes == 352u16);
+    assert_true(probe.memory_effect == |fe|::MEM_TEMPORARY_STACK && probe.trap_behavior == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
+    assert_true(probe.barrier == |fe|::BARRIER_EXTERNAL_EFFECT && probe.effects.read_count == 0u8 && probe.effects.write_count == 1u8);
+    assert_true(probe.effects.uses.len == 1u8 && probe.effects.uses.units[0u64] == |fe|::UNIT_SP);
+    assert_true(probe.effects.memory_tag == |fe|::MEM_TEMPORARY_STACK && probe.effects.memory_sp_or_ptr == |fe|::VIEW_SP && probe.effects.memory_bytes == 688u16);
 
     // Shifted ADD/SUB/CMP immediate field encoding (unshifted 0..=4095, shifted 4096-multiples up to 16773120).
     let imm_0: |fe|::OptAddSubImmediateField = |fe|::add_sub_immediate_field(0u64);
@@ -519,7 +540,8 @@ public machine test_form_effects(
 
     let wr_lin: |fe|::FormEffectDeclaration = |fe|::hosted_write_byte_declaration(|tp|::target_linux_arm64(), 44u32);
     let wr_mac: |fe|::FormEffectDeclaration = |fe|::hosted_write_byte_declaration(|tp|::target_macos_arm64(), 45u32);
-    assert_true(wr_lin.size.minimum_bytes == 36u16 && wr_mac.size.minimum_bytes == 40u16);
+    assert_true(wr_lin.size.minimum_bytes == 36u16 && wr_lin.size.maximum_bytes == 48u16);
+    assert_true(wr_mac.size.minimum_bytes == 40u16 && wr_mac.size.maximum_bytes == 52u16);
     assert_true(wr_lin.effects.clobbers.units[3u64] == |fe|::UNIT_X8 && wr_mac.effects.clobbers.units[3u64] == |fe|::UNIT_X16);
 
     // Table-call address eligibility (`form_effects/table_call.rs`).
@@ -1277,4 +1299,338 @@ public machine test_indexed_load_declarations(
         assert_true(indexed.effects.read_count == 2 && indexed.effects.reads[0] == 0 && indexed.effects.reads[1] == 1 && indexed.effects.write_count == 1
             && indexed.effects.writes[0] == 2);
     }
+}
+
+public machine test_pr1_decoder_inspection_effects_and_physical_model(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap {
+    // 1. Generated entry: mrs/msr fpcr (with xzr rules) and 64-bit extended-register ADD/SUB (UXTX #0).
+    mutable one_word: [u8; 4];
+    write_le_u32_word(@mutable one_word[..], 0u64, 0xd53b_4409u32); // mrs x9, fpcr
+    let dec_mrs: |ge|::A64GeneratedEntryDecode = |ge|::decode_aarch64_generated_entry(
+        @one_word[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(dec_mrs.error == |ge|::A64_GEN_OK && dec_mrs.reads_count == 0u64 && dec_mrs.writes_count == 1u64);
+    assert_true(bufs.writes[0u64].wire_class == |na|::REG_CLASS_AARCH64_X && bufs.writes[0u64].index == 9u8);
+
+    write_le_u32_word(@mutable one_word[..], 0u64, 0xd51b_441fu32); // msr fpcr, xzr
+    let dec_msr_zero: |ge|::A64GeneratedEntryDecode = |ge|::decode_aarch64_generated_entry(
+        @one_word[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(dec_msr_zero.error == |ge|::A64_GEN_OK && dec_msr_zero.reads_count == 0u64 && dec_msr_zero.writes_count == 0u64);
+
+    write_le_u32_word(@mutable one_word[..], 0u64, 0xd51b_4409u32); // msr fpcr, x9
+    let dec_msr_x9: |ge|::A64GeneratedEntryDecode = |ge|::decode_aarch64_generated_entry(
+        @one_word[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(dec_msr_x9.error == |ge|::A64_GEN_OK && dec_msr_x9.reads_count == 1u64 && dec_msr_x9.writes_count == 0u64);
+    assert_true(bufs.reads[0u64].wire_class == |na|::REG_CLASS_AARCH64_X && bufs.reads[0u64].index == 9u8);
+
+    // Reject mrs xzr, fpcr and non-FPCR system registers (fpsr).
+    write_le_u32_word(@mutable one_word[..], 0u64, 0xd53b_441fu32);
+    assert_true(|ge|::decode_aarch64_generated_entry(
+        @one_word[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    ).error == |ge|::A64_GEN_ERR_UNSUPPORTED_WORD);
+    write_le_u32_word(@mutable one_word[..], 0u64, 0xd53b_4429u32);
+    assert_true(|ge|::decode_aarch64_generated_entry(
+        @one_word[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    ).error == |ge|::A64_GEN_ERR_UNSUPPORTED_WORD);
+
+    // 64-bit extended-register ADD/SUB (UXTX #0): add sp, sp, x16, uxtx #0 and sub x9, sp, x10, uxtx #0.
+    write_le_u32_word(@mutable one_word[..], 0u64, 0x8b30_63ffu32);
+    let dec_add_sp: |ge|::A64GeneratedEntryDecode = |ge|::decode_aarch64_generated_entry(
+        @one_word[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    let sp_mask: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) };
+    assert_true(dec_add_sp.error == |ge|::A64_GEN_OK && dec_add_sp.reads_count == 1u64 && dec_add_sp.writes_count == 0u64);
+    assert_true(bufs.reads[0u64].index == 16u8 && |voc|::mstate_set_contains_all(dec_add_sp.machine_state, sp_mask));
+    assert_true(|voc|::mstate_set_contains_all(dec_add_sp.clobbered_state, sp_mask));
+
+    write_le_u32_word(@mutable one_word[..], 0u64, 0xcb2a_63e9u32); // sub x9, sp, x10, uxtx #0
+    let dec_sub_ext: |ge|::A64GeneratedEntryDecode = |ge|::decode_aarch64_generated_entry(
+        @one_word[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(dec_sub_ext.error == |ge|::A64_GEN_OK && dec_sub_ext.reads_count == 1u64 && dec_sub_ext.writes_count == 1u64);
+    assert_true(bufs.reads[0u64].index == 10u8 && bufs.writes[0u64].index == 9u8);
+    assert_true(|voc|::mstate_set_contains_all(dec_sub_ext.machine_state, sp_mask));
+    assert_true(!|voc|::mstate_set_contains_all(dec_sub_ext.clobbered_state, sp_mask));
+
+    // Reject non-UXTX #0 shift (uxtx #1 -> 0x8b30_67ff).
+    write_le_u32_word(@mutable one_word[..], 0u64, 0x8b30_67ffu32);
+    assert_true(|ge|::decode_aarch64_generated_entry(
+        @one_word[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    ).error == |ge|::A64_GEN_ERR_UNSUPPORTED_WORD);
+
+    // 2. Inspection: MOVZ/MOVK + ADD_EXTENDED_UXTX address decode & floating_stack_slot.
+    // 2-word non-aliasing: movz x16, #0x0100, lsl #16; add x16, sp, x16, uxtx #0 => 0x0100_0000.
+    mutable addr2: [u8; 8];
+    write_le_u32_word(@mutable addr2[..], 0u64, 0xd2a0_2010u32);
+    write_le_u32_word(@mutable addr2[..], 4u64, 0x8b30_63f0u32);
+    let dec_a2: |insp|::OptU64 = |insp|::decode_address_bytes(@addr2[..], 16u8, 31u8);
+    assert_true(dec_a2.some && dec_a2.value == 0x0100_0000u64);
+
+    // 3-word non-aliasing: movz x16, #0x5000; movk x16, #0x1234, lsl #16; add x16, sp, x16, uxtx #0 => 0x1234_5000.
+    mutable addr3: [u8; 12];
+    write_le_u32_word(@mutable addr3[..], 0u64, 0xd28a_0010u32);
+    write_le_u32_word(@mutable addr3[..], 4u64, 0xf2a2_4690u32);
+    write_le_u32_word(@mutable addr3[..], 8u64, 0x8b30_63f0u32);
+    let dec_a3: |insp|::OptU64 = |insp|::decode_address_bytes(@addr3[..], 16u8, 31u8);
+    assert_true(dec_a3.some && dec_a3.value == 0x1234_5000u64);
+
+    // Reject 2-word high < 0x0100 (0x00ff_0000) and 3-word low == 0.
+    mutable addr2_small: [u8; 8];
+    write_le_u32_word(@mutable addr2_small[..], 0u64, 0xd2a0_1ff0u32);
+    write_le_u32_word(@mutable addr2_small[..], 4u64, 0x8b30_63f0u32);
+    assert_true(!|insp|::decode_address_bytes(@addr2_small[..], 16u8, 31u8).some);
+    mutable addr3_zero_lo: [u8; 12];
+    write_le_u32_word(@mutable addr3_zero_lo[..], 0u64, 0xd280_0010u32);
+    write_le_u32_word(@mutable addr3_zero_lo[..], 4u64, 0xf2a0_2010u32);
+    write_le_u32_word(@mutable addr3_zero_lo[..], 8u64, 0x8b30_63f0u32);
+    assert_true(!|insp|::decode_address_bytes(@addr3_zero_lo[..], 16u8, 31u8).some);
+
+    // Floating control save/restore with MOVZ/MOVK page steps at slot 0x1234_5008.
+    mutable fc_save_big: [u8; 20];
+    write_le_u32_word(@mutable fc_save_big[..], 0u64, 0xd53b_4409u32); // mrs x9, fpcr
+    write_le_u32_word(@mutable fc_save_big[..], 4u64, 0xd28a_0010u32); // movz x16, #0x5000
+    write_le_u32_word(@mutable fc_save_big[..], 8u64, 0xf2a2_4690u32); // movk x16, #0x1234, lsl #16
+    write_le_u32_word(@mutable fc_save_big[..], 12u64, 0x8b30_63f0u32); // add x16, sp, x16, uxtx #0
+    write_le_u32_word(@mutable fc_save_big[..], 16u64, 0xf900_0609u32); // str x9, [x16, #8]
+    mutable fc_rest_big: [u8; 32];
+    write_le_u32_word(@mutable fc_rest_big[..], 0u64, 0xd28a_0009u32); // movz x9, #0x5000
+    write_le_u32_word(@mutable fc_rest_big[..], 4u64, 0xf2a2_4689u32); // movk x9, #0x1234, lsl #16
+    write_le_u32_word(@mutable fc_rest_big[..], 8u64, 0x8b29_63e9u32); // add x9, sp, x9, uxtx #0
+    write_le_u32_word(@mutable fc_rest_big[..], 12u64, 0xf940_0529u32); // ldr x9, [x9, #8]
+    write_le_u32_word(@mutable fc_rest_big[..], 16u64, 0xd53b_4410u32);
+    write_le_u32_word(@mutable fc_rest_big[..], 20u64, 0xca09_0210u32);
+    write_le_u32_word(@mutable fc_rest_big[..], 24u64, 0xb400_0050u32);
+    write_le_u32_word(@mutable fc_rest_big[..], 28u64, 0xd51b_4409u32);
+    let fcs_big: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@fc_save_big[..], @fc_rest_big[..]);
+    assert_true(fcs_big.some && fcs_big.save_slot == 0x1234_5008u32 && fcs_big.restore_slot == 0x1234_5008u32);
+
+    // 3. Hosted write byte count helper.
+    let lin: |tp|::NativeTarget = |tp|::target_linux_arm64();
+    let mac: |tp|::NativeTarget = |tp|::target_macos_arm64();
+    let win: |tp|::NativeTarget = |tp|::target_windows_arm64();
+    assert_true(|insp|::aarch64_hosted_write_byte_i32_byte_count(lin, 4095u32).value == 36u64);
+    assert_true(|insp|::aarch64_hosted_write_byte_i32_byte_count(lin, 4096u32).value == 40u64);
+    assert_true(|insp|::aarch64_hosted_write_byte_i32_byte_count(lin, 0x0100_0000u32).value == 44u64);
+    assert_true(|insp|::aarch64_hosted_write_byte_i32_byte_count(lin, 0xffff_ffffu32).value == 48u64);
+    assert_true(|insp|::aarch64_hosted_write_byte_i32_byte_count(mac, 4095u32).value == 40u64);
+    assert_true(|insp|::aarch64_hosted_write_byte_i32_byte_count(mac, 0xffff_ffffu32).value == 52u64);
+    assert_true(!|insp|::aarch64_hosted_write_byte_i32_byte_count(win, 0u32).some);
+
+    // 4. selected_system_call_effects and selected_table_call_effects.
+    let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
+    let c_sys: |ck|::CallRowPoolCursor = |ck|::append_linux_system_call_rows(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c0
+    );
+    assert_true(c_sys.ok && c_sys.row_len == 14u64);
+    mutable id_ok: [u8; 32];
+    mutable id_bad: [u8; 32];
+    id_ok[0u64] = 42u8;
+    id_bad[0u64] = 99u8;
+    // Syscall number 64 (0x0040) => movz x8, #64; movk x8, #0, lsl #16/32/48; svc #0.
+    mutable sys_bytes: [u8; 20];
+    write_le_u32_word(@mutable sys_bytes[..], 0u64, 0xd280_0808u32);
+    write_le_u32_word(@mutable sys_bytes[..], 4u64, 0xf2a0_0008u32);
+    write_le_u32_word(@mutable sys_bytes[..], 8u64, 0xf2c0_0008u32);
+    write_le_u32_word(@mutable sys_bytes[..], 12u64, 0xf2e0_0008u32);
+    write_le_u32_word(@mutable sys_bytes[..], 16u64, 0xd400_0001u32);
+    let empty_views: [u16; 0] = [];
+    let empty_acc: [u8; 0] = [];
+    let sys_ok: |insp|::SelectedSystemCallEffects = |insp|::selected_system_call_effects(
+        lin,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..c_sys.row_len],
+        @bufs.call_ops[0u64..c_sys.op_len],
+        @empty_views[..],
+        @empty_acc[..],
+        64i64,
+        @sys_bytes[..]
+    );
+    assert_true(sys_ok.some && sys_ok.row_index == 0u64 && sys_ok.constraint_key.variant == 100u32);
+    assert_true(sys_ok.encoded_control == |ce|::CTRL_SUPERVISOR_CALL && sys_ok.encoded_trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
+    // Reject macOS target, negative number, forged identity, wrong number.
+    assert_true(!|insp|::selected_system_call_effects(
+        mac,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..c_sys.row_len],
+        @bufs.call_ops[0u64..c_sys.op_len],
+        @empty_views[..],
+        @empty_acc[..],
+        64i64,
+        @sys_bytes[..]
+    ).some);
+    assert_true(!|insp|::selected_system_call_effects(
+        lin,
+        @id_bad,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..c_sys.row_len],
+        @bufs.call_ops[0u64..c_sys.op_len],
+        @empty_views[..],
+        @empty_acc[..],
+        64i64,
+        @sys_bytes[..]
+    ).some);
+    assert_true(!|insp|::selected_system_call_effects(
+        lin,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..c_sys.row_len],
+        @bufs.call_ops[0u64..c_sys.op_len],
+        @empty_views[..],
+        @empty_acc[..],
+        65i64,
+        @sys_bytes[..]
+    ).some);
+
+    // Table call: base x0, offset 0x0001_0018 (low=0x0018, high=0x0001).
+    mutable tbl_bytes: [u8; 20];
+    write_le_u32_word(@mutable tbl_bytes[..], 0u64, 0xd280_0311u32); // movz x17, #0x0018
+    write_le_u32_word(@mutable tbl_bytes[..], 4u64, 0xf2a0_0031u32); // movk x17, #0x0001, lsl #16
+    write_le_u32_word(@mutable tbl_bytes[..], 8u64, 0x8b11_0011u32); // add x17, x0, x17
+    write_le_u32_word(@mutable tbl_bytes[..], 12u64, 0xf940_0231u32); // ldr x17, [x17]
+    write_le_u32_word(@mutable tbl_bytes[..], 16u64, 0xd63f_0220u32); // blr x17
+    let tbl_addr: |fe|::OptTableAddress = |fe|::OptTableAddress { some: true, register: 0u8, byte_offset: 0x0001_0018u32 };
+    let tbl_row: |cc|::RegisterInstructionConstraint = bufs.call_rows[1u64]; // 1-arg Use x0
+    let tbl_views: [u16; 1] = [|pm|::view_x(0u8)];
+    let tbl_acc: [u8; 1] = [|cc|::OP_ACCESS_USE];
+    let tbl_ok: |insp|::SelectedTableCallEffects = |insp|::selected_table_call_effects(
+        mac,
+        tbl_addr,
+        0u32,
+        tbl_row,
+        @bufs.call_ops[0u64..c_sys.op_len],
+        @tbl_views[..],
+        @tbl_acc[..],
+        @tbl_bytes[..]
+    );
+    assert_true(tbl_ok.some && tbl_ok.effect.ok && tbl_ok.effect.byte_count == 20u16);
+    assert_true(tbl_ok.effect.encoded_control == |ce|::CTRL_INDIRECT_EXTERNAL_CALL && tbl_ok.effect.table_byte_offset == 0x0001_0018u64);
+    // Reject wrong alternative variant, wrong base register, wrong operand view.
+    assert_true(!|insp|::selected_table_call_effects(
+        mac,
+        tbl_addr,
+        1u32,
+        tbl_row,
+        @bufs.call_ops[0u64..c_sys.op_len],
+        @tbl_views[..],
+        @tbl_acc[..],
+        @tbl_bytes[..]
+    ).some);
+    let bad_views: [u16; 1] = [|pm|::view_x(1u8)];
+    assert_true(!|insp|::selected_table_call_effects(
+        mac,
+        tbl_addr,
+        0u32,
+        tbl_row,
+        @bufs.call_ops[0u64..c_sys.op_len],
+        @bad_views[..],
+        @tbl_acc[..],
+        @tbl_bytes[..]
+    ).some);
+
+    // 5. Physical model reverse lookups: encoding & aarch64_machine_register.
+    let lay: |pm|::A64PhysicalModelLayout = |pm|::build_aarch64_physical_register_model(
+        @mutable bufs.units[..],
+        @mutable bufs.views[..],
+        @mutable bufs.classes[..],
+        @mutable bufs.conventions[..],
+        @mutable bufs.reservations[..],
+        @mutable bufs.name_pool[..],
+        @mutable bufs.unit_pool[..],
+        @mutable bufs.view_pool[..]
+    );
+    assert_true(lay.ok);
+    let ex0: |pm|::OptRegEncoding = |pm|::encoding(|pm|::REG_BANK_X, @id_ok, @id_ok, @bufs.views[..], |pm|::view_x(0u8));
+    let ex30: |pm|::OptRegEncoding = |pm|::encoding(|pm|::REG_BANK_X, @id_ok, @id_ok, @bufs.views[..], |pm|::view_x(30u8));
+    let eq5: |pm|::OptRegEncoding = |pm|::encoding(|pm|::REG_BANK_Q, @id_ok, @id_ok, @bufs.views[..], |pm|::view_q(5u8));
+    let ed31: |pm|::OptRegEncoding = |pm|::encoding(|pm|::REG_BANK_D, @id_ok, @id_ok, @bufs.views[..], |pm|::view_d(31u8));
+    assert_true(ex0.some && ex0.encoding == 0u8);
+    assert_true(ex30.some && ex30.encoding == 30u8);
+    assert_true(eq5.some && eq5.encoding == 5u8);
+    assert_true(ed31.some && ed31.encoding == 31u8);
+    // Reject mismatched bank, w0 (1), sp (62), s0 (68), forged identity, unknown bank, out-of-bounds view.
+    assert_true(!|pm|::encoding(|pm|::REG_BANK_X, @id_ok, @id_ok, @bufs.views[..], 1u16).some);
+    assert_true(!|pm|::encoding(|pm|::REG_BANK_X, @id_ok, @id_ok, @bufs.views[..], 62u16).some);
+    assert_true(!|pm|::encoding(|pm|::REG_BANK_D, @id_ok, @id_ok, @bufs.views[..], |pm|::view_q(0u8)).some);
+    assert_true(!|pm|::encoding(|pm|::REG_BANK_Q, @id_ok, @id_ok, @bufs.views[..], |pm|::view_d(0u8)).some);
+    assert_true(!|pm|::encoding(|pm|::REG_BANK_X, @id_bad, @id_ok, @bufs.views[..], |pm|::view_x(0u8)).some);
+    assert_true(!|pm|::encoding(99u8, @id_ok, @id_ok, @bufs.views[..], |pm|::view_x(0u8)).some);
+    assert_true(!|pm|::encoding(|pm|::REG_BANK_X, @id_ok, @id_ok, @bufs.views[..], 200u16).some);
+
+    let mr_x19: |pm|::OptMachineRegister = |pm|::aarch64_machine_register(@id_ok, @id_ok, @bufs.views[..], |pm|::view_x(19u8));
+    let mr_d8: |pm|::OptMachineRegister = |pm|::aarch64_machine_register(@id_ok, @id_ok, @bufs.views[..], |pm|::view_d(8u8));
+    assert_true(mr_x19.some && mr_x19.register.wire_class == |na|::REG_CLASS_AARCH64_X && mr_x19.register.index == 19u8);
+    assert_true(mr_d8.some && mr_d8.register.wire_class == |na|::REG_CLASS_AARCH64_V && mr_d8.register.index == 8u8);
+    assert_true(!|pm|::aarch64_machine_register(@id_ok, @id_ok, @bufs.views[..], |pm|::view_q(8u8)).some);
+    assert_true(!|pm|::aarch64_machine_register(@id_ok, @id_ok, @bufs.views[..], 62u16).some);
+    assert_true(!|pm|::aarch64_machine_register(@id_bad, @id_ok, @bufs.views[..], |pm|::view_x(0u8)).some);
 }

@@ -33,9 +33,23 @@ public const A64_RESERVATION_COUNT: u64 = 7u64;
 public const CONV_INDEX_AAPCS64: u64 = 0u64;
 public const CONV_INDEX_DARWIN_AAPCS64: u64 = 1u64;
 
+public const REG_BANK_X: u8 = 0u8;
+public const REG_BANK_Q: u8 = 1u8;
+public const REG_BANK_D: u8 = 2u8;
+
 public data OptViewId [copy] {
     some: bool8;
     view_id: u16;
+}
+
+public data OptRegEncoding [copy] {
+    some: bool8;
+    encoding: u8;
+}
+
+public data OptMachineRegister [copy] {
+    some: bool8;
+    register: |na|::MachineRegister;
 }
 
 public data OptConventionIndex [copy] {
@@ -94,6 +108,68 @@ public machine view_d(
 ) -> u16
     requires index <= 31u8 {
     67u16 + (index as u16) * 3u16
+}
+
+public machine encoding(
+    bank: u8,
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    views: @[|rv|::RegisterView],
+    view_id: u16
+) -> OptRegEncoding {
+    transition !|af|::digest32_eq(model_identity, canonical_identity) || (view_id as u64) >= views.length {
+        true -> OptRegEncoding { some: false, encoding: 0u8 },
+        false -> {
+            let class_id: u16 = views[view_id as u64].class_id;
+            transition {
+                bank == REG_BANK_X -> decode_bank(class_id, view_id, CLASS_GPR64, view_x(0u8), 2u16, 31u16),
+                bank == REG_BANK_Q -> decode_bank(class_id, view_id, CLASS_VECTOR128, view_q(0u8), 3u16, 32u16),
+                bank == REG_BANK_D -> decode_bank(class_id, view_id, CLASS_FLOAT64, view_d(0u8), 3u16, 32u16),
+                _ -> OptRegEncoding { some: false, encoding: 0u8 }
+            }
+        }
+    }
+
+    machine decode_bank(
+        actual_class: u16,
+        view_id: u16,
+        expected_class: u16,
+        base: u16,
+        stride: u16,
+        count: u16
+    ) -> OptRegEncoding
+        requires stride > 0u16 && count <= 32u16 {
+        transition view_id < base {
+            true -> OptRegEncoding { some: false, encoding: 0u8 },
+            false -> {
+                let offset: u16 = view_id - base;
+                let index: u16 = offset / stride;
+                transition actual_class == expected_class && (offset % stride) == 0u16 && index < count && index < 32u16 {
+                    true -> OptRegEncoding { some: true, encoding: index as u8 },
+                    false -> OptRegEncoding { some: false, encoding: 0u8 }
+                }
+            }
+        }
+    }
+}
+
+public machine aarch64_machine_register(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    views: @[|rv|::RegisterView],
+    view_id: u16
+) -> OptMachineRegister {
+    let enc_x: OptRegEncoding = encoding(REG_BANK_X, model_identity, canonical_identity, views, view_id);
+    transition enc_x.some {
+        true -> OptMachineRegister { some: true, register: |na|::reg_aarch64_x(enc_x.encoding) },
+        false -> {
+            let enc_d: OptRegEncoding = encoding(REG_BANK_D, model_identity, canonical_identity, views, view_id);
+            transition enc_d.some {
+                true -> OptMachineRegister { some: true, register: |na|::reg_aarch64_v(enc_d.encoding) },
+                false -> OptMachineRegister { some: false, register: |na|::reg_aarch64_x(0u8) }
+            }
+        }
+    }
 }
 
 public machine aarch64_fixed_register_view(

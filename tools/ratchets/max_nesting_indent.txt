@@ -494,7 +494,6 @@
 76 source/subsystems/compiler/psi-to-code/targets/register-model/derived_rows.omg
 68 source/subsystems/compiler/psi-to-code/targets/runtime-abi/host/windows_provider.omg
 56 source/subsystems/compiler/psi-to-code/targets/target-aarch64/entry/generated_entry.omg
-60 source/subsystems/compiler/psi-to-code/targets/target-aarch64/inspection/inspection.omg
 80 source/subsystems/compiler/psi-to-code/targets/target-aarch64/model/saturating_forms.omg
 84 source/subsystems/compiler/psi-to-code/targets/target-x86_64/entry/generated_entry.omg
 76 source/subsystems/compiler/psi-to-code/targets/target-x86_64/inspection/instruction_bytes.omg

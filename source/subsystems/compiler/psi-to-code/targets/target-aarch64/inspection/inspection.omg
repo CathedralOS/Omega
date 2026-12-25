@@ -4,6 +4,16 @@
 use {wire}/codec_bytes.omg as cb;
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {backend_target}/target_profile.omg as tp;
+use {backend_target}/features/aarch64_features.omg as af;
+use {backend_register_model}/constraint_catalog.omg as cc;
+use entry/calling_and_keys.omg as ck;
+use model/form_effects.omg as fe;
+use model/catalog_and_effects.omg as ce;
+
+const ADD_EXTENDED_UXTX: u32 = 0x8b20_6000u32;
+const MOVZ_X: u32 = 0xd280_0000u32;
+const MOVZ_X_LSL16: u32 = 0xd2a0_0000u32;
+const MOVK_X_LSL16: u32 = 0xf2a0_0000u32;
 
 public data OptU64 [copy] {
     some: bool8;
@@ -43,6 +53,19 @@ public data WriteByteMachineDecode [copy] {
     displacement: u32;
 }
 
+public data SelectedSystemCallEffects [copy] {
+    some: bool8;
+    row_index: u64;
+    constraint_key: |cc|::RegisterConstraintKey;
+    encoded_control: u8;
+    encoded_trap: u8;
+}
+
+public data SelectedTableCallEffects [copy] {
+    some: bool8;
+    effect: |ce|::NormalizedForeignCallEffect;
+}
+
 machine word_at_off(
     bytes: @[u8],
     offset: u64
@@ -56,9 +79,36 @@ public machine decode_address_bytes(
     destination: u8,
     base: u8
 ) -> OptU64 {
-    transition bytes.length == 0u64 || (bytes.length % 4u64) != 0u64 {
-        true -> OptU64 { some: false, value: 0u64 },
-        false -> walk(bytes, destination, base, 0u64, 0u64, false, 0u64, false)
+    transition {
+        bytes.length == 0u64 || (bytes.length % 4u64) != 0u64 -> OptU64 { some: false, value: 0u64 },
+        destination != 31u8 && destination != base -> decode_non_aliasing(bytes, destination, base),
+        _ -> walk(bytes, destination, base, 0u64, 0u64, false, 0u64, false)
+    }
+
+    machine decode_non_aliasing(
+        bytes: @[u8],
+        destination: u8,
+        base: u8
+    ) -> OptU64 {
+        let dest: u32 = destination as u32;
+        let add_ext: u32 = ADD_EXTENDED_UXTX | (dest << 16u32) | ((base as u32) << 5u32) | dest;
+        transition {
+            bytes.length == 8u64 && (word_at_off(bytes, 0u64) & 0xffe0_001fu32) == (MOVZ_X_LSL16 | dest) && word_at_off(bytes, 4u64) == add_ext -> {
+                let high: u32 = (word_at_off(bytes, 0u64) >> 5u32) & 0xffffu32;
+                OptU64 { some: high >= 0x0100u32, value: (high as u64) << 16u64 }
+            },
+            bytes.length == 12u64 && (word_at_off(bytes, 0u64) & 0xffe0_001fu32) == (MOVZ_X | dest) && (word_at_off(bytes, 4u64) & 0xffe0_001fu32) == (MOVK_X_LSL16 | dest) && word_at_off(bytes, 8u64) == add_ext -> {
+                let low: u32 = (word_at_off(bytes, 0u64) >> 5u32) & 0xffffu32;
+                let high: u32 = (word_at_off(bytes, 4u64) >> 5u32) & 0xffffu32;
+                let valid: bool8 = low != 0u32 && high >= 0x0100u32;
+                OptU64 { some: valid, value: ((high as u64) << 16u64) | (low as u64) }
+            },
+            _ -> {
+                let decoded: OptU64 = walk(bytes, destination, base, 0u64, 0u64, false, 0u64, false);
+                let in_range: bool8 = decoded.some && (decoded.value <= 0x00ff_ffffu64 || decoded.value > 0xffff_ffffu64);
+                OptU64 { some: in_range, value: decoded.value }
+            }
+        }
     }
 
     machine walk(
@@ -119,24 +169,6 @@ public machine decode_address_bytes(
     }
 }
 
-machine all_shifted_page_steps(
-    bytes: @[u8],
-    position: u64
-) -> bool8
-    requires position <= bytes.length
-    terminates by bytes.length - position {
-    transition bytes.length - position >= 4u64 {
-        true -> {
-            let word: u32 = word_at_off(bytes, position);
-            transition (word & 4194304u32) == 0u32 {
-                true -> false,
-                false -> all_shifted_page_steps(bytes, position + 4u64)
-            }
-        },
-        false -> true
-    }
-}
-
 machine floating_stack_slot(
     bytes: @[u8],
     opcode: u32,
@@ -157,13 +189,13 @@ machine floating_stack_slot(
                     let prefix: @[u8] = bytes[0u64..prefix_len];
                     let pages_opt: OptU64 = decode_address_bytes(prefix, addr_reg, 31u8);
                     transition {
-                        !all_shifted_page_steps(prefix, 0u64) -> OptU32 { some: false, value: 0u32 },
-                        !pages_opt.some || pages_opt.value > 4294967295u64 -> OptU32 { some: false, value: 0u32 },
+                        !pages_opt.some || pages_opt.value > 0xffff_ffffu64 -> OptU32 { some: false, value: 0u32 },
                         _ -> {
                             let pages: u32 = pages_opt.value as u32;
-                            transition low > 4294967295u32 - pages {
-                                true -> OptU32 { some: false, value: 0u32 },
-                                false -> {
+                            transition {
+                                pages == 0u32 || (pages & 4095u32) != 0u32 -> OptU32 { some: false, value: 0u32 },
+                                low > 0xffff_ffffu32 - pages -> OptU32 { some: false, value: 0u32 },
+                                _ -> {
                                     let slot: u32 = pages + low;
                                     OptU32 { some: slot > 32760u32, value: slot }
                                 }
@@ -173,6 +205,195 @@ machine floating_stack_slot(
                 }
             }
         }
+    }
+}
+
+public machine selected_system_call_effects(
+    target: |tp|::NativeTarget,
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    is_normalized_foreign_call: bool8,
+    alternative_variant: u32,
+    expected_alternative_variant: u32,
+    constraints: @[|cc|::RegisterInstructionConstraint],
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    operand_views: @[u16],
+    operand_accesses: @[u8],
+    number: i64,
+    bytes: @[u8]
+) -> SelectedSystemCallEffects {
+    let header_ok: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_arm64()) && number >= 0i64 && |af|::digest32_eq(model_identity, canonical_identity)
+        && is_normalized_foreign_call && alternative_variant == expected_alternative_variant && bytes.length == 20u64;
+    transition !header_ok {
+        true -> fail_syscall(),
+        false -> {
+            let w0: u32 = word_at_off(bytes, 0u64);
+            let w1: u32 = word_at_off(bytes, 4u64);
+            let w2: u32 = word_at_off(bytes, 8u64);
+            let w3: u32 = word_at_off(bytes, 12u64);
+            let svc: u32 = word_at_off(bytes, 16u64);
+            let mask: u32 = ~0x001f_ffe0u32;
+            let opcodes_ok: bool8 = (w0 & mask) == 0xd280_0008u32 && (w1 & mask) == 0xf2a0_0008u32 && (w2 & mask) == 0xf2c0_0008u32 && (w3 & mask) == 0xf2e0_0008u32
+                && svc == 0xd400_0001u32;
+            let decoded: u64 = (((w0 >> 5u32) & 0xffffu32) as u64) | ((((w1 >> 5u32) & 0xffffu32) as u64) << 16u64) | ((((w2 >> 5u32) & 0xffffu32) as u64) << 32u64) | ((((w3 >> 5u32) & 0xffffu32) as u64) << 48u64);
+            transition !opcodes_ok || decoded != (number as u64) {
+                true -> fail_syscall(),
+                false -> {
+                    let keys: [|cc|::RegisterConstraintKey; 14] = [
+                        |ck|::linux_system_call_key_at(0u64),
+                        |ck|::linux_system_call_key_at(1u64),
+                        |ck|::linux_system_call_key_at(2u64),
+                        |ck|::linux_system_call_key_at(3u64),
+                        |ck|::linux_system_call_key_at(4u64),
+                        |ck|::linux_system_call_key_at(5u64),
+                        |ck|::linux_system_call_key_at(6u64),
+                        |ck|::linux_system_call_key_at(7u64),
+                        |ck|::linux_system_call_key_at(8u64),
+                        |ck|::linux_system_call_key_at(9u64),
+                        |ck|::linux_system_call_key_at(10u64),
+                        |ck|::linux_system_call_key_at(11u64),
+                        |ck|::linux_system_call_key_at(12u64),
+                        |ck|::linux_system_call_key_at(13u64)
+                    ];
+                    let row_idx: u64 = |cc|::find_row_matching_sorted(constraints, operand_pool, @keys[..], operand_views, operand_accesses);
+                    transition row_idx < constraints.length {
+                        true ->
+                            SelectedSystemCallEffects {
+                                some: true,
+                                row_index: row_idx,
+                                constraint_key: constraints[row_idx].key,
+                                encoded_control: |ce|::CTRL_SUPERVISOR_CALL,
+                                encoded_trap: |fe|::TRAP_MAY_ARCHITECTURAL_FAULT
+                            },
+                        false -> fail_syscall()
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_syscall(
+    ) -> SelectedSystemCallEffects {
+        SelectedSystemCallEffects {
+            some: false,
+            row_index: 0u64,
+            constraint_key: |ck|::key_call(0u32),
+            encoded_control: |fe|::CTRL_FALL_THROUGH,
+            encoded_trap: |fe|::TRAP_NEVER
+        }
+    }
+}
+
+public machine selected_table_call_effects(
+    target: |tp|::NativeTarget,
+    table_addr: |fe|::OptTableAddress,
+    alternative_variant: u32,
+    row: |cc|::RegisterInstructionConstraint,
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    views: @[u16],
+    accesses: @[u8],
+    bytes: @[u8]
+) -> SelectedTableCallEffects {
+    transition !table_addr.some || bytes.length != 20u64 {
+        true -> fail_table_call(),
+        false -> {
+            let low: u32 = word_at_off(bytes, 0u64);
+            let high: u32 = word_at_off(bytes, 4u64);
+            let add: u32 = word_at_off(bytes, 8u64);
+            let load: u32 = word_at_off(bytes, 12u64);
+            let call: u32 = word_at_off(bytes, 16u64);
+            let offset: u32 = table_addr.byte_offset;
+            let words_ok: bool8 = (low & 0xffe0_001fu32) == 0xd280_0011u32 && (high & 0xffe0_001fu32) == 0xf2a0_0011u32 && ((low >> 5u32) & 0xffffu32) == (offset & 0xffffu32)
+                && ((high >> 5u32) & 0xffffu32) == (offset >> 16u32) && add == (0x8b11_0011u32 | ((table_addr.register as u32) << 5u32)) && load == 0xf940_0231u32
+                && call == 0xd63f_0220u32;
+            transition !words_ok || !row_operands_match(row, operand_pool, views, accesses) {
+                true -> fail_table_call(),
+                false -> {
+                    let empty_cbs: [|ce|::Aarch64CallbackSpec; 0] = [];
+                    let decl: |ce|::NormalizedForeignCallEffect = |ce|::classify_normalized_foreign_call(target, false, true, offset as u64, @empty_cbs[..]);
+                    transition decl.ok && decl.variant == alternative_variant {
+                        true -> SelectedTableCallEffects { some: true, effect: decl },
+                        false -> fail_table_call()
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_table_call(
+    ) -> SelectedTableCallEffects {
+        SelectedTableCallEffects {
+            some: false,
+            effect: |ce|::NormalizedForeignCallEffect {
+                ok: false,
+                constraint: |ck|::key_call(0u32),
+                memory: |fe|::MEM_NONE,
+                trap: |fe|::TRAP_NEVER,
+                barrier: |fe|::BARRIER_NONE,
+                call_effect: |ce|::CALL_EFFECT_NONE,
+                pre_call_stack_alignment: 0u16,
+                variant: 0u32,
+                byte_count: 0u16,
+                encoded_memory: |fe|::MEM_NONE,
+                table_byte_offset: 0u64,
+                encoded_trap: |fe|::TRAP_NEVER,
+                encoded_control: |fe|::CTRL_FALL_THROUGH
+            }
+        }
+    }
+
+    machine row_operands_match(
+        row: |cc|::RegisterInstructionConstraint,
+        operand_pool: @[|cc|::RegisterOperandConstraint],
+        views: @[u16],
+        accesses: @[u8]
+    ) -> bool8 {
+        transition row.operands.start <= row.operands.end && row.operands.end <= operand_pool.length {
+            true -> {
+                let row_ops: @[|cc|::RegisterOperandConstraint] = operand_pool[row.operands.start..row.operands.end];
+                transition views.length == row_ops.length && accesses.length == row_ops.length {
+                    true -> match_op_loop(row_ops, views, accesses, 0u64),
+                    false -> false
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine match_op_loop(
+        row_ops: @[|cc|::RegisterOperandConstraint],
+        views: @[u16],
+        accesses: @[u8],
+        op_index: u64
+    ) -> bool8
+        requires row_ops.length == views.length && row_ops.length == accesses.length && op_index <= row_ops.length
+        terminates by row_ops.length - op_index {
+        transition op_index < row_ops.length {
+            true -> {
+                let op: |cc|::RegisterOperandConstraint = row_ops[op_index];
+                let ok: bool8 = op.has_fixed_view && op.fixed_view == views[op_index] && op.access == accesses[op_index];
+                transition ok {
+                    true -> match_op_loop(row_ops, views, accesses, op_index + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+public machine aarch64_hosted_write_byte_i32_byte_count(
+    target: |tp|::NativeTarget,
+    displacement: u32
+) -> OptU64 {
+    let address: u64 = match displacement <= 4095u32 {
+        true -> 0u64,
+        false -> |fe|::non_aliasing_address_word_count(displacement as u64)
+    };
+    transition {
+        |tp|::native_target_eq(target, |tp|::target_linux_arm64()) -> OptU64 { some: true, value: (4u64 + address + 5u64) * 4u64 },
+        |tp|::native_target_eq(target, |tp|::target_macos_arm64()) -> OptU64 { some: true, value: (4u64 + address + 6u64) * 4u64 },
+        _ -> OptU64 { some: false, value: 0u64 }
     }
 }
 

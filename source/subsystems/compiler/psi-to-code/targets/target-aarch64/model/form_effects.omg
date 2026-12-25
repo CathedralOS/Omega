@@ -36,6 +36,7 @@ public const MEM_WRITE_FRAME_STORAGE: u8 = 4u8;
 public const MEM_HOSTED_WRITE_BYTE: u8 = 6u8;
 public const MEM_READ_FRAME_STORAGE: u8 = 10u8;
 public const MEM_ATOMIC_POINTER: u8 = 11u8;
+public const MEM_TEMPORARY_STACK: u8 = 12u8;
 public const MEM_ATOMIC_FENCE: u8 = 18u8;
 public const MEM_CATALOG_FENCE: u8 = 28u8;
 
@@ -106,14 +107,19 @@ public const SEM_IEEE_FLOAT_ARITHMETIC: u8 = 9u8;
 public const SEM_TRAPPING_INTEGER: u8 = 10u8;
 public const SEM_HOSTED_EXIT_PROCESS: u8 = 11u8;
 public const SEM_HOSTED_WRITE_BYTE: u8 = 13u8;
+public const SEM_CPU_FEATURE_PROBE: u8 = 14u8;
 
 // Atomic retry update byte size (`memory/atomic.rs`).
 public const RETRY_UPDATE_BYTES: u16 = 24u16;
 
+// CPU feature-probe byte size & temporary stack storage (`register_access.rs`).
+public const PROBE_BYTES: u16 = 352u16;
+public const AARCH64_CPU_PROBE_BYTES: u16 = 688u16;
+
 // Address word-count bounds (`form_effects/mod.rs`).
 public const MAX_ADDRESS_BYTES: u16 = 1032u16;
-public const MAX_FPCR_SEQUENCE_BYTES: u16 = 1048u16;
-public const MAX_STORE64_BYTES: u16 = 1032u16;
+public const MAX_FPCR_SEQUENCE_BYTES: u16 = 32u16;
+public const MAX_STORE64_BYTES: u16 = 16u16;
 
 public data UnitList [copy] {
     len: u8;
@@ -222,6 +228,37 @@ public machine address_word_count(
                 }
             }
         }
+    }
+}
+
+public machine non_aliasing_address_word_count(
+    amount: u64
+) -> u64
+    ensures result <= 2000000000000u64 {
+    transition {
+        amount <= 0x00ff_ffffu64 -> address_word_count(amount),
+        amount <= 0xffff_ffffu64 ->
+            match (amount & 0xffffu64) == 0u64 {
+                true -> 2u64,
+                false -> 3u64
+            },
+        _ -> address_word_count(amount)
+    }
+}
+
+public machine non_aliasing_page_step_word_count(
+    pages: u64
+) -> u64
+    ensures result <= 5000000000000000u64 {
+    transition {
+        pages == 0u64 -> 0u64,
+        pages <= 4095u64 -> 1u64,
+        pages <= 0x000f_ffffu64 ->
+            match (pages & 0xfu64) == 0u64 {
+                true -> 2u64,
+                false -> 3u64
+            },
+        _ -> ((pages - 1u64) / 4095u64) + 1u64
     }
 }
 
@@ -448,6 +485,40 @@ public machine register_access_declaration(
         barrier: BARRIER_EXTERNAL_EFFECT,
         size: exact_size(4u16),
         effects: register_access_effects(read)
+    }
+}
+
+public machine probe_effects(
+) -> EncodedFormEffects {
+    mutable empty4: [u16; 4];
+    EncodedFormEffects {
+        read_count: 0u8,
+        reads: empty4,
+        write_count: 1u8,
+        writes: seq_u16_4(0u16, 1u8),
+        uses: unit_list_1(UNIT_SP),
+        defs: unit_list_empty(),
+        clobbers: unit_list_empty(),
+        memory_tag: MEM_TEMPORARY_STACK,
+        memory_sp_or_ptr: VIEW_SP,
+        memory_bytes: AARCH64_CPU_PROBE_BYTES,
+        memory_atomic_ordinal: 0u8,
+        trap: TRAP_MAY_ARCHITECTURAL_FAULT,
+        control: CTRL_FALL_THROUGH
+    }
+}
+
+public machine cpu_probe(
+    constraint_key: u32
+) -> FormEffectDeclaration {
+    FormEffectDeclaration {
+        semantic_kind: SEM_CPU_FEATURE_PROBE,
+        constraint_key: constraint_key,
+        memory_effect: MEM_TEMPORARY_STACK,
+        trap_behavior: TRAP_MAY_ARCHITECTURAL_FAULT,
+        barrier: BARRIER_EXTERNAL_EFFECT,
+        size: exact_size(PROBE_BYTES),
+        effects: probe_effects()
     }
 }
 
@@ -1084,7 +1155,12 @@ public machine hosted_write_byte_size(
         true -> 40u16,
         false -> 36u16
     };
-    resolved_size(short_bytes, short_bytes + MAX_ADDRESS_BYTES)
+    let words: u64 = non_aliasing_address_word_count(0xffff_ffffu64);
+    let max_address_bytes: u16 = match words <= 3u64 {
+        true -> (words * 4u64) as u16,
+        false -> 12u16
+    };
+    resolved_size(short_bytes, short_bytes + max_address_bytes)
 }
 
 public machine hosted_write_byte_effects(
