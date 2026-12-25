@@ -356,6 +356,8 @@ machine step_owner_declaration(
     }
 }
 
+use {compiler_foundation}/dense/dense_bitset.omg as bitset;
+
 // Mirrors runtime_callable_types.rs::callable_parameters + owner_parameters using
 // O(1) declaration-kind dispatch and a dense visited bitmap for cycle detection.
 // Returns OWNER_WALK_CAPACITY_EXCEEDED on bitmap OOB or parameter buffer/slice overflow.
@@ -374,7 +376,12 @@ public machine collect_callable_inherited_parameters(
                 collected_parameter_count: 0u32
             },
         false -> {
-            clear_bitmap(visited_bitmap, 0u64);
+            let active_words: u64 = |bitset|::bitset_word_count(declarations.length);
+            let clear_limit: u64 = match active_words <= visited_bitmap.length {
+                true -> active_words,
+                false -> visited_bitmap.length
+            };
+            clear_bitmap_prefix(visited_bitmap, 0u64, clear_limit);
             let contract: RuntimeCallableContractRow = contracts[contract_slot];
             let initial: ParamAppendResult = append_unique_parameters(
                 parameter_pool,
@@ -403,17 +410,18 @@ public machine collect_callable_inherited_parameters(
         }
     }
 
-    machine clear_bitmap(
+    machine clear_bitmap_prefix(
         bitmap: @mutable [u64],
-        word_index: u64
+        word_index: u64,
+        limit: u64
     )
-        requires word_index <= bitmap.length
-        terminates by bitmap.length - word_index {
-        transition word_index >= bitmap.length {
+        requires word_index <= limit && limit <= bitmap.length
+        terminates by limit - word_index {
+        transition word_index >= limit {
             true -> {},
             false -> {
                 bitmap[word_index] = 0u64;
-                clear_bitmap(bitmap, word_index + 1u64)
+                clear_bitmap_prefix(bitmap, word_index + 1u64, limit)
             }
         }
     }

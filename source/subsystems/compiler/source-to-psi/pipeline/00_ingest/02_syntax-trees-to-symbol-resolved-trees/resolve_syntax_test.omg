@@ -18,6 +18,72 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine shrink_test_buf<T [copy]>(
+    slot: @mutable |dyn|::DynamicBuffer<T>,
+    len: u64
+)
+    requires slot.length <= 4294967294u64 && len <= 4294967294u64
+    ensures slot.length <= 4294967294u64
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<T>(len) {
+        |dyn|::CreateOutcome::Failed -> {},
+        |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
+            let old_buf: |dyn|::DynamicBuffer<T> = swap_test_buf::<T>(slot, move fresh);
+            |dyn|::release::<T>(move old_buf);
+        }
+    }
+
+    machine swap_test_buf<E [copy]>(
+        dst: @mutable |dyn|::DynamicBuffer<E>,
+        replacement: |dyn|::DynamicBuffer<E>
+    ) -> |dyn|::DynamicBuffer<E>
+        ensures dst.length == replacement.length
+        reaches none {
+        let prior: |dyn|::DynamicBuffer<E> = move $dst;
+        $dst = move replacement;
+        move prior
+    }
+}
+
+machine shrink_test_parameters(
+    page: @mutable |machines|::ParameterPage
+)
+    reaches |vm|::OsPageMemory {
+    shrink_test_buf::<|machines|::StateParameterNode>(@mutable page.items, 128u64);
+}
+
+machine shrink_test_clauses(
+    page: @mutable |machines|::ClausePage
+)
+    reaches |vm|::OsPageMemory {
+    shrink_test_buf::<|machines|::OperationalClause>(@mutable page.items, 128u64);
+    shrink_test_buf::<|machines|::ProofFact>(@mutable page.facts, 128u64);
+}
+
+machine shrink_test_tables(
+    tables: @mutable |trees|::SyntaxTreeTables
+)
+    reaches |vm|::OsPageMemory {
+    shrink_test_buf::<|exprs|::ExpressionNode>(@mutable tables.expressions.nodes, 128u64);
+    shrink_test_buf::<|exprs|::MatchPattern>(@mutable tables.expressions.patterns, 64u64);
+    shrink_test_buf::<|exprs|::StaticMachineArgument>(@mutable tables.expressions.static_arguments, 64u64);
+    shrink_test_buf::<|flow|::StatementNode>(@mutable tables.statements.statements, 128u64);
+    shrink_test_buf::<|types|::TypeReferenceNode>(@mutable tables.type_references.nodes, 128u64);
+    shrink_test_buf::<|decl|::DataMember>(@mutable tables.data_members, 64u64);
+    shrink_test_buf::<|exprs|::TableIntegerExpression>(@mutable tables.expressions.integer_expressions, 128u64);
+    shrink_test_buf::<|exprs|::TableCastExpression>(@mutable tables.expressions.cast_expressions, 64u64);
+    shrink_test_buf::<|exprs|::TableCallExpression>(@mutable tables.expressions.call_expressions, 64u64);
+    shrink_test_buf::<|exprs|::TableMemberExpression>(@mutable tables.expressions.member_expressions, 64u64);
+    shrink_test_buf::<|exprs|::TableMembershipExpression>(@mutable tables.expressions.membership_expressions, 64u64);
+    shrink_test_buf::<|exprs|::TableMatchArm>(@mutable tables.expressions.arms, 64u64);
+    shrink_test_buf::<|flow|::DispatchPattern>(@mutable tables.statements.dispatches.patterns, 64u64);
+    shrink_test_buf::<|flow|::TransitionTargetNode>(@mutable tables.statements.targets, 64u64);
+    shrink_test_buf::<|types|::DomainConstraint>(@mutable tables.type_references.constraints, 64u64);
+    shrink_test_buf::<|decl|::TypeParameter>(@mutable tables.generics.types, 64u64);
+}
 
 public trait ResolveSyntaxTests {
     machine run()
@@ -72,6 +138,10 @@ public machine test_seed_builtins_and_domains()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             require_ok(|resolver|::is_ok(@resolved));
 
             let u64_name: u32 = |resolver|::lookup_name_id(@resolved.names, "u64");
@@ -106,6 +176,10 @@ public machine test_named_openings_bind_only_in_their_own_scope_and_witness_slot
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |rside|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let root: u32 = |resolver|::ROOT_SYMBOL;
             match |trees|::syntax_tree_tables_create() {
                 |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
@@ -114,6 +188,7 @@ public machine test_named_openings_bind_only_in_their_own_scope_and_witness_slot
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
                     |decl|::gen_types_set(
                         @mutable tables.generics,
@@ -178,6 +253,7 @@ public machine test_named_openings_bind_only_in_their_own_scope_and_witness_slot
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     require_ok(|resolver|::resolve_type_reference(
                                         source,
                                         @tables,
@@ -276,6 +352,10 @@ public machine test_import_aliases_keep_the_importer_and_registration_order()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let sparse: u64 = |rside|::MAX_IMPORTED_FILES + 7;
             |rside|::file_aliases_set(@mutable resolved, 0, |rside|::FileAlias { importer: sparse, name: 1, scope: 9,.. });
             |rside|::file_aliases_set(@mutable resolved, 1, |rside|::FileAlias { importer: 7, name: 2, scope: 6,.. });
@@ -311,6 +391,10 @@ public machine test_imported_constant_value_pattern()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let alias: u32 = |rside|::intern_name(@mutable resolved.names, "api");
             let name: u32 = |rside|::intern_name(@mutable resolved.names, "READY");
             let root: u32 = |resolver|::ROOT_SYMBOL;
@@ -329,6 +413,7 @@ public machine test_imported_constant_value_pattern()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
                     |exprs|::expr_nodes_set(
                         @mutable tables.expressions,
@@ -367,6 +452,7 @@ public machine test_imported_constant_value_pattern()
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), root, @mutable resolved);
                                     require_ok(|resolver|::is_ok(@resolved) && |rside|::expr_syms_get(@resolved, 0) == exported);
 
@@ -412,6 +498,10 @@ public machine test_qualified_types_and_applied_cases_use_the_importers_file()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let alias: u32 = |rside|::intern_name(@mutable resolved.names, "api");
             let record: u32 = |rside|::intern_name(@mutable resolved.names, "Box");
             let item: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
@@ -439,6 +529,7 @@ public machine test_qualified_types_and_applied_cases_use_the_importers_file()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
                     |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(7, 10));
                     |types|::tref_names_set(@mutable tables.type_references, 1, make_ident(12, 16));
@@ -483,6 +574,7 @@ public machine test_qualified_types_and_applied_cases_use_the_importers_file()
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            shrink_test_parameters(@mutable parameters);
                             match |machines|::machine_page_create() {
                                 |machines|::MachinePageCreateOutcome::Failed -> {
                                     crash Trap;
@@ -622,6 +714,10 @@ public machine test_case_path_and_parameter_share_a_spelling()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let cell: u32 = |rside|::intern_name(@mutable resolved.names, "cell");
             let stored: u32 = |rside|::intern_name(@mutable resolved.names, "Stored");
             let choose: u32 = |rside|::intern_name(@mutable resolved.names, "choose");
@@ -637,6 +733,7 @@ public machine test_case_path_and_parameter_share_a_spelling()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     |exprs|::expr_path_members_set(@mutable tables.expressions, 0, make_ident(0, 4));
                     |exprs|::expr_path_members_set(@mutable tables.expressions, 1, make_ident(6, 12));
                     |exprs|::expr_path_members_set(@mutable tables.expressions, 2, make_ident(13, 17));
@@ -688,6 +785,7 @@ public machine test_case_path_and_parameter_share_a_spelling()
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            shrink_test_parameters(@mutable parameters);
                             match |machines|::machine_page_create() {
                                 |machines|::MachinePageCreateOutcome::Failed -> {
                                     crash Trap;
@@ -748,6 +846,7 @@ public machine test_refinement_membership_requires_the_complete_parent_path()
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             match |rside|::resolved_syntax_side_table_create() {
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     crash Trap;
@@ -755,6 +854,10 @@ public machine test_refinement_membership_requires_the_complete_parent_path()
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |resolver|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     let packet: |ids|::Identifier = make_ident(0, 6);
                     let opened: |ids|::Identifier = make_ident(7, 11);
                     let ready: |ids|::Identifier = make_ident(12, 17);
@@ -818,6 +921,7 @@ public machine test_refinement_membership_requires_the_complete_parent_path()
                     },
                     |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                         mutable parameters: |machines|::ParameterPage = move parameters_init;
+                        shrink_test_parameters(@mutable parameters);
                         let test: |exprs|::TableMembershipExpression = |exprs|::TableMembershipExpression { value: make_handle(0), domain: path, .. };
                         let expression: |rel|::PageHandle = |exprs|::insert_membership(@mutable tables.expressions, 1u32, |rel|::SyntaxSourceSpan { .. }, test);
                         let _res: u32 = |resolver|::resolve_expression(source, tables, @signatures, @parameters, expression, |resolver|::ROOT_SYMBOL, resolved);
@@ -843,6 +947,7 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
         },
         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
             mutable parameters: |machines|::ParameterPage = move parameters_init;
+            shrink_test_parameters(@mutable parameters);
             parameters.used = 0;
             match |machines|::machine_page_create() {
                 |machines|::MachinePageCreateOutcome::Failed -> {
@@ -858,6 +963,7 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
                         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                             |trees|::clear(@mutable tables);
+                            shrink_test_tables(@mutable tables);
 
                             // Type 0: Named("u64")
                             |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(8u64, 11u64));
@@ -904,6 +1010,10 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
                                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                                     |resolver|::init_side_table(@mutable resolved);
+                                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
                                     let point_sym: u32 = |resolver|::index_data_definition(source, @tables, point_def, 0u32, @mutable resolved);
                                     require_ok(|resolver|::is_ok(@resolved) && point_sym != |resolver|::SYMBOL_NONE);
@@ -914,6 +1024,7 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
                                             clauses.fact_count = 0;
                                             |resolver|::resolve_data_types(
                                                 source,
@@ -962,6 +1073,10 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
                                                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_bad_init } -> {
                                                     mutable resolved_bad: |rside|::ResolvedSyntaxSideTable = move resolved_bad_init;
                                                     |resolver|::init_side_table(@mutable resolved_bad);
+                                                    |rside|::begin_page(@mutable resolved_bad, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                                    _ = |rside|::ensure_symbol_len(@mutable resolved_bad, 256u64);
+                                                    _ = |rside|::ensure_file_len(@mutable resolved_bad, 16u64);
+                                                    _ = |rside|::ensure_file_alias_len(@mutable resolved_bad, 16u64);
                                                     |types|::tref_names_set(@mutable tables.type_references, 1, make_ident(12u64, 19u64));
                                                     tables.type_references.used = 2u64;
                                                     |types|::tref_nodes_set(
@@ -1021,6 +1136,7 @@ public machine test_stored_slice_binds_only_explicit_uses_of_the_owning_lifetime
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
             match |rside|::resolved_syntax_side_table_create() {
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -1029,6 +1145,10 @@ public machine test_stored_slice_binds_only_explicit_uses_of_the_owning_lifetime
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |rside|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     tables.generics.lifetime_count = 2;
                     |decl|::gen_lifetimes_set(@mutable tables.generics, 0, make_ident(5, 9));
                     |decl|::gen_lifetimes_set(@mutable tables.generics, 1, make_ident(10, 16));
@@ -1245,12 +1365,14 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     match |machines|::parameter_page_create() {
                         |machines|::ParameterPageCreateOutcome::Failed -> {
                             crash Trap;
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            shrink_test_parameters(@mutable parameters);
                             parameters.used = 1u32;
                             mutable members: [|ids|::Identifier; 4];
                             members[0] = make_ident(0u64, 3u64);
@@ -1349,6 +1471,10 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
                                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                                     |resolver|::init_side_table(@mutable resolved);
+                                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                                     let add_sym: u32 = |resolver|::index_machine_declaration(
                                         source,
                                         @tables,
@@ -1376,6 +1502,7 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
                                             clauses.realization_count = 0;
                                             |resolver|::resolve_machine_body(
                                                 source,
@@ -1463,6 +1590,7 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
         },
         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
             mutable parameters: |machines|::ParameterPage = move parameters_init;
+            shrink_test_parameters(@mutable parameters);
             parameters.used = 0;
             match |machines|::machine_page_create() {
                 |machines|::MachinePageCreateOutcome::Failed -> {
@@ -1478,6 +1606,7 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
                         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                             |trees|::clear(@mutable tables);
+                            shrink_test_tables(@mutable tables);
                             |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(2, 5));
                             |types|::tref_names_set(@mutable tables.type_references, 1, make_ident(14, 15));
                             tables.type_references.used = 2;
@@ -1504,6 +1633,10 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
                                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                                     |resolver|::init_side_table(@mutable resolved);
+                                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                                     let sym: u32 = |resolver|::index_data_definition(source, @tables, definition, 0, @mutable resolved);
                                     match |machines|::clause_page_create() {
                                         |machines|::ClausePageCreateOutcome::Failed -> {
@@ -1511,6 +1644,7 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
                                             clauses.fact_count = 0;
                                             |resolver|::resolve_data_types(
                                                 source,
@@ -1527,6 +1661,10 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
 
                                             // Positive twin: when mathematical relation `R` is declared, both carrier and relation resolve cleanly.
                                             |resolver|::init_side_table(@mutable resolved);
+                                            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                                             let rel_name: u32 = |rside|::intern_name(@mutable resolved.names, "R");
                                             let rel_sym: u32 = |rside|::insert_symbol_raw(
                                                 @mutable resolved,
@@ -1556,6 +1694,10 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
 
                                             |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(6, 13));
                                             |resolver|::init_side_table(@mutable resolved);
+                                            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                                             let retry: u32 = |resolver|::index_data_definition(source, @tables, definition, 0, @mutable resolved);
                                             |resolver|::resolve_data_types(
                                                 source,
@@ -1610,6 +1752,10 @@ machine reflection(
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             resolved.has_file_selection = true;
             |rside|::module_in_build_scope_set(@mutable resolved, 0, build_scope);
             let module: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, 0, false, 0, 0, 0);
@@ -1637,6 +1783,7 @@ machine reflection(
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     match |machines|::machine_page_create() {
                         |machines|::MachinePageCreateOutcome::Failed -> {
                             crash Trap;
@@ -1650,6 +1797,7 @@ machine reflection(
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     parameters.used = 0;
                                     tables.expressions.path_count = 3;
                                     |exprs|::expr_path_members_set(@mutable tables.expressions, 0, make_ident(0, 10));
@@ -1753,6 +1901,10 @@ public machine test_root_data_overrides_implicit_core_type()
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |resolver|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     let root: u32 = |resolver|::ROOT_SYMBOL;
                     let name: u32 = |resolver|::lookup_name_id(@resolved.names, "Never");
                     let initial: u32 = |resolver|::lookup_lexical(@resolved, root, name, |resolver|::NS_TYPE);
@@ -1777,6 +1929,10 @@ public machine test_root_data_overrides_implicit_core_type()
                     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_DUPLICATE_DECLARATION && resolved.refusal.existing_symbol == symbol);
 
                     |resolver|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     let unit: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 4), is_public: true, .. };
                     let unit_name: u32 = |resolver|::lookup_name_id(@resolved.names, "Unit");
                     let unit_symbol: u32 = |resolver|::index_data_definition("Unit", @tables, unit, 0, @mutable resolved);
@@ -1788,6 +1944,10 @@ public machine test_root_data_overrides_implicit_core_type()
 
                     // A builtin outside the redeclarable core types still conflicts.
                     |resolver|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     require_ok(|resolver|::index_data_definition("bool", @tables, unit, 1, @mutable resolved) == 0);
                     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_BINDING_NAME_CONFLICT);
                     |rside|::resolved_syntax_side_table_release(move resolved);
@@ -1808,6 +1968,10 @@ public machine test_standard_builtins_and_conformance_member_lookup()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             require_ok(|resolver|::is_ok(@resolved));
 
             // MachineControl is seeded as a boundary trait in NS_TYPE.
@@ -1873,6 +2037,7 @@ public machine test_standard_builtins_and_conformance_member_lookup()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     match |machines|::machine_page_create() {
                         |machines|::MachinePageCreateOutcome::Failed -> {
                             crash Trap;
@@ -1886,6 +2051,7 @@ public machine test_standard_builtins_and_conformance_member_lookup()
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     parameters.used = 0;
                                     tables.expressions.path_count = 4;
                                     |exprs|::expr_path_members_set(@mutable tables.expressions, 0, make_ident(0, 11));
@@ -1965,6 +2131,10 @@ public machine test_const_generic_call_arguments_and_unimported_nat_rankings()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
             // Non-plain generic machine (`const` parameter) resolves static machine arguments
             // via `WORK_STATIC_ARGUMENT`, while an undeclared argument stays `SYMBOL_NONE`.
@@ -1992,6 +2162,7 @@ public machine test_const_generic_call_arguments_and_unimported_nat_rankings()
                         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                             |trees|::clear(@mutable tables);
+                            shrink_test_tables(@mutable tables);
                             tables.text.sources[0].generation = 1u32;
                             match |machines|::machine_page_create() {
                                 |machines|::MachinePageCreateOutcome::Failed -> {
@@ -2006,6 +2177,7 @@ public machine test_const_generic_call_arguments_and_unimported_nat_rankings()
                                         },
                                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                            shrink_test_parameters(@mutable parameters);
                                             parameters.used = 0;
                                             tables.expressions.path_count = 10;
                                             |exprs|::expr_path_members_set(@mutable tables.expressions, 0, make_ident(6, 13));
@@ -2141,6 +2313,10 @@ public machine test_scalar_contract_node_admits_domain_removal_cast_and_negation
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |rside|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let m_name: u32 = |rside|::intern_name(@mutable resolved.names, "compute");
             let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, m_name, true, 0u32, 0u64, 7u64);
 
@@ -2151,6 +2327,7 @@ public machine test_scalar_contract_node_admits_domain_removal_cast_and_negation
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     tables.text.sources[0].generation = 1u32;
 
                     // Expr 0: result
@@ -2231,12 +2408,14 @@ public machine test_scalar_contract_node_admits_domain_removal_cast_and_negation
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     match |machines|::clause_page_create() {
                                         |machines|::ClausePageCreateOutcome::Failed -> {
                                             crash Trap;
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
                                             |machines|::clause_facts_set(@mutable clauses, 0, |machines|::ProofFact::Expression { value: make_handle(1) });
                                             |machines|::clause_facts_set(@mutable clauses, 1, |machines|::ProofFact::Expression { value: make_handle(2) });
                                             |machines|::clause_facts_set(@mutable clauses, 2, |machines|::ProofFact::Expression { value: make_handle(3) });
@@ -2358,6 +2537,10 @@ public machine test_build_prelude_installs_build_vocabulary_and_keeps_ordinary_s
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as ordinary_resolved_init } -> {
                     mutable ordinary_resolved: |rside|::ResolvedSyntaxSideTable = move ordinary_resolved_init;
                     |resolver|::init_side_table(@mutable ordinary_resolved);
+                    |rside|::begin_page(@mutable ordinary_resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable ordinary_resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable ordinary_resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable ordinary_resolved, 16u64);
                     require_ok(|resolver|::is_ok(@ordinary_resolved));
                     require_ok(!|rside|::module_in_build_scope_get(@ordinary_resolved, 0));
                     require_ok(ordinary_resolved.build_plan == |resolver|::SYMBOL_NONE);
@@ -2371,6 +2554,7 @@ public machine test_build_prelude_installs_build_vocabulary_and_keeps_ordinary_s
                         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                             |trees|::clear(@mutable tables);
+                            shrink_test_tables(@mutable tables);
                             tables.text.sources[0].generation = 1u32;
                             |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(0, 9));
                             tables.type_references.used = 1u64;
@@ -2394,6 +2578,7 @@ public machine test_build_prelude_installs_build_vocabulary_and_keeps_ordinary_s
                                         },
                                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                            shrink_test_parameters(@mutable parameters);
                                             parameters.used = 0u32;
                                             let build_type_sym: u32 = |resolver|::resolve_type_reference(
                                                 type_source,
@@ -2448,6 +2633,7 @@ public machine test_resolve_build_module_resolves_build_entry_and_refuses_unknow
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as ok_tables_init } -> {
             mutable ok_tables: |trees|::SyntaxTreeTables = move ok_tables_init;
             |trees|::clear(@mutable ok_tables);
+            shrink_test_tables(@mutable ok_tables);
             ok_tables.text.sources[0].generation = 1u32;
             |exprs|::expr_path_members_set(@mutable ok_tables.expressions, 0, make_ident(0, 5));
             ok_tables.expressions.path_count = 1u32;
@@ -2473,6 +2659,7 @@ public machine test_resolve_build_module_resolves_build_entry_and_refuses_unknow
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as ok_params_init } -> {
                             mutable ok_params: |machines|::ParameterPage = move ok_params_init;
+                            shrink_test_parameters(@mutable ok_params);
                             |machines|::param_items_set(
                                 @mutable ok_params,
                                 0,
@@ -2491,6 +2678,7 @@ public machine test_resolve_build_module_resolves_build_entry_and_refuses_unknow
                                 },
                                 |machines|::ClausePageCreateOutcome::Ok { value as ok_clauses_init } -> {
                                     mutable ok_clauses: |machines|::ClausePage = move ok_clauses_init;
+                                    shrink_test_clauses(@mutable ok_clauses);
                                     ok_clauses.used = 0u32;
 
                                     let ok_decl: |machines|::Machine = |machines|::Machine { path: make_span(0, 1), parameters: make_span(0, 1), .. };
@@ -2526,6 +2714,7 @@ public machine test_resolve_build_module_resolves_build_entry_and_refuses_unknow
                                                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as bad_tables_init } -> {
                                                     mutable bad_tables: |trees|::SyntaxTreeTables = move bad_tables_init;
                                                     |trees|::clear(@mutable bad_tables);
+                                                    shrink_test_tables(@mutable bad_tables);
                                                     bad_tables.text.sources[0].generation = 1u32;
                                                     |exprs|::expr_path_members_set(@mutable bad_tables.expressions, 0, make_ident(0, 5));
                                                     bad_tables.expressions.path_count = 1u32;
@@ -2594,6 +2783,10 @@ public machine test_single_file_conformance_head_and_builtin_unbounded_ints()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
             // Builtins "i" and "u" are seeded as KIND_BUILTIN_TYPE.
             let i_id: u32 = |resolver|::lookup_name_id(@resolved.names, "i");
@@ -2612,6 +2805,7 @@ public machine test_single_file_conformance_head_and_builtin_unbounded_ints()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     tables.text.sources[0].generation = 1u32;
                     |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(0, 15));
                     tables.type_references.used = 1;
@@ -2704,6 +2898,7 @@ public machine test_single_file_conformance_head_and_builtin_unbounded_ints()
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     let ok_sym: u32 = |resolver|::resolve_expression(
                                         source,
                                         @tables,
@@ -2753,6 +2948,10 @@ public machine test_single_file_data_embed_applied_conformance_and_inherited_dom
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
             // 1. Inherited domain `u64::Nested::Inherited` resolves in `u64 in Nested::Inherited`
             //    while `u64 in Other::Inherited` refuses fail-closed (`REFUSAL_UNDECLARED_TYPE`).
@@ -2789,6 +2988,7 @@ public machine test_single_file_data_embed_applied_conformance_and_inherited_dom
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     tables.text.sources[0].generation = 1u32;
                     |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(0, 3));
                     |types|::tref_names_set(@mutable tables.type_references, 1, make_ident(4, 10));
@@ -2835,6 +3035,7 @@ public machine test_single_file_data_embed_applied_conformance_and_inherited_dom
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     let ok_dom: u32 = |resolver|::resolve_type_reference(
                                         source,
                                         @tables,
@@ -3072,6 +3273,10 @@ public machine test_single_file_data_embed_applied_conformance_and_inherited_dom
                                         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as neg_resolved_init } -> {
                                             mutable neg_resolved: |rside|::ResolvedSyntaxSideTable = move neg_resolved_init;
                                             |resolver|::init_side_table(@mutable neg_resolved);
+                                            |rside|::begin_page(@mutable neg_resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                            _ = |rside|::ensure_symbol_len(@mutable neg_resolved, 256u64);
+                                            _ = |rside|::ensure_file_len(@mutable neg_resolved, 16u64);
+                                            _ = |rside|::ensure_file_alias_len(@mutable neg_resolved, 16u64);
                                             let neg_full: u32 = |rside|::intern_name(@mutable neg_resolved.names, "u64::Nested::Inherited");
                                             let neg_leaf: u32 = |rside|::intern_name(@mutable neg_resolved.names, "Inherited");
                                             let neg_dom: u32 = |rside|::insert_symbol_raw(
@@ -3138,6 +3343,7 @@ public machine test_inline_data_field_and_qualified_variant_resolution()
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             match |machines|::machine_page_create() {
                 |machines|::MachinePageCreateOutcome::Failed -> {
                     crash Trap;
@@ -3151,6 +3357,7 @@ public machine test_inline_data_field_and_qualified_variant_resolution()
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            shrink_test_parameters(@mutable parameters);
                             parameters.used = 0u32;
                             match |machines|::clause_page_create() {
                                 |machines|::ClausePageCreateOutcome::Failed -> {
@@ -3158,6 +3365,7 @@ public machine test_inline_data_field_and_qualified_variant_resolution()
                                 },
                                 |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                     mutable clauses: |machines|::ClausePage = move clauses_init;
+                                    shrink_test_clauses(@mutable clauses);
 
                                     // Type references: 0 = u64, 1 = Kind
                                     |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(44u64, 47u64));
@@ -3279,6 +3487,10 @@ public machine test_inline_data_field_and_qualified_variant_resolution()
                                         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                                             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                                             |resolver|::init_side_table(@mutable resolved);
+                                            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                                             let reading_sym: u32 = |resolver|::index_data_definition(source, @tables, reading_def, 0u32, @mutable resolved);
                                             require_ok(|resolver|::is_ok(@resolved) && reading_sym != |resolver|::SYMBOL_NONE);
 
@@ -3414,6 +3626,10 @@ public machine test_inline_data_field_and_qualified_variant_resolution()
                                                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as bad_resolved_init } -> {
                                                     mutable bad_resolved: |rside|::ResolvedSyntaxSideTable = move bad_resolved_init;
                                                     |resolver|::init_side_table(@mutable bad_resolved);
+                                                    |rside|::begin_page(@mutable bad_resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                                    _ = |rside|::ensure_symbol_len(@mutable bad_resolved, 256u64);
+                                                    _ = |rside|::ensure_file_len(@mutable bad_resolved, 16u64);
+                                                    _ = |rside|::ensure_file_alias_len(@mutable bad_resolved, 16u64);
                                                     _ = |resolver|::index_data_definition(source, @tables, reading_def, 0u32, @mutable bad_resolved);
                                                     require_ok(bad_resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
                                                     |rside|::resolved_syntax_side_table_release(move bad_resolved);
@@ -3447,6 +3663,7 @@ public machine test_callable_signature_const_and_value_generic_param_types_twins
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             tables.text.sources[0].generation = 1u32;
 
             // Type references:
@@ -3534,6 +3751,7 @@ public machine test_callable_signature_const_and_value_generic_param_types_twins
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            shrink_test_parameters(@mutable parameters);
                             parameters.used = 0u32;
 
                             // Positive: both `Const` (`u32`) and `Value` (`u64`) generic parameter type_references on the
@@ -3545,6 +3763,10 @@ public machine test_callable_signature_const_and_value_generic_param_types_twins
                                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                                     |resolver|::init_side_table(@mutable resolved);
+                                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                                     let u32_sym: u32 = |rside|::lookup_lexical(
                                         @resolved,
                                         |resolver|::ROOT_SYMBOL,
@@ -3580,6 +3802,10 @@ public machine test_callable_signature_const_and_value_generic_param_types_twins
                                         }
                                     );
                                     |resolver|::init_side_table(@mutable resolved);
+                                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                                     _ = |resolver|::resolve_type_reference(
                                         source,
                                         @tables,
@@ -3611,6 +3837,10 @@ public machine test_callable_signature_const_and_value_generic_param_types_twins
                                         }
                                     );
                                     |resolver|::init_side_table(@mutable resolved);
+                                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                                     _ = |resolver|::resolve_type_reference(
                                         source,
                                         @tables,
@@ -3645,6 +3875,10 @@ public machine test_const_generic_conformance_receiver_requirement_calls()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
             let arith_name: u32 = |rside|::intern_name(@mutable resolved.names, "Arithmetic");
             let arith_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, arith_name, true, 0u32, 0, 0);
@@ -3669,6 +3903,7 @@ public machine test_const_generic_conformance_receiver_requirement_calls()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     tables.text.sources[0].generation = 1u32;
                     match |machines|::machine_page_create() {
                         |machines|::MachinePageCreateOutcome::Failed -> {
@@ -3683,6 +3918,7 @@ public machine test_const_generic_conformance_receiver_requirement_calls()
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     parameters.used = 0;
 
                                     |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(33u64, 43u64));
@@ -3881,6 +4117,7 @@ public machine test_fixed_array_domain_identity_uses_literal_extent()
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             tables.text.sources[0].generation = 1;
             |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(0, 2));
             tables.type_references.used = 1;
@@ -3919,6 +4156,10 @@ public machine test_fixed_array_domain_identity_uses_literal_extent()
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |resolver|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     let long: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 0, @mutable resolved);
                     domain.target_type = make_handle(2);
                     let short: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 1, @mutable resolved);
@@ -3929,6 +4170,10 @@ public machine test_fixed_array_domain_identity_uses_literal_extent()
                     require_ok(resolved.refusal.kind == |rside|::REFUSAL_DUPLICATE_DECLARATION);
 
                     |resolver|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     let visible: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 1, @mutable resolved);
                     domain.target_type = make_handle(1);
                     _ = |resolver|::index_domain_declaration(source, @tables, domain, 0, @mutable resolved);
@@ -3976,6 +4221,7 @@ public machine test_fixed_array_domain_identity_uses_literal_extent()
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     let combined: u32 = |resolver|::resolve_type_reference(
                                         source,
                                         @tables,
@@ -4021,6 +4267,7 @@ public machine test_invokes_binds_parameter_and_boundary_trait_and_refuses_non_b
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             tables.text.sources[0].generation = 1u32;
             match |rside|::resolved_syntax_side_table_create() {
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -4029,6 +4276,10 @@ public machine test_invokes_binds_parameter_and_boundary_trait_and_refuses_non_b
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |resolver|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
                     let selected_ident: |ids|::Identifier = make_ident(0, 8);
                     let boundary_ident: |ids|::Identifier = make_ident(9, 21);
@@ -4132,12 +4383,14 @@ public machine test_invokes_binds_parameter_and_boundary_trait_and_refuses_non_b
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     match |machines|::clause_page_create() {
                                         |machines|::ClausePageCreateOutcome::Failed -> {
                                             crash Trap;
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
                                             clauses.realization_count = 0;
                                             let members: [|ids|::Identifier; 1] = [probe_ident];
                                             let valid_machine: |machines|::Machine = |machines|::Machine { invokes: make_span(0, 2), .. };
@@ -4200,6 +4453,7 @@ public machine test_quotient_builtins_lift_and_define_twins()
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             match |machines|::machine_page_create() {
                 |machines|::MachinePageCreateOutcome::Failed -> {
                     crash Trap;
@@ -4212,6 +4466,7 @@ public machine test_quotient_builtins_lift_and_define_twins()
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            shrink_test_parameters(@mutable parameters);
                             match |rside|::resolved_syntax_side_table_create() {
                                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                                     crash Trap;
@@ -4219,6 +4474,10 @@ public machine test_quotient_builtins_lift_and_define_twins()
                                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                                     |resolver|::init_side_table(@mutable resolved);
+                                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
                                     |exprs|::expr_path_members_set(@mutable tables.expressions, 0, make_ident(0, 8));
                                     |exprs|::expr_path_members_set(@mutable tables.expressions, 1, make_ident(9, 13));
@@ -4343,6 +4602,7 @@ public machine test_nested_machine_cannot_inherit_data_value_parameters()
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             match |machines|::machine_page_create() {
                 |machines|::MachinePageCreateOutcome::Failed -> {
                     crash Trap;
@@ -4355,6 +4615,7 @@ public machine test_nested_machine_cannot_inherit_data_value_parameters()
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            shrink_test_parameters(@mutable parameters);
 
                             |decl|::gen_types_set(
                                 @mutable tables.generics,
@@ -4396,6 +4657,10 @@ public machine test_nested_machine_cannot_inherit_data_value_parameters()
                                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                                     |resolver|::init_side_table(@mutable resolved);
+                                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                                     let box_sym: u32 = |resolver|::index_data_definition(source, @tables, box_def, 0u32, @mutable resolved);
                                     require_ok(|resolver|::is_ok(@resolved) && box_sym != |resolver|::SYMBOL_NONE);
 
@@ -4460,6 +4725,10 @@ public machine test_alias_openings_require_the_declared_witness_position()
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             // Positive twin (#23958): `SomeOpening` aligned with `PackageWitness` slot succeeds.
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let valid_roles: [|decl_types|::GenericParamRole; 2] = [
                 |decl_types|::GenericParamRole::PackageWitness,
                 |decl_types|::GenericParamRole::TypeParam
@@ -4485,6 +4754,10 @@ public machine test_alias_openings_require_the_declared_witness_position()
 
             // Negative twin (#23958): `SomeOpening` occupying a non-`PackageWitness` slot fails closed in side-table.
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let misaligned_roles: [|decl_types|::GenericParamRole; 2] = [
                 |decl_types|::GenericParamRole::TypeParam,
                 |decl_types|::GenericParamRole::PackageWitness
@@ -4517,6 +4790,10 @@ public machine test_imported_constructor_accepts_type_aliases()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let alias: u32 = |rside|::intern_name(@mutable resolved.names, "api");
             let alias_name: u32 = |rside|::intern_name(@mutable resolved.names, "AliasRecord");
             let hidden_name: u32 = |rside|::intern_name(@mutable resolved.names, "HiddenAlias");
@@ -4557,6 +4834,10 @@ public machine test_select_membership_resolves_file_qualified_variants()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             let alias: u32 = |rside|::intern_name(@mutable resolved.names, "product");
             let data_name: u32 = |rside|::intern_name(@mutable resolved.names, "Admission");
             let variant_name: u32 = |rside|::intern_name(@mutable resolved.names, "MissingBinding");
@@ -4579,6 +4860,7 @@ public machine test_select_membership_resolves_file_qualified_variants()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     let prefix: |ids|::Identifier = |ids|::ident_new_owned(
                         @mutable tables.expressions.path_text,
                         "|product|::Admission",
@@ -4626,6 +4908,10 @@ public machine test_ios_build_targets_seeded_in_build_scope()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |rside|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             |build_prelude|::install_build_prelude(@mutable resolved);
             require_ok(|rside|::is_ok(@resolved));
             require_ok(resolved.build_targets[17].constant_symbol != |rside|::SYMBOL_NONE);
@@ -4653,6 +4939,10 @@ public machine test_side_table_preserves_core_resident_and_each_primitives_acros
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             require_ok(|resolver|::is_ok(@resolved));
             require_ok(resolved.primitives.sealed_primitives.count == 0u64);
             require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, |rside|::SYMBOL_NONE) == |primitives|::INTRINSIC_DECL_NONE);
@@ -4810,6 +5100,10 @@ public machine test_side_table_preserves_core_resident_and_each_primitives_acros
 
             // Re-initializing the side table resets sealed_primitives and intrinsic_decls cleanly.
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
             require_ok(resolved.primitives.sealed_primitives.count == 0u64);
             require_ok(!|primitives|::lookup_sealed_primitive(@resolved.primitives.sealed_primitives, init_sym).found);
             require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, resident_sym) == |primitives|::INTRINSIC_DECL_NONE);
@@ -4832,6 +5126,7 @@ public machine test_qualified_const_implementation_binder_retains_selected_trait
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             tables.text.sources[0].generation = 1u32;
 
             match |rside|::resolved_syntax_side_table_create() {
@@ -4841,6 +5136,10 @@ public machine test_qualified_const_implementation_binder_retains_selected_trait
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |resolver|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     let reader_alias: u32 = |rside|::intern_name(@mutable resolved.names, "reader");
                     let imported_module: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, 0u32, 0u32, false, 0u32, 0u64, 0u64);
                     let trait_name: u32 = |rside|::intern_name(@mutable resolved.names, "ArgumentFile");
@@ -5043,6 +5342,7 @@ public machine test_qualified_const_implementation_binder_retains_selected_trait
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     parameters.used = 0u32;
                                     match |machines|::clause_page_create() {
                                         |machines|::ClausePageCreateOutcome::Failed -> {
@@ -5050,6 +5350,7 @@ public machine test_qualified_const_implementation_binder_retains_selected_trait
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
                                             clauses.realization_count = 0u32;
                                             |resolver|::resolve_machine_body(
                                                 source,
@@ -5125,6 +5426,7 @@ machine test_block_tail_resolves_after_block_local_bindings()
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             match |rside|::resolved_syntax_side_table_create() {
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     crash Trap;
@@ -5132,6 +5434,10 @@ machine test_block_tail_resolves_after_block_local_bindings()
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |resolver|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
                     // TypeRef 0: u64
                     |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(16u64, 19u64));
@@ -5278,6 +5584,7 @@ machine test_block_tail_resolves_after_block_local_bindings()
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     parameters.used = 0u32;
                                     match |machines|::clause_page_create() {
                                         |machines|::ClausePageCreateOutcome::Failed -> {
@@ -5285,6 +5592,7 @@ machine test_block_tail_resolves_after_block_local_bindings()
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
                                             clauses.realization_count = 0u32;
                                             |resolver|::resolve_machine_body(
                                                 source,
@@ -5341,6 +5649,7 @@ public machine test_scalar_guarantee_owner_admits_membership_and_defers_domain_c
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             tables.text.sources[0].generation = 1u32;
 
             match |rside|::resolved_syntax_side_table_create() {
@@ -5350,6 +5659,10 @@ public machine test_scalar_guarantee_owner_admits_membership_and_defers_domain_c
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |rside|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "read_line");
                     let fn_sym: u32 = |rside|::insert_symbol_raw(
                         @mutable resolved,
@@ -5449,12 +5762,14 @@ public machine test_scalar_guarantee_owner_admits_membership_and_defers_domain_c
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     match |machines|::clause_page_create() {
                                         |machines|::ClausePageCreateOutcome::Failed -> {
                                             crash Trap;
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
                                             |machines|::clause_facts_set(@mutable clauses, 0, |machines|::ProofFact::Expression { value: make_handle(2u64) });
                                             |machines|::clause_facts_set(@mutable clauses, 1, |machines|::ProofFact::Expression { value: make_handle(3u64) });
                                             clauses.fact_count = 2u32;
@@ -5522,6 +5837,7 @@ public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             tables.text.sources[0].generation = 1u32;
             |exprs|::expr_nodes_set(@mutable tables.expressions, 0, |exprs|::ExpressionNode::Boolean { value: true });
             tables.expressions.count = 1u64;
@@ -5538,6 +5854,10 @@ public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |rside|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "wide");
                     let fn_sym: u32 = |rside|::insert_symbol_raw(
                         @mutable resolved,
@@ -5561,12 +5881,14 @@ public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     match |machines|::clause_page_create() {
                                         |machines|::ClausePageCreateOutcome::Failed -> {
                                             crash Trap;
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
 
                                             // Positive twin: 300 statements (> WORKLIST_CAP = 256) resolve in O(1) stack depth.
                                             let wide_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 300u64), .. };
@@ -5649,6 +5971,7 @@ public machine test_nested_generic_state_call_resolves_static_args_twins()
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             tables.text.sources[0].generation = 1u32;
 
             match |rside|::resolved_syntax_side_table_create() {
@@ -5658,6 +5981,10 @@ public machine test_nested_generic_state_call_resolves_static_args_twins()
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                     |rside|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
                     let outer_name: u32 = |rside|::intern_name(@mutable resolved.names, "outer");
                     let inner_name: u32 = |rside|::intern_name(@mutable resolved.names, "inner");
                     let plain_name: u32 = |rside|::intern_name(@mutable resolved.names, "plain");
@@ -5777,12 +6104,14 @@ public machine test_nested_generic_state_call_resolves_static_args_twins()
                                 },
                                 |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                     mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
                                     match |machines|::clause_page_create() {
                                         |machines|::ClausePageCreateOutcome::Failed -> {
                                             crash Trap;
                                         },
                                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
 
                                             // Positive twin: nested generic `KIND_STATE` call resolves callee + `|rside|::static_syms_get(@resolved, 0) == u8_sym`.
                                             let decl_ok: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
@@ -5854,6 +6183,10 @@ public machine test_boundary_requirement_const_generic_call_arguments()
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
+            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
             let env_name: u32 = |rside|::intern_name(@mutable resolved.names, "Env");
             let env_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, env_name, true, 0u32, 0u64, 3u64);
@@ -5900,6 +6233,7 @@ public machine test_boundary_requirement_const_generic_call_arguments()
                         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                             |trees|::clear(@mutable tables);
+                            shrink_test_tables(@mutable tables);
                             tables.text.sources[0].generation = 1u32;
                             match |machines|::machine_page_create() {
                                 |machines|::MachinePageCreateOutcome::Failed -> {
@@ -5914,6 +6248,7 @@ public machine test_boundary_requirement_const_generic_call_arguments()
                                         },
                                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                            shrink_test_parameters(@mutable parameters);
                                             parameters.used = 0;
 
                                             tables.expressions.path_count = 3;
@@ -6076,6 +6411,7 @@ public machine test_public_machine_interface_rejects_private_types_and_allows_pu
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
             |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
             tables.text.sources[0].generation = 1u32;
             match |machines|::machine_page_create() {
                 |machines|::MachinePageCreateOutcome::Failed -> {
@@ -6092,6 +6428,7 @@ public machine test_public_machine_interface_rejects_private_types_and_allows_pu
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            shrink_test_parameters(@mutable parameters);
                             match |machines|::clause_page_create() {
                                 |machines|::ClausePageCreateOutcome::Failed -> {
                                     |machines|::parameter_page_release(move parameters);
@@ -6101,6 +6438,7 @@ public machine test_public_machine_interface_rejects_private_types_and_allows_pu
                                 },
                                 |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                                     mutable clauses: |machines|::ClausePage = move clauses_init;
+                                    shrink_test_clauses(@mutable clauses);
                                     match |rside|::resolved_syntax_side_table_create() {
                                         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                                             |machines|::clause_page_release(move clauses);
@@ -6112,6 +6450,10 @@ public machine test_public_machine_interface_rejects_private_types_and_allows_pu
                                         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                                             mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
                                             |resolver|::init_side_table(@mutable resolved);
+                                            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                            _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                                            _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                                            _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
 
                                             // Index private data, public data, private non-callable alias, and private callable alias.
                                             let priv_data: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 8), is_public: false, .. };

@@ -93,7 +93,7 @@ machine type_build_selection(
             let argument_end: u64 = (at -| 1) + (args.count as u64);
             transition {
                 !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
-                index >= typed.selections.length || slot >= typed.selection_ids.length -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+                index >= |tside|::MAX_BUILD_SELECTIONS || slot >= typed.selection_ids.length -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                 !values(expressions, args.start.arena_index, description, call, plan, resolved, typed, 1, arity, start, end) -> |tside|::TYPE_NONE,
                 arity == 0 || (!facet && arity > args.count) || argument_end > 4294967295 ->
                     refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
@@ -104,7 +104,17 @@ machine type_build_selection(
                     let member: u64 = commit as u64;
                     let applied: u32 = match member > 0 && member <= resolved.type_parameters.length && |rside|::type_parameters_get(resolved, member - 1).count != 0 {
                         true ->
-                            |inferred_call_types|::complete_arguments(tables, resolved, commit, |rside|::type_parameters_get(resolved, member - 1), call, 0, 0, args, typed),
+                            |inferred_call_types|::complete_arguments(
+                                tables,
+                                resolved,
+                                commit,
+                                |rside|::type_parameters_get(resolved, member - 1),
+                                call,
+                                0,
+                                0,
+                                args,
+                                typed
+                            ),
                         false -> 0
                     };
                     let signature: u32 = |substitution|::instantiate(resolved, applied, call, typed);
@@ -130,34 +140,38 @@ machine type_build_selection(
                         true -> |build_root_operands|::retain_product(source, expressions, site, paired, @mutable typed.selection_names),
                         false -> |tside|::ProductOperands { .. }
                     };
-                    transition index >= 4294967295u64 || (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || (designated && operands.subject.name == 0)
-                            || (paired && operands.provider.name == 0) {
+                    transition index >= 4294967295u64 || (root && (request_row.slot == 0 || (!description && request_row.implementation == 0)))
+                            || (designated && operands.subject.name == 0) || (paired && operands.provider.name == 0) {
                         true -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                         false -> {
-                            |tside|::selections_set(typed, index, |tside|::BuildSelection {
-                                root: request_row,
-                                operands: operands,
-                                route: route,
-                                protocol: plan.protocol_op,
-                                requirement_symbol: requirement,
-                                unsafe_atom: selected.vocab.sub,
-                                receiver: match facet {
-                                    true -> |tside|::SelectionReceiver::Tests { shared: shared },
-                                    false -> |tside|::SelectionReceiver::Helper { symbol: resolved.selection_receiver }
-                                },
-                                prepare: preparation,
-                                commit: committed,
-                                target: match plan.helper1_kind == |selections|::HELPER_TARGET {
-                                    true -> resolved.selection_target,
-                                    false -> |rside|::SYMBOL_NONE
-                                },
-                                builder: operand,
-                                names: match root {
-                                    true -> |rel|::page_handle_span(args.start.arena_index, first_value, args.start.generation),
-                                    false -> site.machine_arguments
-                                },
-                                values: |rel|::page_handle_span(first_value, limit, args.start.generation)
-                            });
+                            |tside|::selections_set(
+                                typed,
+                                index,
+                                |tside|::BuildSelection {
+                                    root: request_row,
+                                    operands: operands,
+                                    route: route,
+                                    protocol: plan.protocol_op,
+                                    requirement_symbol: requirement,
+                                    unsafe_atom: selected.vocab.sub,
+                                    receiver: match facet {
+                                        true -> |tside|::SelectionReceiver::Tests { shared: shared },
+                                        false -> |tside|::SelectionReceiver::Helper { symbol: resolved.selection_receiver }
+                                    },
+                                    prepare: preparation,
+                                    commit: committed,
+                                    target: match plan.helper1_kind == |selections|::HELPER_TARGET {
+                                        true -> resolved.selection_target,
+                                        false -> |rside|::SYMBOL_NONE
+                                    },
+                                    builder: operand,
+                                    names: match root {
+                                        true -> |rel|::page_handle_span(args.start.arena_index, first_value, args.start.generation),
+                                        false -> site.machine_arguments
+                                    },
+                                    values: |rel|::page_handle_span(first_value, limit, args.start.generation)
+                                }
+                            );
                             let next_sel_id: u32 = match index < 4294967295u64 {
                                 true -> (index + 1u64) as u32,
                                 false -> 0u32
@@ -195,7 +209,7 @@ machine type_build_selection(
         transition {
             site.arguments.count != 1 || site.machine_arguments.count != 0 || site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 ->
                 refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 1, site.arguments.count),
-            slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.selection_ids.length || index >= typed.selections.length ->
+            slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.selection_ids.length || index >= |tside|::MAX_BUILD_SELECTIONS ->
                 refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
             _ -> {
                 let declaration: u32 = |rside|::expr_syms_get(resolved, slot);
@@ -292,7 +306,8 @@ machine type_build_selection(
         let used: u64 = expressions.static_count as u64;
         let req_slot: u64 = (requirement as u64) -| 1u64;
         transition {
-            requirement == |rside|::SYMBOL_NONE || req_slot >= resolved.type_parameters.length || |rside|::type_parameters_get(resolved, req_slot).count != 0u32 -> false,
+            requirement == |rside|::SYMBOL_NONE || req_slot >= resolved.type_parameters.length || |rside|::type_parameters_get(resolved, req_slot).count != 0u32 ->
+                false,
             span.count != 1u32 || used > expressions.static_arguments.length || first == 0u64 || first > used -> false,
             _ ->
                 match |exprs|::expr_static_arguments_get(expressions, first - 1u64) {

@@ -2,6 +2,7 @@ use declaration_and_trait_scopes.omg;
 use path_and_constructor_lookup.omg;
 use binder_roles_and_lexical_lookup.omg as brl;
 use namespace_resolution.omg as entry;
+use {compiler_foundation}/dense/epoch_table.omg as epoch;
 
 public trait Stage02NamespaceResolutionTests {
     machine run()
@@ -550,6 +551,29 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
         @mutable local_slots[..]
     );
     assert_true(short_out.overflow);
+
+    // Epoch-backed O(1)-reset declaration type-scope merge matches reference across repeated resets and fails closed on overflow.
+    mutable ep_table: |epoch|::EpochTable = |epoch|::EpochTable { .. };
+    mutable ep_slots: [|epoch|::EpochSlot; 61];
+    mutable ep_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
+    let ep_res: |declaration_and_trait_scopes|::ScopeMergeResult = |declaration_and_trait_scopes|::merge_declaration_type_scope_with_epoch(
+        @locals[..],
+        @owners[..],
+        @mutable ep_merged[..],
+        @mutable ep_table,
+        @mutable ep_slots[..]
+    );
+    assert_true(!ep_res.overflow);
+    assert_equal_u32(ep_res.count, 91u32);
+    verify_scope_parity(@ref_merged[..], @ep_merged[..], 0u64);
+    let ep_short: |declaration_and_trait_scopes|::ScopeMergeResult = |declaration_and_trait_scopes|::merge_declaration_type_scope_with_epoch(
+        @locals[..],
+        @owners[..],
+        @mutable ep_merged[..],
+        @mutable ep_table,
+        @mutable ep_slots[0u64..60u64]
+    );
+    assert_true(ep_short.overflow);
 
     // 2. Attached call target index: 122 candidates (61 hidden distractors + 61 visible targets + duplicate precedence), prime 61-slot dirty index (100% load).
     mutable cands: [|declaration_and_trait_scopes|::AttachedMachineCandidate; 122];

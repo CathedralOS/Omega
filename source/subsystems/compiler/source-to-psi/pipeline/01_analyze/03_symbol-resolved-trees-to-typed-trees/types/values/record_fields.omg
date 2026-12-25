@@ -117,14 +117,12 @@ machine field_type(
         false -> {
             let declared: u32 = |type_declarations|::get_sym_type(typed, field);
             let result: u32 = |substitution|::instantiate(resolved, receiver, declared, typed);
-            let slot: u64 = typed.field_application_count;
             match {
                 result == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, field, receiver),
                 !|tside|::valid_data_application(typed, receiver) -> {},
-                slot >= typed.field_applications.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, field, receiver),
-                _ -> {
-                    _ = |tside|::append_field_application(typed, receiver, field, result);
-                }
+                !|tside|::append_field_application(typed, receiver, field, result) ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, field, receiver),
+                _ -> {}
             };
             result
         }

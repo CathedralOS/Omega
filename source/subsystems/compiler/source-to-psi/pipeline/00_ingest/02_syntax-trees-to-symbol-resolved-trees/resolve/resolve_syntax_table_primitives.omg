@@ -144,6 +144,8 @@ public data WorkStack [linear] {
     lexicographic: bool8;
     items: |dyn|::DynamicBuffer<WorkItem>;
     len: u64;
+    machine_items: |dyn|::DynamicBuffer<MachineWorkItem>;
+    machine_len: u64;
 }
 
 public data WorkStackCreateOutcome {
@@ -154,19 +156,29 @@ public data WorkStackCreateOutcome {
 public machine work_stack_create(
 ) -> WorkStackCreateOutcome
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<WorkItem>(0u64) {
+    transition |dyn|::allocate_zeroed::<WorkItem>(256u64) {
         |dyn|::CreateOutcome::Failed -> WorkStackCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer } ->
-            WorkStackCreateOutcome::Ok {
-                stack: WorkStack {
-                    in_contract: false,
-                    postcondition_owner: 0u32,
-                    deferred_guarantee: false,
-                    lexicographic: false,
-                    items: move buffer,
-                    len: 0u64
-                }
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            transition |dyn|::allocate_zeroed::<MachineWorkItem>(64u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<WorkItem>(move buffer);
+                    WorkStackCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as machine_buffer } ->
+                    WorkStackCreateOutcome::Ok {
+                        stack: WorkStack {
+                            in_contract: false,
+                            postcondition_owner: 0u32,
+                            deferred_guarantee: false,
+                            lexicographic: false,
+                            items: move buffer,
+                            len: 0u64,
+                            machine_items: move machine_buffer,
+                            machine_len: 0u64
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -180,8 +192,11 @@ public machine work_stack_release(
         deferred_guarantee as _,
         lexicographic as _,
         items,
-        len as _
+        len as _,
+        machine_items,
+        machine_len as _
     } = move stack;
+    |dyn|::release::<MachineWorkItem>(move machine_items);
     |dyn|::release::<WorkItem>(move items);
 }
 
@@ -194,6 +209,7 @@ public machine work_stack_clear(
     stack.deferred_guarantee = false;
     stack.lexicographic = false;
     stack.len = 0u64;
+    stack.machine_len = 0u64;
 }
 
 public data MachineWorkItem [copy] {
@@ -215,12 +231,9 @@ public data MachineWorkStackCreateOutcome {
 public machine machine_work_stack_create(
 ) -> MachineWorkStackCreateOutcome
     reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<MachineWorkItem>(0u64) {
+    transition |dyn|::allocate_zeroed::<MachineWorkItem>(64u64) {
         |dyn|::CreateOutcome::Failed -> MachineWorkStackCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer } ->
-            MachineWorkStackCreateOutcome::Ok {
-                stack: MachineWorkStack { items: move buffer, len: 0u64 }
-            }
+        |dyn|::CreateOutcome::Ok { buffer } -> MachineWorkStackCreateOutcome::Ok { stack: MachineWorkStack { items: move buffer, len: 0u64 } }
     }
 }
 
@@ -257,22 +270,116 @@ public machine push_work(
     resolved: @mutable ResolvedSyntaxSideTable
 )
     reaches |vm|::OsPageMemory {
+    push_work_with_span(stack, kind, handle, scope_symbol, 0u32, 0u32, resolved)
+}
+
+public machine push_work_with_span(
+    stack: @mutable WorkStack,
+    kind: u8,
+    handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    next: u32,
+    remaining: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    reaches |vm|::OsPageMemory {
     transition handle.arena_index == 0u32 || !is_ok(resolved) {
         true -> {},
         false -> {
             let slot: u64 = stack.len;
-            transition slot < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<WorkItem>(@mutable stack.items, slot + 1u64) {
+            transition slot < stack.items.length {
                 true -> {
                     let items_view: @mutable [WorkItem] = |dyn|::as_mut_slice::<WorkItem>(@mutable stack.items);
-                    transition slot < items_view.length {
+                    items_view[slot] = WorkItem {
+                        kind: kind,
+                        handle: handle,
+                        scope_symbol: scope_symbol,
+                        next: next,
+                        remaining: remaining
+                    };
+                    stack.len = slot + 1u64;
+                },
+                false -> {
+                    let doubled: u64 = match stack.items.length <= 9223372036854775807u64 {
+                        true -> stack.items.length + stack.items.length,
+                        false -> 18446744073709551615u64
+                    };
+                    let needed: u64 = match slot < 18446744073709551615u64 {
+                        true ->
+                            match doubled > slot + 1u64 {
+                                true -> doubled,
+                                false -> slot + 1u64
+                            },
+                        false -> 0u64
+                    };
+                    transition needed > slot && |dyn|::ensure_len_zeroed_in_place::<WorkItem>(@mutable stack.items, needed) {
                         true -> {
-                            items_view[slot] = WorkItem { kind: kind, handle: handle, scope_symbol: scope_symbol, .. };
+                            let items_view: @mutable [WorkItem] = |dyn|::as_mut_slice::<WorkItem>(@mutable stack.items);
+                            items_view[slot] = WorkItem {
+                                kind: kind,
+                                handle: handle,
+                                scope_symbol: scope_symbol,
+                                next: next,
+                                remaining: remaining
+                            };
                             stack.len = slot + 1u64;
                         },
                         false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
                     }
+                }
+            }
+        }
+    }
+}
+
+public machine push_work_machine_item(
+    stack: @mutable WorkStack,
+    parent_symbol: u32,
+    machine_slot: u32,
+    machine_sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    reaches |vm|::OsPageMemory {
+    transition is_ok(resolved) {
+        false -> {},
+        true -> {
+            let slot: u64 = stack.machine_len;
+            transition slot < stack.machine_items.length {
+                true -> {
+                    let items_view: @mutable [MachineWorkItem] = |dyn|::as_mut_slice::<MachineWorkItem>(@mutable stack.machine_items);
+                    items_view[slot] = MachineWorkItem {
+                        parent_symbol: parent_symbol,
+                        machine_slot: machine_slot,
+                        machine_sym: machine_sym
+                    };
+                    stack.machine_len = slot + 1u64;
                 },
-                false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                false -> {
+                    let doubled: u64 = match stack.machine_items.length <= 9223372036854775807u64 {
+                        true -> stack.machine_items.length + stack.machine_items.length,
+                        false -> 18446744073709551615u64
+                    };
+                    let needed: u64 = match slot < 18446744073709551615u64 {
+                        true ->
+                            match doubled > slot + 1u64 {
+                                true -> doubled,
+                                false -> slot + 1u64
+                            },
+                        false -> 0u64
+                    };
+                    transition needed > slot && |dyn|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.machine_items, needed) {
+                        true -> {
+                            let items_view: @mutable [MachineWorkItem] = |dyn|::as_mut_slice::<MachineWorkItem>(@mutable stack.machine_items);
+                            items_view[slot] = MachineWorkItem {
+                                parent_symbol: parent_symbol,
+                                machine_slot: machine_slot,
+                                machine_sym: machine_sym
+                            };
+                            stack.machine_len = slot + 1u64;
+                        },
+                        false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                    }
+                }
             }
         }
     }
@@ -306,11 +413,32 @@ public machine push_machine_work(
         false -> {},
         true -> {
             let slot: u64 = stack.len;
-            transition slot < 18446744073709551615u64 && |dyn|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.items, slot + 1u64) {
+            transition slot < stack.items.length {
                 true -> {
                     let items_view: @mutable [MachineWorkItem] = |dyn|::as_mut_slice::<MachineWorkItem>(@mutable stack.items);
-                    transition slot < items_view.length {
+                    items_view[slot] = MachineWorkItem {
+                        parent_symbol: parent_symbol,
+                        machine_slot: machine_slot,
+                        machine_sym: machine_sym
+                    };
+                    stack.len = slot + 1u64;
+                },
+                false -> {
+                    let doubled: u64 = match stack.items.length <= 9223372036854775807u64 {
+                        true -> stack.items.length + stack.items.length,
+                        false -> 18446744073709551615u64
+                    };
+                    let needed: u64 = match slot < 18446744073709551615u64 {
+                        true ->
+                            match doubled > slot + 1u64 {
+                                true -> doubled,
+                                false -> slot + 1u64
+                            },
+                        false -> 0u64
+                    };
+                    transition needed > slot && |dyn|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.items, needed) {
                         true -> {
+                            let items_view: @mutable [MachineWorkItem] = |dyn|::as_mut_slice::<MachineWorkItem>(@mutable stack.items);
                             items_view[slot] = MachineWorkItem {
                                 parent_symbol: parent_symbol,
                                 machine_slot: machine_slot,
@@ -320,8 +448,7 @@ public machine push_machine_work(
                         },
                         false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
                     }
-                },
-                false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                }
             }
         }
     }
@@ -837,7 +964,10 @@ public machine request_body(
     )
         requires slot <= MAX_SYMBOLS {
         let owner_u64: u64 = owner as u64;
-        transition slot == 0 && owner_u64 > 0 && owner_u64 <= MAX_SYMBOLS && |rside|::child_list_ready(resolved) && |rside|::symbol_name_get(resolved, owner_u64 - 1) != 0u32 {
+        transition slot == 0 && owner_u64 > 0 && owner_u64 <= MAX_SYMBOLS && |rside|::child_list_ready(resolved) && |rside|::symbol_name_get(
+                resolved,
+                owner_u64 - 1
+            ) != 0u32 {
             true -> {
                 let parent: u32 = |rside|::symbol_parent_get(resolved, owner_u64 - 1);
                 let name: u32 = |rside|::symbol_name_get(resolved, owner_u64 - 1);
@@ -925,7 +1055,12 @@ public machine request_implementation(
                 true -> {},
                 false -> {
                     transition (|rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_CONFORMANCE) {
-                        true -> children(resolved, owner, 0),
+                        true -> {
+                            transition |rside|::child_list_ready(resolved) {
+                                true -> children_indexed(resolved, |rside|::first_child_symbol(resolved, owner), MAX_SYMBOLS),
+                                false -> children_scan(resolved, owner, 0)
+                            }
+                        },
                         false -> {}
                     }
                 }
@@ -933,7 +1068,27 @@ public machine request_implementation(
         }
     }
 
-    machine children(
+    machine children_indexed(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        child: u32,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition child == SYMBOL_NONE || remaining == 0u64 {
+            true -> {},
+            false -> {
+                let next_child: u32 = |rside|::next_sibling_symbol(resolved, child);
+                let slot: u64 = (child - 1u32) as u64;
+                match slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_MACHINE {
+                    true -> request_body(resolved, child, false, BodyDemand::Reference),
+                    false -> {}
+                };
+                children_indexed(resolved, next_child, remaining - 1u64)
+            }
+        }
+    }
+
+    machine children_scan(
         resolved: @mutable ResolvedSyntaxSideTable,
         owner: u32,
         slot: u64
@@ -947,7 +1102,7 @@ public machine request_implementation(
                     true -> request_body(resolved, (slot + 1) as u32, false, BodyDemand::Reference),
                     false -> {}
                 };
-                children(resolved, owner, slot + 1)
+                children_scan(resolved, owner, slot + 1)
             }
         }
     }
@@ -961,6 +1116,7 @@ public machine reset_work_stack(
     stack.deferred_guarantee = false;
     stack.lexicographic = false;
     stack.len = 0u64;
+    stack.machine_len = 0u64;
 }
 
 // Translate alias validation into a resolver refusal. Direct applications

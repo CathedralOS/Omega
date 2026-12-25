@@ -349,6 +349,7 @@ public machine resolve_build_module(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     |primitives|::init_build_side_table(resolved);
+    ensure_tables_rows(tables, resolved);
     let build_sym: u32 = |decl_index|::index_machine_declaration(source, tables, members, ROOT_SYMBOL, declaration, decl_index, false, resolved);
     transition build_sym == SYMBOL_NONE || !|primitives|::is_ok(resolved) {
         true -> SYMBOL_NONE,
@@ -647,50 +648,39 @@ machine resolve_name_expression(
                                 true -> {
                                     let head_name: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, name, resolved);
                                     let member_slot: u64 = first - 1u64;
-                                    transition member_slot < tables.expressions.path_members.length {
-                                        false -> SYMBOL_NONE,
-                                        true -> {
-                                            let member_ident: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, member_slot);
-                                            let leaf: u32 = |declarations|::identifier_name(
-                                                source,
-                                                @tables.expressions.path_text,
-                                                member_ident,
-                                                false,
-                                                resolved
+                                    let member_ident: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, member_slot);
+                                    let leaf: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, member_ident, false, resolved);
+                                    let start: u64 = name.source_span.span.start as u64;
+                                    let found: u32 = match {
+                                        head_name == 0 || !|primitives|::is_ok(resolved) -> SYMBOL_NONE,
+                                        start < source.length && source[start] == 124u8 -> {
+                                            let head: u32 = |declarations|::resolve_named_path(
+                                                resolved,
+                                                scope_symbol,
+                                                head_name,
+                                                name.source_span.source_id as u64,
+                                                |declarations|::PathRole::StaticType
                                             );
-                                            let start: u64 = name.source_span.span.start as u64;
-                                            let found: u32 = match {
-                                                head_name == 0 || !|primitives|::is_ok(resolved) -> SYMBOL_NONE,
-                                                start < source.length && source[start] == 124u8 -> {
-                                                    let head: u32 = |declarations|::resolve_named_path(
+                                            |declarations|::membership_variant(resolved, head, leaf, |rside|::MAX_WALK_DEPTH)
+                                        },
+                                        _ -> local_case(resolved, scope_symbol, head_name, leaf)
+                                    };
+                                    transition found != SYMBOL_NONE {
+                                        true -> found,
+                                        false -> {
+                                            match |primitives|::is_ok(resolved) {
+                                                true ->
+                                                    |primitives|::record_refusal(
                                                         resolved,
-                                                        scope_symbol,
-                                                        head_name,
-                                                        name.source_span.source_id as u64,
-                                                        |declarations|::PathRole::StaticType
-                                                    );
-                                                    |declarations|::membership_variant(resolved, head, leaf, |rside|::MAX_WALK_DEPTH)
-                                                },
-                                                _ -> local_case(resolved, scope_symbol, head_name, leaf)
+                                                        REFUSAL_UNDECLARED_IDENTIFIER,
+                                                        member_ident.source_span.span.start as u64,
+                                                        member_ident.source_span.span.end as u64,
+                                                        0u32,
+                                                        0u32
+                                                    ),
+                                                false -> {}
                                             };
-                                            transition found != SYMBOL_NONE {
-                                                true -> found,
-                                                false -> {
-                                                    match |primitives|::is_ok(resolved) {
-                                                        true ->
-                                                            |primitives|::record_refusal(
-                                                                resolved,
-                                                                REFUSAL_UNDECLARED_IDENTIFIER,
-                                                                member_ident.source_span.span.start as u64,
-                                                                member_ident.source_span.span.end as u64,
-                                                                0u32,
-                                                                0u32
-                                                            ),
-                                                        false -> {}
-                                                    };
-                                                    SYMBOL_NONE
-                                                }
-                                            }
+                                            SYMBOL_NONE
                                         }
                                     }
                                 }
@@ -895,16 +885,25 @@ machine resolve_name_expression(
             owner_name: u32,
             leaf_name: u32,
             remaining: u64
-        ) -> u32
-            terminates by remaining {
+        ) -> u32 {
             let domains: @[|rside|::MembershipDomain] = |rside|::domains_slice(resolved);
-            transition remaining == 0 || remaining > domains.length {
-                true -> SYMBOL_NONE,
-                false -> {
-                    let item: |rside|::MembershipDomain = domains[remaining - 1];
-                    transition item.leaf_name == leaf_name && item.owner_name == owner_name {
-                        true -> item.symbol,
-                        false -> find_attached_domain(resolved, owner_name, leaf_name, remaining - 1)
+            scan(domains, owner_name, leaf_name, remaining)
+
+            machine scan(
+                domains: @[|rside|::MembershipDomain],
+                owner_name: u32,
+                leaf_name: u32,
+                remaining: u64
+            ) -> u32
+                terminates by remaining {
+                transition remaining == 0 || remaining > domains.length {
+                    true -> SYMBOL_NONE,
+                    false -> {
+                        let item: |rside|::MembershipDomain = domains[remaining - 1];
+                        transition item.leaf_name == leaf_name && item.owner_name == owner_name {
+                            true -> item.symbol,
+                            false -> scan(domains, owner_name, leaf_name, remaining - 1)
+                        }
                     }
                 }
             }
@@ -1047,16 +1046,25 @@ machine resolve_name_expression(
             owner_name: u32,
             leaf_name: u32,
             remaining: u64
-        ) -> u32
-            terminates by remaining {
+        ) -> u32 {
             let domains: @[|rside|::MembershipDomain] = |rside|::domains_slice(resolved);
-            transition remaining == 0 || remaining > domains.length {
-                true -> SYMBOL_NONE,
-                false -> {
-                    let item: |rside|::MembershipDomain = domains[remaining - 1];
-                    transition item.leaf_name == leaf_name && item.owner_name == owner_name {
-                        true -> item.symbol,
-                        false -> follow_attached_domain(resolved, owner_name, leaf_name, remaining - 1)
+            scan(domains, owner_name, leaf_name, remaining)
+
+            machine scan(
+                domains: @[|rside|::MembershipDomain],
+                owner_name: u32,
+                leaf_name: u32,
+                remaining: u64
+            ) -> u32
+                terminates by remaining {
+                transition remaining == 0 || remaining > domains.length {
+                    true -> SYMBOL_NONE,
+                    false -> {
+                        let item: |rside|::MembershipDomain = domains[remaining - 1];
+                        transition item.leaf_name == leaf_name && item.owner_name == owner_name {
+                            true -> item.symbol,
+                            false -> scan(domains, owner_name, leaf_name, remaining - 1)
+                        }
                     }
                 }
             }
@@ -2254,6 +2262,39 @@ machine resolve_type_reference_with_stack(
     }
 }
 
+machine ensure_tables_rows(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    reaches |vm|::OsPageMemory {
+    match resolved.expr_syms.length < tables.expressions.count {
+        true -> {
+            _ = |rside|::ensure_expr_len(resolved, tables.expressions.count);
+        },
+        false -> {}
+    };
+    match resolved.type_syms.length < tables.type_references.count {
+        true -> {
+            _ = |rside|::ensure_type_sym_len(resolved, tables.type_references.count);
+        },
+        false -> {}
+    };
+    let stmt_count: u64 = tables.statements.count as u64;
+    match resolved.local_syms.length < stmt_count {
+        true -> {
+            _ = |rside|::ensure_local_sym_len(resolved, stmt_count);
+        },
+        false -> {}
+    };
+    let static_count: u64 = tables.expressions.static_count as u64;
+    match resolved.static_syms.length < static_count {
+        true -> {
+            _ = |rside|::ensure_static_sym_len(resolved, static_count);
+        },
+        false -> {}
+    };
+}
+
 public machine resolve_type_reference(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -2264,6 +2305,7 @@ public machine resolve_type_reference(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32
     reaches |vm|::OsPageMemory {
+    ensure_tables_rows(tables, resolved);
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed -> {
             |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, scope_symbol, 0u32);
@@ -2288,6 +2330,7 @@ public machine resolve_expression(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32
     reaches |vm|::OsPageMemory {
+    ensure_tables_rows(tables, resolved);
     transition work_stack_create() {
         WorkStackCreateOutcome::Failed -> {
             |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, scope_symbol, 0u32);
@@ -2996,8 +3039,18 @@ public machine resolve_const_body(
         },
         false -> {}
     };
-    _ = resolve_type_reference(source, tables, signatures, parameters, declaration.type_reference, module_scope, resolved);
-    _ = resolve_expression(source, tables, signatures, parameters, declaration.initializer, module_scope, resolved);
+    ensure_tables_rows(tables, resolved);
+    transition work_stack_create() {
+        WorkStackCreateOutcome::Failed -> |primitives|::record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, module_scope, 0u32),
+        WorkStackCreateOutcome::Ok { stack as created_stack } -> {
+            mutable stack: WorkStack = move created_stack;
+            _ = resolve_type_reference_with_stack(source, tables, signatures, parameters, declaration.type_reference, module_scope, @mutable stack, resolved);
+            |primitives|::reset_work_stack(@mutable stack);
+            |primitives|::push_work(@mutable stack, |primitives|::WORK_EXPR, declaration.initializer, module_scope, resolved);
+            drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+            work_stack_release(move stack);
+        }
+    }
 }
 
 // A direct caller needs the selected machine's header before its body is
@@ -3034,6 +3087,7 @@ public machine resolve_machine_header_with_stack(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    ensure_tables_rows(tables, resolved);
     |primitives|::reset_work_stack(stack);
     let clause: |rel|::PageHandle = declaration.satisfies_clause;
     let id: u64 = clause.arena_index as u64;
@@ -3210,14 +3264,11 @@ public machine resolve_machine_header_with_stack(
                 true -> {
                     let top_index: u64 = stack.len - 1u64;
                     stack.len = top_index;
-                    transition top_index < |primitives|::WORKLIST_CAP {
+                    let stack_items: @[WorkItem] = |dyn|::as_slice::<WorkItem>(@stack.items);
+                    transition top_index < stack_items.length {
                         false -> {},
                         true -> {
-                            let stack_items: @[WorkItem] = |dyn|::as_slice::<WorkItem>(@stack.items);
-                            let type_reference: |rel|::PageHandle = match top_index < stack_items.length {
-                                true -> stack_items[top_index].handle,
-                                false -> |rel|::PageHandle { .. }
-                            };
+                            let type_reference: |rel|::PageHandle = stack_items[top_index].handle;
                             let slot: u64 = (type_reference.arena_index -| 1u32) as u64;
                             match type_reference.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length
                                     || slot >= MAX_TYPE_SYMS {
@@ -3488,19 +3539,54 @@ machine resolve_body_after_header_with_stack(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    ensure_tables_rows(tables, resolved);
     resolve_single_machine_body_with_stack(source, tables, signatures, parameters, clauses, declaration, machine_sym, stack, resolved);
     transition declaration.nested_machines.count > 0u32 && |primitives|::is_ok(resolved) {
         false -> {},
         true -> {
-            transition |primitives|::machine_work_stack_create() {
-                |primitives|::MachineWorkStackCreateOutcome::Failed ->
-                    |primitives|::record_refusal(resolved, |primitives|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-                |primitives|::MachineWorkStackCreateOutcome::Ok { stack as created } -> {
-                    mutable work: |primitives|::MachineWorkStack = move created;
-                    |decl_index|::push_nested_machine_span(tables, declaration.nested_machines, machine_sym, @mutable work, resolved);
-                    drain_nested_bodies(source, tables, signatures, parameters, clauses, members, @mutable work, stack, |primitives|::WORKLIST_FUEL, resolved);
-                    |primitives|::machine_work_stack_release(move work);
+            stack.machine_len = 0u64;
+            push_nested_to_work_stack(tables, declaration.nested_machines, machine_sym, stack, resolved);
+            drain_nested_bodies(source, tables, signatures, parameters, clauses, members, stack, |primitives|::WORKLIST_FUEL, resolved);
+            stack.machine_len = 0u64;
+        }
+    }
+
+    machine push_nested_to_work_stack(
+        tables: @|trees|::SyntaxTreeTables,
+        nested_span: |rel|::PageHandleSpan,
+        parent_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition nested_span.count > 0u32 && nested_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+            true -> {
+                let start_slot: u64 = (nested_span.start.arena_index - 1u32) as u64;
+                let count: u64 = nested_span.count as u64;
+                transition start_slot <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - start_slot && start_slot <= 4294967294u64
+                        && count <= 4294967294u64 - start_slot {
+                    true -> enqueue_nested(start_slot, count, parent_symbol, stack, resolved),
+                    false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                 }
+            },
+            false -> {}
+        }
+
+        machine enqueue_nested(
+            start_slot: u64,
+            remaining: u64,
+            parent_symbol: u32,
+            stack: @mutable WorkStack,
+            resolved: @mutable ResolvedSyntaxSideTable
+        )
+            requires start_slot <= 4294967294u64 && remaining <= 4294967294u64 - start_slot
+            terminates by remaining {
+            transition remaining > 0u64 && |primitives|::is_ok(resolved) {
+                true -> {
+                    let slot: u64 = start_slot + (remaining - 1u64);
+                    |primitives|::push_work_machine_item(stack, parent_symbol, slot as u32, SYMBOL_NONE, resolved);
+                    enqueue_nested(start_slot, remaining - 1u64, parent_symbol, stack, resolved)
+                },
+                false -> {}
             }
         }
     }
@@ -3512,17 +3598,16 @@ machine resolve_body_after_header_with_stack(
         parameters: @|machines|::ParameterPage,
         clauses: @|machines|::ClausePage,
         members: @[|ids|::Identifier],
-        work: @mutable |primitives|::MachineWorkStack,
         stack: @mutable WorkStack,
         fuel: u64,
         resolved: @mutable ResolvedSyntaxSideTable
     )
         terminates by fuel {
-        transition fuel > 0u64 && work.len > 0u64 && |primitives|::is_ok(resolved) {
+        transition fuel > 0u64 && stack.machine_len > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
-                let top_index: u64 = work.len - 1u64;
-                work.len = top_index;
-                let items_view: @[|primitives|::MachineWorkItem] = |dyn|::as_slice::<|primitives|::MachineWorkItem>(@work.items);
+                let top_index: u64 = stack.machine_len - 1u64;
+                stack.machine_len = top_index;
+                let items_view: @[|primitives|::MachineWorkItem] = |dyn|::as_slice::<|primitives|::MachineWorkItem>(@stack.machine_items);
                 transition top_index < items_view.length {
                     true -> {
                         let item: |primitives|::MachineWorkItem = items_view[top_index];
@@ -3547,8 +3632,8 @@ machine resolve_body_after_header_with_stack(
                                             stack,
                                             resolved
                                         );
-                                        |decl_index|::push_nested_machine_span(tables, nested.nested_machines, nested_sym, work, resolved);
-                                        drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, stack, fuel - 1u64, resolved)
+                                        push_nested_to_work_stack(tables, nested.nested_machines, nested_sym, stack, resolved);
+                                        drain_nested_bodies(source, tables, signatures, parameters, clauses, members, stack, fuel - 1u64, resolved)
                                     },
                                     false ->
                                         |primitives|::record_refusal(
@@ -3568,7 +3653,7 @@ machine resolve_body_after_header_with_stack(
                 }
             },
             false -> {
-                match work.len > 0u64 && |primitives|::is_ok(resolved) {
+                match stack.machine_len > 0u64 && |primitives|::is_ok(resolved) {
                     true -> |primitives|::record_refusal(resolved, REFUSAL_DEPTH_LIMIT, 0u64, 0u64, 0u32, 0u32),
                     false -> {}
                 };

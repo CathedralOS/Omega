@@ -15,6 +15,83 @@ use {syntax_trees_text}/expressions/values.omg as expressions;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine shrink_test_buf<T [copy]>(
+    slot: @mutable |dyn|::DynamicBuffer<T>,
+    len: u64
+)
+    requires slot.length <= 4294967294u64 && len <= 4294967294u64
+    ensures slot.length <= 4294967294u64
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<T>(len) {
+        |dyn|::CreateOutcome::Failed -> {},
+        |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
+            let old_buf: |dyn|::DynamicBuffer<T> = swap_test_buf::<T>(slot, move fresh);
+            |dyn|::release::<T>(move old_buf);
+        }
+    }
+
+    machine swap_test_buf<E [copy]>(
+        dst: @mutable |dyn|::DynamicBuffer<E>,
+        replacement: |dyn|::DynamicBuffer<E>
+    ) -> |dyn|::DynamicBuffer<E>
+        ensures dst.length == replacement.length
+        reaches none {
+        let prior: |dyn|::DynamicBuffer<E> = move $dst;
+        $dst = move replacement;
+        move prior
+    }
+}
+
+machine shrink_test_tables_cap(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    expr_cap: u64
+)
+    requires expr_cap <= 4294967294u64
+    reaches |vm|::OsPageMemory {
+    shrink_test_buf::<|expressions|::ExpressionNode>(@mutable tables.expressions.nodes, expr_cap);
+    shrink_test_buf::<|expressions|::MatchPattern>(@mutable tables.expressions.patterns, 64u64);
+    shrink_test_buf::<|expressions|::StaticMachineArgument>(@mutable tables.expressions.static_arguments, 64u64);
+    shrink_test_buf::<|flow|::StatementNode>(@mutable tables.statements.statements, 128u64);
+    shrink_test_buf::<|refs|::TypeReferenceNode>(@mutable tables.type_references.nodes, 128u64);
+    shrink_test_buf::<|decl|::DataMember>(@mutable tables.data_members, 64u64);
+    shrink_test_buf::<|expressions|::TableIntegerExpression>(@mutable tables.expressions.integer_expressions, expr_cap);
+    shrink_test_buf::<|expressions|::TableCastExpression>(@mutable tables.expressions.cast_expressions, 64u64);
+    shrink_test_buf::<|expressions|::TableCallExpression>(@mutable tables.expressions.call_expressions, 64u64);
+    shrink_test_buf::<|expressions|::TableMemberExpression>(@mutable tables.expressions.member_expressions, 64u64);
+    shrink_test_buf::<|expressions|::TableMembershipExpression>(@mutable tables.expressions.membership_expressions, 64u64);
+    shrink_test_buf::<|expressions|::TableMatchArm>(@mutable tables.expressions.arms, 64u64);
+    shrink_test_buf::<|flow|::DispatchPattern>(@mutable tables.statements.dispatches.patterns, 64u64);
+    shrink_test_buf::<|flow|::TransitionTargetNode>(@mutable tables.statements.targets, 64u64);
+    shrink_test_buf::<|refs|::DomainConstraint>(@mutable tables.type_references.constraints, 64u64);
+    shrink_test_buf::<|decl|::TypeParameter>(@mutable tables.generics.types, 64u64);
+}
+
+machine shrink_test_parameters(
+    page: @mutable |machines|::ParameterPage
+)
+    reaches |vm|::OsPageMemory {
+    shrink_test_buf::<|machines|::StateParameterNode>(@mutable page.items, 128u64);
+}
+
+machine shrink_test_clauses(
+    page: @mutable |machines|::ClausePage
+)
+    reaches |vm|::OsPageMemory {
+    shrink_test_buf::<|machines|::OperationalClause>(@mutable page.items, 128u64);
+    shrink_test_buf::<|machines|::ProofFact>(@mutable page.facts, 128u64);
+}
+
+machine shrink_test_tables(
+    tables: @mutable |trees|::SyntaxTreeTables
+)
+    reaches |vm|::OsPageMemory {
+    shrink_test_tables_cap(tables, 128u64);
+}
+
 use {syntax_trees_text}/types/types.omg as refs;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -45,6 +122,8 @@ public machine test_type_zero_identity_definition_twins()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let core_level: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Level", 0);
             let core_type: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Type", 1);
             let core_strict: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Strict", 2);
@@ -82,6 +161,7 @@ public machine test_type_zero_identity_definition_twins()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     tables.text.sources[0].generation = 1;
                     tables.type_references.count = 3;
                     tables.type_references.argument_count = 1;
@@ -214,6 +294,9 @@ public machine test_type_zero_identity_definition_twins()
                         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                             |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                            _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                             let nat_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, nat_sym, 0, 0);
                             let pair_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, pair_sym, 0, 0);
                             let other_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, other_sym, 0, 0);
@@ -241,6 +324,9 @@ public machine test_type_zero_identity_definition_twins()
                             // Negative 1: wrong carrier (Other vs Nat return from add).
                             |symbols|::static_syms_set(@mutable resolved, 0, other_sym);
                             |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                            _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                             let nat_ty_n1: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, nat_sym, 0, 0);
                             let pair_ty_n1: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, pair_sym, 0, 0);
                             let other_ty_n1: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, other_sym, 0, 0);
@@ -262,6 +348,9 @@ public machine test_type_zero_identity_definition_twins()
                             |symbols|::static_syms_set(@mutable resolved, 0, nat_sym);
                             |symbols|::type_syms_set(@mutable resolved, 2, core_strict);
                             |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                            _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                             let nat_ty_n2: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, nat_sym, 0, 0);
                             let pair_ty_n2: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, pair_sym, 0, 0);
                             |types|::pool_args_set(@mutable typed.pool, 0, nat_ty_n2);
@@ -285,6 +374,9 @@ public machine test_type_zero_identity_definition_twins()
                             row_w_236.count = 1;
                             |symbols|::type_parameters_set(@mutable resolved, (pair_sym - 1) as u64, row_w_236);
                             |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                            _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                             let nat_ty_n3: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, nat_sym, 0, 0);
                             let pair_ty_n3: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, pair_sym, 0, 0);
                             |types|::pool_args_set(@mutable typed.pool, 0, nat_ty_n3);
@@ -356,6 +448,8 @@ public machine test_mathematical_identity_preserves_rigid_indices()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let family: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Family", 0);
             let index: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, family, "Size", 0);
             let owner: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "retain", 1);
@@ -373,6 +467,7 @@ public machine test_mathematical_identity_preserves_rigid_indices()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     tables.text.sources[0].generation = 1;
                     tables.generics.type_count = 3;
                     let parameter: |decl|::TypeParameter = |decl|::TypeParameter {
@@ -422,6 +517,9 @@ public machine test_mathematical_identity_preserves_rigid_indices()
                         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                             |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                            _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                             |declarations|::set_sym_type(@mutable typed, index, |types|::TYPE_U64);
                             |fixtures|::prepare(@mutable tables.spellings, "");
                             |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
@@ -430,6 +528,9 @@ public machine test_mathematical_identity_preserves_rigid_indices()
                             // Both indices have the same carrier. Only the result binder changes.
                             |symbols|::type_syms_set(@mutable resolved, 3, right);
                             |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                            _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                             |declarations|::set_sym_type(@mutable typed, index, |types|::TYPE_U64);
                             |fixtures|::prepare(@mutable tables.spellings, "");
                             |declarations|::type_mathematical_definition(@tables, @resolved, definition, owner, @mutable typed);
@@ -455,6 +556,8 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let family: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Tree", 0);
             let variant: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, family, "Fork", 0);
             let left: u32 = declare(@mutable resolved, |symbols|::KIND_FIELD, variant, "left_size", 0);
@@ -467,6 +570,7 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     tables.expressions.count = 5;
                     tables.expressions.subject_count = 2;
                     |expressions|::expr_subjects_set(@mutable tables.expressions, 0, |expressions|::MatchSubjectCapture { subject: handle(1),.. });
@@ -499,6 +603,9 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
                         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                             |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                            _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                             |types|::expr_types_set(@mutable typed, 4, |types|::TYPE_U64);
                             |types|::member_fields_set(@mutable typed, 4, left);
                             let field: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_FIELD, left, |types|::TYPE_U64);
@@ -600,6 +707,8 @@ public machine test_member_inherits_const_array_carrier()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let owner: u32 = declare(@mutable resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "Selected", 0);
             let binder: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, "Setting", 0);
             let member: u32 = declare(@mutable resolved, |symbols|::KIND_MACHINE, owner, "read", 0);
@@ -615,6 +724,7 @@ public machine test_member_inherits_const_array_carrier()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     tables.text.sources[0].generation = 1;
                     tables.generics.type_count = 1;
                     |decl|::gen_types_set(
@@ -646,6 +756,7 @@ public machine test_member_inherits_const_array_carrier()
                         },
                         |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
                             mutable parameters: |machines|::ParameterPage = move parameters_init;
+                            shrink_test_parameters(@mutable parameters);
                             match |types|::typed_syntax_side_table_create() {
                                 |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                                     crash Trap;
@@ -653,6 +764,9 @@ public machine test_member_inherits_const_array_carrier()
                                 |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                                     mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                                     |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                                    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                                     |declarations|::type_machine_signature(@tables, @resolved, @parameters, |machines|::Machine { .. }, member, @mutable typed);
                                     let carrier: u32 = |declarations|::get_sym_type(@typed, binder);
                                     check(|types|::is_ok(@typed) && |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_ARRAY);
@@ -666,6 +780,9 @@ public machine test_member_inherits_const_array_carrier()
 
                                     |symbols|::type_syms_set(@mutable resolved, 0, 0);
                                     |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                                    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                                     |declarations|::type_machine_signature(@tables, @resolved, @parameters, |machines|::Machine { .. }, member, @mutable typed);
                                     check(typed.refusal.kind == |types|::TYPE_REFUSAL_UNDECLARED_TYPE);
                                     |types|::typed_syntax_side_table_release(move typed);
@@ -692,6 +809,8 @@ public machine test_data_predicate_embeds_only_integer_values()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let builtin: u32 = declare(@mutable resolved, |symbols|::KIND_BUILTIN_FUNCTION, |symbols|::ROOT_SYMBOL, "embed", 0);
             let input: u32 = declare(@mutable resolved, |symbols|::KIND_PARAMETER, |symbols|::ROOT_SYMBOL, "length", 0);
             check(builtin != 0 && input != 0);
@@ -702,6 +821,7 @@ public machine test_data_predicate_embeds_only_integer_values()
                 |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                     mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                     |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
                     tables.text.sources[0].generation = 1;
                     tables.expressions.count = 4;
                     tables.expressions.handle_count = 1;
@@ -739,6 +859,7 @@ public machine test_data_predicate_embeds_only_integer_values()
                         },
                         |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                             mutable clauses: |machines|::ClausePage = move clauses_init;
+                            shrink_test_clauses(@mutable clauses);
                             clauses.fact_count = 1;
                             |machines|::clause_facts_set(@mutable clauses, 0, |machines|::ProofFact::Expression { value: handle(4) });
                             match |types|::typed_syntax_side_table_create() {
@@ -748,6 +869,9 @@ public machine test_data_predicate_embeds_only_integer_values()
                                 |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                                     mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                                     |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                                    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                                     |declarations|::set_sym_type(@mutable typed, input, |types|::TYPE_U64);
                                     |fixtures|::prepare(@mutable tables.spellings, "");
                                     |typer|::type_domain_predicates(@tables, @resolved, @clauses, one(1), @mutable typed);
@@ -756,6 +880,9 @@ public machine test_data_predicate_embeds_only_integer_values()
                                         |types|::expr_types_get(@typed, 2)
                                     ) == |types|::TY_KIND_MATHEMATICAL_INTEGER);
                                     |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                                    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                                     |declarations|::set_sym_type(@mutable typed, input, |types|::TYPE_BOOL);
                                     |fixtures|::prepare(@mutable tables.spellings, "");
                                     |typer|::type_domain_predicates(@tables, @resolved, @clauses, one(1), @mutable typed);
@@ -784,6 +911,8 @@ public machine test_open_values_distinguish_operands_and_operators()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             let owner: u32 = declare(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "construct", 0);
             let base: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, "Base", 0);
             let other: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, "Other", 1);
@@ -795,6 +924,9 @@ public machine test_open_values_distinguish_operands_and_operators()
                 |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                     mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                     |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                     |declarations|::set_sym_type(@mutable typed, base, |types|::TYPE_U64);
                     |declarations|::set_sym_type(@mutable typed, other, |types|::TYPE_U64);
                     match |trees|::syntax_tree_tables_create() {
@@ -804,6 +936,7 @@ public machine test_open_values_distinguish_operands_and_operators()
                         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                             |trees|::clear(@mutable tables);
+                            shrink_test_tables(@mutable tables);
                             tables.text.sources[0].generation = 1;
                             tables.expressions.count = 6;
                             |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Name { .. });
@@ -910,6 +1043,8 @@ public machine test_deep_values_compare_every_operand()
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
             |symbols|::init_side_table(@mutable resolved);
+            |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
             match |types|::typed_syntax_side_table_create() {
                 |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                     crash Trap;
@@ -917,6 +1052,9 @@ public machine test_deep_values_compare_every_operand()
                 |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                     mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                     |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                     match |trees|::syntax_tree_tables_create() {
                         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
                             crash Trap;
@@ -924,6 +1062,7 @@ public machine test_deep_values_compare_every_operand()
                         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
                             |trees|::clear(@mutable tables);
+                            shrink_test_tables_cap(@mutable tables, 10010u64);
                             check_depth(70, @resolved, @typed, @mutable tables);
                             check_depth(5000, @resolved, @typed, @mutable tables);
                             |trees|::syntax_tree_tables_release(move tables);
@@ -1100,6 +1239,10 @@ public machine test_check_predicate_above_64_depth_and_scratch_twins()
                         |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                             mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                             |types|::init_typed_side_table(@mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                            _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
+                            shrink_test_tables(@mutable tables);
                             check(tables.expressions.nodes.length >= 81u64);
                             fill_80_not_predicate_chain(|expressions|::expr_nodes_mut_slice(@mutable tables.expressions), 0u64);
                             tables.expressions.count = 81u64;
@@ -1112,6 +1255,9 @@ public machine test_check_predicate_above_64_depth_and_scratch_twins()
                             // Caller-supplied scratch succeeds with sufficient fuel and fails closed on empty scratch or 64-step cap.
                             mutable work: [u32; 4];
                             |types|::init_typed_side_table(@mutable typed);
+                            |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                            _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                            _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
                             check(|predicates|::check_predicate_with_scratch(
                                 @tables,
                                 @resolved,
