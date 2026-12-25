@@ -7,7 +7,7 @@
 // not grant either realization authority; the written semantics and each
 // realization's audited correspondence to them are the trust boundary.
 //
-// Trust obligation (bootstrap/0_alpha/README.md): disassemble the committed binary
+// Trust obligation (bootstrap/alpha/README.md): disassemble the committed binary
 // and read it against THIS source.  alpha_arm64_macos.lst is a committed
 // disassembly to ease that audit.
 //
@@ -16,28 +16,15 @@
 //   mem[]    flat 128 GiB semantic byte memory; tape at [0] (mmap, x20)
 //   pc       absolute pointer into mem                      (x21)
 //   sp       call-stack byte offset, grows down from 256 MB (x22)
-// A program tape [4-byte LE length][bytecode] is stamped into the __tape hole;
-// the loader copies it to mem[0], pc=0, dispatches.  Byte I/O via read(0)/
-// write(1) (libSystem — the analog of the x64 seed's kernel32 ReadFile/
-// WriteFile imports); halt -> exit(low32 of vregs[rD]); unknown opcode -> trap.
-//
+// Read a little-endian u64 length, then exactly that many code bytes from
+// stdin. All remaining bytes belong to the guest.
+
 // Opcodes: 00 halt 01 imm 02 mov 03 add 04 sub 05 mul 06 div 07 mod 08 loadb
 //   09 storeb 0A load 0B store 0C jmp 0D jz 0E jnz 0F jlt(signed) 10 jeq
 //   11 read 12 write 13 call 14 ret.
 //
-// macOS wrinkle: dd-stamping a tape invalidates the Mach-O code signature, so a
-// stamped seed must be re-signed (codesign -f -s -) before it will exec.
-//
-// Build (reproducible — the linker's UUID stamp is the only nondeterministic
-// content; zero the LC_UUID payload after linking so the binary is
-// byte-identical across builds modulo the OS code signature):
-//   clang -arch arm64 -isysroot SDK -o alpha_arm64_macos alpha_arm64_macos.s
-//   # zero the 16 UUID payload bytes in the LC_UUID load command
-//   codesign -f -s - alpha_arm64_macos
-// Modern dyld refuses images with no LC_UUID, so -Wl,-no_uuid is no longer an
-// option. bootstrap/interpreted/tests/alpha-beta-edge.sh selects Xcode or xcrun's
-// CommandLineTools clang/SDK and re-derives the binary, comparing it against
-// the committed container modulo the signature-coupled fields.
+// Assemble and link as described in README.md. The same signed executable
+// runs every tape.
 // ============================================================================
 .global _main
 .align 4
@@ -65,26 +52,40 @@ _main:
     b.cs Lbounds
     mov  x20, x0
     movz x23, #0x20, lsl #32     // fixed semantic extent, preserved by host calls
-    adrp x9, _tape@PAGE
-    add  x9, x9, _tape@PAGEOFF
-    ldr  w10, [x9]
-    mov  w11, #0x1000000
-    sub  w11, w11, #4
-    cmp  w10, w11                 // hole maximum is also below MEMSIZE
+    adrp x21, io_byte@PAGE
+    add  x21, x21, io_byte@PAGEOFF
+    mov  x22, #8
+    bl   Lread_exact
+    ldr  x22, [x21, #-8]
+    cmp  x22, x23
     b.hi Lbounds
-    add  x9, x9, #4
-    mov  x11, #0
-Lcopy:
-    cbz  w10, Lcopied
-    ldrb w12, [x9], #1
-    strb w12, [x20, x11]
-    add  x11, x11, #1
-    sub  w10, w10, #1
-    b    Lcopy
-Lcopied:
+    mov  x21, x20
+    bl   Lread_exact
     mov  x21, x20
     movz x22, #0x1000, lsl #16
     b    next
+// Read x22 bytes at x21. Darwin read(2) reports errno with carry set.
+// Bound each syscall and never consume guest input.
+Lread_exact:
+    cbz  x22, Lread_done
+    mov  x0, #0
+    mov  x1, x21
+    mov  x2, #0x100000
+    cmp  x22, x2
+    csel x2, x22, x2, lo
+    mov  x16, #3
+    svc  #0x80
+    b.cc Lread_ok
+    cmp  x0, #4
+    b.eq Lread_exact
+    b    Lbounds
+Lread_ok:
+    cbz  x0, Lbounds
+    add  x21, x21, x0
+    sub  x22, x22, x0
+    b    Lread_exact
+Lread_done:
+    ret
 h_imm:
     // Decode the adjacent destination byte and unaligned immediate without a
     // program-counter writeback dependency, then advance by the exact 9 bytes.
@@ -372,8 +373,3 @@ h_halt:
     ret
 .zerofill __DATA,__bss,vregs,0x800,3
 .zerofill __DATA,__bss,io_byte,8,3
-.section __DATA,__tape
-.global _tape
-_tape:
-.long 0
-.space 0xfffffc

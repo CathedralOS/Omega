@@ -1,5 +1,5 @@
 # =============================================================================
-# Alpha tape VM — Linux x86-64 ELF64 seed (AlphaBootstrapV5).
+# Alpha tape VM — Linux x86-64 ELF64 seed (AlphaBootstrapV6).
 #
 # This is the Linux realization of the same audited interpreter carried by
 # alpha_x64_windows.hex: identical register convention, opcode dispatch,
@@ -9,10 +9,8 @@
 # and the sibling seed's handler bodies; the committed .lst disassembly pins
 # the emitted bytes.
 #
-# The VM carries the program INSIDE itself: the .tape section is a 16 MiB hole
-# of zeros. On startup the VM copies the embedded tape ([4-byte LE length][raw
-# tape]) into VM memory and runs it; stdin/stdout are then purely the program's
-# own I/O. Stamping copies this file and memcpy's the program into the hole.
+# Read one little-endian u64 length and exactly that many bytes of code.
+# Guest reads start at the next byte, even if the input is a pipe.
 #
 #   rsi = pc ptr      rdi = M base (mmap result)   rbx = &vregs
 #   r12 = sp          r13 = MEMSIZE (0x2000000000)  r14 = MEMSIZE-8
@@ -20,7 +18,7 @@
 #   syscall clobbers only rcx/r11, both dead across the I/O calls.
 #
 # Layout (ld defaults, --build-id=none): headers+text at 0x400000 (R-X),
-# .data at 0x402000 (RW, vregs+scratch), .tape at 0x403000 (RW hole).
+# .data at 0x402000 (RW, vregs+scratch).
 # =============================================================================
 
     .intel_syntax noprefix
@@ -47,24 +45,34 @@ _start:
     test rax, rax
     js trap                              # -errno: extent unobtainable -> trap
     mov rdi, rax                         # mem base
-# --- loader: copy the embedded tape (the .tape hole) into VM memory ---
-    mov rax, OFFSET tape_hole
-    mov r14d, dword ptr [rax]            # tape length, 4-byte LE
-    cmp r14d, 0xfffffc                   # hole limit < MEMSIZE
-    ja trap                              # reject before copying any tape byte
-    add rax, 4                           # rax -> first tape byte
-    xor r15d, r15d                       # i = 0
-load_loop:
-    test r14, r14
-    jz load_done
-    movzx ecx, byte ptr [rax]
-    mov rdx, rdi
-    add rdx, r15
-    mov byte ptr [rdx], cl
-    inc rax
-    inc r15
-    dec r14
-    jmp load_loop
+    mov r15, rdi                         # save M while reading stdin
+    mov esi, OFFSET io_byte
+    mov edx, 8
+    call read_exact
+    mov rdx, [rip+io_byte]
+    movabs rax, 0x2000000000
+    cmp rdx, rax
+    ja trap
+    mov rsi, r15
+    call read_exact
+    mov rdi, r15
+    jmp load_done
+# Read into rsi until rdx bytes arrive. Retry EINTR and trap on short input.
+read_exact:
+    test rdx, rdx
+    jz read_done
+    xor edi, edi
+    xor eax, eax
+    syscall
+    cmp rax, -4
+    je read_exact
+    test rax, rax
+    jle trap
+    add rsi, rax
+    sub rdx, rax
+    jmp read_exact
+read_done:
+    ret
 load_done:
     mov rsi, rdi                         # pc = 0
     movabs r13, 0x2000000000             # MEMSIZE
@@ -391,16 +399,4 @@ vregs:
     .fill 0x800, 1, 0                    # R[0..255], initially all zero
 io_byte:
     .fill 8, 1, 0                        # one-byte read/write buffer
-    .p2align 12                          # keep the tape hole page-aligned
-
-# =============================================================================
-# .tape — the embedded-program hole: 16 MiB including the four-byte length.
-# A built program is this file with [4-byte LE length][tape bytes] memcpy'd in
-# at the hole's file offset.
-# =============================================================================
-    .section .tape,"aw"
-    .globl tape_hole
-tape_hole:
-    .fill 0x1000000, 1, 0
-
     .section .note.GNU-stack,"",@progbits

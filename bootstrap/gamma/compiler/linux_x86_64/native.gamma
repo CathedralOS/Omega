@@ -467,3 +467,5 @@
     (let ((header Int (n_header size)) (startup Int (n_start)))
       (i_output fields size labels size))
     (pair 254 0)))
+
+(def e_value_stack_base () Int 33554432)

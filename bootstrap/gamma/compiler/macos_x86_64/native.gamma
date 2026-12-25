@@ -516,3 +516,5 @@
           (pad Int (n_zeros (% (- 4096 (% (+ size 4176) 4096)) 4096))))
       done)
     (pair 254 0)))
+
+(def e_value_stack_base () Int 33554432)
