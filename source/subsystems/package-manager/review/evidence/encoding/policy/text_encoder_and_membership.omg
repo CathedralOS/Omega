@@ -38,7 +38,6 @@ public const LABEL_OWNER_INVALID: u8 = 0u8;
 public const LABEL_OWNER_PACKAGE: u8 = 1u8;
 public const LABEL_OWNER_TOOLCHAIN_SOURCE: u8 = 2u8;
 
-public const MAX_MARKUP_DEPTH: u64 = 64u64;
 public const MAX_MEMBERSHIP_OWNED_BYTES: u64 = 67108864u64;
 public const MAX_MEMBERSHIP_IDENTITY_NODES: u64 = 268435456u64;
 public const MAX_MEMBERSHIP_DEPTH: u64 = 128u64;
@@ -110,15 +109,6 @@ public machine policy_text_writer_slice_pop_scope(
     }
 }
 
-public data PolicyTextWriter [copy] {
-    mode: u8;
-    position: u64;
-    maximum: u64;
-    depth: u64;
-    error: u8;
-    scopes: [TextScope; 64];
-}
-
 // Mirrors `encoder/text.rs::label`: non-empty, <= 64 bytes, starts with lowercase ASCII,
 // contains only lowercase ASCII, digits, or `_`.
 public machine label_is_valid(
@@ -185,7 +175,7 @@ machine slices_equal(
 }
 
 machine writer_fail(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
     code: u8
 )
     reaches none {
@@ -198,7 +188,7 @@ machine writer_fail(
 }
 
 machine writer_append(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
     out: @mutable [u8],
     expected: @[u8],
     chunk: @[u8]
@@ -282,12 +272,12 @@ machine writer_append(
 
 // Emits `depth * 2` spaces in chunks of up to 32 bytes.
 machine writer_indent(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
     out: @mutable [u8],
     expected: @[u8]
 )
     reaches none {
-    match writer.depth <= MAX_MARKUP_DEPTH {
+    match writer.depth <= 9223372036854775807u64 {
         false -> {
             writer_fail(writer, TW_ERR_MARKUP_DEPTH);
         },
@@ -298,7 +288,7 @@ machine writer_indent(
     }
 
     machine emit_spaces(
-        writer: @mutable PolicyTextWriter,
+        writer: @mutable PolicyTextWriterSlice,
         out: @mutable [u8],
         expected: @[u8],
         remaining: u64
@@ -319,43 +309,40 @@ machine writer_indent(
 }
 
 machine writer_open(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8],
     permits_scalar: bool8
 )
     reaches none {
     writer_append(writer, out, expected, @TW_OPEN_BRACE[..]);
-    match writer.depth >= MAX_MARKUP_DEPTH {
-        true -> {
-            writer_fail(writer, TW_ERR_MARKUP_DEPTH);
-        },
-        false -> {
-            writer.scopes[writer.depth] = TextScope { permits_scalar: permits_scalar, has_scalar: false };
-            writer.depth = writer.depth + 1u64;
-        }
+    match policy_text_writer_slice_push_scope(writer, scopes, permits_scalar) {
+        true -> {},
+        false -> writer_fail(writer, TW_ERR_MARKUP_DEPTH)
     }
 }
 
 machine writer_scalar(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8]
 )
     reaches none {
-    match writer.depth == 0u64 || writer.depth > MAX_MARKUP_DEPTH {
+    match writer.depth == 0u64 || writer.depth > scopes.length {
         true -> {
             writer_fail(writer, TW_ERR_SCALAR_NO_FIELD);
         },
         false -> {
             let index: u64 = writer.depth - 1u64;
-            let sc: TextScope = writer.scopes[index];
+            let sc: TextScope = scopes[index];
             match !sc.permits_scalar || sc.has_scalar {
                 true -> {
                     writer_fail(writer, TW_ERR_COMPOUND_NEEDS_FIELD);
                 },
                 false -> {
-                    writer.scopes[index] = TextScope { permits_scalar: sc.permits_scalar, has_scalar: true };
+                    scopes[index] = TextScope { permits_scalar: sc.permits_scalar, has_scalar: true };
                     writer_indent(writer, out, expected);
                 }
             }
@@ -364,7 +351,7 @@ machine writer_scalar(
 }
 
 machine writer_append_u64(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
     out: @mutable [u8],
     expected: @[u8],
     value: u64,
@@ -412,9 +399,9 @@ public machine text_writer_init(
     row_header: bool8,
     out: @mutable [u8],
     expected: @[u8]
-) -> PolicyTextWriter
+) -> PolicyTextWriterSlice
     reaches none {
-    mutable writer: PolicyTextWriter;
+    mutable writer: PolicyTextWriterSlice;
     writer.mode = mode;
     writer.position = 0u64;
     writer.maximum = maximum;
@@ -432,7 +419,8 @@ public machine text_writer_init(
 }
 
 public machine text_writer_scope(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8],
     scope_kind: u8,
@@ -450,28 +438,27 @@ public machine text_writer_scope(
         true -> {
             writer_append(writer, out, expected, @TW_FIELD_KW[..]);
             writer_append(writer, out, expected, name);
-            writer_open(writer, out, expected, true);
+            writer_open(writer, scopes, out, expected, true);
         },
         false -> {
             writer_append(writer, out, expected, @TW_RECORD_KW[..]);
             writer_append(writer, out, expected, name);
-            writer_open(writer, out, expected, false);
+            writer_open(writer, scopes, out, expected, false);
         }
     }
 }
 
 public machine text_writer_end(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
     out: @mutable [u8],
     expected: @[u8]
 )
     reaches none {
-    match writer.depth == 0u64 {
-        true -> {
+    match policy_text_writer_slice_pop_scope(writer) {
+        false -> {
             writer_fail(writer, TW_ERR_SCOPE_UNDERFLOW);
         },
-        false -> {
-            writer.depth = writer.depth - 1u64;
+        true -> {
             writer_indent(writer, out, expected);
             writer_append(writer, out, expected, @TW_CLOSE_BRACE[..]);
         }
@@ -479,13 +466,14 @@ public machine text_writer_end(
 }
 
 public machine text_writer_boolean(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8],
     value: bool8
 )
     reaches none {
-    writer_scalar(writer, out, expected);
+    writer_scalar(writer, scopes, out, expected);
     match value {
         true -> {
             writer_append(writer, out, expected, @TW_BOOL_TRUE[..]);
@@ -497,21 +485,23 @@ public machine text_writer_boolean(
 }
 
 public machine text_writer_number_u64(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8],
     kind: @[u8],
     value: u64
 )
     reaches none {
-    writer_scalar(writer, out, expected);
+    writer_scalar(writer, scopes, out, expected);
     writer_append(writer, out, expected, kind);
     writer_append(writer, out, expected, @TW_SPACE_1[..]);
     writer_append_u64(writer, out, expected, value, true);
 }
 
 public machine text_writer_tag(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8],
     name: @[u8],
@@ -524,7 +514,7 @@ public machine text_writer_tag(
         },
         false -> {}
     };
-    writer_scalar(writer, out, expected);
+    writer_scalar(writer, scopes, out, expected);
     writer_append(writer, out, expected, @TW_TAG_KW[..]);
     writer_append(writer, out, expected, name);
     writer_append(writer, out, expected, @TW_SPACE_1[..]);
@@ -532,41 +522,44 @@ public machine text_writer_tag(
 }
 
 public machine text_writer_sequence(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8],
     count: u64
 )
     reaches none {
-    writer_scalar(writer, out, expected);
+    writer_scalar(writer, scopes, out, expected);
     writer_append(writer, out, expected, @TW_SEQ_KW[..]);
     writer_append_u64(writer, out, expected, count, false);
-    writer_open(writer, out, expected, false);
+    writer_open(writer, scopes, out, expected, false);
 }
 
 public machine text_writer_item(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8]
 )
     reaches none {
     writer_indent(writer, out, expected);
     writer_append(writer, out, expected, @TW_ITEM_KW[..]);
-    writer_open(writer, out, expected, true);
+    writer_open(writer, scopes, out, expected, true);
 }
 
 public machine text_writer_option(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8],
     present: bool8
 )
     reaches none {
-    writer_scalar(writer, out, expected);
+    writer_scalar(writer, scopes, out, expected);
     match present {
         true -> {
             writer_append(writer, out, expected, @TW_OPT_SOME[..]);
-            writer_open(writer, out, expected, true);
+            writer_open(writer, scopes, out, expected, true);
         },
         false -> {
             writer_append(writer, out, expected, @TW_OPT_NONE[..]);
@@ -577,14 +570,15 @@ public machine text_writer_option(
 // Mirrors `encoder/text.rs::Writer::bytes`: formats 32-byte `fixed` as `digest <64-hex>\n`,
 // and batches contiguous unescaped printable ASCII runs in quoted payloads.
 public machine text_writer_bytes(
-    writer: @mutable PolicyTextWriter,
+    writer: @mutable PolicyTextWriterSlice,
+    scopes: @mutable [TextScope],
     out: @mutable [u8],
     expected: @[u8],
     kind: @[u8],
     value: @[u8]
 )
     reaches none {
-    writer_scalar(writer, out, expected);
+    writer_scalar(writer, scopes, out, expected);
     match value.length == 32u64 && slices_equal(kind, @TW_FIXED_KW[..]) {
         true -> {
             writer_append(writer, out, expected, @TW_DIGEST_KW[..]);
@@ -633,7 +627,7 @@ public machine text_writer_bytes(
     }
 
     machine emit_quoted(
-        writer: @mutable PolicyTextWriter,
+        writer: @mutable PolicyTextWriterSlice,
         out: @mutable [u8],
         expected: @[u8],
         value: @[u8],
@@ -696,7 +690,7 @@ public machine text_writer_bytes(
 }
 
 public machine text_writer_finish(
-    writer: PolicyTextWriter,
+    writer: PolicyTextWriterSlice,
     expected: @[u8]
 ) -> u8
     reaches none {

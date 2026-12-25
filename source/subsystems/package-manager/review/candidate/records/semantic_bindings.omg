@@ -11,7 +11,8 @@ public const BIND_ERR_DUPLICATE_ROLE: u8 = 3u8;
 public const BIND_ERR_INVALID_CANDIDATE: u8 = 4u8;
 public const BIND_ERR_CAPACITY: u8 = 5u8;
 
-public const MAX_BINDINGS_PER_CONSUMER: u64 = 8u64;
+// Roles are unique in a group and range from PROCESS_EXIT through TIME_HOST_SERVICE.
+const BINDING_ROLE_COUNT: u64 = 4u64;
 
 public data ConsumerScopedSemanticBindingReviewInput [copy] {
     consumer: u32;
@@ -28,7 +29,7 @@ public data ConsumerBindingGroup [copy] {
     consumer: u32;
     purpose: u8;
     binding_count: u64;
-    bindings: [|rs|::SemanticBindingEntry; 8];
+    bindings: [|rs|::SemanticBindingEntry; 4];
 }
 
 public data SemanticBindingsSliceResult [copy] {
@@ -121,7 +122,7 @@ machine group_has_role(
     group: @ConsumerBindingGroup,
     role: u8
 ) -> bool8 {
-    transition group.binding_count > MAX_BINDINGS_PER_CONSUMER {
+    transition group.binding_count > BINDING_ROLE_COUNT {
         true -> false,
         false -> scan(group, role, group.binding_count, 0u64)
     }
@@ -132,7 +133,7 @@ machine group_has_role(
         limit: u64,
         index: u64
     ) -> bool8
-        requires limit <= MAX_BINDINGS_PER_CONSUMER && index <= limit
+        requires limit <= BINDING_ROLE_COUNT && index <= limit
         terminates by limit - index {
         transition index < limit {
             true ->
@@ -348,7 +349,7 @@ public machine semantic_bindings_by_consumer_into(
                                                     _ -> {
                                                         mutable grp: ConsumerBindingGroup = out_groups[grp_slot.slot];
                                                         let bc: u64 = grp.binding_count;
-                                                        match bc < MAX_BINDINGS_PER_CONSUMER {
+                                                        match bc < BINDING_ROLE_COUNT {
                                                             false ->
                                                                 SemanticBindingsSliceResult {
                                                                     status: BIND_ERR_CAPACITY,
@@ -435,6 +436,7 @@ public machine semantic_bindings_by_consumer_into(
 // authority permissions cleared before recompilation.
 public machine candidate_semantic_binding_inputs_slice(
     reviews: @[|rs|::CompilerIssuedPackageReview],
+    candidates: @[|rs|::SemanticBindingReviewCandidate],
     review_count: u64,
     root_package_id: u32,
     out: @mutable [ConsumerScopedSemanticBindingReviewInput]
@@ -446,11 +448,12 @@ public machine candidate_semantic_binding_inputs_slice(
                 role: 0u8,
                 count: 0u64
             },
-        false -> review_loop(reviews, review_count, root_package_id, out, 0u64, 0u64)
+        false -> review_loop(reviews, candidates, review_count, root_package_id, out, 0u64, 0u64)
     }
 
     machine review_loop(
         reviews: @[|rs|::CompilerIssuedPackageReview],
+        candidates: @[|rs|::SemanticBindingReviewCandidate],
         review_limit: u64,
         root_package_id: u32,
         out: @mutable [ConsumerScopedSemanticBindingReviewInput],
@@ -462,7 +465,7 @@ public machine candidate_semantic_binding_inputs_slice(
         transition r_idx < review_limit {
             true -> {
                 let rev: |rs|::CompilerIssuedPackageReview = reviews[r_idx];
-                transition rev.candidate_count > |rs|::MAX_CANDIDATES_PER_REVIEW {
+                transition rev.candidate_start > candidates.length || rev.candidate_count > candidates.length - rev.candidate_start {
                     true -> CandidateInputsResult {
                             status: BIND_ERR_CAPACITY,
                             consumer: rev.package_id,
@@ -470,9 +473,17 @@ public machine candidate_semantic_binding_inputs_slice(
                             count: 0u64
                         },
                     false -> {
-                        let step: CandidateInputsResult = candidate_loop(rev, rev.candidate_count, root_package_id, out, 0u64, written);
+                        let step: CandidateInputsResult = candidate_loop(
+                            rev,
+                            @candidates[rev.candidate_start..rev.candidate_start + rev.candidate_count],
+                            rev.candidate_count,
+                            root_package_id,
+                            out,
+                            0u64,
+                            written
+                        );
                         match step.status == BIND_OK && step.count <= out.length {
-                            true -> review_loop(reviews, review_limit, root_package_id, out, r_idx + 1u64, step.count),
+                            true -> review_loop(reviews, candidates, review_limit, root_package_id, out, r_idx + 1u64, step.count),
                             _ -> step
                         }
                     }
@@ -484,18 +495,19 @@ public machine candidate_semantic_binding_inputs_slice(
 
     machine candidate_loop(
         rev: |rs|::CompilerIssuedPackageReview,
+        candidates: @[|rs|::SemanticBindingReviewCandidate],
         cand_limit: u64,
         root_package_id: u32,
         out: @mutable [ConsumerScopedSemanticBindingReviewInput],
         c_idx: u64,
         written: u64
     ) -> CandidateInputsResult
-        requires cand_limit <= |rs|::MAX_CANDIDATES_PER_REVIEW && c_idx <= cand_limit && written <= out.length
+        requires cand_limit <= candidates.length && c_idx <= cand_limit && written <= out.length
         ensures result.count <= out.length
         terminates by cand_limit - c_idx {
         transition c_idx < cand_limit {
             true -> {
-                let cand: |rs|::SemanticBindingReviewCandidate = rev.candidates[c_idx];
+                let cand: |rs|::SemanticBindingReviewCandidate = candidates[c_idx];
                 let role: u8 = cand.binding.role;
                 let valid_purpose: bool8 = rev.context.purpose == |rs|::PURPOSE_PRODUCT || rev.context.purpose == |rs|::PURPOSE_BUILD;
                 let valid_role: bool8 = role <= |rs|::ROLE_TIME_HOST_SERVICE;
@@ -542,7 +554,7 @@ public machine candidate_semantic_binding_inputs_slice(
                                     checked_context: rev.context,
                                     binding: resolved_binding
                                 };
-                                candidate_loop(rev, cand_limit, root_package_id, out, c_idx + 1u64, written + 1u64)
+                                candidate_loop(rev, candidates, cand_limit, root_package_id, out, c_idx + 1u64, written + 1u64)
                             }
                         }
                 }

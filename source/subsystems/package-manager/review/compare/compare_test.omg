@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slices;
 use {wire}/hashes/digest_encoder.omg as dde;
 use diff/limits.omg as lim;
 use diff/merge.omg as mrg;
@@ -17,7 +18,8 @@ public data ReviewCompareBufs {
     old_deps: [|rep|::DependencySelectionRecord; 8];
     new_deps: [|rep|::DependencySelectionRecord; 8];
     replacements: [|rep|::SourceReplacementRecord; 8];
-    paths_table: |pth|::PathsTable;
+    parents: [|pth|::ParentLink; 5];
+    queue: [u32; 5];
     edges: [|pth|::DependencyEdgeRecord; 8];
     pkg_digests: [[u8; 32]; 8];
     path_steps: [|pth|::DependencyPathStep; 8];
@@ -66,6 +68,39 @@ machine make_digest(
     depth
 }
 
+// Each fixture cell supplies a key, two row encodings and a two-byte alias.
+machine comparison_bytes(
+) -> [u8; 2064] {
+    mutable bytes: [u8; 2064];
+    fill(@mutable bytes, 0);
+    let names: [u8; 16] = "lx64ma64linuxdep";
+    _ = |slices|::copy_bytes_range(@names[..], @mutable bytes[..], 0, 2048, 16);
+    bytes
+
+    machine fill(
+        bytes: @mutable [u8; 2064],
+        index: u64
+    )
+        requires index <= 256
+        terminates by 256 - index {
+        transition index < 256 {
+            true -> {
+                let start: u64 = index * 8;
+                bytes[start] = index as u8;
+                bytes[start + 1] = 1;
+                bytes[start + 2] = index as u8;
+                bytes[start + 3] = 2;
+                bytes[start + 4] = 65;
+                bytes[start + 5] = index as u8;
+                bytes[start + 6] = (65 + index / 26) as u8;
+                bytes[start + 7] = (65 + index % 26) as u8;
+                fill(bytes, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 machine make_row(
     kind: u8,
     key_byte: u8,
@@ -77,14 +112,11 @@ machine make_row(
     mutable row: |mrg|::AcceptanceRowRecord = |mrg|::empty_row();
     row.kind_tag = kind;
     row.key_len = 2u64;
-    row.key_bytes[0u64] = key_byte;
-    row.key_bytes[1u64] = 1u8;
+    row.key_start = (key_byte as u64) * 8;
     row.canonical_bytes_len = 2u64;
-    row.canonical_bytes[0u64] = val_byte;
-    row.canonical_bytes[1u64] = 2u8;
+    row.canonical_bytes_start = (val_byte as u64) * 8 + 2;
     row.canonical_text_len = 2u64;
-    row.canonical_text[0u64] = 65u8;
-    row.canonical_text[1u64] = val_byte;
+    row.canonical_text_start = (val_byte as u64) * 8 + 4;
     row.initial_requires_decision = init_dec;
     row.update_requires_decision = upd_dec;
     row.audit_recommended_on_change = aud_chg;
@@ -92,17 +124,13 @@ machine make_row(
 }
 
 machine make_ctx(
-    purpose: u8,
-    target_byte: u8
+    purpose: u8
 ) -> |mrg|::CheckedContextSummary {
     mutable context: |mrg|::CheckedContextSummary = |mrg|::empty_context();
     context.present = true;
     context.purpose = purpose;
     context.target_len = 4u64;
-    context.target [0u64] = target_byte;
-    context.target [1u64] = 120u8;
-    context.target [2u64] = 54u8;
-    context.target [3u64] = 52u8;
+    context.target_start = 2048;
     context
 }
 
@@ -132,6 +160,7 @@ public machine test_merge_rows_context_change_and_decision_flags(
 )
     satisfies ReviewCompareTests::run
     crashes? Trap {
+    let fixture: [u8; 2064] = comparison_bytes();
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
     // Sorted baseline: keys (1, 'a'), (1, 'b'), (2, 'c')
     // Sorted candidate: keys (1, 'a') unchanged, (1, 'b') modified, (3, 'd') added
@@ -143,11 +172,12 @@ public machine test_merge_rows_context_change_and_decision_flags(
     bufs.cand_rows[1u64] = make_row(1u8, 98u8, 21u8, false, true, false);
     bufs.cand_rows[2u64] = make_row(3u8, 100u8, 40u8, true, false, true);
 
-    let ctx_a: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_PRODUCT, 108u8);
-    let ctx_b: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_BUILD, 108u8);
+    let ctx_a: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_PRODUCT);
+    let ctx_b: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_BUILD);
 
     // Same context: unchanged (1, 'a') is skipped -> 3 changes (Changed, Removed, Added).
     let res1: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @fixture[..],
         @bufs.base_rows[0u64..3u64],
         @bufs.cand_rows[0u64..3u64],
         true,
@@ -165,6 +195,7 @@ public machine test_merge_rows_context_change_and_decision_flags(
 
     // Changed context keeps identical row (1, 'a') visible too -> 4 changes!
     let res2: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @fixture[..],
         @bufs.base_rows[0u64..3u64],
         @bufs.cand_rows[0u64..3u64],
         false,
@@ -181,11 +212,12 @@ public machine test_merge_rows_context_change_and_decision_flags(
 
     // Oversized lengths fail closed in bytes_cmp_bounded, acceptance_row_eq, and append_rows instead of clamping to EQUAL.
     mutable bad_row: |mrg|::AcceptanceRowRecord = make_row(1u8, 97u8, 10u8, true, true, false);
-    bad_row.canonical_bytes_len = |mrg|::MAX_CANONICAL_LEN + 1u64;
-    assert_true(|mrg|::bytes_cmp_bounded(@bad_row.canonical_bytes[..], bad_row.canonical_bytes_len, @bad_row.canonical_bytes[..], bad_row.canonical_bytes_len) == |mrg|::BYTES_CMP_INVALID);
-    assert_true(!|mrg|::acceptance_row_eq(@bad_row, @bad_row));
+    bad_row.canonical_bytes_len = 2065;
+    assert_true(|mrg|::bytes_cmp_bounded(@fixture[..], bad_row.canonical_bytes_len, @fixture[..], bad_row.canonical_bytes_len) == |mrg|::BYTES_CMP_INVALID);
+    assert_true(!|mrg|::acceptance_row_eq(@fixture[..], @bad_row, @bad_row));
     bufs.base_rows[0u64] = bad_row;
     let bad_row_res: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @fixture[..],
         @bufs.base_rows[0u64..1u64],
         @bufs.cand_rows[0u64..1u64],
         true,
@@ -198,8 +230,9 @@ public machine test_merge_rows_context_change_and_decision_flags(
     assert_true(bad_row_res.status == |lim|::CMP_ERR_INVALID_INPUT && bad_row_res.written == 0u64);
 
     mutable bad_ctx: |mrg|::CheckedContextSummary = ctx_a;
-    bad_ctx.target_len = |mrg|::MAX_TARGET_LEN + 1u64;
+    bad_ctx.target_len = 17;
     let bad_ctx_res: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @fixture[..],
         @bufs.cand_rows[0u64..1u64],
         @bufs.cand_rows[0u64..1u64],
         true,
@@ -217,6 +250,7 @@ public machine test_source_replacements_and_blake3_fingerprints(
 )
     satisfies ReviewCompareTests::run
     crashes? Trap {
+    let fixture: [u8; 2064] = comparison_bytes();
     let src_old: [u8; 4] = "old1";
     let src_new: [u8; 4] = "new2";
     |fp|::init_comparison_context(@mutable bufs.enc, 1u16, true, @src_old[..], @src_new[..]);
@@ -227,37 +261,33 @@ public machine test_source_replacements_and_blake3_fingerprints(
     let req_pkg: [u8; 32] = make_digest(10u8);
 
     // Unsorted dependencies: alias "beta" unchanged, alias "alpha" replaced (20 -> 21).
-    mutable alias_a: [u8; 32];
-    alias_a[0u64] = 97u8;
-    mutable alias_b: [u8; 32];
-    alias_b[0u64] = 98u8;
 
     bufs.old_deps[0u64] = |rep|::DependencySelectionRecord {
         requester_digest: req_pkg,
         purpose: |mrg|::PURPOSE_PRODUCT,
         alias_len: 1u64,
-        alias: alias_b,
+        alias_start: 784,
         selected_digest: make_digest(30u8)
     };
     bufs.old_deps[1u64] = |rep|::DependencySelectionRecord {
         requester_digest: req_pkg,
         purpose: |mrg|::PURPOSE_PRODUCT,
         alias_len: 1u64,
-        alias: alias_a,
+        alias_start: 776,
         selected_digest: make_digest(20u8)
     };
     bufs.new_deps[0u64] = |rep|::DependencySelectionRecord {
         requester_digest: req_pkg,
         purpose: |mrg|::PURPOSE_PRODUCT,
         alias_len: 1u64,
-        alias: alias_a,
+        alias_start: 776,
         selected_digest: make_digest(21u8)
     };
     bufs.new_deps[1u64] = |rep|::DependencySelectionRecord {
         requester_digest: req_pkg,
         purpose: |mrg|::PURPOSE_PRODUCT,
         alias_len: 1u64,
-        alias: alias_b,
+        alias_start: 784,
         selected_digest: make_digest(30u8)
     };
 
@@ -265,6 +295,7 @@ public machine test_source_replacements_and_blake3_fingerprints(
     mutable new_ord: [u32; 4];
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
     let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+        @fixture[..],
         true,
         root_old,
         root_new,
@@ -279,12 +310,20 @@ public machine test_source_replacements_and_blake3_fingerprints(
     );
     assert_true(rep_res.status == |lim|::CMP_OK && rep_res.count == 2u64);
     assert_true(bufs.replacements[0u64].site_kind == |fp|::SITE_ROOT);
-    assert_true(bufs.replacements[1u64].site_kind == |fp|::SITE_DEPENDENCY && bufs.replacements[1u64].alias[0u64] == 97u8);
+    assert_true(bufs.replacements[1u64].site_kind == |fp|::SITE_DEPENDENCY && |mrg|::text_compare(
+        @fixture[..],
+        bufs.replacements[1u64].alias_start,
+        bufs.replacements[1u64].alias_len,
+        "a",
+        0,
+        1
+    ) == 0i8);
     assert_true(|rep|::digest32_cmp(@bufs.replacements[0u64].fingerprint, @bufs.replacements[1u64].fingerprint) != 0i8);
 
     // Oversized dependency alias_len fails closed with CMP_ERR_INVALID_INPUT instead of truncating into fingerprints.
-    bufs.old_deps[1u64].alias_len = |rep|::MAX_ALIAS_LEN + 1u64;
+    bufs.old_deps[1u64].alias_len = 2065;
     let bad_rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+        @fixture[..],
         true,
         root_old,
         root_new,
@@ -307,8 +346,9 @@ public machine test_source_replacements_and_blake3_fingerprints(
     bufs.base_rows[0u64] = make_row(1u8, 97u8, 10u8, true, true, false);
     bufs.cand_rows[0u64] = make_row(1u8, 97u8, 11u8, true, true, false);
     bufs.cand_rows[1u64] = make_row(2u8, 98u8, 20u8, true, true, false);
-    let ctx_a: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_PRODUCT, 108u8);
+    let ctx_a: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_PRODUCT);
     let mres: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @fixture[..],
         @bufs.base_rows[0u64..1u64],
         @bufs.cand_rows[0u64..2u64],
         true,
@@ -319,8 +359,36 @@ public machine test_source_replacements_and_blake3_fingerprints(
         0u64
     );
     assert_true(mres.status == |lim|::CMP_OK && mres.written == 2u64);
-    |fp|::stamp_row_change_fingerprints(@mutable bufs.enc, @pkg_fp1, @mutable bufs.changes[..], mres.written);
+    assert_true(|fp|::stamp_row_change_fingerprints(@fixture[..], @mutable bufs.enc, @pkg_fp1, @mutable bufs.changes[..], mres.written));
     assert_true(|rep|::digest32_cmp(@bufs.changes[0u64].fingerprint, @bufs.changes[1u64].fingerprint) != 0i8);
+
+    // A difference after the old 64-byte record boundary must survive both
+    // the row comparison and the domain-separated fingerprint.
+    mutable long_text: [u8; 130];
+    long_text[129] = 1;
+    mutable long_row: |mrg|::AcceptanceRowRecord = |mrg|::empty_row();
+    long_row.canonical_text_len = 65;
+    bufs.base_rows[0] = long_row;
+    long_row.canonical_text_start = 65;
+    bufs.cand_rows[0] = long_row;
+    let wide: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @long_text[..],
+        @bufs.base_rows[0..1],
+        @bufs.cand_rows[0..1],
+        true,
+        |mrg|::empty_context(),
+        |mrg|::empty_context(),
+        @mutable bufs.budget,
+        @mutable bufs.changes[..],
+        0
+    );
+    assert_true(wide.status == |lim|::CMP_OK && wide.written == 1);
+    assert_true(|fp|::stamp_row_change_fingerprints(@long_text[..], @mutable bufs.enc, @pkg_fp1, @mutable bufs.changes[..], 1));
+    let before: [u8; 32] = bufs.changes[0].fingerprint;
+    long_text[129] = 2;
+    assert_true(|fp|::stamp_row_change_fingerprints(@long_text[..], @mutable bufs.enc, @pkg_fp1, @mutable bufs.changes[..], 1));
+    assert_true(|rep|::digest32_cmp(@before, @bufs.changes[0].fingerprint) != 0i8);
+    assert_true(!|fp|::stamp_row_change_fingerprints(@long_text[0..129], @mutable bufs.enc, @pkg_fp1, @mutable bufs.changes[..], 1));
 }
 
 public machine test_bfs_paths_shortest_diamond_and_step_limit(
@@ -328,18 +396,12 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
 )
     satisfies ReviewCompareTests::run
     crashes? Trap {
+    let fixture: [u8; 2064] = comparison_bytes();
     bufs.pkg_digests[0u64] = make_digest(10u8);
     bufs.pkg_digests[1u64] = make_digest(11u8);
     bufs.pkg_digests[2u64] = make_digest(12u8);
     bufs.pkg_digests[3u64] = make_digest(13u8);
     bufs.pkg_digests[4u64] = make_digest(14u8); // unreachable
-
-    mutable alias_a: [u8; 32];
-    alias_a[0u64] = 97u8;
-    mutable alias_b: [u8; 32];
-    alias_b[0u64] = 98u8;
-    mutable alias_c: [u8; 32];
-    alias_c[0u64] = 99u8;
 
     // Edges sorted by requester_idx: 0->1 ("a"), 0->2 ("b"), 1->3 ("c"), 2->3 ("b").
     // Canonical BFS selects 0 -> 1 -> 3 because requester 1 is queued before 2.
@@ -348,7 +410,7 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
         purpose: |mrg|::PURPOSE_PRODUCT,
         dependency_index: 0u64,
         alias_len: 1u64,
-        alias: alias_a,
+        alias_start: 776,
         selected_idx: 1u32
     };
     bufs.edges[1u64] = |pth|::DependencyEdgeRecord {
@@ -356,7 +418,7 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
         purpose: |mrg|::PURPOSE_PRODUCT,
         dependency_index: 1u64,
         alias_len: 1u64,
-        alias: alias_b,
+        alias_start: 784,
         selected_idx: 2u32
     };
     bufs.edges[2u64] = |pth|::DependencyEdgeRecord {
@@ -364,7 +426,7 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
         purpose: |mrg|::PURPOSE_BUILD,
         dependency_index: 4u64,
         alias_len: 1u64,
-        alias: alias_c,
+        alias_start: 792,
         selected_idx: 3u32
     };
     bufs.edges[3u64] = |pth|::DependencyEdgeRecord {
@@ -372,16 +434,19 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
         purpose: |mrg|::PURPOSE_PRODUCT,
         dependency_index: 2u64,
         alias_len: 1u64,
-        alias: alias_b,
+        alias_start: 784,
         selected_idx: 3u32
     };
 
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
-    assert_true(|pth|::build_bfs_paths(5u64, 0u64, @bufs.edges[0u64..4u64], @mutable bufs.budget, @mutable bufs.paths_table) == |lim|::CMP_OK);
+    assert_true(|pth|::build_bfs_paths_csr(5u64, 0u64, @bufs.edges[0u64..4u64], @mutable bufs.budget, @mutable bufs.parents[..], @mutable bufs.queue[..]) == |lim|::CMP_OK);
 
     // Root path has 0 steps.
-    let first_value: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
-        @bufs.paths_table,
+    let first_value: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+        @fixture[..],
+        5u64,
+        0u64,
+        @bufs.parents[..],
         @bufs.pkg_digests[0u64..5u64],
         @bufs.edges[0u64..4u64],
         0u64,
@@ -391,8 +456,11 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
     assert_true(first_value.status == |lim|::CMP_OK && first_value.step_count == 0u64);
 
     // Path to node 3 is [0 -> 1 ("a", idx 0), 1 -> 3 ("c", idx 4)].
-    let r3: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
-        @bufs.paths_table,
+    let r3: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+        @fixture[..],
+        5u64,
+        0u64,
+        @bufs.parents[..],
         @bufs.pkg_digests[0u64..5u64],
         @bufs.edges[0u64..4u64],
         3u64,
@@ -400,12 +468,16 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
         @mutable bufs.path_steps[..]
     );
     assert_true(r3.status == |lim|::CMP_OK && r3.step_count == 2u64);
-    assert_true(bufs.path_steps[0u64].alias[0u64] == 97u8 && bufs.path_steps[0u64].target_digest[0u64] == 11u8);
-    assert_true(bufs.path_steps[1u64].alias[0u64] == 99u8 && bufs.path_steps[1u64].dependency_index == 4u64 && bufs.path_steps[1u64].target_digest[0u64] == 13u8);
+    assert_true(|mrg|::text_compare(@fixture[..], bufs.path_steps[0u64].alias_start, bufs.path_steps[0u64].alias_len, "a", 0, 1) == 0i8 && bufs.path_steps[0u64].target_digest[0u64] == 11u8);
+    assert_true(|mrg|::text_compare(@fixture[..], bufs.path_steps[1u64].alias_start, bufs.path_steps[1u64].alias_len, "c", 0, 1) == 0i8 && bufs.path_steps[1u64].dependency_index == 4u64
+        && bufs.path_steps[1u64].target_digest[0u64] == 13u8);
 
     // Unreachable node 4 fails closed.
-    let r4: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
-        @bufs.paths_table,
+    let r4: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+        @fixture[..],
+        5u64,
+        0u64,
+        @bufs.parents[..],
         @bufs.pkg_digests[0u64..5u64],
         @bufs.edges[0u64..4u64],
         4u64,
@@ -418,8 +490,11 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
     mutable tight: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
     tight.maximum_dependency_path_steps = 1u64;
     bufs.budget = |lim|::budget_new(tight);
-    let r3_tight: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
-        @bufs.paths_table,
+    let r3_tight: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+        @fixture[..],
+        5u64,
+        0u64,
+        @bufs.parents[..],
         @bufs.pkg_digests[0u64..5u64],
         @bufs.edges[0u64..4u64],
         3u64,
@@ -434,26 +509,22 @@ public machine test_candidate_projection_coverage_and_mismatches(
 )
     satisfies ReviewCompareTests::run
     crashes? Trap {
+    let fixture: [u8; 2064] = comparison_bytes();
     let target_prod: [u8; 4] = "lx64";
-    mutable host_prof: [u8; 32];
-    host_prof[0u64] = 109u8;
-    host_prof[1u64] = 97u8;
-    host_prof[2u64] = 54u8;
-    host_prof[3u64] = 52u8;
 
-    mutable ctx_prod: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_PRODUCT, 108u8);
+    mutable ctx_prod: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_PRODUCT);
     ctx_prod.has_build_profile = true;
     ctx_prod.build_profile_len = 4u64;
-    ctx_prod.build_profile = host_prof;
+    ctx_prod.build_profile_start = 2052;
 
     mutable ctx_build: |mrg|::CheckedContextSummary = |mrg|::empty_context();
     ctx_build.present = true;
     ctx_build.purpose = |mrg|::PURPOSE_BUILD;
     ctx_build.target_len = 4u64;
-    ctx_build.target = host_prof;
+    ctx_build.target_start = 2052;
     ctx_build.has_build_profile = true;
     ctx_build.build_profile_len = 4u64;
-    ctx_build.build_profile = host_prof;
+    ctx_build.build_profile_start = 2052;
 
     let k1: [u8; 32] = make_digest(1u8);
     let k2: [u8; 32] = make_digest(2u8);
@@ -467,7 +538,7 @@ public machine test_candidate_projection_coverage_and_mismatches(
         resolution_digest: res2,
         context: ctx_build,
         policy_target_len: 4u64,
-        policy_target: host_prof,
+        policy_target_start: 2052,
         build_machine_id_len: 12u64
     };
     bufs.reviews[1u64] = |prj|::CandidateReviewHeader {
@@ -476,7 +547,7 @@ public machine test_candidate_projection_coverage_and_mismatches(
         resolution_digest: res1,
         context: ctx_prod,
         policy_target_len: 4u64,
-        policy_target: ctx_prod.target,
+        policy_target_start: ctx_prod.target_start,
         build_machine_id_len: 10u64
     };
     bufs.custodies[0u64] = |prj|::CustodyHeader { key_digest: k2, resolution_digest: res2 };
@@ -487,6 +558,7 @@ public machine test_candidate_projection_coverage_and_mismatches(
     mutable cust_order: [u64; 4];
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
     let ok_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+        @fixture[..],
         @bufs.reviews[0u64..2u64],
         @bufs.custodies[0u64..2u64],
         @bufs.roster[0u64..2u64],
@@ -503,6 +575,7 @@ public machine test_candidate_projection_coverage_and_mismatches(
     bufs.custodies[0u64].resolution_digest = make_digest(99u8);
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
     let bad_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+        @fixture[..],
         @bufs.reviews[0u64..2u64],
         @bufs.custodies[0u64..2u64],
         @bufs.roster[0u64..2u64],
@@ -518,6 +591,7 @@ public machine test_candidate_projection_coverage_and_mismatches(
     bufs.reviews[0u64] = bufs.reviews[1u64];
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
     let dup_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+        @fixture[..],
         @bufs.reviews[0u64..2u64],
         @bufs.custodies[0u64..2u64],
         @bufs.roster[0u64..2u64],
@@ -644,6 +718,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
 )
     satisfies ReviewCompareTests::run
     crashes? Trap {
+    let fixture: [u8; 2064] = comparison_bytes();
     let d_root: [u8; 32] = make_digest(0x10u8);
     let d_dep_old: [u8; 32] = make_digest(0x20u8);
     let d_dep_new: [u8; 32] = make_digest(0x30u8);
@@ -657,11 +732,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     prod_ctx.present = true;
     prod_ctx.purpose = |mrg|::PURPOSE_PRODUCT;
     prod_ctx.target_len = 5u64;
-    prod_ctx.target [0u64] = 108u8; // 'l'
-    prod_ctx.target [1u64] = 105u8; // 'i'
-    prod_ctx.target [2u64] = 110u8; // 'n'
-    prod_ctx.target [3u64] = 117u8; // 'u'
-    prod_ctx.target [4u64] = 120u8; // 'x'
+    prod_ctx.target_start = 2056;
 
     bufs.base_rows[0u64] = make_row(1u8, 65u8, 49u8, true, true, true);
     bufs.cand_rows[0u64] = make_row(1u8, 65u8, 50u8, true, true, true);
@@ -722,31 +793,26 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
         has_slack_or_repr_demands: false
     };
 
-    mutable alias_dep: [u8; 32];
-    alias_dep[0u64] = 100u8; // 'd'
-    alias_dep[1u64] = 101u8; // 'e'
-    alias_dep[2u64] = 112u8; // 'p'
-
     bufs.edges[0u64] = |pth|::DependencyEdgeRecord {
         requester_idx: 0u32,
         purpose: |mrg|::PURPOSE_PRODUCT,
         dependency_index: 0u64,
         alias_len: 3u64,
-        alias: alias_dep,
+        alias_start: 2061,
         selected_idx: 1u32
     };
     bufs.old_deps[0u64] = |rep|::DependencySelectionRecord {
         requester_digest: d_root,
         purpose: |mrg|::PURPOSE_PRODUCT,
         alias_len: 3u64,
-        alias: alias_dep,
+        alias_start: 2061,
         selected_digest: d_dep_old
     };
     bufs.new_deps[0u64] = |rep|::DependencySelectionRecord {
         requester_digest: d_root,
         purpose: |mrg|::PURPOSE_PRODUCT,
         alias_len: 3u64,
-        alias: alias_dep,
+        alias_start: 2061,
         selected_digest: d_dep_new
     };
 
@@ -756,7 +822,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
         resolution_digest: res_root,
         context: prod_ctx,
         policy_target_len: 5u64,
-        policy_target: prod_ctx.target,
+        policy_target_start: prod_ctx.target_start,
         build_machine_id_len: 4u64
     };
     bufs.reviews[1u64] = |prj|::CandidateReviewHeader {
@@ -765,7 +831,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
         resolution_digest: res_dep_new,
         context: prod_ctx,
         policy_target_len: 5u64,
-        policy_target: prod_ctx.target,
+        policy_target_start: prod_ctx.target_start,
         build_machine_id_len: 4u64
     };
     bufs.custodies[0u64] = |prj|::CustodyHeader { key_digest: d_root, resolution_digest: res_root };
@@ -801,6 +867,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     mutable old_dep_ord: [u32; 8];
     mutable new_dep_ord: [u32; 8];
     let outcome: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "old-subject",
@@ -850,6 +917,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     // 2. Initial baseline (`has_accepted = false`): 2 candidate packages, 0 replacements, no root-role break.
     header.has_accepted = false;
     let init_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "",
@@ -892,6 +960,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     header.has_accepted = true;
     header.accepted_target_id = 3u32;
     let mismatch_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "old-subject",
@@ -930,6 +999,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     header.accepted_target_id = 4u32;
     bufs.custodies[1u64].resolution_digest = res_dep_old;
     let cust_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "old-subject",
@@ -969,6 +1039,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     mutable tight_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
     tight_limits.maximum_context_bytes = 8u64;
     let lim_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "old-subject",
@@ -1034,7 +1105,7 @@ machine init_eighty_edges_step(
                 purpose: 0u8,
                 dependency_index: 0u64,
                 alias_len: 1u64,
-                alias: make_digest(0u8),
+                alias_start: 0,
                 selected_idx: (index + 1u64) as u32
             };
             init_eighty_edges_step(index + 1u64, edges)
@@ -1047,7 +1118,8 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
 )
     satisfies ReviewCompareTests::run
     crashes? Trap {
-    // 80 packages (exceeding MAX_GRAPH_PACKAGES=64):
+    let fixture: [u8; 2064] = comparison_bytes();
+    // 80 packages:
     // - Package 0 has edges 0 -> 1 and shortcut 0 -> 40
     // - Chain 1 -> 2 -> ... -> 78
     // - Package 40 also has shortcut 40 -> 78, so shortest path 0 -> 78 is 2 steps [0->40, 40->78]!
@@ -1061,7 +1133,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
         purpose: 0u8,
         dependency_index: 0u64,
         alias_len: 1u64,
-        alias: make_digest(0u8),
+        alias_start: 0,
         selected_idx: 1u32
     };
     edges[1u64] = |pth|::DependencyEdgeRecord {
@@ -1069,7 +1141,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
         purpose: 0u8,
         dependency_index: 1u64,
         alias_len: 2u64,
-        alias: make_digest(0u8),
+        alias_start: 0,
         selected_idx: 40u32
     };
     init_eighty_edges_step(1u64, @mutable edges[..]);
@@ -1081,7 +1153,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
         purpose: 1u8,
         dependency_index: 7u64,
         alias_len: 3u64,
-        alias: make_digest(0u8),
+        alias_start: 0,
         selected_idx: 78u32
     };
 
@@ -1095,6 +1167,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     // Shortest path 0 -> 78 must be 2 steps: 0 -> 40 -> 78.
     mutable steps: [|pth|::DependencyPathStep; 48];
     let r78: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
+        @fixture[..],
         80u64,
         0u64,
         @parents[..],
@@ -1110,6 +1183,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
 
     // Path 0 -> 39 must be 39 steps along the chain 0 -> 1 -> ... -> 39.
     let r39: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
+        @fixture[..],
         80u64,
         0u64,
         @parents[..],
@@ -1125,6 +1199,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
 
     // Root path is 0 steps.
     let first_value: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
+        @fixture[..],
         80u64,
         0u64,
         @parents[..],
@@ -1138,6 +1213,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
 
     // Negative twin 1: unreachable package 79 fails closed with PATH_ERR_INVALID_SOURCE_PATH.
     let r79: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
+        @fixture[..],
         80u64,
         0u64,
         @parents[..],
@@ -1154,6 +1230,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     tight_step_limits.maximum_dependency_path_steps = 1u64;
     mutable tight_budget: |lim|::Budget = |lim|::budget_new(tight_step_limits);
     let r_tight: |pth|::ReconstructPathResult = |cmp|::rc_reconstruct_path_csr(
+        @fixture[..],
         80u64,
         0u64,
         @parents[..],
@@ -1222,7 +1299,7 @@ machine init_eighty_dep_selections_step(
                 requester_digest: make_digest((logical_id + 1u64) as u8),
                 purpose: 0u8,
                 alias_len: 1u64,
-                alias: make_digest(97u8),
+                alias_start: 776,
                 selected_digest: make_digest((logical_id + 100u64) as u8)
             };
             init_eighty_dep_selections_step(index + 1u64, reverse_order, deps)
@@ -1235,6 +1312,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
 )
     satisfies ReviewCompareTests::run
     crashes? Trap {
+    let fixture: [u8; 2064] = comparison_bytes();
     // 1. 80 dependency selections (> MAX_DEPS=64): old_deps reverse-sorted (charges 80*4=320 context bytes),
     // new_deps already sorted (zero context charge). Root + req 10 + req 75 replaced => 3 canonical records.
     mutable old_deps: [|rep|::DependencySelectionRecord; 80];
@@ -1254,6 +1332,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     let new_root: [u8; 32] = make_digest(252u8);
 
     let outcome: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
+        @fixture[..],
         true,
         old_root,
         new_root,
@@ -1276,6 +1355,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     init_eighty_dep_selections_step(0u64, false, @mutable old_deps[..]);
     mutable sorted_budget: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
     let sorted_res: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
+        @fixture[..],
         true,
         old_root,
         old_root,
@@ -1293,6 +1373,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     // 3. Negative twin 1: undersized u32 scratch fails closed with CMP_ERR_CAPACITY.
     mutable tiny_ord: [u32; 8];
     let bad_cap: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
+        @fixture[..],
         true,
         old_root,
         new_root,
@@ -1313,6 +1394,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     tight_limits.maximum_context_bytes = 100u64;
     mutable tight_budget: |lim|::Budget = |lim|::budget_new(tight_limits);
     let bad_ctx: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
+        @fixture[..],
         true,
         old_root,
         new_root,
@@ -1327,9 +1409,10 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     );
     assert_true(bad_ctx.status == |lim|::CMP_ERR_LIMIT_CONTEXT);
 
-    // 5. Negative twin 3: invalid alias_len > MAX_ALIAS_LEN fails closed with CMP_ERR_INVALID_INPUT.
-    old_deps[5u64].alias_len = 64u64;
+    // A range past the end of the pool fails closed.
+    old_deps[5u64].alias_len = 2065;
     let bad_alias: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
+        @fixture[..],
         true,
         old_root,
         new_root,
@@ -1394,7 +1477,7 @@ machine init_eighty_compare_pkgs_step(
                         resolution_digest: rd,
                         context: prod_ctx,
                         policy_target_len: 5u64,
-                        policy_target: prod_ctx.target,
+                        policy_target_start: prod_ctx.target_start,
                         build_machine_id_len: 4u64
                     };
                     custodies[index] = |prj|::CustodyHeader { key_digest: kd, resolution_digest: rd };
@@ -1421,15 +1504,13 @@ machine init_seventy_nine_star_edges_and_deps_step(
         true -> {},
         false -> {
             let child_idx: u64 = index + 1u64;
-            mutable alias_bytes: [u8; 32];
-            alias_bytes[0u64] = (65u64 + (index / 26u64)) as u8;
-            alias_bytes[1u64] = (65u64 + (index % 26u64)) as u8;
+
             let edge: |pth|::DependencyEdgeRecord = |pth|::DependencyEdgeRecord {
                 requester_idx: 0u32,
                 purpose: |mrg|::PURPOSE_PRODUCT,
                 dependency_index: index,
                 alias_len: 2u64,
-                alias: alias_bytes,
+                alias_start: index * 8 + 6,
                 selected_idx: child_idx as u32
             };
             old_edges[index] = edge;
@@ -1443,14 +1524,14 @@ machine init_seventy_nine_star_edges_and_deps_step(
                 requester_digest: root_digest,
                 purpose: |mrg|::PURPOSE_PRODUCT,
                 alias_len: 2u64,
-                alias: alias_bytes,
+                alias_start: index * 8 + 6,
                 selected_digest: old_sel
             };
             new_deps[index] = |rep|::DependencySelectionRecord {
                 requester_digest: root_digest,
                 purpose: |mrg|::PURPOSE_PRODUCT,
                 alias_len: 2u64,
-                alias: alias_bytes,
+                alias_start: index * 8 + 6,
                 selected_digest: new_sel
             };
             init_seventy_nine_star_edges_and_deps_step(index + 1u64, root_digest, old_edges, new_edges, old_deps, new_deps)
@@ -1463,17 +1544,14 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
 )
     satisfies ReviewCompareTests::run
     crashes? Trap {
+    let fixture: [u8; 2064] = comparison_bytes();
     // 80 baseline packages (digests 1..80) vs 80 candidate packages (digests 1..79, 81):
-    // union = 81 packages (> MAX_COMPARE_PACKAGES=64), 79 star edges + 79 dependency selections (> 64).
+    // union = 81 packages (> 64), 79 star edges + 79 dependency selections (> 64).
     mutable prod_ctx: |mrg|::CheckedContextSummary = |mrg|::empty_context();
     prod_ctx.present = true;
     prod_ctx.purpose = |mrg|::PURPOSE_PRODUCT;
     prod_ctx.target_len = 5u64;
-    prod_ctx.target [0u64] = 108u8;
-    prod_ctx.target [1u64] = 105u8;
-    prod_ctx.target [2u64] = 110u8;
-    prod_ctx.target [3u64] = 117u8;
-    prod_ctx.target [4u64] = 120u8;
+    prod_ctx.target_start = 2056;
 
     bufs.base_rows[0u64] = make_row(1u8, 65u8, 49u8, true, true, true);
     bufs.cand_rows[0u64] = make_row(1u8, 65u8, 50u8, true, true, true);
@@ -1525,6 +1603,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
 
     // 1. Positive unbounded run: 81 aligned packages, 3 row changes, 1 replacement, 158 path steps.
     let outcome: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "old-subject",
@@ -1571,6 +1650,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
 
     // 2. Negative twin: undersized custody_order_scratch (16 < 80) fails closed with CMP_ERR_CAPACITY.
     let bad_cust_ord: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "old-subject",
@@ -1607,6 +1687,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
 
     // 4. Negative twin 3: undersized aligned_scratch (80 < union_count 81) fails closed with CMP_ERR_CAPACITY.
     let bad_aligned: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "old-subject",
@@ -1643,6 +1724,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
 
     // 5. Negative twin 4: undersized bfs_queue_scratch (16 < 80) fails closed with CMP_ERR_CAPACITY.
     let bad_q: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "old-subject",
@@ -1679,6 +1761,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
 
     // 6. Negative twin 5: undersized dep-order scratch (16 < 79) fails closed with CMP_ERR_CAPACITY.
     let bad_dep: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
+        @fixture[..],
         @header,
         "linux",
         "old-subject",
@@ -1738,7 +1821,7 @@ machine init_reverse_eighty_projection_step(
                 resolution_digest: rrd,
                 context: prod_ctx,
                 policy_target_len: 5u64,
-                policy_target: prod_ctx.target,
+                policy_target_start: prod_ctx.target_start,
                 build_machine_id_len: 4u64
             };
             custodies[index] = |prj|::CustodyHeader { key_digest: rkd, resolution_digest: rrd };
@@ -1777,9 +1860,7 @@ machine init_reverse_eighty_deps_step(
         true -> {},
         false -> {
             let rev_rank: u64 = 79u64 - index;
-            mutable alias_bytes: [u8; 32];
-            alias_bytes[0u64] = (65u64 + (rev_rank / 26u64)) as u8;
-            alias_bytes[1u64] = (65u64 + (rev_rank % 26u64)) as u8;
+
             let old_sel: [u8; 32] = make_digest((rev_rank + 10u64) as u8);
             let changed: bool8 = rev_rank == 5u64 || rev_rank == 40u64 || rev_rank == 75u64;
             let new_sel: [u8; 32] = match changed {
@@ -1790,14 +1871,14 @@ machine init_reverse_eighty_deps_step(
                 requester_digest: root_digest,
                 purpose: |mrg|::PURPOSE_PRODUCT,
                 alias_len: 2u64,
-                alias: alias_bytes,
+                alias_start: rev_rank * 8 + 6,
                 selected_digest: old_sel
             };
             new_deps[index] = |rep|::DependencySelectionRecord {
                 requester_digest: root_digest,
                 purpose: |mrg|::PURPOSE_PRODUCT,
                 alias_len: 2u64,
-                alias: alias_bytes,
+                alias_start: rev_rank * 8 + 6,
                 selected_digest: new_sel
             };
             init_reverse_eighty_deps_step(index + 1u64, root_digest, old_deps, new_deps)
@@ -1810,15 +1891,12 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
 )
     satisfies ReviewCompareTests::run
     crashes? Trap {
+    let fixture: [u8; 2064] = comparison_bytes();
     mutable prod_ctx: |mrg|::CheckedContextSummary = |mrg|::empty_context();
     prod_ctx.present = true;
     prod_ctx.purpose = |mrg|::PURPOSE_PRODUCT;
     prod_ctx.target_len = 5u64;
-    prod_ctx.target [0u64] = 108u8;
-    prod_ctx.target [1u64] = 105u8;
-    prod_ctx.target [2u64] = 110u8;
-    prod_ctx.target [3u64] = 117u8;
-    prod_ctx.target [4u64] = 120u8;
+    prod_ctx.target_start = 2056;
 
     mutable reviews: [|prj|::CandidateReviewHeader; 80];
     mutable custodies: [|prj|::CustodyHeader; 80];
@@ -1831,6 +1909,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     mutable cust_ord: [u64; 80];
     mutable b1: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
     let r_sorted: |prj|::CandidateProjectionResult = |cmp|::rc_validate_candidate_reviews_unbounded(
+        @fixture[..],
         @reviews[..],
         @custodies[..],
         @sorted_roster[..],
@@ -1846,6 +1925,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     // 2. Same reverse-ordered reviews & custodies + unsorted roster (linear fallback).
     mutable b2: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
     let r_unsorted: |prj|::CandidateProjectionResult = |cmp|::rc_validate_candidate_reviews_unbounded(
+        @fixture[..],
         @reviews[..],
         @custodies[..],
         @unsorted_roster[..],
@@ -1861,6 +1941,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     sorted_roster[42u64].purpose = |mrg|::PURPOSE_BUILD;
     mutable b3: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
     let r_miss: |prj|::CandidateProjectionResult = |cmp|::rc_validate_candidate_reviews_unbounded(
+        @fixture[..],
         @reviews[..],
         @custodies[..],
         @sorted_roster[..],
@@ -1883,6 +1964,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     mutable new_ord: [u32; 80];
     mutable b4: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
     let rep_res: |rep|::ReplacementsResult = |cmp|::rc_compare_replacements_unbounded(
+        @fixture[..],
         true,
         root_d,
         root_d,

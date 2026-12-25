@@ -507,6 +507,7 @@ public machine pm_plan_and_encode_publication_journal_with_slices(
 }
 
 public machine pm_evaluate_upgrade_review_diff_with_scratch(
+    text_pool: @[u8],
     has_baseline: bool8,
     accepted_target_tag: u8,
     requested_target_tag: u8,
@@ -532,6 +533,7 @@ public machine pm_evaluate_upgrade_review_diff_with_scratch(
     row_changes_scratch: @mutable [|compare_merge|::PolicyRowChangeRecord]
 ) -> |ucmp|::UpgradeReviewDiffSummary {
     |ucmp|::evaluate_upgrade_review_diff_with_scratch(
+        text_pool,
         has_baseline,
         accepted_target_tag,
         requested_target_tag,

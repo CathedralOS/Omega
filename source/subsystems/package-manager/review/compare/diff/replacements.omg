@@ -6,13 +6,11 @@ use diff/limits.omg as lim;
 use diff/merge.omg as mrg;
 use diff/fingerprints.omg as fp;
 
-public const MAX_ALIAS_LEN: u64 = 32u64;
-
 public data DependencySelectionRecord [copy] {
     requester_digest: [u8; 32];
     purpose: u8;
     alias_len: u64;
-    alias: [u8; 32];
+    alias_start: u64;
     selected_digest: [u8; 32];
 }
 
@@ -21,7 +19,7 @@ public data SourceReplacementRecord [copy] {
     requester_digest: [u8; 32];
     purpose: u8;
     alias_len: u64;
-    alias: [u8; 32];
+    alias_start: u64;
     baseline_digest: [u8; 32];
     candidate_digest: [u8; 32];
     fingerprint: [u8; 32];
@@ -40,6 +38,7 @@ public machine digest32_cmp(
 }
 
 machine binding_cmp(
+    text_pool: @[u8],
     left: @DependencySelectionRecord,
     right: @DependencySelectionRecord
 ) -> i8 {
@@ -52,7 +51,7 @@ machine binding_cmp(
                 _ ->
                     match left.purpose > right.purpose {
                         true -> 1i8,
-                        _ -> |mrg|::bytes_cmp_bounded(@left.alias[..], left.alias_len, @right.alias[..], right.alias_len)
+                        false -> |mrg|::text_compare(text_pool, left.alias_start, left.alias_len, text_pool, right.alias_start, right.alias_len)
                     }
             }
     }
@@ -62,6 +61,7 @@ public const SORT_INDEX_SLOT_BYTES_U32: u64 = 4u64;
 public const MAX_U32_DEPS: u64 = 4294967295u64;
 
 machine is_deps_already_sorted(
+    text_pool: @[u8],
     deps: @[DependencySelectionRecord],
     count: u64,
     entry_index: u64
@@ -70,8 +70,8 @@ machine is_deps_already_sorted(
     terminates by count - entry_index {
     transition entry_index < count && entry_index > 0u64 {
         true ->
-            match binding_cmp(@deps[entry_index - 1u64], @deps[entry_index]) <= 0i8 {
-                true -> is_deps_already_sorted(deps, count, entry_index + 1u64),
+            match binding_cmp(text_pool, @deps[entry_index - 1u64], @deps[entry_index]) <= 0i8 {
+                true -> is_deps_already_sorted(text_pool, deps, count, entry_index + 1u64),
                 _ -> false
             },
         _ -> true
@@ -79,6 +79,7 @@ machine is_deps_already_sorted(
 }
 
 machine dep_idx_lt(
+    text_pool: @[u8],
     deps: @[DependencySelectionRecord],
     a_idx: u32,
     b_idx: u32
@@ -87,7 +88,7 @@ machine dep_idx_lt(
     let bu: u64 = b_idx as u64;
     match au < deps.length && bu < deps.length {
         true -> {
-            let count: i8 = binding_cmp(@deps[au], @deps[bu]);
+            let count: i8 = binding_cmp(text_pool, @deps[au], @deps[bu]);
             count < 0i8 || (count == 0i8 && a_idx < b_idx)
         },
         _ -> a_idx < b_idx
@@ -95,6 +96,7 @@ machine dep_idx_lt(
 }
 
 machine sort_dep_indices_u32(
+    text_pool: @[u8],
     deps: @[DependencySelectionRecord],
     count: u64,
     order: @mutable [u32]
@@ -103,8 +105,8 @@ machine sort_dep_indices_u32(
     init_order(order, count, 0u64);
     match count > 1u64 {
         true -> {
-            build_heap(deps, order, count, count / 2u64);
-            drain_heap(deps, order, count);
+            build_heap(text_pool, deps, order, count, count / 2u64);
+            drain_heap(text_pool, deps, order, count);
         },
         _ -> {}
     };
@@ -126,6 +128,7 @@ machine sort_dep_indices_u32(
     }
 
     machine sift_down(
+        text_pool: @[u8],
         deps: @[DependencySelectionRecord],
         order: @mutable [u32],
         root: u64,
@@ -141,19 +144,19 @@ machine sort_dep_indices_u32(
                 let best: u64 = match rem_after_left > 1u64 {
                     true -> {
                         let right: u64 = end - (rem_after_left - 1u64);
-                        match dep_idx_lt(deps, order[left], order[right]) {
+                        match dep_idx_lt(text_pool, deps, order[left], order[right]) {
                             true -> right,
                             _ -> left
                         }
                     },
                     _ -> left
                 };
-                transition best > root && end - best < end - root && dep_idx_lt(deps, order[root], order[best]) {
+                transition best > root && end - best < end - root && dep_idx_lt(text_pool, deps, order[root], order[best]) {
                     true -> {
                         let temporary: u32 = order[root];
                         order[root] = order[best];
                         order[best] = temporary;
-                        sift_down(deps, order, best, end)
+                        sift_down(text_pool, deps, order, best, end)
                     },
                     _ -> {}
                 }
@@ -163,6 +166,7 @@ machine sort_dep_indices_u32(
     }
 
     machine build_heap(
+        text_pool: @[u8],
         deps: @[DependencySelectionRecord],
         order: @mutable [u32],
         count: u64,
@@ -172,14 +176,15 @@ machine sort_dep_indices_u32(
         terminates by position {
         transition position > 0u64 {
             true -> {
-                sift_down(deps, order, position - 1u64, count);
-                build_heap(deps, order, count, position - 1u64)
+                sift_down(text_pool, deps, order, position - 1u64, count);
+                build_heap(text_pool, deps, order, count, position - 1u64)
             },
             _ -> {}
         }
     }
 
     machine drain_heap(
+        text_pool: @[u8],
         deps: @[DependencySelectionRecord],
         order: @mutable [u32],
         end: u64
@@ -192,8 +197,8 @@ machine sort_dep_indices_u32(
                 let temporary: u32 = order[0u64];
                 order[0u64] = order[last];
                 order[last] = temporary;
-                sift_down(deps, order, 0u64, last);
-                drain_heap(deps, order, last)
+                sift_down(text_pool, deps, order, 0u64, last);
+                drain_heap(text_pool, deps, order, last)
             },
             _ -> {}
         }
@@ -201,6 +206,7 @@ machine sort_dep_indices_u32(
 }
 
 machine deps_valid(
+    text_pool: @[u8],
     deps: @[DependencySelectionRecord],
     index: u64
 ) -> bool8
@@ -208,8 +214,8 @@ machine deps_valid(
     terminates by deps.length - index {
     transition index < deps.length {
         true ->
-            match deps[index].alias_len <= MAX_ALIAS_LEN {
-                true -> deps_valid(deps, index + 1u64),
+            match deps[index].alias_start <= text_pool.length && deps[index].alias_len <= text_pool.length - deps[index].alias_start {
+                true -> deps_valid(text_pool, deps, index + 1u64),
                 _ -> false
             },
         _ -> true
@@ -217,12 +223,13 @@ machine deps_valid(
 }
 
 machine prepare_dep_order_u32(
+    text_pool: @[u8],
     deps: @[DependencySelectionRecord],
     budget: @mutable |lim|::Budget,
     ord: @mutable [u32]
 ) -> u8
     requires deps.length <= MAX_U32_DEPS && deps.length <= ord.length {
-    let sorted: bool8 = deps.length <= 1u64 || is_deps_already_sorted(deps, deps.length, 1u64);
+    let sorted: bool8 = deps.length <= 1u64 || is_deps_already_sorted(text_pool, deps, deps.length, 1u64);
     match sorted {
         true -> {
             init_identity_u32(ord, deps.length, 0u64);
@@ -233,7 +240,7 @@ machine prepare_dep_order_u32(
             match slot_status != |lim|::CMP_OK {
                 true -> slot_status,
                 false -> {
-                    sort_dep_indices_u32(deps, deps.length, ord);
+                    sort_dep_indices_u32(text_pool, deps, deps.length, ord);
                     |lim|::CMP_OK
                 }
             }
@@ -262,6 +269,7 @@ machine prepare_dep_order_u32(
 // skipping sort budget charges on already-sorted inputs (matching Rust's
 // `OrderedBindings::Borrowed` vs `Sorted { indices: Vec<u32> }`).
 public machine compare_replacements_unbounded(
+    text_pool: @[u8],
     has_baseline: bool8,
     old_root: [u8; 32],
     new_root: [u8; 32],
@@ -280,7 +288,7 @@ public machine compare_replacements_unbounded(
             match old_deps.length > MAX_U32_DEPS || new_deps.length > MAX_U32_DEPS || old_deps.length > old_ord.length || new_deps.length > new_ord.length {
                 true -> ReplacementsResult { status: |lim|::CMP_ERR_CAPACITY, count: 0u64 },
                 _ ->
-                    match !deps_valid(old_deps, 0u64) || !deps_valid(new_deps, 0u64) {
+                    match !deps_valid(text_pool, old_deps, 0u64) || !deps_valid(text_pool, new_deps, 0u64) {
                         true -> ReplacementsResult { status: |lim|::CMP_ERR_INVALID_INPUT, count: 0u64 },
                         _ -> {
                             let root_replaced: bool8 = digest32_cmp(@old_root, @new_root) != 0i8;
@@ -289,14 +297,14 @@ public machine compare_replacements_unbounded(
                                 true -> ReplacementsResult { status: |lim|::CMP_OK, count: 0u64 },
                                 _ -> {
                                     let prep_old: u8 = match has_shared_edges {
-                                        true -> prepare_dep_order_u32(old_deps, budget, old_ord),
+                                        true -> prepare_dep_order_u32(text_pool, old_deps, budget, old_ord),
                                         _ -> |lim|::CMP_OK
                                     };
                                     match prep_old != |lim|::CMP_OK {
                                         true -> ReplacementsResult { status: prep_old, count: 0u64 },
                                         _ -> {
                                             let prep_new: u8 = match has_shared_edges {
-                                                true -> prepare_dep_order_u32(new_deps, budget, new_ord),
+                                                true -> prepare_dep_order_u32(text_pool, new_deps, budget, new_ord),
                                                 _ -> |lim|::CMP_OK
                                             };
                                             match prep_new != |lim|::CMP_OK {
@@ -307,7 +315,7 @@ public machine compare_replacements_unbounded(
                                                         _ -> 0u64
                                                     };
                                                     let total_count: u64 = match has_shared_edges {
-                                                        true -> count_walk_u32(old_deps, old_ord, new_deps, new_ord, 0u64, 0u64, init_count),
+                                                        true -> count_walk_u32(text_pool, old_deps, old_ord, new_deps, new_ord, 0u64, 0u64, init_count),
                                                         _ -> init_count
                                                     };
                                                     match total_count == 0u64 {
@@ -338,7 +346,7 @@ public machine compare_replacements_unbounded(
                                                                                         requester_digest: z32,
                                                                                         purpose: 0u8,
                                                                                         alias_len: 0u64,
-                                                                                        alias: z32,
+                                                                                        alias_start: 0,
                                                                                         baseline_digest: old_root,
                                                                                         candidate_digest: new_root,
                                                                                         fingerprint: rfp
@@ -350,6 +358,7 @@ public machine compare_replacements_unbounded(
                                                                             let written: u64 = match has_shared_edges {
                                                                                 true ->
                                                                                     emit_walk_u32(
+                                                                                        text_pool,
                                                                                         old_deps,
                                                                                         old_ord,
                                                                                         new_deps,
@@ -363,7 +372,10 @@ public machine compare_replacements_unbounded(
                                                                                     ),
                                                                                 _ -> start_out
                                                                             };
-                                                                            ReplacementsResult { status: |lim|::CMP_OK, count: written }
+                                                                            match written == total_count {
+                                                                                true -> ReplacementsResult { status: |lim|::CMP_OK, count: written },
+                                                                                false -> ReplacementsResult { status: |lim|::CMP_ERR_INVALID_INPUT, count: 0 }
+                                                                            }
                                                                         }
                                                                     }
                                                             }
@@ -381,6 +393,7 @@ public machine compare_replacements_unbounded(
     }
 
     machine count_walk_u32(
+        text_pool: @[u8],
         old_deps: @[DependencySelectionRecord],
         old_ord: @[u32],
         new_deps: @[DependencySelectionRecord],
@@ -399,19 +412,19 @@ public machine compare_replacements_unbounded(
                 match o_idx < old_deps.length && n_idx < new_deps.length {
                     false -> accumulator,
                     _ -> {
-                        let cmp: i8 = binding_cmp(@old_deps[o_idx], @new_deps[n_idx]);
+                        let cmp: i8 = binding_cmp(text_pool, @old_deps[o_idx], @new_deps[n_idx]);
                         match cmp < 0i8 {
-                            true -> count_walk_u32(old_deps, old_ord, new_deps, new_ord, oi + 1u64, ni, accumulator),
+                            true -> count_walk_u32(text_pool, old_deps, old_ord, new_deps, new_ord, oi + 1u64, ni, accumulator),
                             _ ->
                                 match cmp > 0i8 {
-                                    true -> count_walk_u32(old_deps, old_ord, new_deps, new_ord, oi, ni + 1u64, accumulator),
+                                    true -> count_walk_u32(text_pool, old_deps, old_ord, new_deps, new_ord, oi, ni + 1u64, accumulator),
                                     _ -> {
                                         let next_acc: u64 = match digest32_cmp(@old_deps[o_idx].selected_digest, @new_deps[n_idx].selected_digest) != 0i8
                                                 && accumulator < |lim|::U64_MAX {
                                             true -> accumulator + 1u64,
                                             _ -> accumulator
                                         };
-                                        count_walk_u32(old_deps, old_ord, new_deps, new_ord, oi + 1u64, ni + 1u64, next_acc)
+                                        count_walk_u32(text_pool, old_deps, old_ord, new_deps, new_ord, oi + 1u64, ni + 1u64, next_acc)
                                     }
                                 }
                         }
@@ -423,6 +436,7 @@ public machine compare_replacements_unbounded(
     }
 
     machine emit_walk_u32(
+        text_pool: @[u8],
         old_deps: @[DependencySelectionRecord],
         old_ord: @[u32],
         new_deps: @[DependencySelectionRecord],
@@ -448,42 +462,61 @@ public machine compare_replacements_unbounded(
                 match o_idx < old_deps.length && n_idx < new_deps.length {
                     false -> written,
                     _ -> {
-                        let cmp: i8 = binding_cmp(@old_deps[o_idx], @new_deps[n_idx]);
+                        let cmp: i8 = binding_cmp(text_pool, @old_deps[o_idx], @new_deps[n_idx]);
                         match cmp < 0i8 {
-                            true -> emit_walk_u32(old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi + 1u64, ni, written),
+                            true -> emit_walk_u32(text_pool, old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi + 1u64, ni, written),
                             _ ->
                                 match cmp > 0i8 {
-                                    true -> emit_walk_u32(old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi, ni + 1u64, written),
+                                    true -> emit_walk_u32(text_pool, old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi, ni + 1u64, written),
                                     _ -> {
                                         let prev: DependencySelectionRecord = old_deps[o_idx];
                                         let current: DependencySelectionRecord = new_deps[n_idx];
                                         match digest32_cmp(@prev.selected_digest, @current.selected_digest) != 0i8 && written < out.length {
                                             true -> {
-                                                let alen: u64 = match prev.alias_len <= MAX_ALIAS_LEN {
-                                                    true -> prev.alias_len,
-                                                    _ -> MAX_ALIAS_LEN
-                                                };
-                                                let rfp: [u8; 32] = |fp|::source_replacement_fingerprint(
-                                                    enc,
-                                                    comparison_fp,
-                                                    |fp|::SITE_DEPENDENCY,
-                                                    @prev.requester_digest,
-                                                    prev.purpose,
-                                                    @prev.alias[0u64..alen],
-                                                    @prev.selected_digest,
-                                                    @current.selected_digest
-                                                );
-                                                out[written] = SourceReplacementRecord {
-                                                    site_kind: |fp|::SITE_DEPENDENCY,
-                                                    requester_digest: prev.requester_digest,
-                                                    purpose: prev.purpose,
-                                                    alias_len: alen,
-                                                    alias: prev.alias,
-                                                    baseline_digest: prev.selected_digest,
-                                                    candidate_digest: current.selected_digest,
-                                                    fingerprint: rfp
-                                                };
+                                                let start: u64 = prev.alias_start;
+                                                let length: u64 = prev.alias_len;
+                                                transition start <= text_pool.length && length <= text_pool.length - start {
+                                                    false -> written,
+                                                    true -> {
+                                                        let rfp: [u8; 32] = |fp|::source_replacement_fingerprint(
+                                                            enc,
+                                                            comparison_fp,
+                                                            |fp|::SITE_DEPENDENCY,
+                                                            @prev.requester_digest,
+                                                            prev.purpose,
+                                                            @text_pool[start..start + length],
+                                                            @prev.selected_digest,
+                                                            @current.selected_digest
+                                                        );
+                                                        out[written] = SourceReplacementRecord {
+                                                            site_kind: |fp|::SITE_DEPENDENCY,
+                                                            requester_digest: prev.requester_digest,
+                                                            purpose: prev.purpose,
+                                                            alias_len: prev.alias_len,
+                                                            alias_start: prev.alias_start,
+                                                            baseline_digest: prev.selected_digest,
+                                                            candidate_digest: current.selected_digest,
+                                                            fingerprint: rfp
+                                                        };
+                                                        emit_walk_u32(
+                                                            text_pool,
+                                                            old_deps,
+                                                            old_ord,
+                                                            new_deps,
+                                                            new_ord,
+                                                            comparison_fp,
+                                                            enc,
+                                                            out,
+                                                            oi + 1u64,
+                                                            ni + 1u64,
+                                                            written + 1u64
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            false ->
                                                 emit_walk_u32(
+                                                    text_pool,
                                                     old_deps,
                                                     old_ord,
                                                     new_deps,
@@ -493,10 +526,8 @@ public machine compare_replacements_unbounded(
                                                     out,
                                                     oi + 1u64,
                                                     ni + 1u64,
-                                                    written + 1u64
+                                                    written
                                                 )
-                                            },
-                                            _ -> emit_walk_u32(old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi + 1u64, ni + 1u64, written)
                                         }
                                     }
                                 }
