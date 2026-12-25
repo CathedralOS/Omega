@@ -18,11 +18,9 @@ public data Pages [copy] {
     case Joined(build: |custody|::SourceFile, member: |custody|::SourceFile, used: u64);
 }
 
-// A query can read only the issuing package. Keep this view across
-// selection and checking, including retries with a larger page table.
-public data Directory<'bytes, 'members> [copy] {
-    bytes: @'bytes [u8];
-    files: @'members [|member|::Entry];
+// Selection and checking use the same issuer across retries. The caller
+// lends the bytes and the issuing package's member slice for each call.
+public data Directory [copy] {
     owner: |provenance|::PackageKeyIdentity;
     receiver: Receiver;
 }
@@ -32,26 +30,23 @@ public data Receiver [copy] {
     case Captured(range: |request|::BuildRange);
 }
 
-public data Pinned<'bytes, 'members> [copy] {
+public data Pinned [copy] {
     case Unavailable;
-    case Verified(directory: Directory<'bytes, 'members>);
+    case Verified(directory: Directory);
 }
 
-public machine captured<'bytes, 'members>(
-    bytes: @'bytes [u8],
-    inventory: @'members [|member|::Entry],
+public machine captured(
+    bytes: @[u8],
     range: |request|::BuildRange
-) -> Pinned<'bytes, 'members> {
+) -> Pinned {
     transition {
-        range.first >= range.end || range.end > inventory.length -> Pinned::Unavailable,
+        range.first >= range.end -> Pinned::Unavailable,
         _ ->
             match |suppliers|::acquire(bytes, range) {
                 |suppliers|::Acquired::Unavailable -> Pinned::Unavailable,
                 |suppliers|::Acquired::Directory { key,.. } ->
                     Pinned::Verified {
                         directory: Directory {
-                            bytes: bytes,
-                            files: @inventory[range.first..range.end],
                             owner: |provenance|::PackageKeyIdentity { digest: key },
                             receiver: Receiver::Captured { range: range }
                         }
@@ -60,8 +55,10 @@ public machine captured<'bytes, 'members>(
     }
 }
 
-public machine join_pages<'bytes, 'members>(
-    directory: Directory<'bytes, 'members>,
+public machine join_pages(
+    directory: Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|member|::Entry],
     variant: u8,
     name: @[u8],
     selected: @|authored|::EntryImports,
@@ -73,8 +70,8 @@ public machine join_pages<'bytes, 'members>(
     scratch.used = 0;
     let owner: |provenance|::PackageKeyIdentity = directory.owner;
     let matches: bool8 = match directory.receiver {
-        Receiver::Installed { library, directory as row } -> |identity|::matches(@owner.digest, library, row, directory.bytes, variant, name),
-        Receiver::Captured { range } -> |identity|::package_receiver(variant, name) && |request|::matches_supplier(directory.bytes, range, name)
+        Receiver::Installed { library, directory as row } -> |identity|::matches(@owner.digest, library, row, directory_bytes, variant, name),
+        Receiver::Captured { range } -> |identity|::package_receiver(variant, name) && |request|::matches_supplier(directory_bytes, range, name)
     };
     transition {
         !matches || !|provenance|::package_key_is_valid(owner) -> Pages::Refused,
@@ -83,7 +80,7 @@ public machine join_pages<'bytes, 'members>(
         author.resolution_stratum != |custody|::STRATUM_BASE || author.package_root.len != 0 -> Pages::Refused,
         author.has_package_identity && !|provenance|::package_key_eq(author.package_identity, owner) -> Pages::Refused,
         !author.has_package_identity && |provenance|::package_key_is_valid(author.package_identity) -> Pages::Refused,
-        _ -> select(directory.bytes, directory.files, owner, selected.local_paths[0], @selected.paths[..selected.used], author, inputs, pool, scratch)
+        _ -> select(directory_bytes, directory_files, owner, selected.local_paths[0], @selected.paths[..selected.used], author, inputs, pool, scratch)
     }
 }
 

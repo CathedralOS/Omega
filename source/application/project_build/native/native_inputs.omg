@@ -760,11 +760,11 @@ machine run_batched_native_verification(
     crashes? Abort
     crashes? Trap {
     match |pages|::installed(library, library_bytes, 0, slot) {
-        |query_pages|::Pinned::Unavailable -> false,
-        |query_pages|::Pinned::Verified { directory } -> {
-            let receiver_ok: bool8 = match directory.receiver {
+        |pages|::Pinned::Unavailable -> false,
+        |pages|::Pinned::Verified { directory } -> {
+            let receiver_ok: bool8 = match directory.binding.receiver {
                 |query_pages|::Receiver::Installed { library as lib_digest, directory as dir_row } ->
-                    |bundled_identity|::matches(@directory.owner.digest, lib_digest, dir_row, directory.bytes, variant, name) && |provenance|::package_key_is_valid(directory.owner),
+                    |bundled_identity|::matches(@directory.binding.owner.digest, lib_digest, dir_row, directory.bytes, variant, name) && |provenance|::package_key_is_valid(directory.binding.owner),
                 _ -> false
             };
             transition !receiver_ok || limit > unique_targets.length || limit > page_source_ids.length || limit > queue.pages.length {
@@ -774,7 +774,7 @@ machine run_batched_native_verification(
                     let collected: bool8 = collect_batch_targets(
                         directory.bytes,
                         directory.files,
-                        directory.owner,
+                        directory.binding.owner,
                         execution,
                         build,
                         inputs,
