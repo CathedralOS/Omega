@@ -90,23 +90,16 @@ public machine decode(
                                 && bytes[51u64] == 11u8;
                             let br_ok: bool8 = rel32_target_matches(bytes, 8u64, lay.data_start) && rel32_target_matches(bytes, 29u64, 50u64)
                                 && rel32_target_matches(bytes, 41u64, 17u64) && rel32_target_matches(bytes, 46u64, lay.total_end);
-                            transition !(h0_ok && h1_ok && h2_ok && br_ok) {
-                                true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
-                                _ -> {
-                                    transition lay.data_end <= lay.data_start || lay.data_end > bytes.length {
-                                        true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
-                                        _ -> {
-                                            transition bytes[lay.data_end - 1u64] != 10u8 {
-                                                true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
-                                                _ -> WriteLineDecode {
-                                                        ok: true,
-                                                        literal_start: lay.data_start,
-                                                        literal_end: lay.data_end - 1u64
-                                                    }
-                                            }
-                                        }
+                            transition {
+                                !(h0_ok && h1_ok && h2_ok && br_ok) -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
+                                lay.data_end <= lay.data_start || lay.data_end > bytes.length ->
+                                    WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
+                                bytes[lay.data_end - 1u64] != 10u8 -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
+                                _ -> WriteLineDecode {
+                                        ok: true,
+                                        literal_start: lay.data_start,
+                                        literal_end: lay.data_end - 1u64
                                     }
-                                }
                             }
                         }
                     }
