@@ -94,3 +94,378 @@ machine eg_same_receiver_path(
         }
     }
 }
+
+// Pass 11 (P11-3): transitive `ScalarGuard::NotEqual` discharge from caller entry
+// guards (`NotEqual`, unsigned `SubConstUpper(v, u, delta)` with `delta > value`,
+// or disjoint caller `EntryRange`).
+machine eg_caller_not_equal_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    caller_machine_idx: u32,
+    passed: u32,
+    value: i128
+) -> bool8 {
+    let loc: u32 = |bounds|::stable_local(program, passed);
+    let lslot: u64 = (loc as u64) -| 1u64;
+    transition caller_machine_idx == 0u32 || loc == 0u32 || lslot >= program.locals.length {
+        true -> false,
+        false -> {
+            let er_disjoint: bool8 = match |ir|::local_entry_range_at(program, lslot) {
+                |ir|::EntryRange::Unrestricted -> false,
+                |ir|::EntryRange::Bounded { minimum, maximum } -> maximum < value || minimum > value
+            };
+            let lim: u64 = match program.guard_count <= program.guards.length {
+                true -> program.guard_count,
+                false -> program.guards.length
+            };
+            er_disjoint || scan_caller_ne(program, facts, caller_machine_idx, loc, value, 0u64, lim)
+        }
+    }
+
+    machine scan_caller_ne(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_mid: u32,
+        loc: u32,
+        want_val: i128,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.guards.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = program.guards[idx];
+                let hit: bool8 = g.machine_id == caller_mid && match g.predicate {
+                    |ir|::ScalarGuard::NotEqual { subject, value as gv } ->
+                        subject.field == 0u32 && !subject.is_length && subject.local == loc && gv == want_val,
+                    |ir|::ScalarGuard::SubConstUpper { value as lo, upper, delta } ->
+                        g.carrier == |types|::TYPE_U64 && !lo.is_length && !upper.is_length && upper.field == 0u32 && upper.local == loc && (delta as i128) > want_val,
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        upper_prefix == 0u32 && g.carrier == |types|::TYPE_U64 && !lower.is_length && !upper.is_length && upper.field == 0u32
+                            && upper.local == loc && lower.field == 0u32 && lower.local > 0u32 && ((lower.local as u64) - 1u64) < program.locals.length
+                            && match |ir|::local_entry_range_at(program, (lower.local as u64) - 1u64) {
+                            |ir|::EntryRange::Bounded { minimum,.. } -> minimum > want_val,
+                            |ir|::EntryRange::Unrestricted -> false
+                        },
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_caller_ne(program, facts, caller_mid, loc, want_val, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+}
+
+// Pass 11 (P11-4): discharge `LinearRelation` `a + b == c` (or `<=` when `equal: false`,
+// or 2-operand `a == c`) from a preceding call's `is_ensures: true` `EMBED_REL_EQ`
+// equation (e.g. `split_zeroed_extent` ensures `result.rest_len + requested == whole.length`
+// discharging `lemma_align16_sub(total, ba, rest.length)`).
+data CallFieldOrigin [copy] {
+    valid: bool8;
+    call_id: u32;
+    callee_mid: u32;
+    field_one_based: u32;
+}
+
+machine resolve_call_field_origin(
+    program: @|ir|::LoweredProgram,
+    val: u32,
+    req_field: u32
+) -> CallFieldOrigin {
+    let base_v: u32 = peel_shared_borrow_or_load(program, val, 4u8);
+    let bi: |ir|::LoweredInst = inst_at(program, base_v);
+    transition {
+        req_field != 0u32 && req_field < 65536u32 && bi.op == |ir|::OP_CALL -> {
+            let mid: u32 = |ir|::find_machine_by_spec(program, bi.arg_a);
+            match mid != 0u32 {
+                true -> CallFieldOrigin {
+                        valid: true,
+                        call_id: base_v,
+                        callee_mid: mid,
+                        field_one_based: req_field
+                    },
+                false -> CallFieldOrigin { .. }
+            }
+        },
+        req_field == 0u32 && bi.op == |ir|::OP_CALL -> {
+            let mid: u32 = |ir|::find_machine_by_spec(program, bi.arg_a);
+            match mid != 0u32 {
+                true -> CallFieldOrigin {
+                        valid: true,
+                        call_id: base_v,
+                        callee_mid: mid,
+                        field_one_based: 0u32
+                    },
+                false -> CallFieldOrigin { .. }
+            }
+        },
+        req_field == 0u32 && bi.op == |ir|::OP_FIELD_READ && bi.imm_u64 == 0u64 && bi.arg_b < 65535u32 -> {
+            let recv: u32 = peel_shared_borrow_or_load(program, bi.arg_a, 4u8);
+            let ri: |ir|::LoweredInst = inst_at(program, recv);
+            transition ri.op == |ir|::OP_CALL {
+                true -> {
+                    let mid: u32 = |ir|::find_machine_by_spec(program, ri.arg_a);
+                    match mid != 0u32 {
+                        true -> CallFieldOrigin {
+                                valid: true,
+                                call_id: recv,
+                                callee_mid: mid,
+                                field_one_based: bi.arg_b + 1u32
+                            },
+                        false -> CallFieldOrigin { .. }
+                    }
+                },
+                false -> CallFieldOrigin { .. }
+            }
+        },
+        _ -> CallFieldOrigin { .. }
+    }
+}
+
+machine eg_ext_same_scalar(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    a_val: u32,
+    a_field: u32,
+    b_val: u32,
+    b_field: u32,
+    depth: u8
+) -> bool8
+    terminates by depth {
+    let ap: u32 = peel_shared_borrow_or_load(program, a_val, 4u8);
+    let bp: u32 = peel_shared_borrow_or_load(program, b_val, 4u8);
+    let ai: |ir|::LoweredInst = inst_at(program, ap);
+    let bi: |ir|::LoweredInst = inst_at(program, bp);
+    transition {
+        ap == 0u32 || bp == 0u32 -> false,
+        a_field == 0u32 && b_field == 0u32 -> {
+            let al: u32 = |bounds|::stable_local(program, ap);
+            let bl: u32 = |bounds|::stable_local(program, bp);
+            let direct: bool8 = (ap == bp && (al != 0u32 || ai.op == |ir|::OP_CONST_UINT)) || (al != 0u32 && al == bl && root_local_is_immutable_shared(
+                program,
+                facts,
+                al
+            ));
+            transition {
+                direct -> true,
+                depth > 0u8 && ai.op == |ir|::OP_FIELD_READ && bi.op == |ir|::OP_FIELD_READ && ai.imm_u64 == 0u64 && bi.imm_u64 == 0u64 && ai.arg_b == bi.arg_b ->
+                    eg_ext_same_scalar(program, facts, ai.arg_a, 0u32, bi.arg_a, 0u32, depth - 1u8),
+                _ -> false
+            }
+        },
+        depth == 0u8 -> false,
+        a_field != 0u32 && b_field == 0u32 && a_field < 65536u32 -> {
+            transition bi.op == |ir|::OP_FIELD_READ && bi.imm_u64 == 0u64 && bi.arg_b == a_field - 1u32 {
+                true -> eg_ext_same_scalar(program, facts, ap, 0u32, bi.arg_a, 0u32, depth - 1u8),
+                false -> false
+            }
+        },
+        a_field == 0u32 && b_field != 0u32 && b_field < 65536u32 -> {
+            transition ai.op == |ir|::OP_FIELD_READ && ai.imm_u64 == 0u64 && ai.arg_b == b_field - 1u32 {
+                true -> eg_ext_same_scalar(program, facts, ai.arg_a, 0u32, bp, 0u32, depth - 1u8),
+                false -> false
+            }
+        },
+        a_field == b_field -> eg_ext_same_scalar(program, facts, ap, 0u32, bp, 0u32, depth - 1u8),
+        _ -> false
+    }
+}
+
+machine atom_matches_arg(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    src_call: |ir|::LoweredInst,
+    src_mid: u32,
+    atom: |ir|::EmbedAtom,
+    want_val: u32,
+    want_field: u32
+) -> bool8 {
+    let midx: u64 = (src_mid as u64) -| 1u64;
+    transition atom.kind != |ir|::EMBED_ATOM_PARAM || atom.local == 0u32 || src_mid == 0u32 || midx >= program.machines.length {
+        true -> false,
+        false -> {
+            let m: |ir|::LoweredMachine = program.machines[midx];
+            let pstart: u64 = m.param_start as u64;
+            let pslot: u64 = (atom.local as u64) -| 1u64;
+            let pos: u64 = pslot -| pstart;
+            let aidx: u64 = (src_call.arg_b as u64) +| pos;
+            transition pslot >= pstart && pos < (m.param_count as u64) && aidx < program.arg_count && aidx < program.args.length {
+                false -> false,
+                true -> eg_ext_same_scalar(program, facts, program.args[aidx], atom.field, want_val, want_field, 4u8)
+            }
+        }
+    }
+}
+
+machine eg_lr_call_ensures_eq_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    la_arg: u32,
+    la_field: u32,
+    lb_arg: u32,
+    lb_field: u32,
+    r_arg: u32,
+    r_field: u32
+) -> bool8 {
+    try_with_origin(program, facts, la_arg, la_field, lb_arg, lb_field, r_arg, r_field, true) || try_with_origin(
+        program,
+        facts,
+        lb_arg,
+        lb_field,
+        la_arg,
+        la_field,
+        r_arg,
+        r_field,
+        true
+    ) || try_with_origin(program, facts, r_arg, r_field, la_arg, la_field, lb_arg, lb_field, false)
+
+    machine try_with_origin(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        res_val: u32,
+        res_field: u32,
+        other1_val: u32,
+        other1_field: u32,
+        other2_val: u32,
+        other2_field: u32,
+        res_is_lhs: bool8
+    ) -> bool8 {
+        let orig: CallFieldOrigin = resolve_call_field_origin(program, res_val, res_field);
+        let lim: u64 = match program.embed_equation_count <= program.embed_equations.length {
+            true -> program.embed_equation_count,
+            false -> program.embed_equations.length
+        };
+        transition !orig.valid {
+            true -> false,
+            false ->
+                scan_eqs(
+                    program,
+                    facts,
+                    inst_at(program, orig.call_id),
+                    orig.callee_mid,
+                    orig.field_one_based,
+                    other1_val,
+                    other1_field,
+                    other2_val,
+                    other2_field,
+                    res_is_lhs,
+                    0u64,
+                    lim
+                )
+        }
+    }
+
+    machine eq_row_matches_3(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        src_call: |ir|::LoweredInst,
+        src_mid: u32,
+        res_f: u32,
+        o1_v: u32,
+        o1_f: u32,
+        o2_v: u32,
+        o2_f: u32,
+        res_is_lhs: bool8,
+        row: |ir|::EmbedEquation
+    ) -> bool8 {
+        let t0: |ir|::EmbedMonomial = row.terms[0];
+        let t1: |ir|::EmbedMonomial = row.terms[1];
+        let t2: |ir|::EmbedMonomial = row.terms[2];
+        let linear_ok: bool8 = row.is_ensures && row.machine_id == src_mid && row.relation == |ir|::EMBED_REL_EQ && row.guard_kind == |ir|::EMBED_GUARD_NONE
+            && row.term_count == 3u8 && t0.first.kind == |ir|::EMBED_ATOM_NONE && t1.first.kind == |ir|::EMBED_ATOM_NONE && t2.first.kind == |ir|::EMBED_ATOM_NONE
+            && (t0.coeff == 1i64 || t0.coeff == -1i64) && (t1.coeff == 1i64 || t1.coeff == -1i64) && (t2.coeff == 1i64 || t2.coeff == -1i64);
+        transition !linear_ok {
+            true -> false,
+            false ->
+                check_perm(program, facts, src_call, src_mid, res_f, o1_v, o1_f, o2_v, o2_f, res_is_lhs, t0, t1, t2) || check_perm(
+                    program,
+                    facts,
+                    src_call,
+                    src_mid,
+                    res_f,
+                    o1_v,
+                    o1_f,
+                    o2_v,
+                    o2_f,
+                    res_is_lhs,
+                    t1,
+                    t0,
+                    t2
+                ) || check_perm(program, facts, src_call, src_mid, res_f, o1_v, o1_f, o2_v, o2_f, res_is_lhs, t2, t0, t1)
+        }
+    }
+
+    machine check_perm(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        src_call: |ir|::LoweredInst,
+        src_mid: u32,
+        res_f: u32,
+        o1_v: u32,
+        o1_f: u32,
+        o2_v: u32,
+        o2_f: u32,
+        res_is_lhs: bool8,
+        tr: |ir|::EmbedMonomial,
+        ta: |ir|::EmbedMonomial,
+        tb: |ir|::EmbedMonomial
+    ) -> bool8 {
+        let res_hit: bool8 = tr.second.kind == |ir|::EMBED_ATOM_RESULT && tr.second.field == res_f;
+        let signs_ok: bool8 = match res_is_lhs {
+            true ->
+                (ta.coeff == tr.coeff && tb.coeff == 0i64 -% tr.coeff && atom_matches_arg(program, facts, src_call, src_mid, ta.second, o1_v, o1_f)
+                    && atom_matches_arg(program, facts, src_call, src_mid, tb.second, o2_v, o2_f)) || (tb.coeff == tr.coeff && ta.coeff == 0i64 -% tr.coeff
+                    && atom_matches_arg(program, facts, src_call, src_mid, tb.second, o1_v, o1_f) && atom_matches_arg(
+                    program,
+                    facts,
+                    src_call,
+                    src_mid,
+                    ta.second,
+                    o2_v,
+                    o2_f
+                )),
+            false ->
+                ta.coeff == 0i64 -% tr.coeff && tb.coeff == 0i64 -% tr.coeff && ((atom_matches_arg(program, facts, src_call, src_mid, ta.second, o1_v, o1_f)
+                    && atom_matches_arg(program, facts, src_call, src_mid, tb.second, o2_v, o2_f)) || (atom_matches_arg(
+                    program,
+                    facts,
+                    src_call,
+                    src_mid,
+                    tb.second,
+                    o1_v,
+                    o1_f
+                ) && atom_matches_arg(program, facts, src_call, src_mid, ta.second, o2_v, o2_f)))
+        };
+        res_hit && signs_ok
+    }
+
+    machine scan_eqs(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        src_call: |ir|::LoweredInst,
+        src_mid: u32,
+        res_f: u32,
+        o1_v: u32,
+        o1_f: u32,
+        o2_v: u32,
+        o2_f: u32,
+        res_is_lhs: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.embed_equations.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> false,
+            false ->
+                match eq_row_matches_3(program, facts, src_call, src_mid, res_f, o1_v, o1_f, o2_v, o2_f, res_is_lhs, program.embed_equations[idx]) {
+                    true -> true,
+                    false -> scan_eqs(program, facts, src_call, src_mid, res_f, o1_v, o1_f, o2_v, o2_f, res_is_lhs, idx + 1u64, lim)
+                }
+        }
+    }
+}

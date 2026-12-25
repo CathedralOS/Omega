@@ -3727,17 +3727,58 @@ machine retain_align_of_set_disjunction(
     }
 
     machine concrete_type_align(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
         root_ty: u32
     ) -> u64 {
         mutable ty_stack: [u32; 32];
         ty_stack[0] = root_ty;
-        drain_align(typed, program, @mutable ty_stack[..], 1u64, 64u64, 0u64)
+        drain_align(resolved, typed, program, @mutable ty_stack[..], 1u64, 64u64, 0u64)
+    }
+
+    machine subst_generic_field(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner_sym: u32,
+        arg_start: u64,
+        arg_count: u64,
+        field_ty: u32
+    ) -> u32 {
+        let kind: u8 = |tside|::type_kind(@typed.pool, field_ty);
+        transition kind != |tside|::TY_KIND_GENERIC_PARAM {
+            true -> field_ty,
+            false -> {
+                let binder: u64 = (|tside|::type_data_a(@typed.pool, field_ty) as u64) -| 1u64;
+                let scope: u64 = (owner_sym as u64) -| 1u64;
+                transition arg_count == 0u64 || owner_sym == 0u32 || scope >= |rside|::MAX_SYMBOLS || binder >= |rside|::MAX_SYMBOLS || |rside|::symbol_kind_get(
+                        resolved,
+                        binder
+                    ) != |rside|::KIND_GENERIC_PARAM || |rside|::symbol_parent_get(resolved, binder) != owner_sym {
+                    true -> 0u32,
+                    false -> {
+                        let parameters: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, scope);
+                        let first: u64 = parameters.start.arena_index as u64;
+                        let decl_idx: u64 = |rside|::symbol_decl_index_get(resolved, binder) as u64;
+                        let ordinal: u64 = decl_idx -| (first -| 1u64);
+                        let arg_pos: u64 = arg_start +| ordinal;
+                        match first > 0u64 && decl_idx >= first - 1u64 && ordinal < arg_count && arg_pos < (typed.pool.args_count as u64) && arg_pos < typed.pool.args.length {
+                            true -> |tside|::pool_args_get(@typed.pool, arg_pos),
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine push_fields(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
+        owner_sym: u32,
+        arg_start: u64,
+        arg_count: u64,
         ty_stack: @mutable [u32],
         slen: u64,
         idx: u64,
@@ -3747,16 +3788,33 @@ machine retain_align_of_set_disjunction(
         terminates by end - idx {
         transition {
             idx == end -> slen,
-            slen >= ty_stack.length -> 4294967295u64,
+            slen > ty_stack.length -> 4294967295u64,
             _ -> {
-                ty_stack[slen] = program.fields[idx].type_id as u32;
-                push_fields(program, ty_stack, slen + 1u64, idx + 1u64, end)
+                let fld: |ir|::SourceField = program.fields[idx];
+                transition fld.erased {
+                    true -> push_fields(resolved, typed, program, owner_sym, arg_start, arg_count, ty_stack, slen, idx + 1u64, end),
+                    false -> {
+                        let mapped: u32 = subst_generic_field(resolved, typed, owner_sym, arg_start, arg_count, fld.type_id as u32);
+                        transition mapped == 0u32 || slen >= ty_stack.length {
+                            true -> 4294967295u64,
+                            false -> {
+                                ty_stack[slen] = mapped;
+                                push_fields(resolved, typed, program, owner_sym, arg_start, arg_count, ty_stack, slen + 1u64, idx + 1u64, end)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     machine push_cases(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
+        owner_sym: u32,
+        arg_start: u64,
+        arg_count: u64,
         ty_stack: @mutable [u32],
         slen: u64,
         idx: u64,
@@ -3774,10 +3832,10 @@ machine retain_align_of_set_disjunction(
                 transition fstart <= fend && fend <= program.fields.length {
                     false -> 4294967295u64,
                     true -> {
-                        let next_len: u64 = push_fields(program, ty_stack, slen, fstart, fend);
+                        let next_len: u64 = push_fields(resolved, typed, program, owner_sym, arg_start, arg_count, ty_stack, slen, fstart, fend);
                         transition next_len <= ty_stack.length {
                             false -> 4294967295u64,
-                            true -> push_cases(program, ty_stack, next_len, idx + 1u64, end)
+                            true -> push_cases(resolved, typed, program, owner_sym, arg_start, arg_count, ty_stack, next_len, idx + 1u64, end)
                         }
                     }
                 }
@@ -3786,6 +3844,7 @@ machine retain_align_of_set_disjunction(
     }
 
     machine drain_align(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
         ty_stack: @mutable [u32],
@@ -3810,7 +3869,7 @@ machine retain_align_of_set_disjunction(
                                     true -> prim.bytes,
                                     false -> max_align
                                 };
-                                drain_align(typed, program, ty_stack, base_len, fuel - 1u64, next_a)
+                                drain_align(resolved, typed, program, ty_stack, base_len, fuel - 1u64, next_a)
                             },
                             false -> {
                                 let kind: u8 = |tside|::type_kind(@typed.pool, ty);
@@ -3818,22 +3877,30 @@ machine retain_align_of_set_disjunction(
                                 transition {
                                     kind == |tside|::TY_KIND_ARRAY && base_len < ty_stack.length -> {
                                         ty_stack[base_len] = |tside|::type_data_a(@typed.pool, ty);
-                                        drain_align(typed, program, ty_stack, base_len + 1u64, fuel - 1u64, max_align)
+                                        drain_align(resolved, typed, program, ty_stack, base_len + 1u64, fuel - 1u64, max_align)
                                     },
                                     carrier != 0u32 && carrier != ty && base_len < ty_stack.length -> {
                                         ty_stack[base_len] = carrier;
-                                        drain_align(typed, program, ty_stack, base_len + 1u64, fuel - 1u64, max_align)
+                                        drain_align(resolved, typed, program, ty_stack, base_len + 1u64, fuel - 1u64, max_align)
                                     },
-                                    kind == |tside|::TY_KIND_DATA -> {
+                                    kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
                                         let sym: u32 = |tside|::type_data_a(@typed.pool, ty);
+                                        let astart: u64 = match kind == |tside|::TY_KIND_GENERIC_INSTANCE {
+                                            true -> |tside|::type_data_b(@typed.pool, ty) as u64,
+                                            false -> 0u64
+                                        };
+                                        let acount: u64 = match kind == |tside|::TY_KIND_GENERIC_INSTANCE {
+                                            true -> |tside|::type_data_c(@typed.pool, ty) as u64,
+                                            false -> 0u64
+                                        };
                                         let next_a: u64 = match max_align < 1u64 {
                                             true -> 1u64,
                                             false -> max_align
                                         };
-                                        let pushed: u64 = push_record_types(program, sym, ty_stack, base_len);
+                                        let pushed: u64 = push_record_types(resolved, typed, program, sym, astart, acount, ty_stack, base_len);
                                         transition pushed <= ty_stack.length {
                                             false -> 0u64,
-                                            true -> drain_align(typed, program, ty_stack, pushed, fuel - 1u64, next_a)
+                                            true -> drain_align(resolved, typed, program, ty_stack, pushed, fuel - 1u64, next_a)
                                         }
                                     },
                                     _ -> 0u64
@@ -3847,8 +3914,12 @@ machine retain_align_of_set_disjunction(
     }
 
     machine push_record_types(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
         sym: u32,
+        arg_start: u64,
+        arg_count: u64,
         ty_stack: @mutable [u32],
         base_len: u64
     ) -> u64 {
@@ -3858,7 +3929,7 @@ machine retain_align_of_set_disjunction(
                 let fend: u64 = fstart +| (count as u64);
                 match fstart <= fend && fend <= program.fields.length {
                     false -> 4294967295u64,
-                    true -> push_fields(program, ty_stack, base_len, fstart, fend)
+                    true -> push_fields(resolved, typed, program, sym, arg_start, arg_count, ty_stack, base_len, fstart, fend)
                 }
             },
             |ir|::SourceRecord::Cases { first, count } -> {
@@ -3866,7 +3937,7 @@ machine retain_align_of_set_disjunction(
                 let cend: u64 = cstart +| (count as u64);
                 match count >= 2u32 && cstart <= cend && cend <= program.cases.length {
                     false -> 4294967295u64,
-                    true -> push_cases(program, ty_stack, base_len, cstart, cend)
+                    true -> push_cases(resolved, typed, program, sym, arg_start, arg_count, ty_stack, base_len, cstart, cend)
                 }
             },
             _ -> 4294967295u64
@@ -3907,7 +3978,7 @@ machine retain_align_of_set_disjunction(
             true -> {
                 let computed: u64 = match actual_align > 0u64 {
                     true -> actual_align,
-                    false -> concrete_type_align(typed, program, arm_ty)
+                    false -> concrete_type_align(resolved, typed, program, arm_ty)
                 };
                 match computed == 0u64 {
                     true -> AlignSetScan { .. },

@@ -1690,7 +1690,8 @@ public machine admits(
                     positive,
                     positive.limit,
                     true
-                ) || not_equal_by_branch(program, facts, history, verdict, call, guard.carrier, subject, value, branches, negative, negative.limit, false))
+                ) || not_equal_by_branch(program, facts, history, verdict, call, guard.carrier, subject, value, branches, negative, negative.limit, false)
+                    || |eg_ext|::eg_caller_not_equal_holds(program, facts, caller_machine_idx, passed, value))
             },
             _ -> dominates(program, facts, history, verdict, call, guard, branches, positive, positive.limit)
         }
@@ -10928,6 +10929,8 @@ machine linear_relation_extra_holds(
                 positive,
                 negative
             ),
+        right_const == 0u64 && left_b.local != 0u32 && la_arg != 0u32 && lb_arg != 0u32 && r_arg != 0u32 && carrier == |types|::TYPE_U64 ->
+            |eg_ext|::eg_lr_call_ensures_eq_holds(program, facts, la_arg, left_a.field, lb_arg, left_b.field, r_arg, right.field),
         !equal || left_b.local != 0u32 || la_arg == 0u32 || r_arg == 0u32 -> false,
         _ ->
             match right_const == 0u64 {
