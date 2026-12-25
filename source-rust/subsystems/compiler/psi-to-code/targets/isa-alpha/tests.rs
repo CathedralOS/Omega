@@ -659,3 +659,54 @@ fn compact_code_forwards_three_instruction_dead_scratch_alu_sequences() {
         ]
     );
 }
+
+#[test]
+fn compact_code_folds_identities_imm_stride_load_alu_and_halt() {
+    let machine_id = MachineId::new(6).expect("valid machine id");
+    let function = Label::Function(machine_id);
+    let code = vec![
+        Instruction::Label(function),
+        // 1. `Imm(R16, 40); Add(R16, R2); Sub(R16, R2); Add(R16, R2)` -> `Imm(R16, 48)`.
+        Instruction::Imm(Fixed(16), 40),
+        Instruction::Add(Fixed(16), super::STRIDE),
+        Instruction::Sub(Fixed(16), super::STRIDE),
+        Instruction::Add(Fixed(16), super::STRIDE),
+        // 2. Dead-scratch identities: `+0`, `-0`, `*1`, `/1` elided; `*0`, `%1` -> `Imm(dst, 0)`.
+        Instruction::Imm(Fixed(3), 0),
+        Instruction::Add(Fixed(16), Fixed(3)),
+        Instruction::Imm(Fixed(3), 0),
+        Instruction::Sub(Fixed(16), Fixed(3)),
+        Instruction::Imm(Fixed(3), 1),
+        Instruction::Mul(Fixed(16), Fixed(3)),
+        Instruction::Imm(Fixed(3), 1),
+        Instruction::Div(Fixed(16), Fixed(3)),
+        Instruction::Imm(Fixed(3), 0),
+        Instruction::Mul(Fixed(17), Fixed(3)),
+        Instruction::Imm(Fixed(3), 1),
+        Instruction::Mod(Fixed(18), Fixed(3)),
+        // 3. `Load(R3, R16); Add(R3, R17); Mov(R19, R3)` -> `Load(R19, R16); Add(R19, R17)`.
+        Instruction::Load(Fixed(3), Fixed(16)),
+        Instruction::Add(Fixed(3), Fixed(17)),
+        Instruction::Mov(Fixed(19), Fixed(3)),
+        // 4. Pooled `0` folded into `Halt`.
+        Instruction::Imm(Fixed(3), 0),
+        Instruction::Halt(Fixed(3)),
+    ];
+
+    let (startup, compacted) = Tape::compact_code(code);
+    // `0` appears 3 times (`Mul` -> `Imm(17, 0)`, `Mod` -> `Imm(18, 0)`, `Imm(3, 0); Halt(3)`),
+    // so it is pooled into `R32` and folded directly into `Halt(R32)`.
+    assert_eq!(startup, vec![Instruction::Imm(Fixed(32), 0)]);
+    assert_eq!(
+        compacted,
+        vec![
+            Instruction::Label(function),
+            Instruction::Imm(Fixed(16), 48),
+            Instruction::Mov(Fixed(17), Fixed(32)),
+            Instruction::Mov(Fixed(18), Fixed(32)),
+            Instruction::Load(Fixed(19), Fixed(16)),
+            Instruction::Add(Fixed(19), Fixed(17)),
+            Instruction::Halt(Fixed(32)),
+        ]
+    );
+}

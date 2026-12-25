@@ -307,8 +307,9 @@ impl Tape {
                 // is dead in the rest of the current basic block. Never fold branches
                 // because the taken path skips `index + 2`.
                 if is_scratch_or_staging(destination)
-                    && is_dead_in_block(destination, &pass1[index + 2..], in_runtime_helper)
                     && let Some(next_instruction) = pass1.get(index + 1).copied()
+                    && (matches!(next_instruction, Instruction::Halt(_))
+                        || is_dead_in_block(destination, &pass1[index + 2..], in_runtime_helper))
                     && let Some(folded_instruction) =
                         fold_constant_operand(next_instruction, destination, const_register)
                 {
@@ -490,8 +491,66 @@ impl Tape {
                 continue;
             }
 
+            // 2b. Constant-offset folding: `Imm(dst, v)` followed by one or more
+            //     `Add/Sub(dst, STRIDE)` folds into a single `Imm(dst, v ± 8k)`.
+            if let Instruction::Imm(imm_dst, mut folded_value) = instruction
+                && imm_dst != super::FRAME
+                && imm_dst != super::STRIDE
+            {
+                let mut next = index + 1;
+                while let Some(candidate) = code.get(next).copied() {
+                    if let Instruction::Add(op_dst, op_src) = candidate
+                        && op_dst == imm_dst
+                        && op_src == super::STRIDE
+                    {
+                        folded_value = folded_value.wrapping_add(super::WORD_BYTES);
+                        next += 1;
+                    } else if let Instruction::Sub(op_dst, op_src) = candidate
+                        && op_dst == imm_dst
+                        && op_src == super::STRIDE
+                    {
+                        folded_value = folded_value.wrapping_sub(super::WORD_BYTES);
+                        next += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if next > index + 1 {
+                    let folded = Instruction::Imm(imm_dst, folded_value);
+                    update_frame_address_cache(folded, &mut last_r3_disp, &mut last_r8_disp);
+                    out.push(folded);
+                    index = next;
+                    continue;
+                }
+            }
+
+            // 2c. Dead-scratch algebraic identity folding:
+            //     `Imm(scratch, 0); Add/Sub(target, scratch)` -> elide both
+            //     `Imm(scratch, 1); Mul/Div(target, scratch)` -> elide both
+            //     `Imm(scratch, 0); Mul(target, scratch)` -> `Imm(target, 0)`
+            //     `Imm(scratch, 1); Mod(target, scratch)` -> `Imm(target, 0)`
+            if let Instruction::Imm(scratch, bits) = instruction
+                && is_scratch_or_staging(scratch)
+                && let Some(next_instruction) = code.get(index + 1).copied()
+                && is_dead_in_block(scratch, &code[index + 2..], in_runtime_helper)
+                && let Some(folded) =
+                    try_fold_dead_scratch_identity(scratch, bits, next_instruction)
+            {
+                if scratch == SCRATCH_REG {
+                    last_r3_disp = None;
+                } else if scratch == ADDRESS_REG {
+                    last_r8_disp = None;
+                }
+                if let Some(emitted) = folded {
+                    update_frame_address_cache(emitted, &mut last_r3_disp, &mut last_r8_disp);
+                    out.push(emitted);
+                }
+                index += 2;
+                continue;
+            }
+
             // 3. Dead-scratch 3-instruction ALU forwarding:
-            //    `Mov/Imm(scratch, lhs); BinOp(scratch, rhs); Mov(target, scratch)` ->
+            //    `Mov/Imm/Load/LoadByte(scratch, lhs); BinOp(scratch, rhs); Mov(target, scratch)` ->
             //    write `target` directly (1 or 2 instructions) when `scratch` is dead at `index + 3`.
             if let (Some(second), Some(third)) =
                 (code.get(index + 1).copied(), code.get(index + 2).copied())
@@ -562,6 +621,69 @@ fn update_helper_region(label: Label, in_runtime_helper: &mut bool) {
             *in_runtime_helper = false;
         }
         Label::Block(_, _) | Label::Local(_, _) => {}
+    }
+}
+
+fn try_fold_dead_scratch_identity(
+    scratch: Register,
+    bits: u64,
+    next: Instruction,
+) -> Option<Option<Instruction>> {
+    match next {
+        Instruction::Add(target, source) | Instruction::Sub(target, source)
+            if source == scratch && target != scratch && bits == 0 =>
+        {
+            Some(None)
+        }
+        Instruction::Mul(target, source) if source == scratch && target != scratch => {
+            if bits == 1 {
+                Some(None)
+            } else if bits == 0 && target != super::FRAME && target != super::STRIDE {
+                Some(Some(Instruction::Imm(target, 0)))
+            } else {
+                None
+            }
+        }
+        Instruction::Div(target, source) if source == scratch && target != scratch && bits == 1 => {
+            Some(None)
+        }
+        Instruction::Mod(target, source)
+            if source == scratch
+                && target != scratch
+                && bits == 1
+                && target != super::FRAME
+                && target != super::STRIDE =>
+        {
+            Some(Some(Instruction::Imm(target, 0)))
+        }
+        Instruction::Label(_)
+        | Instruction::LiteralAddress(_)
+        | Instruction::LiteralBytes { .. }
+        | Instruction::Imm(_, _)
+        | Instruction::Mov(_, _)
+        | Instruction::Add(_, _)
+        | Instruction::Sub(_, _)
+        | Instruction::Mul(_, _)
+        | Instruction::Div(_, _)
+        | Instruction::Mod(_, _)
+        | Instruction::LoadByte(_, _)
+        | Instruction::StoreByte(_, _)
+        | Instruction::Load(_, _)
+        | Instruction::Store(_, _)
+        | Instruction::Jump(_)
+        | Instruction::JumpZero(_, _)
+        | Instruction::JumpLess(_, _, _)
+        | Instruction::JumpEqual(_, _, _)
+        | Instruction::Call(_)
+        | Instruction::Return
+        | Instruction::Read(_)
+        | Instruction::Write(_)
+        | Instruction::Halt(_)
+        | Instruction::Trap
+        | Instruction::EnterFrame
+        | Instruction::LeaveFrame
+        | Instruction::LocalAddress(_)
+        | Instruction::IncomingStackAddress(_) => None,
     }
 }
 
@@ -639,6 +761,22 @@ fn try_forward_dead_scratch_alu(
         {
             Some((
                 Instruction::Imm(target, bits),
+                Some(rebuild(target, op_src)),
+            ))
+        }
+        Instruction::Load(init_dst, address)
+            if init_dst == scratch && op_src != scratch && target != op_src =>
+        {
+            Some((
+                Instruction::Load(target, address),
+                Some(rebuild(target, op_src)),
+            ))
+        }
+        Instruction::LoadByte(init_dst, address)
+            if init_dst == scratch && op_src != scratch && target != op_src =>
+        {
+            Some((
+                Instruction::LoadByte(target, address),
                 Some(rebuild(target, op_src)),
             ))
         }
@@ -868,6 +1006,7 @@ fn fold_constant_operand(
             Some(Instruction::StoreByte(address, const_register))
         }
         Instruction::Write(source) if source == scratch => Some(Instruction::Write(const_register)),
+        Instruction::Halt(source) if source == scratch => Some(Instruction::Halt(const_register)),
         Instruction::Label(_)
         | Instruction::LiteralAddress(_)
         | Instruction::LiteralBytes { .. }
