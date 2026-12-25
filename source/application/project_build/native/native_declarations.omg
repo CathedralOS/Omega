@@ -290,14 +290,17 @@ machine requirement_from_pools<'build_pool>(
         call.span.start >= call.span.end || call.span.end >= written.start || written.start >= written.end || written.end > size -> empty,
         start > build_pool.length || size > build_pool.length - start -> empty,
         _ -> {
-            let path: @[u8] = |imports|::requirement_path(@build_pool[start..start + size], declaration.operand.subject, names);
+            let path: @[u8] = |imports|::text(
+                @build_pool[start..start + size],
+                |imports|::requirement_path(@build_pool[start..start + size], declaration.operand.subject, names)
+            );
             transition {
                 path.length <= 1 -> empty,
                 _ -> {
                     let end: u64 = delimiter(path, 124, 1);
                     transition {
                         end <= 1 || end >= path.length -> empty,
-                        _ -> |imports|::member(path, @path[1..end])
+                        _ -> |imports|::text(path, |imports|::member(path, @path[1..end]))
                     }
                 }
             }
@@ -341,14 +344,14 @@ machine requirement<'pool>(
         call.span.start >= call.span.end || call.span.end >= written.start || written.start >= written.end || written.end > size -> empty,
         start > pool.length || size != pool.length - start -> empty,
         _ -> {
-            let path: @[u8] = |imports|::requirement_path(@pool[start..], declaration.operand.subject, names);
+            let path: @[u8] = |imports|::text(@pool[start..], |imports|::requirement_path(@pool[start..], declaration.operand.subject, names));
             transition {
                 path.length <= 1 -> empty,
                 _ -> {
                     let end: u64 = delimiter(path, 124, 1);
                     transition {
                         end <= 1 || end >= path.length -> empty,
-                        _ -> |imports|::member(path, @path[1..end])
+                        _ -> |imports|::text(path, |imports|::member(path, @path[1..end]))
                     }
                 }
             }

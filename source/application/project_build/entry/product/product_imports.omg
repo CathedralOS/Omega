@@ -59,7 +59,7 @@ public machine select_query(
     transition {
         call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
         operand.provider.name != 0 -> Selection::Refused,
-        _ -> select_operand(source, source_id, generation, items, members, verified_spelling(source, operand.subject, path), output)
+        _ -> select_operand(source, source_id, generation, items, members, text(source, verified_spelling(source, operand.subject, path)), output)
     }
 }
 
@@ -81,29 +81,46 @@ public machine select_requirement(
     transition {
         call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
         operand.provider.name != 0 -> Selection::Refused,
-        _ -> select_operand(source, source_id, generation, items, members, requirement_path(source, operand.subject, names), output)
+        _ -> select_operand(source, source_id, generation, items, members, text(source, requirement_path(source, operand.subject, names)), output)
+    }
+}
+
+machine empty_span(
+) -> |custody|::TextSpan {
+    |custody|::TextSpan { start: 0, len: 0 }
+}
+
+// Resolve against all the participating tables first. A span is relative
+// to the first input, so the final borrow needs only that byte pool.
+public machine text(
+    pool: @[u8],
+    span: |custody|::TextSpan
+) -> @[u8] {
+    transition {
+        span.start > pool.length || span.len > pool.length - span.start -> @pool[..0],
+        _ -> @pool[span.start..span.start + span.len]
     }
 }
 
 // Native and child provider operands address a Product page through the
 // declaration path. The caller retains the application for binding.
-public machine requirement_path<'page>(
-    source: @'page [u8],
+public machine requirement_path(
+    source: @[u8],
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool
-) -> @'page [u8] {
+) -> |custody|::TextSpan {
     let start: u64 = operand.written.start as u64;
     let end: u64 = operand.written.end as u64;
     transition {
         !operand.applied -> spelling(source, operand, names),
-        start >= end || end > source.length -> @source[..0],
+        start >= end || end > source.length -> empty_span(),
         _ -> {
             let path: @[u8] = |executed|::path(names, operand.name);
             let text: @[u8] = @source[start..end];
             transition {
-                path.length == 0 || path.length >= text.length -> @source[..0],
-                !|bytes|::bytes_equal(path, @text[..path.length]) || !arguments(text, path.length) -> @source[..0],
-                _ -> @text[..path.length]
+                path.length == 0 || path.length >= text.length -> empty_span(),
+                !|bytes|::bytes_equal(path, @text[..path.length]) || !arguments(text, path.length) -> empty_span(),
+                _ -> |custody|::TextSpan { start: start, len: path.length }
             }
         }
     }
@@ -122,25 +139,25 @@ public machine requirement_path<'page>(
     }
 }
 
-public machine spelling<'page>(
-    source: @'page [u8],
+public machine spelling(
+    source: @[u8],
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool
-) -> @'page [u8] {
+) -> |custody|::TextSpan {
     verified_spelling(source, operand, |executed|::path(names, operand.name))
 }
 
-machine verified_spelling<'page>(
-    source: @'page [u8],
+machine verified_spelling(
+    source: @[u8],
     operand: |types|::ProductOperand,
     path: @[u8]
-) -> @'page [u8] {
+) -> |custody|::TextSpan {
     let start: u64 = operand.written.start as u64;
     let end: u64 = operand.written.end as u64;
     transition {
-        operand.applied || start >= end || end > source.length -> @source[..0],
-        path.length == 0 || !|bytes|::bytes_equal(path, @source[start..end]) -> @source[..0],
-        _ -> @source[start..end]
+        operand.applied || start >= end || end > source.length -> empty_span(),
+        path.length == 0 || !|bytes|::bytes_equal(path, @source[start..end]) -> empty_span(),
+        _ -> |custody|::TextSpan { start: start, len: end - start }
     }
 }
 
@@ -254,8 +271,8 @@ public machine selected_path(
 // Rejoin the Product page to the issuing import before answering a query.
 // A matching declaration in another file of the same package cannot supply it.
 // The caller also checks both package identities when describing the member.
-public machine query_alias<'pool>(
-    pool: @'pool [u8],
+public machine query_alias(
+    pool: @[u8],
     build: @|custody|::SourceFile,
     page: @|custody|::SourceFile,
     generation: u32,
@@ -263,11 +280,11 @@ public machine query_alias<'pool>(
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperands,
     path: @[u8]
-) -> @'pool [u8] {
+) -> |custody|::TextSpan {
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
     transition {
-        first > pool.length || size > pool.length - first -> @pool[..0],
+        first > pool.length || size > pool.length - first -> empty_span(),
         _ -> {
             let source: @[u8] = @pool[first..first + size];
             mutable selected: |authored|::EntryImports;
@@ -279,30 +296,29 @@ public machine query_alias<'pool>(
 
 // Rejoin an import selected by either a query or an executed registration
 // with the logical filename held in the same package.
-machine local_alias_pools<'pool>(
-    build_pool: @'pool [u8],
+machine local_alias_pools(
+    build_pool: @[u8],
     product_pool: @[u8],
     build: @|custody|::SourceFile,
     page: @|custody|::SourceFile,
     items: @[|imports|::Row],
     selection: Selection,
     selected: @|authored|::EntryImports
-) -> @'pool [u8] {
+) -> |custody|::TextSpan {
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
     transition {
-        first > build_pool.length || size > build_pool.length - first -> @build_pool[..0],
-        build.origin != |custody|::SOURCE_ORIGIN_USER || page.origin != |custody|::SOURCE_ORIGIN_USER -> @build_pool[..0],
-        build.resolution_stratum != |custody|::STRATUM_BASE || page.resolution_stratum != |custody|::STRATUM_BASE -> @build_pool[..0],
-        build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || page.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> @build_pool[..0],
-        !|custody|::text_span_eq(build.package_root, build_pool, page.package_root, product_pool) -> @build_pool[..0],
+        first > build_pool.length || size > build_pool.length - first -> empty_span(),
+        build.origin != |custody|::SOURCE_ORIGIN_USER || page.origin != |custody|::SOURCE_ORIGIN_USER -> empty_span(),
+        build.resolution_stratum != |custody|::STRATUM_BASE || page.resolution_stratum != |custody|::STRATUM_BASE -> empty_span(),
+        build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || page.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> empty_span(),
+        !|custody|::text_span_eq(build.package_root, build_pool, page.package_root, product_pool) -> empty_span(),
         _ -> {
-            let source: @[u8] = @build_pool[first..first + size];
             transition selection {
-                Selection::Refused -> @build_pool[..0],
+                Selection::Refused -> empty_span(),
                 Selection::Local { ordinal } -> {
                     transition {
-                        ordinal >= items.length || selected.local_count != 1 || selected.used > selected.paths.length -> @build_pool[..0],
+                        ordinal >= items.length || selected.local_count != 1 || selected.used > selected.paths.length -> empty_span(),
                         _ -> {
                             let location: |imports|::Route = |imports|::route(items[ordinal]);
                             mutable path: [u8; 4096];
@@ -316,11 +332,14 @@ machine local_alias_pools<'pool>(
                                 @mutable lengths[..]
                             );
                             transition {
-                                logical.status != |custody|::CUSTODY_OK || logical.written == 0 || logical.written > path.length -> @build_pool[..0],
+                                logical.status != |custody|::CUSTODY_OK || logical.written == 0 || logical.written > path.length -> empty_span(),
                                 !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], |custody|::TextSpan { start: 0, len: logical.written }, @path[..]) ->
-                                    @build_pool[..0],
-                                location.alias_start >= location.alias_end || location.alias_end > source.length -> @build_pool[..0],
-                                _ -> @source[location.alias_start..location.alias_end]
+                                    empty_span(),
+                                location.alias_start >= location.alias_end || location.alias_end > size -> empty_span(),
+                                _ -> |custody|::TextSpan {
+                                        start: first + location.alias_start,
+                                        len: location.alias_end - location.alias_start
+                                    }
                             }
                         }
                     }
@@ -361,16 +380,16 @@ machine request(
 }
 
 // The same qualifier must select the file and the member within it.
-public machine member<'text>(
-    path: @'text [u8],
+public machine member(
+    path: @[u8],
     alias: @[u8]
-) -> @'text [u8] {
+) -> |custody|::TextSpan {
     let count: u64 = alias.length;
     transition {
-        count == 0 || path.length <= 4 || count >= path.length - 4 -> @path[..0],
-        path[0] != 124 || path[count + 1] != 124 || path[count + 2] != 58 || path[count + 3] != 58 -> @path[..0],
-        !|bytes|::bytes_equal(@path[1..count + 1], alias) -> @path[..0],
-        _ -> @path[count + 4..]
+        count == 0 || path.length <= 4 || count >= path.length - 4 -> empty_span(),
+        path[0] != 124 || path[count + 1] != 124 || path[count + 2] != 58 || path[count + 3] != 58 -> empty_span(),
+        !|bytes|::bytes_equal(@path[1..count + 1], alias) -> empty_span(),
+        _ -> |custody|::TextSpan { start: count + 4, len: path.length - (count + 4) }
     }
 }
 
@@ -390,7 +409,7 @@ machine find(
             let end: u64 = route.alias_end;
             transition {
                 start >= end || end > source.length -> items.length,
-                member(path, @source[start..end]).length > 0 -> index,
+                member(path, @source[start..end]).len > 0 -> index,
                 _ -> find(source, items, path, index + 1)
             }
         }

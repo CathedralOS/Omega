@@ -98,15 +98,18 @@ machine prepare_in_scope(
     transition select(publication, entry, sites, waiting) {
         Selection::Refused -> 0,
         Selection::Selected { serial, query } -> {
-            let alias: @[u8] = |deferred|::query_alias(
+            let alias: @[u8] = |deferred|::text(
                 source_pool,
-                build,
-                member,
-                generation,
-                items,
-                members,
-                |retained_inputs|::operands(query.operand),
-                |facts|::path(@publication.service_names, query.operand.subject.name)
+                |deferred|::query_alias(
+                    source_pool,
+                    build,
+                    member,
+                    generation,
+                    items,
+                    members,
+                    |retained_inputs|::operands(query.operand),
+                    |facts|::path(@publication.service_names, query.operand.subject.name)
+                )
             );
             transition {
                 alias.length == 0 -> 0,

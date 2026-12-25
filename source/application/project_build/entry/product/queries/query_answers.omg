@@ -361,7 +361,7 @@ public machine selected_in_scope(
     module_scope: u32
 ) -> u32 {
     let path: @[u8] = |facts|::path(names, query.operand.subject.name);
-    let local: @[u8] = |imports|::member(path, alias);
+    let local: @[u8] = |imports|::text(path, |imports|::member(path, alias));
     let kind: u8 = match query.operation {
         |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |symbols|::KIND_PARAMETER,
         |ops|::BUILD_OP_FIELD_DESCRIPTION -> |symbols|::KIND_FIELD,

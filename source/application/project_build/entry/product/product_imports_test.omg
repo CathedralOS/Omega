@@ -181,7 +181,10 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     page.source_id.index = 4;
     page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     check(|bytes|::bytes_equal(
-        |product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)),
+        |product|::text(
+            pool,
+            |product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name))
+        ),
         "app"
     ));
     mutable files: [|custody|::SourceFile; 2] = [page, page];
@@ -198,17 +201,17 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     files[0].path.start = 0;
     check(|providers|::select(pool, @build, @items[..], @members[..], operand, @names, pool, @files[..]) in |providers|::Page::Refused);
     page.path.start = 15;
-    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).length == 0);
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).len == 0);
     page.path.start = 30;
     page.package_root.start = 30;
-    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).length == 0);
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).len == 0);
     page.package_root.start = 0;
     page.path.start = 0;
     page.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).length == 0);
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).len == 0);
     page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     build.source.start = 46;
-    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).length == 0);
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name)).len == 0);
     check(|product|::select_query(source, 1, 1, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
     check(|product|::select_query(source, 0, 2, @items[..], @members[..], operand, |query_paths|::path(@names, operand.subject.name), @mutable output) in |product|::Selection::Refused);
@@ -217,23 +220,23 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     mutable subject: |types|::ProductOperand = operand.subject;
     subject.name = |symbols|::intern_name(@mutable names, "|app|::Acquire");
     subject.written = |rel|::SyntaxSpan { start: 63, end: 102 };
-    let head: @[u8] = |product|::requirement_path(provider_source, subject, @names);
+    let head: @[u8] = |product|::text(provider_source, |product|::requirement_path(provider_source, subject, @names));
     check(|bytes|::bytes_equal(head, "|app|::Acquire"));
-    check(|product|::spelling(provider_source, subject, @names).length == 0);
+    check(|product|::spelling(provider_source, subject, @names).len == 0);
     check(|product|::request_operand(provider_source, 0, 1, @items[..], @members[..], head, true, @mutable output));
     check(output.count == 1 && output.edges[0].ordinal == 1);
-    check(|bytes|::bytes_equal(|product|::member(head, "app"), "Acquire"));
+    check(|bytes|::bytes_equal(|product|::text(head, |product|::member(head, "app")), "Acquire"));
     subject.written.end = 101;
-    check(|product|::requirement_path(provider_source, subject, @names).length == 0);
+    check(|product|::requirement_path(provider_source, subject, @names).len == 0);
     let applied: @[u8] = "use old.omg; use src/main.omg as app; Build::bind_native::<|app|::Ops::run < |app|::Work::call >>(builder, target, locator);";
     mutable binding: |types|::ProductOperands = operand;
     binding.subject.name = |symbols|::intern_name(@mutable names, "|app|::Ops::run");
     binding.source_span = span(38, 56);
     binding.subject.written = |rel|::SyntaxSpan { start: 59, end: 96 };
-    let path: @[u8] = |product|::requirement_path(applied, binding.subject, @names);
-    check(|bytes|::bytes_equal(|product|::member(path, "app"), "Ops::run"));
+    let path: @[u8] = |product|::text(applied, |product|::requirement_path(applied, binding.subject, @names));
+    check(|bytes|::bytes_equal(|product|::text(path, |product|::member(path, "app")), "Ops::run"));
     binding.subject.applied = false;
-    check(|product|::requirement_path(applied, binding.subject, @names).length == 0);
+    check(|product|::requirement_path(applied, binding.subject, @names).len == 0);
     binding.subject.applied = true;
     let target: |product|::Selection = |product|::select_requirement(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output);
     check(
@@ -357,4 +360,15 @@ public machine test_service_import_belongs_to_the_returning_build()
             _ -> false
         }
     );
+}
+
+public machine test_product_path_ranges_reject_overflow_and_truncation()
+    satisfies ProductImportTests::run
+    crashes? Trap {
+    let span: |custody|::TextSpan = |product|::member("|app|::member", "app");
+    check(span.start == 7 && span.len == 6);
+    check(|bytes|::bytes_equal(|product|::text("|app|::member", span), "member"));
+    check(|product|::text("|app|::mem", span).length == 0);
+    check(|product|::text("abc", |custody|::TextSpan { start: 18446744073709551615u64, len: 1 }).length == 0);
+    check(|product|::text("abc", |custody|::TextSpan { start: 1, len: 18446744073709551615u64 }).length == 0);
 }

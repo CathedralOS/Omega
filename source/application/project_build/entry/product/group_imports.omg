@@ -152,8 +152,8 @@ machine append(
             let call: |syntax|::SyntaxSourceSpan = row.request.source_span;
             let subject: |types|::ProductOperand = row.request.subject;
             let fixture: |types|::ProductOperand = row.request.provider;
-            let requirement: @[u8] = |deferred|::spelling(source, subject, @session.groups.names);
-            let adapter: @[u8] = |deferred|::spelling(source, fixture, @session.groups.names);
+            let requirement: @[u8] = |deferred|::text(source, |deferred|::spelling(source, subject, @session.groups.names));
+            let adapter: @[u8] = |deferred|::text(source, |deferred|::spelling(source, fixture, @session.groups.names));
             transition {
                 file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start -> false,
                 !|deferred|::owns_call(resolved, scope, source, author) || call.span.start >= call.span.end || call.span.end >= subject.written.start -> false,

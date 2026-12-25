@@ -94,26 +94,27 @@ public machine name(
 // File zero belongs to the stage that returned the Application. A later
 // stage must still match a reserved entry in the original frozen package.
 // An ordinary imported file cannot stand in for a successor.
-public machine author<'source>(
-    inputs: @'source |build|::Workspace,
-    inputs_pool: @'source [u8],
-    inputs_successor_pool: @'source [u8],
+public machine author(
+    inputs: @|build|::Workspace,
+    inputs_pool: @[u8],
+    inputs_successor_pool: @[u8],
     root: @[u8]
-) -> @'source [u8] {
+) -> |custody|::TextSpan {
     let file: |custody|::SourceFile = inputs.files[0];
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let path: |custody|::TextSpan = file.path;
     transition {
-        inputs.prepared.file_count == 0 || length == 0 || length > inputs_pool.length || length > used || used > inputs_pool.length -> "",
-        file.source.start != 0 || file.source.len != length || file.source_id.index != 0 -> "",
-        path.len == 0 || path.start < length || path.start > used || path.len > used - path.start -> "",
+        inputs.prepared.file_count == 0 || length == 0 || length > inputs_pool.length || length > used || used > inputs_pool.length ->
+            |custody|::TextSpan { start: 0, len: 0 },
+        file.source.start != 0 || file.source.len != length || file.source_id.index != 0 -> |custody|::TextSpan { start: 0, len: 0 },
+        path.len == 0 || path.start < length || path.start > used || path.len > used - path.start -> |custody|::TextSpan { start: 0, len: 0 },
         _ -> {
             let name: @[u8] = @inputs_pool[path.start..path.start + path.len];
             transition {
-                |targets|::bytes_eq(name, root) -> name,
-                reserved_author(@inputs.successors, inputs_successor_pool, name, @inputs_pool[..length]) -> name,
-                _ -> ""
+                |targets|::bytes_eq(name, root) -> path,
+                reserved_author(@inputs.successors, inputs_successor_pool, name, @inputs_pool[..length]) -> path,
+                _ -> |custody|::TextSpan { start: 0, len: 0 }
             }
         }
     }

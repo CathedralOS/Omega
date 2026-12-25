@@ -67,9 +67,10 @@ public machine select(
                 members,
                 @mutable request
             );
-            let alias: @[u8] = |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, @request);
+            let alias: @[u8] = |deferred|::text(build_pool, |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, @request));
             let operand: |typing|::ProductOperand = session.native.rows[index].declaration.operand.subject;
-            let path: @[u8] = |deferred|::member(|executed|::path(@session.native.names, operand.name), alias);
+            let qualified: @[u8] = |executed|::path(@session.native.names, operand.name);
+            let path: @[u8] = |deferred|::text(qualified, |deferred|::member(qualified, alias));
             let symbol: u32 = |lookup|::candidate(product, path, |symbols|::KIND_STATE, product.symbol_count as u64, 0);
             let owner: u32 = roots[root];
             let source: @[u8] = @product_pool[start..start + size];

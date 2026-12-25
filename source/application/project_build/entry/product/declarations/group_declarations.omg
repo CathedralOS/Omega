@@ -253,7 +253,7 @@ machine select_imported(
         start > product_pool.length || size > product_pool.length - start || root >= roots.length -> Selection::Refused,
         _ -> {
             let role: |groups|::Role = role_of(declaration);
-            let alias: @[u8] = |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, request);
+            let alias: @[u8] = |deferred|::text(build_pool, |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, request));
             let operand: |typing|::ProductOperand = match role {
                 |groups|::Role::Requirement -> session.groups.rows[index].request.subject,
                 |groups|::Role::Fixture -> session.groups.rows[index].request.provider
@@ -262,12 +262,12 @@ machine select_imported(
             let path: @[u8] = match role in |groups|::Role::Fixture && bare_fixture(written) {
                 true -> {
                     let subject: @[u8] = |executed|::path(@session.groups.names, session.groups.rows[index].request.subject.name);
-                    match |deferred|::member(subject, alias).length != 0 {
+                    match |deferred|::member(subject, alias).len != 0 {
                         true -> written,
                         false -> @written[..0]
                     }
                 },
-                false -> |deferred|::member(written, alias)
+                false -> |deferred|::text(written, |deferred|::member(written, alias))
             };
             let kind: u8 = match role {
                 |groups|::Role::Requirement -> |symbols|::KIND_STATE,
