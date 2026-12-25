@@ -496,6 +496,21 @@ pub(super) fn schedule(
     let Some(outgoing) = exits(function, visits) else {
         return false;
     };
+    // Stage 07 assigns every edge-transfer argument and its target block
+    // parameter to one `SameHomeComponent` and refuses if any two members
+    // interfere (`UnsupportedEdgeTransfer`). Treat definitions of edge-transfer
+    // arguments as window barriers so scheduling never moves an argument
+    // definition ahead of a use of its target parameter (or vice versa).
+    let mut edge_transfer_args = Registers::default();
+    for block in &function.blocks {
+        for edge in terminator_successors(&block.terminator) {
+            successor_registers(edge, |role, value| {
+                if matches!(role, EdgeRegister::Argument | EdgeRegister::Case) {
+                    edge_transfer_args.insert(value);
+                }
+            });
+        }
+    }
     let width = if capacity.machine.is_some() {
         WIDTH
     } else {
@@ -513,7 +528,13 @@ pub(super) fn schedule(
         let mut end = rows.len();
         while end > 0 && *candidates > 0 {
             let mut start = end;
-            while start > 0 && end - start < width && movable(&rows[start - 1]) {
+            while start > 0
+                && end - start < width
+                && movable(&rows[start - 1])
+                && !rows[start - 1]
+                    .vreg_defs()
+                    .any(|value| edge_transfer_args.contains(value))
+            {
                 start -= 1;
             }
             if start == end {
