@@ -23,6 +23,41 @@ public data PublishProvidersResult [copy] {
     toolchain_source_lookups: u64;
 }
 
+machine check_provider_owner(
+    has_provider_owner: bool8,
+    has_typed_source: bool8,
+    has_toolchain_sources: bool8,
+    toolchain_loaded: @mutable bool8,
+    toolchain_lookups: @mutable u64
+) -> u64 {
+    match has_provider_owner {
+        false -> 0u64,
+        true ->
+            match !has_typed_source {
+                true -> 3u64,
+                false ->
+                    match $toolchain_loaded {
+                        true -> 0u64,
+                        false -> {
+                            match $toolchain_lookups < 1000u64 {
+                                true -> {
+                                    $toolchain_lookups = $toolchain_lookups + 1u64;
+                                },
+                                false -> {}
+                            };
+                            match !has_toolchain_sources {
+                                true -> 3u64,
+                                false -> {
+                                    $toolchain_loaded = true;
+                                    0u64
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 machine publish_rows_loop(
     rows: @[ExternalProviderSpec],
     row_count: u64,
@@ -42,38 +77,13 @@ machine publish_rows_loop(
             match (!row.has_required_row) || (!row.has_boundary_header) || (!row.has_checked_declaration) {
                 true -> 2u64,
                 false -> {
-                    mutable owner_err: u64 = 0u64;
-                    match row.has_provider_owner {
-                        true -> {
-                            match !has_typed_source {
-                                true -> {
-                                    owner_err = 3u64;
-                                },
-                                false -> {
-                                    match !$toolchain_loaded {
-                                        true -> {
-                                            match $toolchain_lookups < 1000u64 {
-                                                true -> {
-                                                    $toolchain_lookups = $toolchain_lookups + 1u64;
-                                                },
-                                                false -> {}
-                                            };
-                                            match !has_toolchain_sources {
-                                                true -> {
-                                                    owner_err = 3u64;
-                                                },
-                                                false -> {
-                                                    $toolchain_loaded = true;
-                                                }
-                                            };
-                                        },
-                                        false -> {}
-                                    };
-                                }
-                            };
-                        },
-                        false -> {}
-                    };
+                    let owner_err: u64 = check_provider_owner(
+                        row.has_provider_owner,
+                        has_typed_source,
+                        has_toolchain_sources,
+                        toolchain_loaded,
+                        toolchain_lookups
+                    );
                     match owner_err != 0u64 {
                         true -> owner_err,
                         false -> {
