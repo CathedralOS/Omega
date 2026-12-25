@@ -253,7 +253,6 @@
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/target_lowering_pipeline_orchestration.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/algebra_values.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/flow_dominance.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/known_bits_and_entry_ranges.omg
 112 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/shared_literal_group.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/shift_catalog_and_call_literal.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/visibility.omg

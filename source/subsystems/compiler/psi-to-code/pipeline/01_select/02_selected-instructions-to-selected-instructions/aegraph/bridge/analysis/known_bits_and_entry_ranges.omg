@@ -347,158 +347,107 @@ public machine known_bits_transfer(
     canonical_class: @[u32]
 ) -> KnownBits {
     let op: u8 = node.op_kind;
-    match op == KB_OP_CONST {
-        true -> known_bits_constant(node.const_value),
-        false ->
-            match op == KB_OP_ADD {
-                true -> known_bits_add(lookup_class_bits(node.child0, facts, canonical_class), lookup_class_bits(node.child1, facts, canonical_class)),
-                false ->
-                    match op == KB_OP_ADD_IMM {
-                        true ->
-                            known_bits_add(lookup_class_bits(node.child0, facts, canonical_class), known_bits_constant(sign_extend_i32_to_u64(node.imm_u32))),
-                        false ->
-                            match op == KB_OP_AND {
-                                true -> {
-                                    let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
-                                    let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
-                                    KnownBits {
-                                        known_zeros: left.known_zeros | right.known_zeros,
-                                        known_ones: left.known_ones & right.known_ones
-                                    }
-                                },
-                                false ->
-                                    match op == KB_OP_OR {
-                                        true -> {
-                                            let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
-                                            let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
-                                            KnownBits {
-                                                known_zeros: left.known_zeros & right.known_zeros,
-                                                known_ones: left.known_ones | right.known_ones
-                                            }
-                                        },
-                                        false ->
-                                            match op == KB_OP_XOR {
-                                                true -> {
-                                                    let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
-                                                    let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
-                                                    KnownBits {
-                                                        known_zeros: (left.known_zeros & right.known_zeros) | (left.known_ones & right.known_ones),
-                                                        known_ones: (left.known_ones & right.known_zeros) | (left.known_zeros & right.known_ones)
-                                                    }
-                                                },
-                                                false ->
-                                                    match op == KB_OP_NOT {
-                                                        true -> {
-                                                            let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
-                                                            KnownBits {
-                                                                known_zeros: source.known_ones,
-                                                                known_ones: source.known_zeros
-                                                            }
-                                                        },
-                                                        false ->
-                                                            match op == KB_OP_SHL_IMM {
-                                                                true ->
-                                                                    match node.shift_amount < 64u8 {
-                                                                        true -> {
-                                                                            let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
-                                                                            let shift: u64 = node.shift_amount as u64;
-                                                                            KnownBits {
-                                                                                known_zeros: bit_not_u64(bit_not_u64(source.known_zeros) <<% shift),
-                                                                                known_ones: source.known_ones <<% shift
-                                                                            }
-                                                                        },
-                                                                        false -> known_bits_unknown()
-                                                                    },
-                                                                false ->
-                                                                    match op == KB_OP_SHR_U_IMM {
-                                                                        true ->
-                                                                            match node.shift_amount < 64u8 {
-                                                                                true -> {
-                                                                                    let source: KnownBits = lookup_class_bits(
-                                                                                        node.child0,
-                                                                                        facts,
-                                                                                        canonical_class
-                                                                                    );
-                                                                                    let shift: u64 = node.shift_amount as u64;
-                                                                                    KnownBits {
-                                                                                        known_zeros: bit_not_u64(bit_not_u64(source.known_zeros) >> shift),
-                                                                                        known_ones: source.known_ones >> shift
-                                                                                    }
-                                                                                },
-                                                                                false -> known_bits_unknown()
-                                                                            },
-                                                                        false ->
-                                                                            match op == KB_OP_SHR_S_IMM {
-                                                                                true ->
-                                                                                    match node.shift_amount < 64u8 {
-                                                                                        true -> {
-                                                                                            let source: KnownBits = lookup_class_bits(
-                                                                                                node.child0,
-                                                                                                facts,
-                                                                                                canonical_class
-                                                                                            );
-                                                                                            let shift: u64 = node.shift_amount as u64;
-                                                                                            KnownBits {
-                                                                                                known_zeros: arithmetic_shr_u64(source.known_zeros, shift),
-                                                                                                known_ones: arithmetic_shr_u64(source.known_ones, shift)
-                                                                                            }
-                                                                                        },
-                                                                                        false -> known_bits_unknown()
-                                                                                    },
-                                                                                false ->
-                                                                                    match op == KB_OP_EXTRACT_BITS {
-                                                                                        true -> {
-                                                                                            let shift: u64 = node.shift_amount as u64;
-                                                                                            let width: u64 = node.bit_width as u64;
-                                                                                            match shift >= 1u64 && shift < 64u64 && width >= 1u64
-                                                                                                    && width <= 64u64 && shift + width <= 64u64 {
-                                                                                                true -> {
-                                                                                                    let source: KnownBits = lookup_class_bits(
-                                                                                                        node.child0,
-                                                                                                        facts,
-                                                                                                        canonical_class
-                                                                                                    );
-                                                                                                    let mask: u64 = ALL_ONES_U64 >>(64u64 - width);
-                                                                                                    KnownBits {
-                                                                                                        known_zeros: (source.known_zeros >> shift) | bit_not_u64(mask),
-                                                                                                        known_ones: (source.known_ones >> shift) & mask
-                                                                                                    }
-                                                                                                },
-                                                                                                false -> known_bits_unknown()
-                                                                                            }
-                                                                                        },
-                                                                                        false ->
-                                                                                            match valid_projection_width(op, node.bit_width) {
-                                                                                                true -> {
-                                                                                                    let width: u64 = node.bit_width as u64;
-                                                                                                    match width >= 1u64 && width <= 64u64 {
-                                                                                                        true -> {
-                                                                                                            let source: KnownBits = lookup_class_bits(
-                                                                                                                node.child0,
-                                                                                                                facts,
-                                                                                                                canonical_class
-                                                                                                            );
-                                                                                                            let mask: u64 = ALL_ONES_U64 >>(64u64 - width);
-                                                                                                            KnownBits {
-                                                                                                                known_zeros: source.known_zeros | bit_not_u64(mask),
-                                                                                                                known_ones: source.known_ones & mask
-                                                                                                            }
-                                                                                                        },
-                                                                                                        false -> known_bits_unknown()
-                                                                                                    }
-                                                                                                },
-                                                                                                false -> known_bits_unknown()
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+    match {
+        op == KB_OP_CONST -> known_bits_constant(node.const_value),
+        op == KB_OP_ADD -> known_bits_add(lookup_class_bits(node.child0, facts, canonical_class), lookup_class_bits(node.child1, facts, canonical_class)),
+        op == KB_OP_ADD_IMM -> known_bits_add(lookup_class_bits(node.child0, facts, canonical_class), known_bits_constant(sign_extend_i32_to_u64(node.imm_u32))),
+        op == KB_OP_AND -> {
+            let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
+            let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
+            KnownBits {
+                known_zeros: left.known_zeros | right.known_zeros,
+                known_ones: left.known_ones & right.known_ones
             }
+        },
+        op == KB_OP_OR -> {
+            let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
+            let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
+            KnownBits {
+                known_zeros: left.known_zeros & right.known_zeros,
+                known_ones: left.known_ones | right.known_ones
+            }
+        },
+        op == KB_OP_XOR -> {
+            let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
+            let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
+            KnownBits {
+                known_zeros: (left.known_zeros & right.known_zeros) | (left.known_ones & right.known_ones),
+                known_ones: (left.known_ones & right.known_zeros) | (left.known_zeros & right.known_ones)
+            }
+        },
+        op == KB_OP_NOT -> {
+            let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
+            KnownBits {
+                known_zeros: source.known_ones,
+                known_ones: source.known_zeros
+            }
+        },
+        op == KB_OP_SHL_IMM ->
+            match node.shift_amount < 64u8 {
+                true -> {
+                    let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
+                    let shift: u64 = node.shift_amount as u64;
+                    KnownBits {
+                        known_zeros: bit_not_u64(bit_not_u64(source.known_zeros) <<% shift),
+                        known_ones: source.known_ones <<% shift
+                    }
+                },
+                false -> known_bits_unknown()
+            },
+        op == KB_OP_SHR_U_IMM ->
+            match node.shift_amount < 64u8 {
+                true -> {
+                    let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
+                    let shift: u64 = node.shift_amount as u64;
+                    KnownBits {
+                        known_zeros: bit_not_u64(bit_not_u64(source.known_zeros) >> shift),
+                        known_ones: source.known_ones >> shift
+                    }
+                },
+                false -> known_bits_unknown()
+            },
+        op == KB_OP_SHR_S_IMM ->
+            match node.shift_amount < 64u8 {
+                true -> {
+                    let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
+                    let shift: u64 = node.shift_amount as u64;
+                    KnownBits {
+                        known_zeros: arithmetic_shr_u64(source.known_zeros, shift),
+                        known_ones: arithmetic_shr_u64(source.known_ones, shift)
+                    }
+                },
+                false -> known_bits_unknown()
+            },
+        op == KB_OP_EXTRACT_BITS -> {
+            let shift: u64 = node.shift_amount as u64;
+            let width: u64 = node.bit_width as u64;
+            match shift >= 1u64 && shift < 64u64 && width >= 1u64 && width <= 64u64 && shift + width <= 64u64 {
+                true -> {
+                    let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
+                    let mask: u64 = ALL_ONES_U64 >>(64u64 - width);
+                    KnownBits {
+                        known_zeros: (source.known_zeros >> shift) | bit_not_u64(mask),
+                        known_ones: (source.known_ones >> shift) & mask
+                    }
+                },
+                false -> known_bits_unknown()
+            }
+        },
+        valid_projection_width(op, node.bit_width) -> {
+            let width: u64 = node.bit_width as u64;
+            match width >= 1u64 && width <= 64u64 {
+                true -> {
+                    let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
+                    let mask: u64 = ALL_ONES_U64 >>(64u64 - width);
+                    KnownBits {
+                        known_zeros: source.known_zeros | bit_not_u64(mask),
+                        known_ones: source.known_ones & mask
+                    }
+                },
+                false -> known_bits_unknown()
+            }
+        },
+        _ -> known_bits_unknown()
     }
 }
 
@@ -984,33 +933,15 @@ machine instruction_matches_integer_extension(
     instruction: EntryInstruction
 ) -> bool8 {
     let kind: u8 = instruction.kind;
-    match kind == ENTRY_INST_SIGN_EXTEND_I8 {
-        true -> integer_signed && integer_bits == 8u16,
-        false ->
-            match kind == ENTRY_INST_SIGN_EXTEND_I16 {
-                true -> integer_signed && integer_bits == 16u16,
-                false ->
-                    match kind == ENTRY_INST_SIGN_EXTEND_I32 {
-                        true -> integer_signed && integer_bits == 32u16,
-                        false ->
-                            match kind == ENTRY_INST_ZERO_EXTEND_U8 {
-                                true -> !integer_signed && integer_bits == 8u16,
-                                false ->
-                                    match kind == ENTRY_INST_ZERO_EXTEND_U16 {
-                                        true -> !integer_signed && integer_bits == 16u16,
-                                        false ->
-                                            match kind == ENTRY_INST_ZERO_EXTEND_U32 {
-                                                true -> !integer_signed && integer_bits == 32u16,
-                                                false ->
-                                                    match kind == ENTRY_INST_EXTEND_INTEGER_WORD {
-                                                        true -> instruction.ext_signed == integer_signed && (instruction.ext_bits as u16) == integer_bits,
-                                                        false -> false
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        kind == ENTRY_INST_SIGN_EXTEND_I8 -> integer_signed && integer_bits == 8u16,
+        kind == ENTRY_INST_SIGN_EXTEND_I16 -> integer_signed && integer_bits == 16u16,
+        kind == ENTRY_INST_SIGN_EXTEND_I32 -> integer_signed && integer_bits == 32u16,
+        kind == ENTRY_INST_ZERO_EXTEND_U8 -> !integer_signed && integer_bits == 8u16,
+        kind == ENTRY_INST_ZERO_EXTEND_U16 -> !integer_signed && integer_bits == 16u16,
+        kind == ENTRY_INST_ZERO_EXTEND_U32 -> !integer_signed && integer_bits == 32u16,
+        kind == ENTRY_INST_EXTEND_INTEGER_WORD -> instruction.ext_signed == integer_signed && (instruction.ext_bits as u16) == integer_bits,
+        _ -> false
     }
 }
 
