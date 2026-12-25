@@ -2195,7 +2195,7 @@ pub fn attach_native_services(
                         .text(inbound_boundary.identity)
                         .filter(|text| !text.is_empty())
                         .ok_or("native callback lost its requirement identity")?
-                        .to_owned();
+                        .into();
                     let body = module
                         .machine(callback.body_machine)
                         .and_then(|row| row.declaration.as_ref())
@@ -2211,7 +2211,7 @@ pub fn attach_native_services(
                         registrar: operation.id,
                         static_machine_ordinal: callback.static_machine_ordinal,
                         requirement,
-                        calling_owner_application: callback.inbound_owner_name.as_ref().to_owned(),
+                        calling_owner_application: Arc::clone(&callback.inbound_owner_name),
                         boundary: Some(callback.inbound_boundary),
                         published_contract: inbound_callable.source.contract,
                         entry_admitted: true,

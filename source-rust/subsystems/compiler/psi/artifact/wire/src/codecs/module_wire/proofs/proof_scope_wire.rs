@@ -326,7 +326,7 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
             1 => ProofScopeDeclaration::Nominal(Index::read(reader)?),
             2 => ProofScopeDeclaration::Callable(MachineDeclaration::read(reader)?),
             3 => {
-                ProofScopeDeclaration::Unavailable(reader.string("unavailable proof declaration")?)
+                ProofScopeDeclaration::Unavailable(reader.arc_str("unavailable proof declaration")?)
             }
             4 => ProofScopeDeclaration::Operator(decode_requirement(reader)?),
             tag => return Err(CodecError::InvalidTag("ProofScopeDeclaration", tag)),

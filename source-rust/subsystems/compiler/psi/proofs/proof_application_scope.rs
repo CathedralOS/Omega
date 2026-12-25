@@ -14,7 +14,7 @@ pub enum ProofScopeDeclaration {
     Nominal(TerminalIdentityIndex),
     Callable(CheckedMachineDeclaration),
     Operator(crate::BoundaryOperatorRequirement),
-    Unavailable(String),
+    Unavailable(std::sync::Arc<str>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -30,14 +30,17 @@ pub enum ProofCallableAssociation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProofCallableHeader {
     pub declaration: ProofDeclarationId,
-    pub callable: Result<TerminalIdentityIndex, String>,
+    pub callable: Result<TerminalIdentityIndex, std::sync::Arc<str>>,
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub product_eligible: bool,
     pub supplies_checked_body: bool,
     pub type_parameter_count: usize,
-    pub compiler_evaluation:
-        Result<semantic_vocabulary::compiler_evaluation::CompilerEvaluationDeclaration, String>,
-    pub synchronous_invocations: Result<Vec<DeclaredSynchronousBoundaryTarget>, String>,
+    pub compiler_evaluation: Result<
+        semantic_vocabulary::compiler_evaluation::CompilerEvaluationDeclaration,
+        std::sync::Arc<str>,
+    >,
+    pub synchronous_invocations:
+        Result<Vec<DeclaredSynchronousBoundaryTarget>, std::sync::Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

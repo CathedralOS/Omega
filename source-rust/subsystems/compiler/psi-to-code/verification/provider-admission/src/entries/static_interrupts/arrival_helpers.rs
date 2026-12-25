@@ -941,7 +941,7 @@ pub(super) fn acknowledgement_entry(
     for callback in &registration.callbacks {
         let mut binders = telescope.binders.iter().filter(|binder| {
             binder.static_machine_ordinal == callback.static_machine_ordinal
-                && *binder.requirement_identity == callback.requirement
+                && *binder.requirement_identity == *callback.requirement
         });
         let (Some(binder), None) = (binders.next(), binders.next()) else {
             return Err("installed callback has no unique nominal registrar binder".into());

@@ -137,7 +137,7 @@ pub fn declaration(
     header(scope, declaration)?
         .compiler_evaluation
         .as_ref()
-        .map_err(Clone::clone)
+        .map_err(ToString::to_string)
 }
 
 // Build checks source selection after its own provider admission.

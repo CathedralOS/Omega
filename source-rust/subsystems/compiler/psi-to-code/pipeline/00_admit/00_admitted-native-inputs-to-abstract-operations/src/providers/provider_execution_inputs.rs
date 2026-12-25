@@ -295,7 +295,7 @@ pub(crate) fn plan_inputs_and_review(
             {
                 provider_schemas.push((*decl, *app));
             }
-            let owner_name = callback.calling_owner_application.as_str();
+            let owner_name = callback.calling_owner_application.as_ref();
             let first_name =
                 schemas_by_name.partition_point(|(candidate, _, _)| *candidate < owner_name);
             for (_, decl, app) in schemas_by_name[first_name..]

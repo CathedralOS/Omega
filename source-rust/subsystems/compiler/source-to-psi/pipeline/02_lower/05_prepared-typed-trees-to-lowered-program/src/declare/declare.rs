@@ -19,6 +19,7 @@ pub(crate) mod boundary_sources;
 pub(crate) use boundary_sources::{BoundaryDeclarationSource, provider_declaration};
 pub(crate) mod boundaries;
 
+use std::sync::Arc;
 use terminal_psi::NominalDeclarationIdentity;
 use terminal_psi::{
     ClosedConformanceApplication, ClosedConformanceCallableResult,
@@ -40,8 +41,8 @@ pub(crate) fn direct_application(
     public_requirement_identity: terminal_psi::TerminalIdentityIndex,
     requirement_identity: terminal_psi::TerminalIdentityIndex,
     definition: Vec<u8>,
-    trait_lifetime_arguments: Vec<String>,
-    trait_arguments: Vec<String>,
+    trait_lifetime_arguments: Vec<Arc<str>>,
+    trait_arguments: Vec<Arc<str>>,
 ) -> ClosedConformanceApplication {
     let schema = ClosedConformanceSchema {
         requirement_declaration: requirement_declaration.clone(),

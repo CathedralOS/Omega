@@ -412,7 +412,7 @@ pub(crate) fn admit(
                 || callback.registrar_machine != proposal.machine
                 || callback.registrar != proposal.operation
                 || callback.static_machine_ordinal != proposal.placement.static_machine_ordinal
-                || callback.requirement.as_str()
+                || callback.requirement.as_ref()
                     != proposal.placement.canonical_requirement_overload.as_ref()
                 || callback.body.contract != proposal.placement.contract_commitment
             {
@@ -468,7 +468,7 @@ pub(crate) fn admit(
                 )?;
             let mut binders = registrar_parameters.binders.iter().filter(|row| {
                 row.static_machine_ordinal == callback.static_machine_ordinal
-                    && *row.requirement_identity == callback.requirement
+                    && *row.requirement_identity == *callback.requirement
             });
             let (Some(binder), None) = (binders.next(), binders.next()) else {
                 return Err("entry has no unique declared registrar binder".into());

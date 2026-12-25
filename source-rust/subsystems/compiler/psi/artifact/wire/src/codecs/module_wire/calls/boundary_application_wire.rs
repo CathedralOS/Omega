@@ -46,7 +46,7 @@ pub(crate) fn decode_requirement(
     let declaration = NominalDeclarationIdentity::new(TerminalIdentityIndex(reader.u32()?));
     BoundaryOperatorRequirement::new(
         declaration,
-        reader.string("boundary requirement overload")?,
+        reader.arc_str("boundary requirement overload")?,
         BoundaryPackage::read(reader)?,
     )
     .map_err(CodecError::MalformedStructuralFoundation)
@@ -124,8 +124,8 @@ fn decode_application(reader: &mut Reader<'_>) -> Result<BoundaryApplication, Co
             2 => BoundaryApplicationArgument::const_argument(
                 ordinal,
                 BoundaryTypeIdentity::new(TerminalIdentityIndex(reader.u32()?)),
-                reader.string("boundary const value type")?,
-                reader.string("boundary const value")?,
+                reader.arc_str("boundary const value type")?,
+                reader.arc_str("boundary const value")?,
             )
             .map_err(CodecError::MalformedStructuralFoundation)?,
             _ => unreachable!(),
@@ -161,8 +161,8 @@ pub(crate) fn decode_candidate(
         ));
     }
     let selection_package = BoundaryPackage::read(reader)?;
-    let target = Optional::<Text>::read(reader)?;
-    if target.as_ref().is_some_and(String::is_empty) {
+    let target: Option<std::sync::Arc<str>> = Optional::<Text>::read(reader)?;
+    if target.as_deref().is_some_and(str::is_empty) {
         return Err(CodecError::MalformedStructuralFoundation(
             "empty boundary candidate identity or commitment",
         ));

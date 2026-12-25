@@ -6,8 +6,8 @@ pub struct TerminalCallbackApplication {
     pub registrar_machine: semantic_vocabulary::MachineId,
     pub registrar: semantic_vocabulary::OperationId,
     pub static_machine_ordinal: u32, // Zero-based static-machine slot ordinal on the registrar operation.
-    pub requirement: String,         // Canonical callback requirement identity satisfied by `body`.
-    pub calling_owner_application: String, // Canonical declaring trait/owner application for the calling ABI.
+    pub requirement: std::sync::Arc<str>, // Canonical callback requirement identity satisfied by `body`.
+    pub calling_owner_application: std::sync::Arc<str>, // Canonical declaring trait/owner application for the calling ABI.
     pub boundary: Option<semantic_vocabulary::BoundaryMachineId>, // Present when the registrar is a boundary machine.
     pub published_contract: [u8; 32], // 32-byte commitment of the callback's published contract.
     pub entry_admitted: bool,         // True once the callback entry has passed admission checks.

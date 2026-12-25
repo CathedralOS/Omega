@@ -98,7 +98,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
     ) {
         let exact_inbound = match application.boundary {
             Some(inbound) => module.boundary_machine(inbound).is_some_and(|boundary| {
-                module.identities.text(boundary.identity) == Some(application.requirement.as_str())
+                module.identities.text(boundary.identity) == Some(application.requirement.as_ref())
             }),
             None => !application.entry_admitted,
         };
@@ -165,7 +165,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
     );
     for candidate in &module.interfaces.boundary_application_candidates {
         if candidate.selection_identity.is_absent()
-            || candidate.target.as_ref().is_some_and(String::is_empty)
+            || candidate.target.as_deref().is_some_and(str::is_empty)
             || candidate.body.contract == [0; 32]
             || candidate
                 .body
