@@ -569,7 +569,6 @@
 64 source/subsystems/compiler/psi-to-code/targets/target_abi_driver/target_abi_driver.omg
 84 source/subsystems/compiler/psi-to-code/targets/wasm/binary/leb128.omg
 60 source/subsystems/compiler/psi-to-code/targets/wasm/binary/memory_arena_and_validator.omg
-112 source/subsystems/compiler/psi-to-code/targets/wasm/binary/module_codec.omg
 68 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_binary.omg
 76 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_body.omg
 96 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_sections.omg
