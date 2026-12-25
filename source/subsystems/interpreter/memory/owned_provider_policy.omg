@@ -1,0 +1,276 @@
+// Runtime owned-provider admission, sealed `Provider<R>` carrier checks, and
+// custody lifecycle validation for `ProviderLoader::load_provider` (`BA1-04`,
+// `wiki/spec/build/component_publication.md#owned-runtime-providers`).
+//
+// Mirrors `source/subsystems/compiler/psi/semantics/execution/fixed-image/fixed_image.omg`
+// (`#28267`) 1:1 inside `omega_interpreter` so the interpreter respects the
+// `check-boundary` firewall (no dependency on `psi/semantics/execution`).
+
+public const SI_TAG_OWNED_PROVIDER_DATA: u8 = 15u8;
+
+public const WX_HARDWARE_ENFORCED: u8 = 0u8;
+public const WX_CONVENTION_ONLY: u8 = 1u8;
+
+public const PLACEMENT_DECODED_ADMITTED: u8 = 0u8;
+public const PLACEMENT_MATERIALIZED_RW_NO_EXEC: u8 = 1u8;
+public const PLACEMENT_FROZEN_RO_NO_EXEC: u8 = 2u8;
+public const PLACEMENT_VALIDATED_FINAL_BYTES: u8 = 3u8;
+public const PLACEMENT_INSTALLED_RX: u8 = 4u8;
+public const PLACEMENT_RETIRED_RW: u8 = 5u8;
+public const PLACEMENT_QUARANTINED: u8 = 6u8;
+
+public const PROVIDER_LOAD_OK: u8 = 0u8;
+public const PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT: u8 = 1u8;
+public const PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH: u8 = 2u8;
+public const PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH: u8 = 3u8;
+public const PROVIDER_LOAD_ERR_TARGET_MISMATCH: u8 = 4u8;
+public const PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE: u8 = 5u8;
+public const PROVIDER_LOAD_ERR_WX_UNSUPPORTED: u8 = 6u8;
+public const PROVIDER_LOAD_ERR_MISSING_ERA_PIN: u8 = 7u8;
+public const PROVIDER_LOAD_ERR_EXCLUSION_DROPPED: u8 = 8u8;
+public const PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED: u8 = 9u8;
+public const PROVIDER_LOAD_ERR_NATIVE_PLACEMENT_UNAUTHORIZED: u8 = 10u8;
+public const PROVIDER_LOAD_ERR_REQUIREMENT_NOT_MATERIALIZABLE: u8 = 11u8;
+public const PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN: u8 = 12u8;
+public const PROVIDER_LOAD_ERR_UNACCOUNTED_STAGED_RESOURCES: u8 = 13u8;
+
+public const PROVIDER_ORIGIN_LOAD_PROVIDER: u8 = 0u8;
+public const PROVIDER_ORIGIN_STRUCT_LITERAL: u8 = 1u8;
+public const PROVIDER_ORIGIN_ZERO_PROVISIONED: u8 = 2u8;
+public const PROVIDER_ORIGIN_RAW_CODE_ADDRESS: u8 = 3u8;
+public const PROVIDER_ORIGIN_COPIED_QUALIFICATION: u8 = 4u8;
+public const PROVIDER_ORIGIN_DISPLAY_NAME_MATCH: u8 = 5u8;
+
+public data ProviderLoadRequest [copy] {
+    verified_component_admitted: bool8;
+    description_image_digest: u64;
+    actual_image_digest: u64;
+    exported_requirement_id: u64;
+    target_profile: u8;
+    placement_phase: u8;
+    wx_mode: u8;
+    installed_era_pin: u64;
+    policy_admits_imports: bool8;
+}
+
+public data ProviderLoadPolicyInput [copy] {
+    request: ProviderLoadRequest;
+    construction_origin: u8;
+    requirement_closed_materializable: bool8;
+    exclusions_preserved: bool8;
+    reuses_weaker_policy_receipt: bool8;
+    stack_demand_bytes: u64;
+    stack_provision_bytes: u64;
+    work_demand_units: u64;
+    work_provision_units: u64;
+    uses_native_placement: bool8;
+    native_placement_authorized: bool8;
+    staged_resources_accounted: bool8;
+}
+
+public const PROVIDER_CARRIER_OK: u8 = 0u8;
+public const PROVIDER_CARRIER_ERR_NOT_OWNED_PROVIDER_INTRINSIC: u8 = 1u8;
+public const PROVIDER_CARRIER_ERR_COPY_FORBIDDEN: u8 = 2u8;
+public const PROVIDER_CARRIER_ERR_ZERO_INIT_FORBIDDEN: u8 = 3u8;
+public const PROVIDER_CARRIER_ERR_DIRECT_CONSTRUCTION_FORBIDDEN: u8 = 4u8;
+public const PROVIDER_CARRIER_ERR_DIRECT_FIELD_ACCESS_FORBIDDEN: u8 = 5u8;
+public const PROVIDER_CARRIER_ERR_MISSING_ERA_PIN: u8 = 6u8;
+
+public data OwnedProviderCarrierCheck [copy] {
+    sealed_intrinsic_tag: u8;
+    is_copyable: bool8;
+    is_zero_provisioned: bool8;
+    constructed_by_load_provider: bool8;
+    attempts_direct_field_access: bool8;
+    installed_era_pin: u64;
+}
+
+public const PROVIDER_CUSTODY_OK: u8 = 0u8;
+public const PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN: u8 = 1u8;
+public const PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN: u8 = 2u8;
+public const PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN: u8 = 3u8;
+public const PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED: u8 = 4u8;
+public const PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT: u8 = 5u8;
+public const PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING: u8 = 6u8;
+public const PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER: u8 = 7u8;
+public const PROVIDER_CUSTODY_ERR_UNKNOWN_OPERATION: u8 = 8u8;
+
+public const PROVIDER_OP_GET_BORROW: u8 = 0u8;
+public const PROVIDER_OP_MOVE_TRANSFER: u8 = 1u8;
+public const PROVIDER_OP_REPLACE_OVERWRITE: u8 = 2u8;
+public const PROVIDER_OP_COPY_DUPLICATE: u8 = 3u8;
+public const PROVIDER_OP_CHECKED_DUPLICATE: u8 = 4u8;
+public const PROVIDER_OP_RETIRE_ERA: u8 = 5u8;
+public const PROVIDER_OP_VIEW_BACKING: u8 = 6u8;
+public const PROVIDER_OP_CUSTODY_TRANSFER: u8 = 7u8;
+
+public data OwnedProviderCustodyState [copy] {
+    installed_era_pin: u64;
+    active_borrow_loans: u64;
+    active_extracted_callable_loans: u64;
+    active_era_pins: u64;
+    foreign_or_leaked_retention: bool8;
+    replacement_admission_status: u8;
+    checked_duplication_is_non_copy: bool8;
+    view_backing_detached_or_permanent: bool8;
+    view_linked_to_era_pin_input: bool8;
+    custody_established_not_postcondition_only: bool8;
+    receiver_acknowledgement_or_receipt: bool8;
+}
+
+public machine validate_load_provider_admission(
+    request: ProviderLoadRequest,
+    expected_requirement_id: u64,
+    expected_target_profile: u8
+) -> u8
+    reaches none {
+    match {
+        !request.verified_component_admitted || !request.policy_admits_imports -> PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT,
+        request.description_image_digest == 0u64 || request.description_image_digest != request.actual_image_digest -> {
+            PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH
+        },
+        expected_requirement_id == 0u64 || request.exported_requirement_id != expected_requirement_id -> {
+            PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH
+        },
+        request.target_profile != expected_target_profile -> PROVIDER_LOAD_ERR_TARGET_MISMATCH,
+        request.placement_phase != PLACEMENT_INSTALLED_RX -> PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE,
+        request.wx_mode != WX_HARDWARE_ENFORCED && request.wx_mode != WX_CONVENTION_ONLY -> PROVIDER_LOAD_ERR_WX_UNSUPPORTED,
+        _ -> {
+            match request.installed_era_pin == 0u64 {
+                true -> PROVIDER_LOAD_ERR_MISSING_ERA_PIN,
+                false -> PROVIDER_LOAD_OK
+            }
+        }
+    }
+}
+
+public machine validate_load_provider_policy(
+    policy_input: ProviderLoadPolicyInput,
+    expected_requirement_id: u64,
+    expected_target_profile: u8
+) -> u8
+    reaches none {
+    match {
+        policy_input.construction_origin != PROVIDER_ORIGIN_LOAD_PROVIDER -> PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN,
+        !policy_input.requirement_closed_materializable -> PROVIDER_LOAD_ERR_REQUIREMENT_NOT_MATERIALIZABLE,
+        !policy_input.staged_resources_accounted -> PROVIDER_LOAD_ERR_UNACCOUNTED_STAGED_RESOURCES,
+        policy_input.uses_native_placement && !policy_input.native_placement_authorized -> {
+            PROVIDER_LOAD_ERR_NATIVE_PLACEMENT_UNAUTHORIZED
+        },
+        !policy_input.exclusions_preserved || policy_input.reuses_weaker_policy_receipt -> PROVIDER_LOAD_ERR_EXCLUSION_DROPPED,
+        policy_input.stack_demand_bytes > policy_input.stack_provision_bytes || policy_input.work_demand_units > policy_input.work_provision_units -> {
+            PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED
+        },
+        _ -> validate_load_provider_admission(policy_input.request, expected_requirement_id, expected_target_profile)
+    }
+}
+
+public machine validate_owned_provider_carrier(
+    carrier: OwnedProviderCarrierCheck
+) -> u8
+    reaches none {
+    match {
+        carrier.sealed_intrinsic_tag != SI_TAG_OWNED_PROVIDER_DATA -> PROVIDER_CARRIER_ERR_NOT_OWNED_PROVIDER_INTRINSIC,
+        carrier.is_copyable -> PROVIDER_CARRIER_ERR_COPY_FORBIDDEN,
+        carrier.is_zero_provisioned -> PROVIDER_CARRIER_ERR_ZERO_INIT_FORBIDDEN,
+        !carrier.constructed_by_load_provider -> PROVIDER_CARRIER_ERR_DIRECT_CONSTRUCTION_FORBIDDEN,
+        carrier.attempts_direct_field_access -> PROVIDER_CARRIER_ERR_DIRECT_FIELD_ACCESS_FORBIDDEN,
+        _ -> {
+            match carrier.installed_era_pin == 0u64 {
+                true -> PROVIDER_CARRIER_ERR_MISSING_ERA_PIN,
+                false -> PROVIDER_CARRIER_OK
+            }
+        }
+    }
+}
+
+machine provider_has_active_loans(
+    state: OwnedProviderCustodyState
+) -> bool8
+    reaches none {
+    state.active_borrow_loans > 0u64 || state.active_extracted_callable_loans > 0u64
+}
+
+public machine validate_owned_provider_custody_op(
+    state: OwnedProviderCustodyState,
+    operation: u8
+) -> u8
+    reaches none {
+    match operation {
+        0u8 -> {
+            match state.installed_era_pin == 0u64 {
+                true -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                false -> PROVIDER_CUSTODY_OK
+            }
+        },
+        1u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                _ -> {
+                    match provider_has_active_loans(state) {
+                        true -> PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN,
+                        false -> PROVIDER_CUSTODY_OK
+                    }
+                }
+            }
+        },
+        2u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                provider_has_active_loans(state) -> PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN,
+                _ -> {
+                    match state.replacement_admission_status != PROVIDER_LOAD_OK {
+                        true -> PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED,
+                        false -> PROVIDER_CUSTODY_OK
+                    }
+                }
+            }
+        },
+        3u8 -> PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN,
+        4u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                _ -> {
+                    match !state.checked_duplication_is_non_copy {
+                        true -> PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN,
+                        false -> PROVIDER_CUSTODY_OK
+                    }
+                }
+            }
+        },
+        5u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                _ -> {
+                    match provider_has_active_loans(state) || state.active_era_pins > 0u64 || state.foreign_or_leaked_retention {
+                        true -> PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT,
+                        false -> PROVIDER_CUSTODY_OK
+                    }
+                }
+            }
+        },
+        6u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                _ -> {
+                    match state.view_backing_detached_or_permanent || !state.view_linked_to_era_pin_input {
+                        true -> PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING,
+                        false -> PROVIDER_CUSTODY_OK
+                    }
+                }
+            }
+        },
+        7u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                _ -> {
+                    match !state.custody_established_not_postcondition_only || !state.receiver_acknowledgement_or_receipt {
+                        true -> PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER,
+                        false -> PROVIDER_CUSTODY_OK
+                    }
+                }
+            }
+        },
+        _ -> PROVIDER_CUSTODY_ERR_UNKNOWN_OPERATION
+    }
+}

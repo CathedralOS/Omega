@@ -12,6 +12,7 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine/calls_and_control.omg as ctl;
 use engine/indexing.omg as idx;
 use engine/op_dispatch.omg as op_disp;
+use engine/owned_provider_boundary.omg as owned_prov;
 use engine/paths_and_views.omg as paths;
 use engine/scalar_and_atomic_ops.omg as scalar_ops;
 use installed_providers.omg as providers;
@@ -1727,6 +1728,17 @@ machine exec_boundary_call_op(
                                                     private_fs_boundary_op()
                                                 }
                                             },
+                                        host_kind == |bounds|::HOST_BOUNDARY_PROVIDER_LOAD ->
+                                            |owned_prov|::exec_load_provider_boundary(
+                                                semantic,
+                                                vm,
+                                                bid.value,
+                                                counts.scalars,
+                                                counts.structural,
+                                                has_sres,
+                                                has_pres,
+                                                pres_id
+                                            ),
                                         host_kind == |st|::HOST_ADAPTER_KIND_NUMERIC ->
                                             |scalar_ops|::exec_numeric_boundary(vm, host_numeric, counts.scalars, counts.structural, has_sres, sres_id, sres_ty),
                                         host_kind == |st|::HOST_ADAPTER_KIND_C_NUMERIC ->

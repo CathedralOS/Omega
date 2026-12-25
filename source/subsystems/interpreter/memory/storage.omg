@@ -19,6 +19,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
+use memory/owned_provider_policy.omg as fixed_image;
 use {terminal_work}/meter.omg;
 use instructions/values.omg as vals;
 use record_requests.omg as requests;
@@ -279,6 +280,34 @@ public data PreparedRecord [copy] {
     context_type: u64;
 }
 
+public data OwnedProviderCandidate [copy] {
+    boundary_id: u64;
+    image_digest: [u8; 32];
+    description_digest: [u8; 32];
+    expected_requirement_id: u64;
+    expected_target_profile: u8;
+    exported_machine_id: u64;
+    import_count: u64;
+    obligation_count: u64;
+    custody_count: u64;
+    outgoing_count: u64;
+    policy_input: |fixed_image|::ProviderLoadPolicyInput;
+    carrier_check: |fixed_image|::OwnedProviderCarrierCheck;
+}
+
+public data OwnedProviderSlot [copy] {
+    era_pin: u64;
+    boundary_id: u64;
+    requirement_id: u64;
+    target_profile: u8;
+    exported_machine_id: u64;
+    image_digest: [u8; 32];
+    description_digest: [u8; 32];
+    active_borrow_loans: u64;
+    active_extracted_callable_loans: u64;
+    retired: bool8;
+}
+
 data HostIoBuffers [linear] {
     host_adapter_boundary_ids: |dyn|::DynamicBuffer<u64>;
     host_adapter_kinds: |dyn|::DynamicBuffer<u8>;
@@ -286,6 +315,8 @@ data HostIoBuffers [linear] {
     host_adapter_c_kind: |dyn|::DynamicBuffer<u8>;
     host_adapter_contained_ok: |dyn|::DynamicBuffer<bool8>;
     stdin_buf: |dyn|::DynamicBuffer<u8>;
+    owned_provider_candidates: |dyn|::DynamicBuffer<OwnedProviderCandidate>;
+    owned_providers: |dyn|::DynamicBuffer<OwnedProviderSlot>;
 }
 
 data HostIoBuffersOutcome {
@@ -303,14 +334,67 @@ machine release_host_io_buffers(
         host_adapter_numeric,
         host_adapter_c_kind,
         host_adapter_contained_ok,
-        stdin_buf
+        stdin_buf,
+        owned_provider_candidates,
+        owned_providers
     } = move part;
+    |dyn|::release::<OwnedProviderSlot>(move owned_providers);
+    |dyn|::release::<OwnedProviderCandidate>(move owned_provider_candidates);
     |dyn|::release::<u8>(move stdin_buf);
     |dyn|::release::<bool8>(move host_adapter_contained_ok);
     |dyn|::release::<u8>(move host_adapter_c_kind);
     |dyn|::release::<|num_imp|::NumericRealization>(move host_adapter_numeric);
     |dyn|::release::<u8>(move host_adapter_kinds);
     |dyn|::release::<u64>(move host_adapter_boundary_ids);
+}
+
+machine finish_host_io_buffers(
+    host_adapter_boundary_ids: |dyn|::DynamicBuffer<u64>,
+    host_adapter_kinds: |dyn|::DynamicBuffer<u8>,
+    host_adapter_numeric: |dyn|::DynamicBuffer<|num_imp|::NumericRealization>,
+    host_adapter_c_kind: |dyn|::DynamicBuffer<u8>,
+    host_adapter_contained_ok: |dyn|::DynamicBuffer<bool8>,
+    stdin_buf: |dyn|::DynamicBuffer<u8>
+) -> HostIoBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    transition |dyn|::allocate::<OwnedProviderCandidate>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move stdin_buf);
+            |dyn|::release::<bool8>(move host_adapter_contained_ok);
+            |dyn|::release::<u8>(move host_adapter_c_kind);
+            |dyn|::release::<|num_imp|::NumericRealization>(move host_adapter_numeric);
+            |dyn|::release::<u8>(move host_adapter_kinds);
+            |dyn|::release::<u64>(move host_adapter_boundary_ids);
+            HostIoBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as owned_provider_candidates } -> {
+            transition |dyn|::allocate::<OwnedProviderSlot>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<OwnedProviderCandidate>(move owned_provider_candidates);
+                    |dyn|::release::<u8>(move stdin_buf);
+                    |dyn|::release::<bool8>(move host_adapter_contained_ok);
+                    |dyn|::release::<u8>(move host_adapter_c_kind);
+                    |dyn|::release::<|num_imp|::NumericRealization>(move host_adapter_numeric);
+                    |dyn|::release::<u8>(move host_adapter_kinds);
+                    |dyn|::release::<u64>(move host_adapter_boundary_ids);
+                    HostIoBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as owned_providers } ->
+                    HostIoBuffersOutcome::Ok {
+                        part: HostIoBuffers {
+                            host_adapter_boundary_ids: move host_adapter_boundary_ids,
+                            host_adapter_kinds: move host_adapter_kinds,
+                            host_adapter_numeric: move host_adapter_numeric,
+                            host_adapter_c_kind: move host_adapter_c_kind,
+                            host_adapter_contained_ok: move host_adapter_contained_ok,
+                            stdin_buf: move stdin_buf,
+                            owned_provider_candidates: move owned_provider_candidates,
+                            owned_providers: move owned_providers
+                        }
+                    }
+            }
+        }
+    }
 }
 
 machine allocate_host_io_buffers(
@@ -360,18 +444,15 @@ machine allocate_host_io_buffers(
                                                     |dyn|::release::<u64>(move host_adapter_boundary_ids);
                                                     HostIoBuffersOutcome::Failed
                                                 },
-                                                |dyn|::CreateOutcome::Ok { buffer as stdin_buf } -> {
-                                                    HostIoBuffersOutcome::Ok {
-                                                        part: HostIoBuffers {
-                                                            host_adapter_boundary_ids: move host_adapter_boundary_ids,
-                                                            host_adapter_kinds: move host_adapter_kinds,
-                                                            host_adapter_numeric: move host_adapter_numeric,
-                                                            host_adapter_c_kind: move host_adapter_c_kind,
-                                                            host_adapter_contained_ok: move host_adapter_contained_ok,
-                                                            stdin_buf: move stdin_buf
-                                                        }
-                                                    }
-                                                }
+                                                |dyn|::CreateOutcome::Ok { buffer as stdin_buf } ->
+                                                    finish_host_io_buffers(
+                                                        move host_adapter_boundary_ids,
+                                                        move host_adapter_kinds,
+                                                        move host_adapter_numeric,
+                                                        move host_adapter_c_kind,
+                                                        move host_adapter_contained_ok,
+                                                        move stdin_buf
+                                                    )
                                             }
                                         }
                                     }
@@ -1583,6 +1664,13 @@ public data InterpreterState [linear] {
     stdin_len: u64;
     stdin_pos: u64;
 
+    // Owned runtime provider candidates and admitted installations (`BA1-04`).
+    owned_provider_candidates: |dyn|::DynamicBuffer<OwnedProviderCandidate>;
+    owned_provider_candidate_count: u64;
+    owned_providers: |dyn|::DynamicBuffer<OwnedProviderSlot>;
+    owned_provider_count: u64;
+    next_provider_era_pin: u64;
+
     // Only the prefix installed for this launch may redirect boundary calls.
     provider_count: u64;
     provider_machines: |dyn|::DynamicBuffer<u64>;
@@ -1787,7 +1875,9 @@ public machine create_interpreter_state(
                                                                         host_adapter_numeric,
                                                                         host_adapter_c_kind,
                                                                         host_adapter_contained_ok,
-                                                                        stdin_buf
+                                                                        stdin_buf,
+                                                                        owned_provider_candidates,
+                                                                        owned_providers
                                                                     } = move host_io_buffers;
                                                                     let {
                                                                         provider_machines,
@@ -1898,6 +1988,9 @@ public machine create_interpreter_state(
                                                                             host_adapter_count: 0u64,
                                                                             stdin_len: 0u64,
                                                                             stdin_pos: 0u64,
+                                                                            owned_provider_candidate_count: 0u64,
+                                                                            owned_provider_count: 0u64,
+                                                                            next_provider_era_pin: 1u64,
                                                                             provider_count: 0u64,
                                                                             indexed_op_total: 0u64,
                                                                             block_total: 0u64,
@@ -1945,6 +2038,8 @@ public machine create_interpreter_state(
                                                                             host_adapter_c_kind: move host_adapter_c_kind,
                                                                             host_adapter_contained_ok: move host_adapter_contained_ok,
                                                                             stdin_buf: move stdin_buf,
+                                                                            owned_provider_candidates: move owned_provider_candidates,
+                                                                            owned_providers: move owned_providers,
                                                                             provider_machines: move provider_machines,
                                                                             machine_block_starts: move machine_block_starts,
                                                                             machine_block_counts: move machine_block_counts,
@@ -2047,6 +2142,9 @@ public machine release_interpreter_state(
         host_adapter_count as _,
         stdin_len as _,
         stdin_pos as _,
+        owned_provider_candidate_count as _,
+        owned_provider_count as _,
+        next_provider_era_pin as _,
         provider_count as _,
         indexed_op_total as _,
         block_total as _,
@@ -2094,6 +2192,8 @@ public machine release_interpreter_state(
         host_adapter_c_kind,
         host_adapter_contained_ok,
         stdin_buf,
+        owned_provider_candidates,
+        owned_providers,
         provider_machines,
         machine_block_starts,
         machine_block_counts,
@@ -2219,6 +2319,8 @@ public machine release_interpreter_state(
     |dyn|::release::<u64>(move machine_block_counts);
     |dyn|::release::<u64>(move machine_block_starts);
     |dyn|::release::<u64>(move provider_machines);
+    |dyn|::release::<OwnedProviderSlot>(move owned_providers);
+    |dyn|::release::<OwnedProviderCandidate>(move owned_provider_candidates);
     |dyn|::release::<u8>(move stdin_buf);
     |dyn|::release::<bool8>(move host_adapter_contained_ok);
     |dyn|::release::<u8>(move host_adapter_c_kind);
@@ -2368,6 +2470,8 @@ public machine reset_interpreter_state(
     vm.decomposed_count = 0u64;
     vm.work = |meter|::WorkMeter { .. };
     vm.next_root_id = 0u64;
+    vm.owned_provider_candidate_count = 0u64;
+    |dyn|::clear::<OwnedProviderCandidate>(@mutable vm.owned_provider_candidates);
     |dyn|::clear::<u64>(@mutable vm.host_adapter_boundary_ids);
     |dyn|::clear::<u8>(@mutable vm.host_adapter_kinds);
     |dyn|::clear::<|num_imp|::NumericRealization>(@mutable vm.host_adapter_numeric);
@@ -2381,6 +2485,9 @@ public machine reset_run_buffers(
     vm: @mutable InterpreterState
 )
     reaches none {
+    vm.owned_provider_count = 0u64;
+    vm.next_provider_era_pin = 1u64;
+    |dyn|::clear::<OwnedProviderSlot>(@mutable vm.owned_providers);
     |dyn|::clear::<u64>(@mutable vm.provider_machines);
     |dyn|::clear::<u64>(@mutable vm.machine_block_starts);
     |dyn|::clear::<u64>(@mutable vm.machine_block_counts);
@@ -2940,15 +3047,16 @@ public machine frame_get_scalar(
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         true -> {
             let fidx: u64 = vm.frame_depth - 1u64;
+            let max_id: u64 = frames[fidx].max_scalar_id;
             let base: u64 = frames[fidx].scalar_base;
             let count: u64 = frames[fidx].scalar_count;
             let limit: u64 = match scalar_ids.length <= scalar_vals.length {
                 true -> scalar_ids.length,
                 false -> scalar_vals.length
             };
-            transition base <= limit && count <= limit - base {
-                false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
-                true -> {
+            transition value_id == 0u64 || value_id > max_id || base > limit || count > limit - base {
+                true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+                false -> {
                     let end: u64 = base + count;
                     transition value_id > 0u64 && value_id <= count {
                         true -> {
@@ -2979,18 +3087,20 @@ public machine frame_get_scalar(
 machine frame_find_scalar_slot(
     scalar_ids: @[u64],
     value_id: u64,
-    entry_index: u64,
+    base: u64,
     end: u64
 ) -> IndexLookupResult
-    requires entry_index <= end && end <= scalar_ids.length
-    terminates by end - entry_index {
-    transition entry_index >= end {
+    requires base <= end && end <= scalar_ids.length
+    terminates by end - base {
+    transition base >= end {
         true -> IndexLookupResult { found: false, index: 0u64 },
-        false ->
-            match scalar_ids[entry_index] == value_id {
-                true -> IndexLookupResult { found: true, index: entry_index },
-                false -> frame_find_scalar_slot(scalar_ids, value_id, entry_index + 1u64, end)
+        false -> {
+            let current: u64 = end - 1u64;
+            match scalar_ids[current] == value_id {
+                true -> IndexLookupResult { found: true, index: current },
+                false -> frame_find_scalar_slot(scalar_ids, value_id, base, current)
             }
+        }
     }
 }
 
@@ -3126,15 +3236,16 @@ public machine frame_get_place(
         false -> PlaceLookupResult { found: false, binding: empty_place() },
         true -> {
             let fidx: u64 = vm.frame_depth - 1u64;
+            let max_id: u64 = frames[fidx].max_place_id;
             let base: u64 = frames[fidx].place_base;
             let count: u64 = frames[fidx].place_count;
             let limit: u64 = match place_ids.length <= place_bindings.length {
                 true -> place_ids.length,
                 false -> place_bindings.length
             };
-            transition base <= limit && count <= limit - base {
-                false -> PlaceLookupResult { found: false, binding: empty_place() },
-                true -> {
+            transition place_id == 0u64 || place_id > max_id || base > limit || count > limit - base {
+                true -> PlaceLookupResult { found: false, binding: empty_place() },
+                false -> {
                     let end: u64 = base + count;
                     transition place_id > 0u64 && place_id <= count {
                         true -> {
@@ -3165,18 +3276,20 @@ public machine frame_get_place(
 machine frame_find_place_slot(
     place_ids: @[u64],
     place_id: u64,
-    entry_index: u64,
+    base: u64,
     end: u64
 ) -> IndexLookupResult
-    requires entry_index <= end && end <= place_ids.length
-    terminates by end - entry_index {
-    transition entry_index >= end {
+    requires base <= end && end <= place_ids.length
+    terminates by end - base {
+    transition base >= end {
         true -> IndexLookupResult { found: false, index: 0u64 },
-        false ->
-            match place_ids[entry_index] == place_id {
-                true -> IndexLookupResult { found: true, index: entry_index },
-                false -> frame_find_place_slot(place_ids, place_id, entry_index + 1u64, end)
+        false -> {
+            let current: u64 = end - 1u64;
+            match place_ids[current] == place_id {
+                true -> IndexLookupResult { found: true, index: current },
+                false -> frame_find_place_slot(place_ids, place_id, base, current)
             }
+        }
     }
 }
 
@@ -8830,6 +8943,72 @@ public machine install_host_c_numeric_slot(
                 }
             }
         }
+    }
+}
+
+public machine clear_owned_provider_candidates(
+    vm: @mutable InterpreterState
+)
+    reaches none {
+    vm.owned_provider_candidate_count = 0u64;
+    |dyn|::clear::<OwnedProviderCandidate>(@mutable vm.owned_provider_candidates);
+}
+
+public machine install_owned_provider_candidate(
+    vm: @mutable InterpreterState,
+    candidate: OwnedProviderCandidate
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let count: u64 = vm.owned_provider_candidate_count;
+    transition candidate.boundary_id == 0u64 || count == MAX_U64 {
+        true -> false,
+        false -> {
+            let next_count: u64 = count + 1u64;
+            transition |dyn|::ensure_len_zeroed_in_place::<OwnedProviderCandidate>(@mutable vm.owned_provider_candidates, next_count) {
+                false -> false,
+                true -> {
+                    let candidates: @mutable [OwnedProviderCandidate] = |dyn|::as_mut_slice::<OwnedProviderCandidate>(@mutable vm.owned_provider_candidates);
+                    transition count < candidates.length {
+                        false -> false,
+                        true -> {
+                            candidates[count] = candidate;
+                            vm.owned_provider_candidate_count = next_count;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_owned_provider_by_era_loop(
+    slots: @[OwnedProviderSlot],
+    era_pin: u64,
+    entry_index: u64,
+    count: u64
+) -> IndexLookupResult
+    requires entry_index <= count && count <= slots.length
+    terminates by count - entry_index {
+    transition entry_index >= count {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match slots[entry_index].era_pin == era_pin {
+                true -> IndexLookupResult { found: true, index: entry_index },
+                false -> find_owned_provider_by_era_loop(slots, era_pin, entry_index + 1u64, count)
+            }
+    }
+}
+
+public machine find_owned_provider_by_era_pin(
+    vm: @InterpreterState,
+    era_pin: u64
+) -> IndexLookupResult {
+    let count: u64 = vm.owned_provider_count;
+    let slots: @[OwnedProviderSlot] = |dyn|::as_slice::<OwnedProviderSlot>(@vm.owned_providers);
+    transition era_pin == 0u64 || count > slots.length {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false -> find_owned_provider_by_era_loop(slots, era_pin, 0u64, count)
     }
 }
 
