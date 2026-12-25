@@ -25,7 +25,6 @@ use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {source_admission}/custody.omg;
-use {omega_interpreter}/engine.omg;
 use {wire}/codec_bytes.omg as codec;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
@@ -172,6 +171,9 @@ machine answer(
     scratch_slabs: @|page_slabs|::PageSlabs,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
+    encoded: @mutable [u8],
+    payload: @mutable [u8],
+    page_loaded: @mutable bool8,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
@@ -194,6 +196,9 @@ machine answer(
         typed_pages,
         work,
         product,
+        encoded,
+        payload,
+        page_loaded,
         execution,
         vm,
         session_buffers
@@ -215,6 +220,9 @@ machine answer_with_typed_pages(
     typed_pages: @[|typing|::TypedPage],
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
+    encoded: @mutable [u8],
+    payload: @mutable [u8],
+    page_loaded: @mutable bool8,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
@@ -252,6 +260,9 @@ machine answer_with_typed_pages(
                         @typed_pages[0],
                         work,
                         product,
+                        encoded,
+                        payload,
+                        page_loaded,
                         execution,
                         vm,
                         session_buffers
@@ -277,49 +288,47 @@ machine resume_local_query(
     typed_page: @|typing|::TypedPage,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
+    encoded: @mutable [u8],
+    payload: @mutable [u8],
+    page_loaded: @mutable bool8,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     terminates? {
-    transition allocate_query_buffers() {
-        QueryBuffersOutcome::Failed -> refuse(execution, vm, session_buffers),
-        QueryBuffersOutcome::Ok { buffers as owned_bufs } -> {
-            mutable bufs: QueryBuffers = move owned_bufs;
-            let next: |engine|::RecordStart = |answered|::resume(
-                @work.source,
-                artifact,
-                entry,
-                publication,
-                @build,
-                author,
-                @member,
-                pool,
-                binding,
-                typed_page,
-                product,
-                |db|::as_mut_slice::<u8>(@mutable bufs.encoded),
-                |db|::as_mut_slice::<u8>(@mutable bufs.payload),
-                execution,
-                vm
-            );
-            release_query_buffers(move bufs);
-            |receiver|::after_query(
-                artifact,
-                |build_publication|::sites(publication),
-                @mutable execution.dependencies,
-                session_buffers,
-                activation_id,
-                serial,
-                next,
-                @execution.identities[..],
-                @execution.tables,
-                vm,
-                @mutable execution.product_text[..]
-            )
-        }
-    }
+    let outcome: |answered|::Outcome = |answered|::resume_checked_loaded(
+        @work.source,
+        artifact,
+        entry,
+        publication,
+        @build,
+        author,
+        @member,
+        pool,
+        binding,
+        typed_page,
+        $page_loaded,
+        product,
+        encoded,
+        payload,
+        execution,
+        vm
+    );
+    $page_loaded = outcome.reason == 0u8;
+    |receiver|::after_query(
+        artifact,
+        |build_publication|::sites(publication),
+        @mutable execution.dependencies,
+        session_buffers,
+        activation_id,
+        serial,
+        outcome.step,
+        @execution.identities[..],
+        @execution.tables,
+        vm,
+        @mutable execution.product_text[..]
+    )
 }
 
 machine drive_step(
@@ -341,6 +350,9 @@ machine drive_step(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
+    encoded: @mutable [u8],
+    payload: @mutable [u8],
+    page_loaded: @mutable bool8,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
@@ -391,6 +403,9 @@ machine drive_step(
                 scratch_slabs,
                 work,
                 product,
+                encoded,
+                payload,
+                page_loaded,
                 execution,
                 vm,
                 session_buffers
@@ -422,6 +437,9 @@ machine drive_step_with_additional(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
+    encoded: @mutable [u8],
+    payload: @mutable [u8],
+    page_loaded: @mutable bool8,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
@@ -446,9 +464,15 @@ machine drive_step_with_additional(
                         true -> blocks? |subject|::retain(inventory, prefix, subject, subject_bytes),
                         false -> {}
                     };
+                    let prepared_ok: bool8 = match work.source.activation == 0 {
+                        false -> true,
+                        true -> {
+                            $page_loaded = false;
+                            blocks? prepare(@work.imports, subject, @subject_bytes[..], inventory, scratch, scratch_slabs, product)
+                        }
+                    };
                     transition {
-                        work.source.activation == 0 && !blocks? prepare(@work.imports, subject, @subject_bytes[..], inventory, scratch, scratch_slabs, product) ->
-                            refuse(execution, vm, session_buffers),
+                        !prepared_ok -> refuse(execution, vm, session_buffers),
                         _ -> {
                             let joined: |pages|::Pages = |pages|::join(
                                 root,
@@ -476,6 +500,9 @@ machine drive_step_with_additional(
                                         scratch_slabs,
                                         work,
                                         product,
+                                        encoded,
+                                        payload,
+                                        page_loaded,
                                         execution,
                                         vm,
                                         session_buffers
@@ -503,6 +530,9 @@ machine drive_step_with_additional(
                                                 @scratch_slabs.typed_pages[..],
                                                 work,
                                                 product,
+                                                encoded,
+                                                payload,
+                                                page_loaded,
                                                 execution,
                                                 vm,
                                                 session_buffers
@@ -534,6 +564,9 @@ machine drive_loop(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
+    encoded: @mutable [u8],
+    payload: @mutable [u8],
+    page_loaded: @mutable bool8,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
@@ -564,6 +597,9 @@ machine drive_loop(
                 scratch_slabs,
                 work,
                 product,
+                encoded,
+                payload,
+                page_loaded,
                 execution,
                 vm,
                 session_buffers
@@ -584,6 +620,9 @@ machine drive_loop(
                 scratch_slabs,
                 work,
                 product,
+                encoded,
+                payload,
+                page_loaded,
                 execution,
                 vm,
                 session_buffers
@@ -621,26 +660,38 @@ machine drive_with_product(
     transition slots.length > 0 {
         false -> refuse(execution, vm, session_buffers),
         true ->
-            blocks? drive_loop(
-                result,
-                root,
-                prefix,
-                inventory,
-                artifact,
-                publication,
-                roots,
-                build,
-                build_slabs,
-                subject,
-                subject_bytes,
-                scratch,
-                scratch_slabs,
-                work,
-                @mutable slots[0],
-                execution,
-                vm,
-                session_buffers
-            )
+            match allocate_query_buffers() {
+                QueryBuffersOutcome::Failed -> refuse(execution, vm, session_buffers),
+                QueryBuffersOutcome::Ok { buffers as owned_bufs } -> {
+                    mutable bufs: QueryBuffers = move owned_bufs;
+                    mutable page_loaded: bool8 = false;
+                    let final_result: |receiver|::Invocation = blocks? drive_loop(
+                        result,
+                        root,
+                        prefix,
+                        inventory,
+                        artifact,
+                        publication,
+                        roots,
+                        build,
+                        build_slabs,
+                        subject,
+                        subject_bytes,
+                        scratch,
+                        scratch_slabs,
+                        work,
+                        @mutable slots[0],
+                        |db|::as_mut_slice::<u8>(@mutable bufs.encoded),
+                        |db|::as_mut_slice::<u8>(@mutable bufs.payload),
+                        @mutable page_loaded,
+                        execution,
+                        vm,
+                        session_buffers
+                    );
+                    release_query_buffers(move bufs);
+                    final_result
+                }
+            }
     }
 }
 

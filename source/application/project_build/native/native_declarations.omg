@@ -28,6 +28,185 @@ public data Anchor [copy] {
     evidence: |contracts|::Evidence;
 }
 
+public machine prepare_batch_page_entry0(
+    package: [u8; 32],
+    page: @|typing|::TypedPage,
+    scratch: @|query|::Workspace,
+    product_pool: @[u8],
+    product: @mutable |frontend|::Stage03Workspace
+) -> bool8 {
+    let used: u64 = scratch.inputs.prepared.byte_count;
+    let file_count: u64 = scratch.inputs.prepared.file_count;
+    transition file_count == 0 || file_count > scratch.inputs.files.length || used > product_pool.length {
+        true -> false,
+        false -> {
+            let file: |custody|::SourceFile = scratch.inputs.files[0];
+            let binding: @|resolution|::ResolvedPage = @scratch.inputs.entry_binding;
+            let generation: u32 = binding.generation;
+            let scope_slot: u64 = (binding.module_scope as u64) -| 1;
+            let scope_ok: bool8 = binding.module_scope == |symbols|::ROOT_SYMBOL && scope_slot < |symbols|::MAX_SYMBOLS && !product.resolved.module_in_build_scope[scope_slot];
+            let selected: @|authored|::EntryImports = @scratch.selected;
+            transition {
+                !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> false,
+                !scratch.inputs.captured.product || file.source.start != 0 || file.source.len > used -> false,
+                !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> false,
+                !|provenance|::package_key_eq(file.package_identity, |provenance|::PackageKeyIdentity { digest: package }) -> false,
+                binding.source_id != 0 || !|subject|::matches_entry(@file, binding.source_id, file.source.len) -> false,
+                !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || !scope_ok || page.module_scope != binding.module_scope ->
+                    false,
+                page.source_id != binding.source_id || generation == 0 || page.generation != generation -> false,
+                product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != generation -> false,
+                (product.parsed.roots.tables.text.sources[0].text_len as u64) != file.source.len -> false,
+                !|symbols|::is_ok(@product.resolved) || !|types|::is_ok(@product.typed) || !product.resolved.has_file_selection -> false,
+                selected.count != 1 || selected.local_count != 1 || selected.used > selected.paths.length -> false,
+                !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], file.path, @product_pool[..used]) -> false,
+                _ -> {
+                    |typing|::load_binding(binding, @mutable product.resolved);
+                    |typing|::load_page(page, @mutable product.typed);
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_prepared_batch_entry0(
+    row: |sites|::Selection,
+    names: @|symbols|::NamePool,
+    build_file: |custody|::SourceFile,
+    build_pool: @[u8],
+    scratch: @mutable |query|::Workspace,
+    product_pool: @[u8],
+    product: @|frontend|::Stage03Workspace,
+    work: @mutable |contracts|::Storage,
+    contract_bytes: @mutable [u8]
+) -> Anchor {
+    let missing: Anchor = Anchor { .. };
+    let used: u64 = scratch.inputs.prepared.byte_count;
+    let file_count: u64 = scratch.inputs.prepared.file_count;
+    transition file_count == 0 || file_count > scratch.inputs.files.length || used > product_pool.length {
+        true -> missing,
+        false -> {
+            let file: |custody|::SourceFile = scratch.inputs.files[0];
+            let binding: @|resolution|::ResolvedPage = @scratch.inputs.entry_binding;
+            let local: @[u8] = requirement_from_pools_prepared(row.declaration, names, @scratch.selected, build_pool, build_file);
+            let split: u64 = delimiter(local, 58, 0);
+            let second: u64 = split +| 1;
+            let suffix: u64 = split +| 2;
+            transition {
+                split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
+                _ ->
+                    locate(
+                        @local[..split],
+                        @local[suffix..],
+                        row.declaration.operand.subject.applied == true,
+                        @file,
+                        @product_pool[..used],
+                        binding,
+                        @product.parsed.roots,
+                        @product.resolved,
+                        @product.typed,
+                        @mutable scratch.encoded[..],
+                        work,
+                        contract_bytes
+                    )
+            }
+        }
+    }
+}
+
+public machine prepare_batch_page(
+    package: [u8; 32],
+    source_id: u64,
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    scratch: @|query|::Workspace,
+    product_pool: @[u8],
+    product: @mutable |frontend|::Stage03Workspace
+) -> bool8 {
+    let used: u64 = scratch.inputs.prepared.byte_count;
+    let file_count: u64 = scratch.inputs.prepared.file_count;
+    transition source_id >= file_count || file_count > scratch.inputs.files.length || used > product_pool.length {
+        true -> false,
+        false -> {
+            let file: |custody|::SourceFile = scratch.inputs.files[source_id];
+            let generation: u32 = binding.generation;
+            let scope_slot: u64 = (binding.module_scope as u64) -| 1;
+            let scope_ok: bool8 = binding.module_scope != 0 && binding.module_scope <= product.resolved.symbol_count && scope_slot < |symbols|::MAX_SYMBOLS
+                && (binding.module_scope == |symbols|::ROOT_SYMBOL || product.resolved.symbol_kind[scope_slot] == |symbols|::KIND_MODULE) && !product.resolved.module_in_build_scope[scope_slot];
+            let selected: @|authored|::EntryImports = @scratch.selected;
+            transition {
+                !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> false,
+                !scratch.inputs.captured.product || file.source.start > used || file.source.len > used - file.source.start -> false,
+                !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> false,
+                !|provenance|::package_key_eq(file.package_identity, |provenance|::PackageKeyIdentity { digest: package }) -> false,
+                binding.source_id != source_id || !|subject|::matches_entry(@file, binding.source_id, file.source.len) -> false,
+                !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || !scope_ok || page.module_scope != binding.module_scope ->
+                    false,
+                page.source_id != binding.source_id || generation == 0 || page.generation != generation -> false,
+                roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation -> false,
+                (roots.tables.text.sources[0].text_len as u64) != file.source.len -> false,
+                !|symbols|::is_ok(@product.resolved) || !|types|::is_ok(@product.typed) || !product.resolved.has_file_selection -> false,
+                selected.count != 1 || selected.local_count != 1 || selected.used > selected.paths.length -> false,
+                !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], file.path, @product_pool[..used]) -> false,
+                _ -> {
+                    |typing|::load_binding(binding, @mutable product.resolved);
+                    |typing|::load_page(page, @mutable product.typed);
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_prepared_batch(
+    row: |sites|::Selection,
+    names: @|symbols|::NamePool,
+    source_id: u64,
+    build_file: |custody|::SourceFile,
+    build_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolution|::ResolvedPage,
+    scratch: @mutable |query|::Workspace,
+    product_pool: @[u8],
+    product: @|frontend|::Stage03Workspace,
+    work: @mutable |contracts|::Storage,
+    contract_bytes: @mutable [u8]
+) -> Anchor {
+    let missing: Anchor = Anchor { .. };
+    let used: u64 = scratch.inputs.prepared.byte_count;
+    let file_count: u64 = scratch.inputs.prepared.file_count;
+    transition source_id >= file_count || file_count > scratch.inputs.files.length || used > product_pool.length {
+        true -> missing,
+        false -> {
+            let file: |custody|::SourceFile = scratch.inputs.files[source_id];
+            let local: @[u8] = requirement_from_pools_prepared(row.declaration, names, @scratch.selected, build_pool, build_file);
+            let split: u64 = delimiter(local, 58, 0);
+            let second: u64 = split +| 1;
+            let suffix: u64 = split +| 2;
+            transition {
+                split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
+                _ ->
+                    locate(
+                        @local[..split],
+                        @local[suffix..],
+                        row.declaration.operand.subject.applied == true,
+                        @file,
+                        @product_pool[..used],
+                        binding,
+                        roots,
+                        @product.resolved,
+                        @product.typed,
+                        @mutable scratch.encoded[..],
+                        work,
+                        contract_bytes
+                    )
+            }
+        }
+    }
+}
+
 public machine resolve_in_batch_entry0(
     package: [u8; 32],
     row: |sites|::Selection,
@@ -249,6 +428,55 @@ machine resolve_with_typed_pages(
                                 contract_bytes
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine requirement_from_pools_prepared<'build_pool>(
+    declaration: |sites|::Declaration,
+    names: @|symbols|::NamePool,
+    selected: @|authored|::EntryImports,
+    build_pool: @'build_pool [u8],
+    build: |custody|::SourceFile
+) -> @'build_pool [u8] {
+    let empty: @[u8] = @build_pool[..0];
+    let call: |syntax|::SyntaxSourceSpan = declaration.operand.source_span;
+    let author: |syntax|::SyntaxSourceSpan = declaration.selecting_machine;
+    let written: |syntax|::SyntaxSpan = declaration.operand.subject.written;
+    let start: u64 = build.source.start;
+    let size: u64 = build.source.len;
+    let edge: |authored|::Occurrence = selected.edges[0];
+    let importer: |authored|::Importer = edge.importer;
+    let destination: |authored|::Target = edge.target;
+    let issuer: bool8 = match importer {
+        |authored|::Importer::Authored { source_id } -> source_id == author.source_id,
+        _ -> false
+    };
+    let target: bool8 = match destination {
+        |authored|::Target::Local { slot } -> slot == 0,
+        _ -> false
+    };
+    transition {
+        !issuer || !target -> empty,
+        declaration.occurrence == 0 || declaration.operand.provider.name != 0 -> empty,
+        author.source_id != call.source_id || author.span.start >= author.span.end || author.span.end > call.span.start -> empty,
+        call.span.start >= call.span.end || call.span.end >= written.start || written.start >= written.end || written.end > size -> empty,
+        start > build_pool.length || size > build_pool.length - start -> empty,
+        _ -> {
+            let path: @[u8] = |imports|::text(
+                @build_pool[start..start + size],
+                |imports|::requirement_path(@build_pool[start..start + size], declaration.operand.subject, names)
+            );
+            transition {
+                path.length <= 1 -> empty,
+                _ -> {
+                    let end: u64 = delimiter(path, 124, 1);
+                    transition {
+                        end <= 1 || end >= path.length -> empty,
+                        _ -> |imports|::text(path, |imports|::member(path, @path[1..end]))
                     }
                 }
             }
