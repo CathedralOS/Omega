@@ -565,6 +565,207 @@ public machine encode_packed_indexed128(
     }
 }
 
+machine sib_scale_bits(
+    scale: u8
+) -> u8 {
+    match scale {
+        1u8 -> 0u8,
+        2u8 -> 64u8,
+        4u8 -> 128u8,
+        _ -> 192u8
+    }
+}
+
+machine append_indexed_sib_disp(
+    buffer: @mutable [u8],
+    position: u64,
+    vector_register: u8,
+    base_gpr: u8,
+    index_gpr: u8,
+    scale: u8,
+    byte_offset: i32
+) -> u64
+    requires buffer.length == 15u64 && position <= 8u64 && vector_register < 16u8 && base_gpr < 16u8 && index_gpr < 16u8
+    ensures result <= 15u64 {
+    let is_disp0: bool8 = byte_offset == 0i32 && (base_gpr & 7u8) != 5u8;
+    let is_disp8: bool8 = !is_disp0 && byte_offset >= -128i32 && byte_offset <= 127i32;
+    let mode_bits: u8 = match is_disp0 {
+        true -> 0u8,
+        false ->
+            match is_disp8 {
+                true -> 64u8,
+                false -> 128u8
+            }
+    };
+    buffer[position] = mode_bits | ((vector_register & 7u8) << 3u8) | 4u8;
+    buffer[position + 1u64] = sib_scale_bits(scale) | ((index_gpr & 7u8) << 3u8) | (base_gpr & 7u8);
+    match is_disp0 {
+        true -> position + 2u64,
+        false ->
+            match byte_offset >= -128i32 && byte_offset <= 127i32 {
+                true -> {
+                    buffer[position + 2u64] = i8_byte(byte_offset);
+                    position + 3u64
+                },
+                false -> {
+                    let disp_bytes: [u8; 4] = i32_le(byte_offset);
+                    buffer[position + 2u64] = disp_bytes[0u64];
+                    buffer[position + 3u64] = disp_bytes[1u64];
+                    buffer[position + 4u64] = disp_bytes[2u64];
+                    buffer[position + 5u64] = disp_bytes[3u64];
+                    position + 6u64
+                }
+            }
+    }
+}
+
+machine encode_legacy_sse_indexed(
+    mandatory_prefix: u8,
+    opcode: u8,
+    base_gpr: u8,
+    index_gpr: u8,
+    vector_xmm: u8,
+    scale: u8,
+    byte_offset: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    let scale_valid: bool8 = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
+    let regs_valid: bool8 = base_gpr < 16u8 && index_gpr < 16u8 && vector_xmm < 16u8 && index_gpr != 4u8 && scale_valid;
+    transition regs_valid {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            mutable buffer: [u8; 15];
+            buffer[0u64] = mandatory_prefix;
+            let rex_byte: u8 = 64u8 | ((vector_xmm >> 3u8) << 2u8) | ((index_gpr >> 3u8) << 1u8) | (base_gpr >> 3u8);
+            let after_rex: u64 = match rex_byte != 64u8 {
+                true -> {
+                    buffer[1u64] = rex_byte;
+                    2u64
+                },
+                false -> 1u64
+            };
+            buffer[after_rex] = 15u8;
+            buffer[after_rex + 1u64] = opcode;
+            let final_len: u64 = append_indexed_sib_disp(@mutable buffer[..], after_rex + 2u64, vector_xmm, base_gpr, index_gpr, scale, byte_offset);
+            copy_bytes_loop(out, 0u64, @buffer[..], 0u64, final_len)
+        }
+    }
+}
+
+machine encode_vex256_indexed(
+    opcode: u8,
+    base_gpr: u8,
+    index_gpr: u8,
+    vector_ymm: u8,
+    scale: u8,
+    byte_offset: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    let scale_valid: bool8 = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
+    let regs_valid: bool8 = base_gpr < 16u8 && index_gpr < 16u8 && vector_ymm < 16u8 && index_gpr != 4u8 && scale_valid;
+    transition regs_valid {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            mutable buffer: [u8; 15];
+            let inverted_r: u8 = match vector_ymm < 8u8 {
+                true -> 128u8,
+                false -> 0u8
+            };
+            let prefix_len: u64 = match index_gpr < 8u8 && base_gpr < 8u8 {
+                true -> {
+                    buffer[0u64] = 197u8;
+                    buffer[1u64] = inverted_r | 126u8;
+                    2u64
+                },
+                false -> {
+                    let inverted_x: u8 = match index_gpr < 8u8 {
+                        true -> 64u8,
+                        false -> 0u8
+                    };
+                    let inverted_b: u8 = match base_gpr < 8u8 {
+                        true -> 32u8,
+                        false -> 0u8
+                    };
+                    buffer[0u64] = 196u8;
+                    buffer[1u64] = inverted_r | inverted_x | inverted_b | 1u8;
+                    buffer[2u64] = 126u8;
+                    3u64
+                }
+            };
+            buffer[prefix_len] = opcode;
+            let final_len: u64 = append_indexed_sib_disp(@mutable buffer[..], prefix_len + 1u64, vector_ymm, base_gpr, index_gpr, scale, byte_offset);
+            copy_bytes_loop(out, 0u64, @buffer[..], 0u64, final_len)
+        }
+    }
+}
+
+// Mirrors `Kind::PackedLoad32ScaledIndexed`: legacy SSE `movd xmm, [base + index*scale + disp]`.
+public machine encode_packed_load32_scaled_indexed(
+    base_gpr: u8,
+    index_gpr: u8,
+    destination_xmm: u8,
+    scale: u8,
+    byte_offset: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    encode_legacy_sse_indexed(102u8, 110u8, base_gpr, index_gpr, destination_xmm, scale, byte_offset, out)
+}
+
+// Mirrors `Kind::PackedLoad64ZeroExtendIndexed`: legacy SSE `movq xmm, [base + index*scale + disp]`.
+public machine encode_packed_load64_zext_indexed(
+    base_gpr: u8,
+    index_gpr: u8,
+    destination_xmm: u8,
+    scale: u8,
+    byte_offset: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    encode_legacy_sse_indexed(243u8, 126u8, base_gpr, index_gpr, destination_xmm, scale, byte_offset, out)
+}
+
+// Mirrors `Kind::PackedStore64Indexed`: legacy SSE `movq [base + index*scale + disp], xmm`.
+public machine encode_packed_store64_indexed(
+    base_gpr: u8,
+    index_gpr: u8,
+    source_xmm: u8,
+    scale: u8,
+    byte_offset: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    encode_legacy_sse_indexed(102u8, 214u8, base_gpr, index_gpr, source_xmm, scale, byte_offset, out)
+}
+
+// Mirrors `Kind::PackedLoad256Indexed`: VEX.256.F3 `vmovdqu ymm, [base + index*scale + disp]`.
+public machine encode_packed_load256_indexed(
+    base_gpr: u8,
+    index_gpr: u8,
+    destination_ymm: u8,
+    scale: u8,
+    byte_offset: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    encode_vex256_indexed(111u8, base_gpr, index_gpr, destination_ymm, scale, byte_offset, out)
+}
+
+// Mirrors `Kind::PackedStore256Indexed`: VEX.256.F3 `vmovdqu [base + index*scale + disp], ymm`.
+public machine encode_packed_store256_indexed(
+    base_gpr: u8,
+    index_gpr: u8,
+    source_ymm: u8,
+    scale: u8,
+    byte_offset: i32,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    encode_vex256_indexed(127u8, base_gpr, index_gpr, source_ymm, scale, byte_offset, out)
+}
+
 // ---- Composite 128-bit & 256-bit SIMD sequences (`packed_integer.rs`, `float_minmax.rs`, `avx2_vector256.rs`) ----
 
 public machine encode_carryless_fold(

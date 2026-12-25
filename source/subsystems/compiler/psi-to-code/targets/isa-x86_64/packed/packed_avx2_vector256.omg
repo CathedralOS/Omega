@@ -231,6 +231,7 @@ public data Avx2BinaryRegKind [copy] {
     case SubI16x16;
     case MulI16x16;
     case MulHighI16x16;
+    case MulHighRoundScaleI16x16Raw;
     case MulAddBytesU8I8SatToI16x16;
     case AlignRightBytesU8x32;
     case Permute2x128I16x16;
@@ -240,20 +241,42 @@ public data Avx2BinaryRegKind [copy] {
     case MulI32x8;
     case MinI32x8;
     case MaxI32x8;
+    case MinU32x8;
+    case MaxU32x8;
     case PermuteVarI32x8;
     case MinI16x16;
     case MaxI16x16;
+    case MinU16x16;
+    case MaxU16x16;
+    case SadU8x32;
+    case CmpEqI16x16;
     case CmpGtI16x16;
+    case CmpF32x8;
     case AndNotU8x32;
     case AddU8x32;
     case SubU8x32;
+    case SaturatingAddU8x32;
+    case SaturatingSubU8x32;
+    case SaturatingAddI8x32;
+    case SaturatingSubI8x32;
+    case SaturatingAddI16x16;
+    case SaturatingSubI16x16;
+    case SaturatingAddU16x16;
+    case SaturatingSubU16x16;
     case XorU8x32;
     case AndU8x32;
     case OrU8x32;
+    case MinI8x32;
+    case MaxI8x32;
+    case CmpGtI8x32;
     case MinU8x32;
     case ShuffleBytesU8x32;
     case MaxU8x32;
     case EqualU8x32;
+    case AddI64x4;
+    case SubI64x4;
+    case CmpEqI64x4;
+    case CmpGtI64x4;
     case UnpackLowWordsI16x16;
     case UnpackHighWordsI16x16;
     case UnpackLowBytesU8x32;
@@ -266,7 +289,7 @@ public data Avx2BinaryRegKind [copy] {
     case NarrowPairInLanesI16x16ToU8x32;
 }
 
-// Mirrors all 40 single-instruction AVX2 256-bit binary YMM forms from `avx2_vector256.rs`.
+// Mirrors all 63 single-instruction AVX2 256-bit binary YMM forms from `avx2_vector256.rs`.
 public machine encode_avx2_binary_reg(
     kind: Avx2BinaryRegKind,
     left_ymm: u8,
@@ -290,6 +313,16 @@ public machine encode_avx2_binary_reg(
                                 |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F3A, |ps|::VEX_PP_66, false, 15u8, destination_ymm, left_ymm, right_ymm, immediate)
                             )
                     },
+                Avx2BinaryRegKind::CmpF32x8 ->
+                    match immediate < 32u8 {
+                        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                        true ->
+                            |ps|::append_vex_spec(
+                                output,
+                                0u64,
+                                |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, destination_ymm, left_ymm, right_ymm, immediate)
+                            )
+                    },
                 Avx2BinaryRegKind::Permute2x128I16x16 ->
                     |ps|::append_vex_spec(
                         output,
@@ -303,84 +336,360 @@ public machine encode_avx2_binary_reg(
                         0u64,
                         |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 54u8, destination_ymm, right_ymm, left_ymm)
                     ),
-                _ -> {
-                    let spec: |ps|::VexSpec = match kind {
-                        Avx2BinaryRegKind::AddF32x8 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 88u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::SubF32x8 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 92u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MulF32x8 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 89u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::AddI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::SubI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 249u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MulI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 213u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MulHighI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 229u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MulAddBytesU8I8SatToI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 4u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MaddI16x16ToI32x8 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 245u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::AddI32x8 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 254u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::SubI32x8 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 250u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MulI32x8 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 64u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MinI32x8 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 57u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MaxI32x8 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 61u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MinI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 234u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MaxI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 238u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::CmpGtI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 101u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::AndNotU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::AddU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 252u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::SubU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 248u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::XorU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::AndU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::OrU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MinU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 218u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::ShuffleBytesU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 0u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::MaxU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 222u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::EqualU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 116u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::UnpackLowWordsI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 97u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::UnpackHighWordsI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 105u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::UnpackLowBytesU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 96u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::UnpackHighBytesU8x32 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 104u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::PackInLanesI32x8ToI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 107u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::UnpackLowDoublewordsI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 98u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::UnpackHighDoublewordsI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 106u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::UnpackLowQuadwordsI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 108u8, destination_ymm, left_ymm, right_ymm),
-                        Avx2BinaryRegKind::UnpackHighQuadwordsI16x16 ->
-                            |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 109u8, destination_ymm, left_ymm, right_ymm),
-                        _ -> |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_ymm, left_ymm, right_ymm)
-                    };
-                    |ps|::append_vex_spec(output, 0u64, spec)
-                }
+                Avx2BinaryRegKind::AddF32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 88u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SubF32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 92u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MulF32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 89u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::AddI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SubI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 249u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MulI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 213u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MulHighI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 229u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MulHighRoundScaleI16x16Raw ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 11u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MulAddBytesU8I8SatToI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 4u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MaddI16x16ToI32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 245u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::AddI32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 254u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SubI32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 250u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MulI32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 64u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MinI32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 57u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MaxI32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 61u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MinU32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 59u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MaxU32x8 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 63u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MinI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 234u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MaxI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 238u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MinU16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 58u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MaxU16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 62u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SadU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 246u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::CmpEqI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 117u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::CmpGtI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 101u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::AndNotU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::AddU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 252u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SubU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 248u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SaturatingAddU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 220u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SaturatingSubU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 216u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SaturatingAddI8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 236u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SaturatingSubI8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 232u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SaturatingAddI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 237u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SaturatingSubI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 233u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SaturatingAddU16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 221u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SaturatingSubU16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 217u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::XorU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::AndU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::OrU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MinI8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 56u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MaxI8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 60u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::CmpGtI8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 100u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MinU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 218u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::ShuffleBytesU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 0u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::MaxU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 222u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::EqualU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 116u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::AddI64x4 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 212u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::SubI64x4 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 251u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::CmpEqI64x4 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 41u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::CmpGtI64x4 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 55u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::UnpackLowWordsI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 97u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::UnpackHighWordsI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 105u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::UnpackLowBytesU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 96u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::UnpackHighBytesU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 104u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::PackInLanesI32x8ToI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 107u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::UnpackLowDoublewordsI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 98u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::UnpackHighDoublewordsI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 106u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::UnpackLowQuadwordsI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 108u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::UnpackHighQuadwordsI16x16 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 109u8, destination_ymm, left_ymm, right_ymm)
+                    ),
+                Avx2BinaryRegKind::NarrowPairInLanesI16x16ToU8x32 ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_ymm, left_ymm, right_ymm)
+                    )
             }
     }
 }
@@ -457,10 +766,14 @@ public machine encode_avx2_pack_or_narrow_linear(
 }
 
 public data Avx2UnaryShiftWidenConvertKind [copy] {
+    case AbsI8x32;
+    case AbsI16x16;
+    case AbsI32x8;
     case ShiftRightArithmeticI16x16;
     case ShiftLeftI16x16;
     case ShiftRightLogicalI16x16;
     case ShiftRightArithmeticI32x8;
+    case ShiftLeftI32x8;
     case ShiftRightLogicalI32x8;
     case WidenU8x16ToI16x16;
     case WidenI16x8ToI32x8;
@@ -470,7 +783,7 @@ public data Avx2UnaryShiftWidenConvertKind [copy] {
     case ConvertI32x8ToF32x8;
 }
 
-// Mirrors AVX2 immediate shifts, XMM->YMM zero/sign-extending widens, and float/int conversions.
+// Mirrors AVX2 unary abs, immediate shifts, XMM->YMM zero/sign-extending widens, and float/int conversions.
 public machine encode_avx2_unary_shift_widen_or_convert(
     kind: Avx2UnaryShiftWidenConvertKind,
     source_register: u8,
@@ -483,6 +796,12 @@ public machine encode_avx2_unary_shift_widen_or_convert(
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let spec: |ps|::VexSpec = match kind {
+                Avx2UnaryShiftWidenConvertKind::AbsI8x32 ->
+                    |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 28u8, destination_register, 0u8, source_register),
+                Avx2UnaryShiftWidenConvertKind::AbsI16x16 ->
+                    |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 29u8, destination_register, 0u8, source_register),
+                Avx2UnaryShiftWidenConvertKind::AbsI32x8 ->
+                    |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 30u8, destination_register, 0u8, source_register),
                 Avx2UnaryShiftWidenConvertKind::ShiftRightArithmeticI16x16 ->
                     |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 4u8, destination_register, source_register, shift_count),
                 Avx2UnaryShiftWidenConvertKind::ShiftLeftI16x16 ->
@@ -491,6 +810,8 @@ public machine encode_avx2_unary_shift_widen_or_convert(
                     |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 2u8, destination_register, source_register, shift_count),
                 Avx2UnaryShiftWidenConvertKind::ShiftRightArithmeticI32x8 ->
                     |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 4u8, destination_register, source_register, shift_count),
+                Avx2UnaryShiftWidenConvertKind::ShiftLeftI32x8 ->
+                    |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 6u8, destination_register, source_register, shift_count),
                 Avx2UnaryShiftWidenConvertKind::ShiftRightLogicalI32x8 ->
                     |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 2u8, destination_register, source_register, shift_count),
                 Avx2UnaryShiftWidenConvertKind::WidenU8x16ToI16x16 ->
@@ -508,6 +829,27 @@ public machine encode_avx2_unary_shift_widen_or_convert(
             };
             |ps|::append_vex_spec(output, 0u64, spec)
         }
+    }
+}
+
+// Mirrors VEX `PackedAvxVnniDotAddU8I8x32Reg` (`vpdpbusd ymm, ymm, ymm`).
+public machine encode_avx_vnni_dot_add_u8_i8x32_vex(
+    unsigned_bytes_ymm: u8,
+    signed_bytes_ymm: u8,
+    accumulator_ymm: u8,
+    destination_ymm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let valid: bool8 = unsigned_bytes_ymm < 16u8 && signed_bytes_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && accumulator_ymm == destination_ymm;
+    transition valid {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true ->
+            |ps|::append_vex_spec(
+                output,
+                0u64,
+                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 80u8, accumulator_ymm, unsigned_bytes_ymm, signed_bytes_ymm)
+            )
     }
 }
 
