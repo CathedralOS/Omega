@@ -562,10 +562,7 @@ public machine judge_strace_observed_exit(
                     true -> {
                         let body: @[u8] = @line[3..line.length];
                         let hex_open: u64 = find_last_open_hex(body);
-                        let paren_offset: u64 = match hex_open <= body.length {
-                            true -> |byte_text|::rfind_byte(body, 40u8, hex_open),
-                            false -> body.length
-                        };
+                        let paren_offset: u64 = |byte_text|::rfind_byte(body, 40u8, hex_open);
                         match hex_open <= 18446744073709551611u64 && hex_open < body.length && body.length - hex_open >= 5u64 && paren_offset < hex_open
                                 && paren_offset <= body.length && body[body.length - 1u64] == 93u8 {
                             false -> false,

@@ -796,10 +796,7 @@ public machine parse_baseline(
             |byte_helpers|::FindOutcome::NotFound -> push_string_safe(move fields, |byte_helpers|::trim_ascii_whitespace(@line[offset..line.length])),
             |byte_helpers|::FindOutcome::Found { index as sep_at } -> {
                 let next_fields: |dyn|::StringList = push_string_safe(move fields, |byte_helpers|::trim_ascii_whitespace(@line[offset..sep_at]));
-                match line.length >= 3 && sep_at <= line.length - 3 {
-                    true -> split_pipe_fields(line, sep_at + 3, move next_fields),
-                    false -> move next_fields
-                }
+                split_pipe_fields(line, sep_at + 3, move next_fields)
             }
         }
     }

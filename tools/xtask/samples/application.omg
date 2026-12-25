@@ -12716,10 +12716,7 @@ machine compare_native_and_psi(
                                     true -> line_end + 1u64,
                                     false -> text.length
                                 };
-                                transition next_position > position {
-                                    true -> skip_indented_diagnostic_lines(text, next_position),
-                                    false -> position
-                                }
+                                skip_indented_diagnostic_lines(text, next_position)
                             }
                         }
                 }
