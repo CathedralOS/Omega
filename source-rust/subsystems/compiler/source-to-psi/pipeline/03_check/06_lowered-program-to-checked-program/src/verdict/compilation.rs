@@ -83,6 +83,48 @@ impl CompilationJudgmentOptions {
     }
 }
 
+/// Inputs for judging a complete prepared Terminal compilation.
+pub(crate) struct CompilationJudgmentRequest<'a> {
+    pub policy: crate::ProofWorkPolicy,
+    pub options: CompilationJudgmentOptions,
+    pub retain_reuse: bool,
+    pub verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'a>>,
+    pub prior_proof: Option<&'a crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
+    pub capture_prior_proof: bool,
+    pub prior_stats: Option<&'a mut crate::publication::prior_proof_reuse::PriorProofReuseStats>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a> CompilationJudgmentRequest<'a> {
+    pub(crate) fn new(policy: crate::ProofWorkPolicy, options: CompilationJudgmentOptions) -> Self {
+        Self {
+            policy,
+            options,
+            retain_reuse: false,
+            verified_prelude: None,
+            prior_proof: None,
+            capture_prior_proof: false,
+            prior_stats: None,
+        }
+    }
+}
+
+pub(crate) struct CompilationJudgmentOutcome {
+    pub judgment: CompilationJudgment,
+    pub reuse: Option<PassOneReuse>,
+    pub pending_prior_proof: Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
+}
+
+impl CompilationJudgmentOutcome {
+    fn rejected(judgment: CompilationJudgment) -> Self {
+        Self {
+            judgment,
+            reuse: None,
+            pending_prior_proof: None,
+        }
+    }
+}
+
 /// Judges the complete prepared Terminal compilation without consulting typed
 /// source or invoking a preceding stage. Forms are discharged before reuse by
 /// their concrete instances; every demanded conformance still gets a verdict.
@@ -90,22 +132,7 @@ impl CompilationJudgmentOptions {
 pub fn judge_compilation(
     input: terminal_check_tables::compilation::TerminalCompilation,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
-    let policy = crate::ProofWorkPolicy::default();
-    let mut pending_prior = None;
-    judge_compilation_with_activity_and_policy(
-        input,
-        &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
-        policy,
-        CompilationJudgmentOptions::RETAIN_ALL,
-        false,
-        None,
-        None,
-        false,
-        &mut pending_prior,
-        None,
-    )
-    .0
-    .verdicts
+    judge_compilation_with_policy(input, crate::ProofWorkPolicy::default())
 }
 
 /// Judges the complete prepared Terminal compilation under the admitted
@@ -115,52 +142,12 @@ pub fn judge_compilation_with_policy(
     input: terminal_check_tables::compilation::TerminalCompilation,
     policy: crate::ProofWorkPolicy,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
-    let mut pending_prior = None;
-    judge_compilation_with_activity_and_policy(
+    judge_compilation_judgment(
         input,
-        &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
-        policy,
-        CompilationJudgmentOptions::RETAIN_ALL,
-        false,
-        None,
-        None,
-        false,
-        &mut pending_prior,
-        None,
+        CompilationJudgmentRequest::new(policy, CompilationJudgmentOptions::RETAIN_ALL),
     )
-    .0
+    .judgment
     .verdicts
-}
-
-/// Judges the complete prepared Terminal compilation and retains the witness
-/// range within `verdicts` so publication can distinguish witness-only failures
-/// from root, form, arrival, or law failures. When `retain_reuse` is true, also
-/// returns the Pass 1 metadata needed to re-check an optimized root closure
-/// without cloning or re-checking forms, witnesses, arrivals, or laws.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn judge_compilation_judgment_with_options_and_reuse(
-    input: terminal_check_tables::compilation::TerminalCompilation,
-    policy: crate::ProofWorkPolicy,
-    options: CompilationJudgmentOptions,
-    retain_reuse: bool,
-    verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'_>>,
-    prior_proof: Option<&crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
-    capture_prior_proof: bool,
-    pending_prior_proof: &mut Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
-    prior_stats: Option<&mut crate::publication::prior_proof_reuse::PriorProofReuseStats>,
-) -> (CompilationJudgment, Option<PassOneReuse>) {
-    judge_compilation_with_activity_and_policy(
-        input,
-        &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
-        policy,
-        options,
-        retain_reuse,
-        verified_prelude,
-        prior_proof,
-        capture_prior_proof,
-        pending_prior_proof,
-        prior_stats,
-    )
 }
 
 /// Re-judges only the optimized root closure in Pass 2 against the already-checked
@@ -349,39 +336,47 @@ pub(crate) fn rejudge_optimized_closure(
     CompilationJudgment::non_witness(verdicts)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn judge_compilation_with_activity_and_policy(
+/// Judges the complete prepared Terminal compilation and retains the witness
+/// range within `verdicts` so publication can distinguish witness-only failures
+/// from root, form, arrival, or law failures. When `request.retain_reuse` is
+/// true, also returns the Pass 1 metadata needed to re-check an optimized root
+/// closure without cloning or re-checking forms, witnesses, arrivals, or laws.
+pub(crate) fn judge_compilation_judgment(
     input: terminal_check_tables::compilation::TerminalCompilation,
-    activity: &mut crate::ProofSearchActivity,
-    policy: crate::ProofWorkPolicy,
-    options: CompilationJudgmentOptions,
-    retain_reuse: bool,
-    verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'_>>,
-    prior_proof: Option<&crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
-    capture_prior_proof: bool,
-    pending_prior_proof: &mut Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
-    prior_stats: Option<&mut crate::publication::prior_proof_reuse::PriorProofReuseStats>,
-) -> (CompilationJudgment, Option<PassOneReuse>) {
+    request: CompilationJudgmentRequest<'_>,
+) -> CompilationJudgmentOutcome {
     use terminal_check_tables::compilation::TerminalCompilation;
+    let CompilationJudgmentRequest {
+        policy,
+        options,
+        retain_reuse,
+        verified_prelude,
+        prior_proof,
+        capture_prior_proof,
+        prior_stats,
+    } = request;
+    let mut activity = crate::ProofSearchActivity::with_mode(policy.automatic_discharge);
     activity.set_mode(policy.automatic_discharge);
     activity.set_index_expansion_terms(policy.index_expansion_terms);
+    let activity = &mut activity;
+    let mut pending_prior_proof = None;
     let prepared = match input {
         TerminalCompilation::FormationFailures(formations) => {
-            return (
-                CompilationJudgment::non_witness(vec![Ok(reject_formations(formations))]),
-                None,
-            );
+            return CompilationJudgmentOutcome::rejected(CompilationJudgment::non_witness(vec![
+                Ok(reject_formations(formations)),
+            ]));
         }
         TerminalCompilation::FormationDefect(defect) => {
-            return (
-                CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Binding(defect))]),
-                None,
-            );
+            return CompilationJudgmentOutcome::rejected(CompilationJudgment::non_witness(vec![
+                Err(CompilationRefusal::Binding(defect)),
+            ]));
         }
         TerminalCompilation::Prepared(prepared) => prepared,
     };
     if let Some(verdict) = check_compilation_arrivals(prepared.arrivals, activity) {
-        return (CompilationJudgment::non_witness(vec![verdict]), None);
+        return CompilationJudgmentOutcome::rejected(CompilationJudgment::non_witness(vec![
+            verdict,
+        ]));
     }
 
     // Judge the compilation-wide laws before checking machines that cite them.
@@ -439,7 +434,7 @@ fn judge_compilation_with_activity_and_policy(
                     capture: capture_prior_proof,
                     root_purpose: prepared.root_purpose,
                     synchronization_providers: &prepared.synchronization_providers,
-                    pending: pending_prior_proof,
+                    pending: &mut pending_prior_proof,
                     stats: prior_stats,
                 },
             );
@@ -507,27 +502,21 @@ fn judge_compilation_with_activity_and_policy(
     // Join the verdicts only after every adapter and the root have been judged.
     if let Some((Ok(RouteVerdict::Accepted(root)), others)) = verdicts.split_first() {
         if !root.elaboration().root_witness_callees.is_empty() {
-            return (
-                CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
-                    Refusal::at(
-                        RefusalReason::ForeignIdentity,
-                        terminal_check_tables::RefusalSite::Program,
-                        "the root cannot import its own witness helpers",
-                    ),
-                ))]),
-                None,
-            );
+            return CompilationJudgmentOutcome::rejected(CompilationJudgment::non_witness(vec![
+                Err(CompilationRefusal::Elaboration(Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Program,
+                    "the root cannot import its own witness helpers",
+                ))),
+            ]));
         }
         for verdict in others {
             if let Ok(RouteVerdict::Accepted(witness)) = verdict
                 && let Err(refused) = check_root_callees(root.elaboration(), witness.elaboration())
             {
-                return (
-                    CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
-                        refused,
-                    ))]),
-                    None,
-                );
+                return CompilationJudgmentOutcome::rejected(CompilationJudgment::non_witness(
+                    vec![Err(CompilationRefusal::Elaboration(refused))],
+                ));
             }
         }
     }
@@ -566,14 +555,15 @@ fn judge_compilation_with_activity_and_policy(
         post_forms_exhausted_steps,
         snapshots: root_snapshots,
     });
-    (
-        CompilationJudgment {
+    CompilationJudgmentOutcome {
+        judgment: CompilationJudgment {
             verdicts,
             witness_start,
             witness_count,
         },
         reuse,
-    )
+        pending_prior_proof,
+    }
 }
 
 fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> {
