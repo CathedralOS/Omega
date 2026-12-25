@@ -825,3 +825,750 @@ public machine lockfile_select_host_lock_target(
     let target_id: u64 = |lfw|::parse_target_profile_identity(target_profile_identity);
     lockfile_select_host_lock_target_by_id(lock_text, target_id, limits, targets_out, occurrences_out)
 }
+
+public const HOST_LOCK_PROJ_ERR_INVALID_ROOT_ROLE: u64 = 5u64;
+public const HOST_LOCK_PROJ_ERR_SOURCE: u64 = 6u64;
+public const HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE: u64 = 7u64;
+public const HOST_LOCK_PROJ_ERR_CHILD_ACCEPTANCE: u64 = 8u64;
+public const HOST_LOCK_PROJ_ERR_CHILD_COMPILATION: u64 = 9u64;
+public const HOST_LOCK_PROJ_ERR_CHILD_DECISIONS: u64 = 10u64;
+public const HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE: u64 = 11u64;
+public const HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE: u64 = 12u64;
+public const HOST_LOCK_PROJ_ERR_FOREIGN_GRANT_PACKAGE: u64 = 13u64;
+public const HOST_LOCK_PROJ_ERR_DUPLICATE_ROLE: u64 = 14u64;
+public const HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH: u64 = 15u64;
+public const HOST_LOCK_PROJ_ERR_CAPACITY: u64 = 16u64;
+
+const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public data HostLockProviderProjectionResult [copy] {
+    status: u64;
+    detail_code: u64;
+    product_occurrence_count: u64;
+    skipped_build_occurrence_count: u64;
+    total_acceptance_rows: u64;
+    root_binding_count: u64;
+    total_native_bytes: u64;
+    decision_count: u64;
+}
+
+data ProviderProjectionState [copy] {
+    has_root: bool8;
+    product_count: u64;
+    build_count: u64;
+    acc_rows: u64;
+    root_bindings: u64;
+    native_used: u64;
+}
+
+data ProviderStepOutcome [copy] {
+    status: u64;
+    detail_code: u64;
+    state: ProviderProjectionState;
+}
+
+// 256-bit set indexed by canonical semantic role tag (`0..255`), matching
+// `source-rust/subsystems/package-manager/dependencies/reviewed_host_packages.rs`.
+data SeenRoleBitset [copy] {
+    words: [u64; 4];
+}
+
+machine provider_proj_err(
+    status: u64,
+    detail_code: u64
+) -> HostLockProviderProjectionResult {
+    HostLockProviderProjectionResult {
+        status: status,
+        detail_code: detail_code,
+        product_occurrence_count: 0u64,
+        skipped_build_occurrence_count: 0u64,
+        total_acceptance_rows: 0u64,
+        root_binding_count: 0u64,
+        total_native_bytes: 0u64,
+        decision_count: 0u64
+    }
+}
+
+machine provider_step_err(
+    status: u64,
+    detail_code: u64,
+    state: ProviderProjectionState
+) -> ProviderStepOutcome {
+    ProviderStepOutcome { status: status, detail_code: detail_code, state: state }
+}
+
+machine try_insert_small_role_tag(
+    seen: @mutable SeenRoleBitset,
+    role_tag: u64
+) -> bool8
+    requires role_tag < 256u64 {
+    let word_index: u64 = role_tag >> 6u64;
+    let bit_shift: u64 = role_tag & 63u64;
+    match word_index < 4u64 && bit_shift < 64u64 {
+        false -> false,
+        true -> {
+            let bit_mask: u64 = 1u64 << bit_shift;
+            let existing: u64 = seen.words[word_index];
+            match (existing & bit_mask) != 0u64 {
+                true -> false,
+                false -> {
+                    seen.words[word_index] = existing | bit_mask;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine has_prior_role_tag_loop(
+    root_bindings: @[|cw|::CanonicalBindingRecord],
+    limit_index: u64,
+    target_tag: u64,
+    index: u64
+) -> bool8
+    requires limit_index <= root_bindings.length && index <= limit_index
+    terminates by limit_index - index {
+    match index == limit_index {
+        true -> false,
+        false ->
+            match root_bindings[index].role_tag == target_tag {
+                true -> true,
+                false -> has_prior_role_tag_loop(root_bindings, limit_index, target_tag, index + 1u64)
+            }
+    }
+}
+
+machine span_bytes_match_loop(
+    pool: @[u8],
+    left_offset: u64,
+    right_offset: u64,
+    length: u64,
+    index: u64
+) -> bool8
+    requires left_offset <= pool.length && length <= pool.length - left_offset
+    requires right_offset <= pool.length && length <= pool.length - right_offset
+    requires index <= length
+    terminates by length - index {
+    match index == length {
+        true -> true,
+        false ->
+            match pool[left_offset + index] == pool[right_offset + index] {
+                false -> false,
+                true -> span_bytes_match_loop(pool, left_offset, right_offset, length, index + 1u64)
+            }
+    }
+}
+
+machine span_bytes_equal(
+    pool: @[u8],
+    left: |scw|::WireSpan,
+    right: |scw|::WireSpan
+) -> bool8 {
+    match left.length == right.length {
+        false -> false,
+        true ->
+            match left.offset <= pool.length && left.length <= pool.length - left.offset && right.offset <= pool.length && right.length <= pool.length - right.offset {
+                false -> false,
+                true -> span_bytes_match_loop(pool, left.offset, right.offset, left.length, 0u64)
+            }
+    }
+}
+
+machine package_keys_equal(
+    pool: @[u8],
+    left: |scw|::WirePackageKey,
+    right: |scw|::WirePackageKey
+) -> bool8 {
+    left.lineage.kind == right.lineage.kind && left.lineage.has_port == right.lineage.has_port && left.lineage.port == right.lineage.port && |cw|::digests_equal(
+        @left.lineage.digest,
+        @right.lineage.digest
+    ) && span_bytes_equal(pool, left.name, right.name) && span_bytes_equal(pool, left.lineage.field_a, right.lineage.field_a) && span_bytes_equal(
+        pool,
+        left.lineage.field_b,
+        right.lineage.field_b
+    ) && span_bytes_equal(pool, left.lineage.field_c, right.lineage.field_c)
+}
+
+machine clear_bool_slice_loop(
+    flags: @mutable [bool8],
+    count: u64,
+    index: u64
+)
+    requires count <= flags.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            flags[index] = false;
+            clear_bool_slice_loop(flags, count, index + 1u64)
+        }
+    }
+}
+
+machine copy_bindings_loop(
+    dst: @mutable [|cw|::CanonicalBindingRecord],
+    src: @[|cw|::CanonicalBindingRecord],
+    count: u64,
+    index: u64
+)
+    requires count <= dst.length && count <= src.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            dst[index] = src[index];
+            copy_bindings_loop(dst, src, count, index + 1u64)
+        }
+    }
+}
+
+machine is_product_package_digest_loop(
+    package_digests: @[[u8; 32]],
+    product_present: @[bool8],
+    package_count: u64,
+    owner: @[u8; 32],
+    index: u64
+) -> bool8
+    requires package_count <= package_digests.length && package_count <= product_present.length
+    requires index <= package_count
+    terminates by package_count - index {
+    match index == package_count {
+        true -> false,
+        false ->
+            match product_present[index] && |cw|::digests_equal(@package_digests[index], owner) {
+                true -> true,
+                false -> is_product_package_digest_loop(package_digests, product_present, package_count, owner, index + 1u64)
+            }
+    }
+}
+
+machine validate_root_bindings_loop(
+    root_bindings: @[|cw|::CanonicalBindingRecord],
+    binding_count: u64,
+    package_digests: @[[u8; 32]],
+    product_present: @[bool8],
+    package_count: u64,
+    seen: @mutable SeenRoleBitset,
+    index: u64
+) -> u64
+    requires binding_count <= root_bindings.length && index <= binding_count
+    requires package_count <= package_digests.length && package_count <= product_present.length
+    terminates by binding_count - index {
+    match index == binding_count {
+        true -> HOST_LOCK_PROJ_OK,
+        false -> {
+            let binding: |cw|::CanonicalBindingRecord = root_bindings[index];
+            match is_product_package_digest_loop(package_digests, product_present, package_count, @binding.owner, 0u64) {
+                false -> HOST_LOCK_PROJ_ERR_FOREIGN_GRANT_PACKAGE,
+                true -> {
+                    let unique: bool8 = match binding.role_tag < 256u64 {
+                        true -> try_insert_small_role_tag(seen, binding.role_tag),
+                        false -> !has_prior_role_tag_loop(root_bindings, index, binding.role_tag, 0u64)
+                    };
+                    match unique {
+                        false -> HOST_LOCK_PROJ_ERR_DUPLICATE_ROLE,
+                        true -> validate_root_bindings_loop(root_bindings, binding_count, package_digests, product_present, package_count, seen, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_lock_span(
+    lock_text: @[u8],
+    offset: u64,
+    length: u64
+) -> @[u8]
+    requires offset <= lock_text.length && length <= lock_text.length - offset
+    ensures result.length == length {
+    let tail: @[u8] = @lock_text[offset..lock_text.length];
+    @tail[0u64..length]
+}
+
+machine record_root_product_occurrence(
+    comp_binding_count: u64,
+    comp_bindings_scratch: @[|cw|::CanonicalBindingRecord],
+    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    state: ProviderProjectionState,
+    next_products: u64,
+    next_acc_rows: u64,
+    next_native: u64
+) -> ProviderStepOutcome
+    requires comp_binding_count <= comp_bindings_scratch.length {
+    match state.has_root {
+        true -> provider_step_err(HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE, 0u64, state),
+        false ->
+            match comp_binding_count <= root_bindings_out.length {
+                false -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+                true -> {
+                    copy_bindings_loop(root_bindings_out, comp_bindings_scratch, comp_binding_count, 0u64);
+                    ProviderStepOutcome {
+                        status: HOST_LOCK_PROJ_OK,
+                        detail_code: 0u64,
+                        state: ProviderProjectionState {
+                            has_root: true,
+                            product_count: next_products,
+                            build_count: state.build_count,
+                            acc_rows: next_acc_rows,
+                            root_bindings: comp_binding_count,
+                            native_used: next_native
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine record_product_occurrence(
+    is_root: bool8,
+    package_index: u64,
+    acc_row_count: u64,
+    comp_binding_count: u64,
+    comp_native_bytes: u64,
+    comp_bindings_scratch: @[|cw|::CanonicalBindingRecord],
+    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    product_present_out: @mutable [bool8],
+    state: ProviderProjectionState
+) -> ProviderStepOutcome
+    requires package_index < product_present_out.length
+    requires comp_binding_count <= comp_bindings_scratch.length
+    requires state.product_count < U64_MAX_VALUE {
+    let already_present: bool8 = product_present_out[package_index];
+    match already_present {
+        true ->
+            match is_root {
+                true -> provider_step_err(HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE, 0u64, state),
+                false -> provider_step_err(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state)
+            },
+        false ->
+            match state.acc_rows <= U64_MAX_VALUE - acc_row_count && state.native_used <= U64_MAX_VALUE - comp_native_bytes {
+                false -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+                true -> {
+                    product_present_out[package_index] = true;
+                    let next_products: u64 = state.product_count + 1u64;
+                    let next_acc_rows: u64 = state.acc_rows + acc_row_count;
+                    let next_native: u64 = state.native_used + comp_native_bytes;
+                    match is_root {
+                        false ->
+                            ProviderStepOutcome {
+                                status: HOST_LOCK_PROJ_OK,
+                                detail_code: 0u64,
+                                state: ProviderProjectionState {
+                                    has_root: state.has_root,
+                                    product_count: next_products,
+                                    build_count: state.build_count,
+                                    acc_rows: next_acc_rows,
+                                    root_bindings: state.root_bindings,
+                                    native_used: next_native
+                                }
+                            },
+                        true ->
+                            record_root_product_occurrence(
+                                comp_binding_count,
+                                comp_bindings_scratch,
+                                root_bindings_out,
+                                state,
+                                next_products,
+                                next_acc_rows,
+                                next_native
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine project_one_product_occurrence(
+    lock_text: @[u8],
+    target_id: u64,
+    occ: |lfw|::LockOccurrenceWireRecord,
+    header: @|scw|::WireSubjectHeader,
+    packages: @[|scw|::WirePackageEntry],
+    source_pool: @[u8],
+    package_digests: @[[u8; 32]],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_scratch: @mutable [|cw|::CanonicalBindingRecord],
+    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    native_out: @mutable [u8],
+    product_present_out: @mutable [bool8],
+    state: ProviderProjectionState
+) -> ProviderStepOutcome
+    requires occ.package_index < packages.length
+    requires occ.package_index < package_digests.length
+    requires occ.package_index < product_present_out.length
+    requires state.native_used <= native_out.length
+    requires state.product_count < U64_MAX_VALUE {
+    match occ.checked_target_id == target_id && occ.execution_target_id == |lfw|::TARGET_NONE {
+        false -> provider_step_err(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state),
+        true -> {
+            let acc_ok: bool8 = occ.acceptance_offset <= lock_text.length && occ.acceptance_length <= lock_text.length - occ.acceptance_offset;
+            let comp_ok: bool8 = occ.compilation_offset <= lock_text.length && occ.compilation_length <= lock_text.length - occ.compilation_offset;
+            match acc_ok && comp_ok {
+                false -> provider_step_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING, state),
+                true -> {
+                    let acc_slice: @[u8] = slice_lock_span(lock_text, occ.acceptance_offset, occ.acceptance_length);
+                    let acc_res: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(
+                        acc_slice,
+                        maximum_acceptance_rows,
+                        maximum_acceptance_owned,
+                        acc_rows_out
+                    );
+                    match acc_res.status != |lab|::TEXT_OK {
+                        true -> provider_step_err(HOST_LOCK_PROJ_ERR_CHILD_ACCEPTANCE, acc_res.status, state),
+                        false -> {
+                            let comp_slice: @[u8] = slice_lock_span(lock_text, occ.compilation_offset, occ.compilation_length);
+                            let native_cap: u64 = native_out.length;
+                            let comp_res: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
+                                comp_slice,
+                                @package_digests[occ.package_index],
+                                "product",
+                                |lfw|::target_profile_identity_bytes(occ.checked_target_id),
+                                "none",
+                                comp_budget,
+                                comp_bindings_scratch,
+                                comp_perms_out,
+                                @mutable native_out[state.native_used..native_cap]
+                            );
+                            match comp_res.status != |ct|::COMP_OK {
+                                true -> provider_step_err(HOST_LOCK_PROJ_ERR_CHILD_COMPILATION, comp_res.status, state),
+                                false -> {
+                                    let is_root: bool8 = package_keys_equal(source_pool, packages[occ.package_index].source.key, header.root.selected.key);
+                                    record_product_occurrence(
+                                        is_root,
+                                        occ.package_index,
+                                        acc_res.row_count,
+                                        comp_res.binding_count,
+                                        comp_res.native_byte_count,
+                                        @comp_bindings_scratch[..],
+                                        root_bindings_out,
+                                        product_present_out,
+                                        state
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine project_occurrences_loop(
+    lock_text: @[u8],
+    target_id: u64,
+    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    occ_end: u64,
+    header: @|scw|::WireSubjectHeader,
+    packages: @[|scw|::WirePackageEntry],
+    source_pool: @[u8],
+    package_digests: @[[u8; 32]],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_scratch: @mutable [|cw|::CanonicalBindingRecord],
+    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    native_out: @mutable [u8],
+    product_present_out: @mutable [bool8],
+    occ_index: u64,
+    state: ProviderProjectionState
+) -> ProviderStepOutcome
+    requires occ_end <= occurrences.length && occ_index <= occ_end
+    requires header.package_count <= packages.length
+    requires header.package_count <= package_digests.length
+    requires header.package_count <= product_present_out.length
+    requires state.native_used <= native_out.length
+    requires state.product_count <= occ_index && state.build_count <= occ_index
+    terminates by occ_end - occ_index {
+    match occ_index == occ_end {
+        true -> ProviderStepOutcome { status: HOST_LOCK_PROJ_OK, detail_code: 0u64, state: state },
+        false -> {
+            let occ: |lfw|::LockOccurrenceWireRecord = occurrences[occ_index];
+            match |lfw|::verify_occurrence_package_coverage(header, @occ) != |lfw|::LOCK_WIRE_OK || occ.package_index >= header.package_count {
+                true -> provider_step_err(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state),
+                false ->
+                    match {
+                        occ.purpose == |lfw|::PURPOSE_BUILD ->
+                            project_occurrences_loop(
+                                lock_text,
+                                target_id,
+                                occurrences,
+                                occ_end,
+                                header,
+                                packages,
+                                source_pool,
+                                package_digests,
+                                maximum_acceptance_rows,
+                                maximum_acceptance_owned,
+                                comp_budget,
+                                acc_rows_out,
+                                comp_bindings_scratch,
+                                root_bindings_out,
+                                comp_perms_out,
+                                native_out,
+                                product_present_out,
+                                occ_index + 1u64,
+                                ProviderProjectionState {
+                                    has_root: state.has_root,
+                                    product_count: state.product_count,
+                                    build_count: state.build_count + 1u64,
+                                    acc_rows: state.acc_rows,
+                                    root_bindings: state.root_bindings,
+                                    native_used: state.native_used
+                                }
+                            ),
+                        occ.purpose == |lfw|::PURPOSE_PRODUCT -> {
+                            let step: ProviderStepOutcome = project_one_product_occurrence(
+                                lock_text,
+                                target_id,
+                                occ,
+                                header,
+                                packages,
+                                source_pool,
+                                package_digests,
+                                maximum_acceptance_rows,
+                                maximum_acceptance_owned,
+                                comp_budget,
+                                acc_rows_out,
+                                comp_bindings_scratch,
+                                root_bindings_out,
+                                comp_perms_out,
+                                native_out,
+                                product_present_out,
+                                state
+                            );
+                            match step.status != HOST_LOCK_PROJ_OK {
+                                true -> step,
+                                false ->
+                                    match step.state.native_used <= native_out.length && step.state.product_count <= occ_index + 1u64 && step.state.build_count <= occ_index + 1u64 {
+                                        false -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+                                        true ->
+                                            project_occurrences_loop(
+                                                lock_text,
+                                                target_id,
+                                                occurrences,
+                                                occ_end,
+                                                header,
+                                                packages,
+                                                source_pool,
+                                                package_digests,
+                                                maximum_acceptance_rows,
+                                                maximum_acceptance_owned,
+                                                comp_budget,
+                                                acc_rows_out,
+                                                comp_bindings_scratch,
+                                                root_bindings_out,
+                                                comp_perms_out,
+                                                native_out,
+                                                product_present_out,
+                                                occ_index + 1u64,
+                                                step.state
+                                            )
+                                    }
+                            }
+                        },
+                        _ -> provider_step_err(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state)
+                    }
+            }
+        }
+    }
+}
+
+machine finalize_host_target_projection(
+    lock_text: @[u8],
+    target_record: @|lfw|::LockTargetWireRecord,
+    expected_source_subject: @[u8; 32],
+    package_digests: @[[u8; 32]],
+    product_present: @[bool8],
+    package_count: u64,
+    dec_limits: |hd|::PolicyLimits,
+    dec_maximum_owned: u64,
+    root_bindings: @[|cw|::CanonicalBindingRecord],
+    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
+    state: ProviderProjectionState
+) -> HostLockProviderProjectionResult
+    requires package_count <= package_digests.length && package_count <= product_present.length {
+    match state.has_root {
+        false -> provider_proj_err(HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE, 0u64),
+        true ->
+            match state.root_bindings <= root_bindings.length {
+                false -> provider_proj_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64),
+                true -> {
+                    mutable seen_roles: SeenRoleBitset = zero_value::<SeenRoleBitset>();
+                    let grant_status: u64 = validate_root_bindings_loop(
+                        root_bindings,
+                        state.root_bindings,
+                        package_digests,
+                        product_present,
+                        package_count,
+                        @mutable seen_roles,
+                        0u64
+                    );
+                    match grant_status != HOST_LOCK_PROJ_OK {
+                        true -> provider_proj_err(grant_status, 0u64),
+                        false -> {
+                            let dec_ok: bool8 = target_record.decisions_offset <= lock_text.length && target_record.decisions_length <= lock_text.length - target_record.decisions_offset;
+                            match dec_ok {
+                                false -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING),
+                                true -> {
+                                    let dec_slice: @[u8] = slice_lock_span(lock_text, target_record.decisions_offset, target_record.decisions_length);
+                                    let dec_res: |dtc|::DecisionsTextRecoveryResult = |dtc|::recover_decisions_text(
+                                        dec_slice,
+                                        expected_source_subject,
+                                        dec_limits,
+                                        dec_maximum_owned,
+                                        dec_rows_out
+                                    );
+                                    match dec_res.status != |hd|::DEC_OK {
+                                        true -> provider_proj_err(HOST_LOCK_PROJ_ERR_CHILD_DECISIONS, dec_res.status),
+                                        false ->
+                                            HostLockProviderProjectionResult {
+                                                status: HOST_LOCK_PROJ_OK,
+                                                detail_code: 0u64,
+                                                product_occurrence_count: state.product_count,
+                                                skipped_build_occurrence_count: state.build_count,
+                                                total_acceptance_rows: state.acc_rows,
+                                                root_binding_count: state.root_bindings,
+                                                total_native_bytes: state.native_used,
+                                                decision_count: dec_res.decision_count
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Projects one recovered `omega_lock 4` target's `source`, `acceptance`,
+// `compilation`, and `decisions` sections into caller-owned provider buffers,
+// mirroring `reviewed_host_packages.rs::providers`:
+// - admits only `ROLE_APPLICATION` and `ROLE_SHARED_LIBRARY` roots;
+// - skips `PURPOSE_BUILD` occurrences while enforcing package coverage;
+// - requires exactly one `PURPOSE_PRODUCT` occurrence for the root package;
+// - checks every root semantic grant names a `Product` package digest;
+// - rejects duplicate root semantic role tags via a 256-bit `SeenRoleBitset`
+//   (with exact linear overflow check for tags >= 256);
+// - recovers the target's `decisions` section once per target.
+//
+// `package_digests` must be indexed by `package_index` with length equal to
+// `header.package_count` until 32-byte package-key digest derivation is wired
+// directly from `omega-source-closure 8`.
+public machine lockfile_project_host_target_providers(
+    lock_text: @[u8],
+    target_record: @|lfw|::LockTargetWireRecord,
+    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    source_limits: |scw|::WireLimits,
+    expected_source_subject: @[u8; 32],
+    package_digests: @[[u8; 32]],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_limits: |hd|::PolicyLimits,
+    dec_maximum_owned: u64,
+    packages_out: @mutable [|scw|::WirePackageEntry],
+    authored_out: @mutable [|scw|::WireAuthoredUse],
+    services_out: @mutable [|scw|::WireSpan],
+    edges_out: @mutable [|scw|::WireEdgeEntry],
+    catalogs_out: @mutable [|scw|::WireCatalogDependency],
+    source_pool_out: @mutable [u8],
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_scratch: @mutable [|cw|::CanonicalBindingRecord],
+    root_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
+    product_present_out: @mutable [bool8]
+) -> HostLockProviderProjectionResult {
+    let occ_range_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
+    match occ_range_ok {
+        false -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING),
+        true -> {
+            let src_res: |lfw|::LockSourceCatalogVerifyResult = |lfw|::verify_recovered_target_source_with_catalog(
+                lock_text,
+                target_record,
+                source_limits,
+                packages_out,
+                authored_out,
+                services_out,
+                edges_out,
+                catalogs_out,
+                source_pool_out
+            );
+            match src_res.status != |lfw|::LOCK_WIRE_OK {
+                true -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, src_res.status),
+                false -> {
+                    let source_header: |scw|::WireSubjectHeader = src_res.header;
+                    let valid_root_role: bool8 = source_header.root.role == |scw|::ROLE_APPLICATION || source_header.root.role == |scw|::ROLE_SHARED_LIBRARY;
+                    match valid_root_role {
+                        false -> provider_proj_err(HOST_LOCK_PROJ_ERR_INVALID_ROOT_ROLE, source_header.root.role),
+                        true -> {
+                            let pkg_count: u64 = source_header.package_count;
+                            match pkg_count == package_digests.length && pkg_count <= packages_out.length && pkg_count <= product_present_out.length {
+                                false -> provider_proj_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64),
+                                true -> {
+                                    clear_bool_slice_loop(product_present_out, pkg_count, 0u64);
+                                    let initial_state: ProviderProjectionState = ProviderProjectionState {
+                                        has_root: false,
+                                        product_count: 0u64,
+                                        build_count: 0u64,
+                                        acc_rows: 0u64,
+                                        root_bindings: 0u64,
+                                        native_used: 0u64
+                                    };
+                                    let step: ProviderStepOutcome = project_occurrences_loop(
+                                        lock_text,
+                                        target_record.target_id,
+                                        occurrences,
+                                        target_record.occurrence_offset + target_record.occurrence_count,
+                                        @source_header,
+                                        @packages_out[..],
+                                        @source_pool_out[0u64..src_res.pool_used],
+                                        package_digests,
+                                        maximum_acceptance_rows,
+                                        maximum_acceptance_owned,
+                                        comp_budget,
+                                        acc_rows_out,
+                                        comp_bindings_scratch,
+                                        root_bindings_out,
+                                        comp_perms_out,
+                                        native_out,
+                                        product_present_out,
+                                        target_record.occurrence_offset,
+                                        initial_state
+                                    );
+                                    match step.status != HOST_LOCK_PROJ_OK {
+                                        true -> provider_proj_err(step.status, step.detail_code),
+                                        false ->
+                                            finalize_host_target_projection(
+                                                lock_text,
+                                                target_record,
+                                                expected_source_subject,
+                                                package_digests,
+                                                @product_present_out[..],
+                                                pkg_count,
+                                                dec_limits,
+                                                dec_maximum_owned,
+                                                @root_bindings_out[..],
+                                                dec_rows_out,
+                                                step.state
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

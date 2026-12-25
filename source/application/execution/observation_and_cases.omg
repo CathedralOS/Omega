@@ -921,3 +921,60 @@ public machine format_case_output_filename(
         }
     }
 }
+
+machine write_hex_slice_loop(
+    out: @mutable [u8],
+    out_pos: u64,
+    contents: @[u8],
+    index: u64
+) -> FormatResult
+    requires out_pos <= out.length && index <= contents.length
+    ensures result.len <= out.length
+    terminates by contents.length - index {
+    transition index < contents.length {
+        false -> FormatResult { status: FMT_OK, len: out_pos },
+        true ->
+            match out.length >= 2u64 && out_pos <= out.length - 2u64 {
+                false -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                true -> {
+                    let byte: u8 = contents[index];
+                    out[out_pos] = hex_nibble((byte >> 4u8) & 15u8);
+                    out[out_pos + 1u64] = hex_nibble(byte & 15u8);
+                    write_hex_slice_loop(out, out_pos + 2u64, contents, index + 1u64)
+                }
+            }
+    }
+}
+
+// Formats `entry RAM <position>: <lowercase hex>\n` (`commands/run/run.rs:113-127`).
+public machine format_private_entry_ram_row(
+    out: @mutable [u8],
+    position: u32,
+    contents: @[u8]
+) -> FormatResult {
+    let prefix: [u8; 10] = "entry RAM ";
+    let separator: [u8; 2] = ": ";
+    let after_prefix: FormatResult = write_slice(out, 0u64, @prefix[..]);
+    match after_prefix.status != FMT_OK || after_prefix.len > out.length {
+        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+        false -> {
+            let after_pos: FormatResult = write_u64_decimal(out, after_prefix.len, position as u64);
+            match after_pos.status != FMT_OK || after_pos.len > out.length {
+                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                false -> {
+                    let after_sep: FormatResult = write_slice(out, after_pos.len, @separator[..]);
+                    match after_sep.status != FMT_OK || after_sep.len > out.length {
+                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                        false -> {
+                            let after_hex: FormatResult = write_hex_slice_loop(out, after_sep.len, contents, 0u64);
+                            match after_hex.status != FMT_OK || after_hex.len >= out.length {
+                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                                false -> write_byte(out, after_hex.len, 10u8)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

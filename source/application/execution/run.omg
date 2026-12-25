@@ -101,6 +101,20 @@ public machine cases_batch_exit_status(
     }
 }
 
+public machine forwarded_output_exit_status(
+    stdout_ok: bool8,
+    stdout_written: u64,
+    stdout_expected: u64,
+    stderr_ok: bool8,
+    stderr_written: u64,
+    stderr_expected: u64
+) -> i32 {
+    match stdout_ok && stdout_written == stdout_expected && stderr_ok && stderr_written == stderr_expected {
+        true -> RUN_OK_EXIT,
+        false -> RUN_FAILURE_EXIT
+    }
+}
+
 public machine has_stdin_extension(
     bytes: @[u8]
 ) -> bool8 {
