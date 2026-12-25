@@ -409,3 +409,84 @@ public machine test_operands_and_logical_inputs_entrypoints_wiring()
         }
     };
 }
+
+public machine test_inputs_fail_closed_on_truncation_and_deep_paths()
+    satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
+    crashes? Trap {
+    // Truncated expanding domain table (expanding_count > expanding.length) must fail closed.
+    mutable expanding: [|inp|::DomainKey; 1];
+    expanding[0u64] = |inp|::DomainKey { symbol: 50u64, semantic_id: 5u64 };
+    let trunc_dom: |inp|::DomainCheckResult = |inp|::validate_domain_constraint(
+        |inp|::DomainCheckInput {
+            is_declared_subject: true,
+            is_closed: true,
+            has_definition: true,
+            key: |inp|::DomainKey { symbol: 51u64, semantic_id: 6u64 },
+            has_index_arguments: false,
+            is_alias: false,
+            has_type_parameters: false,
+            alias_constituent_count: 0u64,
+            has_non_alias_theory: false,
+            def_semantic_id: 6u64,
+            issuance: |inp|::issuance_only(),
+            has_non_predicate_theory: false
+        },
+        @expanding[..],
+        2u64
+    );
+
+    // Truncated arrival projection or required_symbols slice must fail closed.
+    mutable req_syms: [u64; 2];
+    req_syms[0u64] = 10u64;
+    req_syms[1u64] = 20u64;
+    mutable proj: [|inp|::ProjectionEntry; 1];
+    proj[0u64] = |inp|::ProjectionEntry { ordinal: 0u64, symbol: 10u64 };
+    let trunc_proj: |inp|::ArrivalValidateResult = |inp|::validate_projected_arrival_projection(@req_syms[..], 2u64, @proj[..], 2u64);
+    let trunc_req: |inp|::ArrivalValidateResult = |inp|::validate_projected_arrival_projection(@req_syms[..], 3u64, @proj[..], 1u64);
+
+    // Inline 2-member path comparison must not alias depth >= 3 paths; truncated tables fail closed.
+    let deep_leaf: |inp|::InputLeaf = |inp|::InputLeaf {
+        root: 100u64,
+        member_len: 3u64,
+        member0: 10u64,
+        member1: 20u64,
+        scalar_tag: 1u64,
+        origin: 2u64,
+        mutable_reference: false
+    };
+    let deep_query: |inp|::SubjectPathQuery = |inp|::SubjectPathQuery {
+        root: 100u64,
+        member_len: 3u64,
+        member0: 10u64,
+        member1: 20u64
+    };
+    mutable origins: [|inp|::InputOrigin; 1];
+    origins[0u64] = |inp|::InputOrigin {
+        ordinal: 0u64,
+        symbol: 100u64,
+        projected_from: 2u64,
+        param_mutable: false
+    };
+    mutable leaves: [|inp|::InputLeaf; 1];
+    leaves[0u64] = deep_leaf;
+    let trunc_orig: |inp|::ResolvedSubject = |inp|::resolve_subject_path(
+        @origins[..],
+        2u64,
+        @leaves[..],
+        1u64,
+        |inp|::SubjectPathQuery { root: 100u64, member_len: 0u64, member0: 0u64, member1: 0u64 },
+        true
+    );
+    let deep_res: |inp|::ResolvedSubject = |inp|::resolve_subject_path(@origins[..], 1u64, @leaves[..], 1u64, deep_query, true);
+
+    match (trunc_dom.status == |inp|::inp_foreign_identity()) && (trunc_dom.error_code == 13u64) && (trunc_proj.status == |inp|::inp_foreign_identity())
+            && (trunc_req.status == |inp|::inp_foreign_identity()) && !|inp|::path_equals(deep_leaf, deep_query) && !|inp|::path_starts_with(
+            deep_leaf,
+            deep_query
+        ) && !trunc_orig.found && !deep_res.found {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
