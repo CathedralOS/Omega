@@ -206,8 +206,8 @@ mod member_owner_table_tests {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableDescribedDeclaration {
     pub symbol_id: symbol_resolved_trees::side_table::SymbolId,
-    pub canonical_path: String,
-    pub name: String,
+    pub canonical_path: Box<str>,
+    pub name: Box<str>,
 }
 
 /// A program entry machine selected directly from frozen `SyntaxTrees` and
@@ -216,9 +216,9 @@ pub struct SideTableDescribedDeclaration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableDescribedEntry {
     pub symbol_id: symbol_resolved_trees::side_table::SymbolId,
-    pub machine_name: String,
-    pub canonical_path: String,
-    pub slot: String,
+    pub machine_name: Box<str>,
+    pub canonical_path: Box<str>,
+    pub slot: Box<str>,
 }
 
 /// Determines whether a declaration
@@ -227,7 +227,7 @@ pub struct SideTableDescribedEntry {
 pub(in super::super) struct SideTableProductScope<'path> {
     pub(in super::super) path: &'path str, // Unqualified declaration name after stripping any `|alias|` prefix.
     occurrence_package: Option<semantic_vocabulary::PackageKeyIdentity>, // Package owning the Build occurrence, if named.
-    occurrence_root: Option<std::path::PathBuf>, // Fallback package root used when both occurrence and item are unnamed.
+    occurrence_root: Option<Box<std::path::Path>>, // Fallback package root used when both occurrence and item are unnamed.
     has_occurrence_file: bool, // False when the occurrence span has no file or `ProductNames::resolve` failed.
     target: Option<source_text::SourceId>, // Pinned Product file when the authored path used a `|alias|` prefix.
 }
@@ -256,7 +256,7 @@ impl<'path> SideTableProductScope<'path> {
             target,
             path,
             occurrence_package: file.and_then(|entry| entry.package_identity),
-            occurrence_root: file.map(|entry| entry.package_root.clone()),
+            occurrence_root: file.map(|entry| entry.package_root.clone().into_boxed_path()),
             has_occurrence_file: file.is_some() && selection.is_ok(),
         }
     }
@@ -289,8 +289,8 @@ impl<'path> SideTableProductScope<'path> {
         };
         let same_package = match (self.occurrence_package, item_file.package_identity) {
             (Some(left), Some(right)) => left == right,
-            (None, None) => self.occurrence_root.as_ref().is_some_and(|root| {
-                root == &item_file.package_root
+            (None, None) => self.occurrence_root.as_deref().is_some_and(|root| {
+                root == item_file.package_root.as_path()
                     || item_file.package_root.starts_with(root)
                     || root == std::path::Path::new(".")
             }),
@@ -442,8 +442,8 @@ impl SideTableProductDeclarations {
             }
             let described = SideTableDescribedDeclaration {
                 symbol_id,
-                canonical_path: item_name.to_owned(),
-                name: item_name.to_owned(),
+                canonical_path: Box::from(item_name),
+                name: Box::from(item_name),
             };
             if selected.replace(described).is_some() {
                 return Err(format!(
@@ -545,7 +545,7 @@ impl SideTableProductDeclarations {
             symbol_id: selected.symbol_id,
             machine_name: selected.name,
             canonical_path: selected.canonical_path,
-            slot: slot.to_owned(),
+            slot: Box::from(slot),
         })
     }
 }
@@ -636,15 +636,15 @@ data ForeignPrivate { value: u32 }";
         let packet = decls
             .describe_schema(occ_a, b"Packet")
             .expect("same-package public schema resolves");
-        assert_eq!(packet.name, "Packet");
+        assert_eq!(packet.name.as_ref(), "Packet");
         let local = decls
             .describe_schema(occ_a, b"LocalOnly")
             .expect("same-package private schema resolves");
-        assert_eq!(local.name, "LocalOnly");
+        assert_eq!(local.name.as_ref(), "LocalOnly");
         let foreign_pub = decls
             .describe_schema(occ_a, b"ForeignPublic")
             .expect("cross-package public schema resolves");
-        assert_eq!(foreign_pub.name, "ForeignPublic");
+        assert_eq!(foreign_pub.name.as_ref(), "ForeignPublic");
 
         let entry = decls
             .describe_entry(
@@ -654,8 +654,8 @@ data ForeignPrivate { value: u32 }";
                 &SingleSlotCatalog,
             )
             .expect("entry resolves with known slot");
-        assert_eq!(entry.machine_name, "app_entry");
-        assert_eq!(entry.slot, "linux_x86_64::ProgramEntry");
+        assert_eq!(entry.machine_name.as_ref(), "app_entry");
+        assert_eq!(entry.slot.as_ref(), "linux_x86_64::ProgramEntry");
 
         // Negative twins (fail closed):
         let private_err = decls

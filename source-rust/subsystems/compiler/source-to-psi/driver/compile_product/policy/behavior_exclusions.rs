@@ -19,8 +19,8 @@ pub enum SideTableBehaviorExclusionKind {
     CrashCause(CrashCause), // Evaluated `CrashCause` enum discriminant.
     PhysicalAuthorityClass(TerminalAuthorityClass), // Evaluated `PhysicalAuthorityClass` discriminant.
     Service {
-        symbol: SymbolId,     // Stage 02 symbol of the excluded non-generic boundary trait.
-        display_name: String, // Declared trait name for diagnostics.
+        symbol: SymbolId, // Stage 02 symbol of the excluded non-generic boundary trait.
+        display_name: Box<str>, // Declared trait name for diagnostics.
     },
 }
 
@@ -39,7 +39,7 @@ fn resolve_excluded_service_in_syntax(
     sources: &crate::source_inputs::SourceMap,
     boundary_traits: &super::declaration_lookup::RootNameIndex,
     request: &ProductDeclarationRequest,
-) -> Result<(SymbolId, String), Vec<Diagnostic>> {
+) -> Result<(SymbolId, Box<str>), Vec<Diagnostic>> {
     request.validate_shape().map_err(|reason| {
         refusal(
             request,
@@ -72,7 +72,7 @@ fn resolve_excluded_service_in_syntax(
                 return None;
             }
             let symbol = resolved.item_symbol(dense_index, handle)?;
-            Some((symbol, name.to_owned()))
+            Some((symbol, Box::from(name)))
         });
     match (matches.next(), matches.next()) {
         (Some(found), None) => Ok(found),

@@ -13,7 +13,7 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SideTableAdmittedProductDeclarations {
     pub service_audits: Vec<SymbolId>, // Deduplicated Stage 02 symbols of executed `ServiceAudit` boundary traits.
-    pub service_descriptions: Vec<(String, SymbolId)>, // Authored path -> unique Stage 02 symbol for deferred `ServiceDescription`s.
+    pub service_descriptions: Vec<(Box<str>, SymbolId)>, // Authored path -> unique Stage 02 symbol for deferred `ServiceDescription`s.
 }
 
 /// A source number and a lowered service number are both local to one assembly.
@@ -188,7 +188,7 @@ pub fn admit_from_side_tables(
             service_audits.push(symbol);
         }
     }
-    let mut service_descriptions: Vec<(String, SymbolId)> = Vec::new();
+    let mut service_descriptions: Vec<(Box<str>, SymbolId)> = Vec::new();
     for request in declared
         .iter()
         .filter(|request| request.operation == BuildOperation::ServiceDescription)
@@ -228,7 +228,7 @@ pub fn admit_from_side_tables(
         };
         if let Some((_, previous)) = service_descriptions
             .iter()
-            .find(|(path, _)| path == &operand.path)
+            .find(|(path, _)| path.as_ref() == operand.path.as_str())
         {
             if *previous != symbol {
                 return Err(refuse(
@@ -238,7 +238,7 @@ pub fn admit_from_side_tables(
                 ));
             }
         } else {
-            service_descriptions.push((operand.path.clone(), symbol));
+            service_descriptions.push((Box::from(operand.path.as_str()), symbol));
         }
     }
     Ok(SideTableAdmittedProductDeclarations {

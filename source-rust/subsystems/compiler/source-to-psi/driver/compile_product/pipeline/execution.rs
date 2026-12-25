@@ -1473,7 +1473,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                     for explicit in &prepared_product.providers {
                         let matches_target = explicit
                             .target
-                            .is_none_or(|target| target.canonical_name() == scope.target);
+                            .is_none_or(|target| target.canonical_name() == scope.target.as_ref());
                         if matches_target {
                             let prov_sym = explicit.provider.symbol.raw();
                             if !scope_roots.contains(&prov_sym) {
@@ -1502,7 +1502,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                         roots,
                         &scope.providers,
                         &prepared_provider_selections,
-                        Some(scope.target.as_str()),
+                        Some(scope.target.as_ref()),
                     )
                 };
                 let mut demanded = collect(LayoutRoots::Product {
@@ -1550,7 +1550,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                     selection.selected
                         && selection.conformance_symbol_id != 0
                         && (selection.target_name.is_empty()
-                            || selection.target_name.as_ref() == scope.target.as_str())
+                            || selection.target_name.as_ref() == scope.target.as_ref())
                 })
                 .map(|selection| (selection.trait_symbol_id, selection.conformance_symbol_id))
                 .collect();
@@ -1773,7 +1773,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             ]);
         };
         exports.push(LoweredExport {
-            declaration_path: export.declaration_path.clone(),
+            declaration_path: export.declaration_path.to_string(),
             target: export.target,
             machine,
         });
@@ -1976,7 +1976,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     };
     let mut descriptions = Vec::new();
     for (path, owner) in &prepared_product.policy.declarations.service_descriptions {
-        descriptions.push((path.clone(), applications_for(*owner)?));
+        descriptions.push((path.to_string(), applications_for(*owner)?));
     }
     let mut dependency_applications = Vec::new();
     if !source.product.reach_policy.service_descriptions.is_empty() {

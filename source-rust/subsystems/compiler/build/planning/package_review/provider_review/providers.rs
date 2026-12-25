@@ -96,7 +96,7 @@ pub(in crate::planning::package_review) fn boundary_grants(
                 }
             },
             subject: nominal_identity_from_parts(subject_file, &subject, exact_toolchain_sources)?,
-            application: grant.application.clone(),
+            application: grant.application.as_deref().map(str::to_owned),
         });
     }
     inventory.sort_unstable();
@@ -475,7 +475,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
         }
         let selection_matches_schema =
             |selection: &source_compiler::compile_product::SideTableProviderSelection| {
-                if selection.subject.path == schema_name
+                if selection.subject.path.as_ref() == schema_name
                     || short_name(&selection.subject.path) == short_name(schema_name)
                 {
                     return true;
@@ -513,7 +513,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             };
         let matches_plan =
             |selection: &&source_compiler::compile_product::SideTableProviderSelection| {
-                (selection.provider.path == plan.provider_type
+                (selection.provider.path.as_ref() == plan.provider_type.as_str()
                     || short_name(&selection.provider.path) == short_name(&plan.provider_type))
                     && selection_matches_schema(selection)
             };
@@ -1029,7 +1029,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                                 && grant.application == selection.provider.application =>
                         {
                             Some(PackageReviewProviderGrantSelectorKind::ProviderApplication(
-                                grant.application.clone(),
+                                grant.application.as_deref().map(str::to_owned),
                             ))
                         }
                         SideTableRootGrantSubject::Provider { .. }

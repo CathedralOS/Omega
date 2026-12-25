@@ -145,7 +145,7 @@ mod tests {
     fn choice(id: u32) -> SideTableProviderSelection {
         let identity = |raw| SideTableProviderSelectionIdentity {
             symbol: SymbolId::new(raw).unwrap(),
-            path: format!("Declaration{raw}"),
+            path: format!("Declaration{raw}").into_boxed_str(),
             application: None,
             application_graph: None,
         };
@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn exported_generic_application_requires_exact_psi_identity() {
         let mut export = choice(3);
-        export.subject.application = Some("Output<u32>".to_owned());
+        export.subject.application = Some(Box::from("Output<u32>"));
         let refusal = prepare_export_from_side_tables(&[export]).unwrap_err();
         assert!(refusal[0].message.contains("exact closed application"));
     }

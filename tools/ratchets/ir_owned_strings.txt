@@ -58,14 +58,6 @@
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/member_identities.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/member_identities/member_types.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/pipeline/execution.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/behavior_exclusions.rs
-6 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declaration_lookup/declaration_lookup.rs
-5 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declaration_lookup/root_grants.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declarations.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/layout_scopes.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/product_policy.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/provider_declarations.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/record.rs
 9 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/selection/product_members.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.rs

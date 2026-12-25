@@ -24,7 +24,7 @@ pub struct LayoutRoots<'a> {
 /// Layout facts, roots and resolved provider slots for one target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutTargetScope {
-    pub target: String,
+    pub target: Box<str>,
     pub facts: Option<layout_plans::LayoutTargetFacts>,
     pub checks_subject: bool,
     pub entry_declarations: Vec<SymbolId>,
@@ -63,11 +63,14 @@ pub fn layout_target_scopes_from_side_tables(
         profile: &SourceTarget,
         checked_targets: &[&str],
     ) -> &'a mut LayoutTargetScope {
-        if let Some(index) = scopes.iter().position(|scope| scope.target == profile.name) {
+        if let Some(index) = scopes
+            .iter()
+            .position(|scope| scope.target.as_ref() == profile.name)
+        {
             return &mut scopes[index];
         }
         scopes.push(LayoutTargetScope {
-            target: profile.name.to_owned(),
+            target: Box::from(profile.name),
             facts: profile.layout.clone(),
             checks_subject: checked_targets.contains(&profile.name),
             entry_declarations: Vec::new(),
@@ -273,7 +276,7 @@ mod tests {
         .expect("layout scopes should build from side-tables");
 
         assert_eq!(scopes.len(), 1);
-        assert_eq!(scopes[0].target, "linux_x86_64");
+        assert_eq!(scopes[0].target.as_ref(), "linux_x86_64");
         assert!(scopes[0].checks_subject);
         assert!(scopes[0].entry_declarations.contains(&entry_sym));
         assert!(scopes[0].entry_declarations.contains(&native_subject));

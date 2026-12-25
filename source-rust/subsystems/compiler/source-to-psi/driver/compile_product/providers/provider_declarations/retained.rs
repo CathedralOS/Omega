@@ -157,9 +157,9 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
                 .next()
                 .is_none()
                 .then(|| super::record::SideTableProviderSelectionIdentity {
-                    path: path.to_owned(),
+                    path: Box::from(path),
                     symbol,
-                    application,
+                    application: application.map(String::into_boxed_str),
                     application_graph,
                 })
         };
@@ -319,12 +319,12 @@ pub(crate) fn capture_provider_selection_from_side_tables_indexed(
     Ok(RetainedProviderSelection {
         subject: RetainedProviderSubject::Declaration {
             declaration: subject_anchor,
-            identity: selection.subject.path.clone(),
+            identity: selection.subject.path.to_string(),
             application: captured_subject_app,
         },
         provider: provider_anchor,
         record_constants: Vec::new(),
-        provider_identity: selection.provider.path.clone(),
+        provider_identity: selection.provider.path.to_string(),
         provider_application: captured_provider_app,
         target: selection.target,
         composition_mode,

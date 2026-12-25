@@ -1225,8 +1225,8 @@ fn collect_constant_provider_plan(
                 return Err(vec![
                     Diagnostic::error(format!(
                         "constant `{constant_name}` requires one checked provider for `{requirement}`: `{anchor_target}` selects `{}` and `{other_target}` selects `{}`",
-                        first.map_or("<no unique checked provider>", |row| row.provider.path.as_str()),
-                        other.map_or("<no unique checked provider>", |row| row.provider.path.as_str()),
+                        first.map_or("<no unique checked provider>", |row| row.provider.path.as_ref()),
+                        other.map_or("<no unique checked provider>", |row| row.provider.path.as_ref()),
                     ))
                     .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
                 ]);
