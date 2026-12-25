@@ -19,6 +19,22 @@ const P3: Register = Fixed(FIRST_STAGING + 3);
 const P4: Register = Fixed(FIRST_STAGING + 4);
 const P5: Register = Fixed(FIRST_STAGING + 5);
 
+#[derive(Clone, Copy)]
+enum PackedLaneBinOp {
+    WrappingAdd,
+    WrappingSub,
+    WrappingMul,
+    SaturatingAdd,
+    SaturatingSub,
+    Min,
+    Max,
+    CmpEq,
+    CmpGt,
+    CmpGe,
+    AbsDiff,
+    Avg,
+}
+
 impl Selector<'_> {
     fn resolve_packed_argument(&mut self, argument: &StructuralArgument) -> Result<(), String> {
         let leaf_ty = if argument.path.is_empty() {
@@ -148,6 +164,171 @@ impl Selector<'_> {
             Instruction::Add(P3, STRIDE),
             Instruction::Imm(SCRATCH, 1),
             Instruction::Sub(P0, SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_packed_lane_binary(
+        &mut self,
+        result_place: PlaceId,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+        lane_bytes: u8,
+        lane_count: usize,
+        signed: bool,
+        op: PackedLaneBinOp,
+    ) -> Result<(), String> {
+        self.resolve_packed_argument(left)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.resolve_packed_argument(right)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P3, SCRATCH));
+
+        let loop_head = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(P0, lane_count as u64),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            Instruction::Mov(SCRATCH, P1),
+        ]);
+        self.load_le_bytes_to(P4, lane_bytes, signed)?;
+        self.code.push(Instruction::Mov(SCRATCH, P2));
+        self.load_le_bytes_to(P5, lane_bytes, signed)?;
+
+        match op {
+            PackedLaneBinOp::WrappingAdd => {
+                self.code.push(Instruction::Add(P4, P5));
+            }
+            PackedLaneBinOp::WrappingSub => {
+                self.code.push(Instruction::Sub(P4, P5));
+            }
+            PackedLaneBinOp::WrappingMul => {
+                self.code.push(Instruction::Mul(P4, P5));
+            }
+            PackedLaneBinOp::SaturatingAdd | PackedLaneBinOp::SaturatingSub => {
+                self.code
+                    .push(if matches!(op, PackedLaneBinOp::SaturatingAdd) {
+                        Instruction::Add(P4, P5)
+                    } else {
+                        Instruction::Sub(P4, P5)
+                    });
+                let (min_val, max_val) = match (lane_bytes, signed) {
+                    (1, false) => (0u64, 255u64),
+                    (1, true) => (-128i64 as u64, 127u64),
+                    (2, false) => (0u64, 65535u64),
+                    (2, true) => (-32768i64 as u64, 32767u64),
+                    _ => unreachable!(),
+                };
+                let clamp_to_scratch = self.label();
+                let clamped = self.label();
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, min_val),
+                    Instruction::JumpLess(P4, SCRATCH, clamp_to_scratch),
+                    Instruction::Imm(SCRATCH, max_val),
+                    Instruction::JumpLess(SCRATCH, P4, clamp_to_scratch),
+                    Instruction::Jump(clamped),
+                    Instruction::Label(clamp_to_scratch),
+                    Instruction::Mov(P4, SCRATCH),
+                    Instruction::Label(clamped),
+                ]);
+            }
+            PackedLaneBinOp::Min => {
+                let keep_left = self.label();
+                self.code.extend([
+                    Instruction::JumpLess(P4, P5, keep_left),
+                    Instruction::Mov(P4, P5),
+                    Instruction::Label(keep_left),
+                ]);
+            }
+            PackedLaneBinOp::Max => {
+                let keep_left = self.label();
+                self.code.extend([
+                    Instruction::JumpLess(P5, P4, keep_left),
+                    Instruction::Mov(P4, P5),
+                    Instruction::Label(keep_left),
+                ]);
+            }
+            PackedLaneBinOp::CmpEq => {
+                let is_eq = self.label();
+                let cmp_done = self.label();
+                self.code.extend([
+                    Instruction::JumpEqual(P4, P5, is_eq),
+                    Instruction::Imm(P4, 0),
+                    Instruction::Jump(cmp_done),
+                    Instruction::Label(is_eq),
+                    Instruction::Imm(P4, u64::MAX),
+                    Instruction::Label(cmp_done),
+                ]);
+            }
+            PackedLaneBinOp::CmpGt => {
+                let is_gt = self.label();
+                let cmp_done = self.label();
+                self.code.extend([
+                    Instruction::JumpLess(P5, P4, is_gt),
+                    Instruction::Imm(P4, 0),
+                    Instruction::Jump(cmp_done),
+                    Instruction::Label(is_gt),
+                    Instruction::Imm(P4, u64::MAX),
+                    Instruction::Label(cmp_done),
+                ]);
+            }
+            PackedLaneBinOp::CmpGe => {
+                let is_lt = self.label();
+                let cmp_done = self.label();
+                self.code.extend([
+                    Instruction::JumpLess(P4, P5, is_lt),
+                    Instruction::Imm(P4, u64::MAX),
+                    Instruction::Jump(cmp_done),
+                    Instruction::Label(is_lt),
+                    Instruction::Imm(P4, 0),
+                    Instruction::Label(cmp_done),
+                ]);
+            }
+            PackedLaneBinOp::AbsDiff => {
+                let is_neg = self.label();
+                let non_neg = self.label();
+                self.code.extend([
+                    Instruction::Sub(P4, P5),
+                    Instruction::Imm(SCRATCH, 0),
+                    Instruction::JumpLess(P4, SCRATCH, is_neg),
+                    Instruction::Jump(non_neg),
+                    Instruction::Label(is_neg),
+                    Instruction::Sub(SCRATCH, P4),
+                    Instruction::Mov(P4, SCRATCH),
+                    Instruction::Label(non_neg),
+                ]);
+            }
+            PackedLaneBinOp::Avg => {
+                self.code.extend([
+                    Instruction::Add(P4, P5),
+                    Instruction::Imm(SCRATCH, 1),
+                    Instruction::Add(P4, SCRATCH),
+                    Instruction::Imm(SCRATCH, 2),
+                    Instruction::Div(P4, SCRATCH),
+                ]);
+            }
+        }
+
+        self.code.push(Instruction::Mov(SCRATCH, P3));
+        self.store_le_bytes(P4, lane_bytes)?;
+        let step_reg = if lane_bytes == 8 {
+            STRIDE
+        } else {
+            self.code
+                .push(Instruction::Imm(SCRATCH, u64::from(lane_bytes)));
+            SCRATCH
+        };
+        self.code.extend([
+            Instruction::Add(P1, step_reg),
+            Instruction::Add(P2, step_reg),
+            Instruction::Add(P3, step_reg),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Sub(P0, RIGHT_SCRATCH),
             Instruction::Jump(loop_head),
             Instruction::Label(done),
         ]);
@@ -457,74 +638,891 @@ impl Selector<'_> {
                 ]);
                 Ok(())
             }
-            BinaryOp::WrappingAddU8x16 => {
-                self.resolve_packed_argument(left)?;
-                self.code.push(Instruction::Mov(P0, SCRATCH));
-                self.resolve_packed_argument(right)?;
-                self.code.push(Instruction::Mov(P1, SCRATCH));
-                self.local_address(result_place)?;
-                self.code.extend([
-                    Instruction::Mov(TEMP5, P0),
-                    Instruction::Mov(TEMP6, P1),
-                    Instruction::Mov(TEMP7, SCRATCH),
-                ]);
+            BinaryOp::WrappingAddU8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                false,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddU8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                false,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddI8x64 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                64,
+                true,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddU16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                false,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddI16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                true,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddU16x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                32,
+                false,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddU32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                false,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddI32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                true,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddI32x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                8,
+                true,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddU64x2 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                2,
+                false,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddI64x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                4,
+                true,
+                PackedLaneBinOp::WrappingAdd,
+            ),
+            BinaryOp::WrappingAddI64x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                8,
+                true,
+                PackedLaneBinOp::WrappingAdd,
+            ),
 
-                let loop_head = self.label();
-                let done = self.label();
-                self.code.extend([
-                    Instruction::Imm(TEMP1, 16),
-                    Instruction::Imm(TEMP2, 1),
-                    Instruction::Label(loop_head),
-                    Instruction::JumpZero(TEMP1, done),
-                    Instruction::LoadByte(SCRATCH, TEMP5),
-                    Instruction::LoadByte(RIGHT_SCRATCH, TEMP6),
-                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                    Instruction::StoreByte(TEMP7, SCRATCH),
-                    Instruction::Add(TEMP5, TEMP2),
-                    Instruction::Add(TEMP6, TEMP2),
-                    Instruction::Add(TEMP7, TEMP2),
-                    Instruction::Sub(TEMP1, TEMP2),
-                    Instruction::Jump(loop_head),
-                    Instruction::Label(done),
-                ]);
-                Ok(())
-            }
-            BinaryOp::CmpEqU8x16 => {
-                self.resolve_packed_argument(left)?;
-                self.code.push(Instruction::Mov(P0, SCRATCH));
-                self.resolve_packed_argument(right)?;
-                self.code.push(Instruction::Mov(P1, SCRATCH));
-                self.local_address(result_place)?;
-                self.code.extend([
-                    Instruction::Mov(TEMP5, P0),
-                    Instruction::Mov(TEMP6, P1),
-                    Instruction::Mov(TEMP7, SCRATCH),
-                ]);
+            BinaryOp::WrappingSubU8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                false,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubU8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                false,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubI8x64 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                64,
+                true,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubU16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                false,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubI16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                true,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubU16x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                32,
+                false,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubU32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                false,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubI32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                true,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubI32x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                8,
+                true,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubU64x2 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                2,
+                false,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubI64x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                4,
+                true,
+                PackedLaneBinOp::WrappingSub,
+            ),
+            BinaryOp::WrappingSubI64x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                8,
+                true,
+                PackedLaneBinOp::WrappingSub,
+            ),
 
-                let loop_head = self.label();
-                let store_label = self.label();
-                let done = self.label();
-                self.code.extend([
-                    Instruction::Imm(TEMP1, 16),
-                    Instruction::Imm(TEMP2, 1),
-                    Instruction::Label(loop_head),
-                    Instruction::JumpZero(TEMP1, done),
-                    Instruction::LoadByte(SCRATCH, TEMP5),
-                    Instruction::LoadByte(RIGHT_SCRATCH, TEMP6),
-                    Instruction::Imm(AUXILIARY, 0xff),
-                    Instruction::JumpEqual(SCRATCH, RIGHT_SCRATCH, store_label),
-                    Instruction::Imm(AUXILIARY, 0),
-                    Instruction::Label(store_label),
-                    Instruction::StoreByte(TEMP7, AUXILIARY),
-                    Instruction::Add(TEMP5, TEMP2),
-                    Instruction::Add(TEMP6, TEMP2),
-                    Instruction::Add(TEMP7, TEMP2),
-                    Instruction::Sub(TEMP1, TEMP2),
-                    Instruction::Jump(loop_head),
-                    Instruction::Label(done),
-                ]);
-                Ok(())
-            }
+            BinaryOp::WrappingMulI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::WrappingMul,
+            ),
+            BinaryOp::WrappingMulU16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                false,
+                PackedLaneBinOp::WrappingMul,
+            ),
+            BinaryOp::WrappingMulI16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                true,
+                PackedLaneBinOp::WrappingMul,
+            ),
+            BinaryOp::WrappingMulU16x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                32,
+                false,
+                PackedLaneBinOp::WrappingMul,
+            ),
+            BinaryOp::WrappingMulI32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                true,
+                PackedLaneBinOp::WrappingMul,
+            ),
+            BinaryOp::WrappingMulI32x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                8,
+                true,
+                PackedLaneBinOp::WrappingMul,
+            ),
+
+            BinaryOp::SaturatingAddU8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                false,
+                PackedLaneBinOp::SaturatingAdd,
+            ),
+            BinaryOp::SaturatingAddI8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                true,
+                PackedLaneBinOp::SaturatingAdd,
+            ),
+            BinaryOp::SaturatingAddU8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                false,
+                PackedLaneBinOp::SaturatingAdd,
+            ),
+            BinaryOp::SaturatingAddI8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                true,
+                PackedLaneBinOp::SaturatingAdd,
+            ),
+            BinaryOp::SaturatingAddI8x64 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                64,
+                true,
+                PackedLaneBinOp::SaturatingAdd,
+            ),
+            BinaryOp::SaturatingAddU16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                false,
+                PackedLaneBinOp::SaturatingAdd,
+            ),
+            BinaryOp::SaturatingAddI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::SaturatingAdd,
+            ),
+            BinaryOp::SaturatingAddU16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                false,
+                PackedLaneBinOp::SaturatingAdd,
+            ),
+            BinaryOp::SaturatingAddU16x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                32,
+                false,
+                PackedLaneBinOp::SaturatingAdd,
+            ),
+
+            BinaryOp::SaturatingSubU8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                false,
+                PackedLaneBinOp::SaturatingSub,
+            ),
+            BinaryOp::SaturatingSubI8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                true,
+                PackedLaneBinOp::SaturatingSub,
+            ),
+            BinaryOp::SaturatingSubU8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                false,
+                PackedLaneBinOp::SaturatingSub,
+            ),
+            BinaryOp::SaturatingSubI8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                true,
+                PackedLaneBinOp::SaturatingSub,
+            ),
+            BinaryOp::SaturatingSubI8x64 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                64,
+                true,
+                PackedLaneBinOp::SaturatingSub,
+            ),
+            BinaryOp::SaturatingSubU16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                false,
+                PackedLaneBinOp::SaturatingSub,
+            ),
+            BinaryOp::SaturatingSubI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::SaturatingSub,
+            ),
+            BinaryOp::SaturatingSubU16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                false,
+                PackedLaneBinOp::SaturatingSub,
+            ),
+            BinaryOp::SaturatingSubU16x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                32,
+                false,
+                PackedLaneBinOp::SaturatingSub,
+            ),
+
+            BinaryOp::MinU8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                false,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinI8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                true,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinU8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                false,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinI8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                true,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinI8x64 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                64,
+                true,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinU16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                false,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinU16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                false,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinI16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                true,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinU16x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                32,
+                false,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinU32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                false,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinI32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                true,
+                PackedLaneBinOp::Min,
+            ),
+            BinaryOp::MinI32x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                8,
+                true,
+                PackedLaneBinOp::Min,
+            ),
+
+            BinaryOp::MaxU8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                false,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxI8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                true,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxU8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                false,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxI8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                true,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxI8x64 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                64,
+                true,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxU16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                false,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxU16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                false,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxI16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                true,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxU16x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                32,
+                false,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxU32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                false,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxI32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                true,
+                PackedLaneBinOp::Max,
+            ),
+            BinaryOp::MaxI32x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                8,
+                true,
+                PackedLaneBinOp::Max,
+            ),
+
+            BinaryOp::CmpEqU8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                false,
+                PackedLaneBinOp::CmpEq,
+            ),
+            BinaryOp::EqualU8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                false,
+                PackedLaneBinOp::CmpEq,
+            ),
+            BinaryOp::CmpEqI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::CmpEq,
+            ),
+            BinaryOp::CmpEqU16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                false,
+                PackedLaneBinOp::CmpEq,
+            ),
+            BinaryOp::CmpEqU32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                false,
+                PackedLaneBinOp::CmpEq,
+            ),
+            BinaryOp::CmpEqU64x2 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                2,
+                false,
+                PackedLaneBinOp::CmpEq,
+            ),
+            BinaryOp::CmpEqI64x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                4,
+                true,
+                PackedLaneBinOp::CmpEq,
+            ),
+
+            BinaryOp::CmpGtI8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                true,
+                PackedLaneBinOp::CmpGt,
+            ),
+            BinaryOp::CmpGtI8x32 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                32,
+                true,
+                PackedLaneBinOp::CmpGt,
+            ),
+            BinaryOp::CmpGtU16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                false,
+                PackedLaneBinOp::CmpGt,
+            ),
+            BinaryOp::CmpGtI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::CmpGt,
+            ),
+            BinaryOp::CmpGtI16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                true,
+                PackedLaneBinOp::CmpGt,
+            ),
+            BinaryOp::CmpGtI32x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                4,
+                4,
+                true,
+                PackedLaneBinOp::CmpGt,
+            ),
+            BinaryOp::CmpGtI64x2 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                2,
+                true,
+                PackedLaneBinOp::CmpGt,
+            ),
+            BinaryOp::CmpGtI64x4 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                8,
+                4,
+                true,
+                PackedLaneBinOp::CmpGt,
+            ),
+
+            BinaryOp::CmpGeU16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                false,
+                PackedLaneBinOp::CmpGe,
+            ),
+
+            BinaryOp::AbsDiffI16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                true,
+                PackedLaneBinOp::AbsDiff,
+            ),
+            BinaryOp::AbsDiffI16x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                16,
+                true,
+                PackedLaneBinOp::AbsDiff,
+            ),
+
+            BinaryOp::AvgU8x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                8,
+                false,
+                PackedLaneBinOp::Avg,
+            ),
+            BinaryOp::AvgU8x16 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                1,
+                16,
+                false,
+                PackedLaneBinOp::Avg,
+            ),
+            BinaryOp::AvgU16x8 => self.emit_packed_lane_binary(
+                result_place,
+                left,
+                right,
+                2,
+                8,
+                false,
+                PackedLaneBinOp::Avg,
+            ),
+
             BinaryOp::ShuffleBytesU8x16 => {
                 // `out[i] = if right[i] < 16 { left[right[i]] } else { 0 }`.
                 self.resolve_packed_argument(left)?;
@@ -565,60 +1563,18 @@ impl Selector<'_> {
                 ]);
                 Ok(())
             }
-            BinaryOp::WrappingAddI16x8
-            | BinaryOp::WrappingSubI16x8
-            | BinaryOp::ShuffleI16x8 { .. }
-            | BinaryOp::MinI16x8
-            | BinaryOp::CmpGtI16x8
-            | BinaryOp::WrappingAddU32x4
+            BinaryOp::ShuffleI16x8 { .. }
             | BinaryOp::UdotU8x16ToU32x4
             | BinaryOp::ClmulStepU64x2
-            | BinaryOp::AbsDiffI16x8
-            | BinaryOp::WrappingMulI16x8
-            | BinaryOp::WrappingAddI32x4
-            | BinaryOp::WrappingMulI32x4
-            | BinaryOp::WrappingSubI32x4
             | BinaryOp::PackI32x4PairToI16x8Saturating
             | BinaryOp::ConcatU8x8
             | BinaryOp::NarrowPairI16x8ToU8x16Saturating
-            | BinaryOp::CmpGtI8x16
             | BinaryOp::UnpackLowDoublewordsU32x4
             | BinaryOp::UnpackHighDoublewordsU32x4
-            | BinaryOp::WrappingSubU8x16
-            | BinaryOp::MinU8x16
-            | BinaryOp::MaxU8x16
-            | BinaryOp::CmpEqU32x4
-            | BinaryOp::CmpGtI32x4
             | BinaryOp::MulHighI16x8
             | BinaryOp::MulHighRoundScaleI16x8
-            | BinaryOp::WrappingAddU64x2
-            | BinaryOp::WrappingSubU64x2
-            | BinaryOp::MaxI16x8
-            | BinaryOp::CmpEqI16x8
-            | BinaryOp::WrappingSubU32x4
-            | BinaryOp::SaturatingAddU8x16
-            | BinaryOp::SaturatingSubU8x16
-            | BinaryOp::SaturatingAddI8x16
-            | BinaryOp::SaturatingSubI8x16
-            | BinaryOp::SaturatingAddI16x8
-            | BinaryOp::SaturatingSubI16x8
-            | BinaryOp::SaturatingAddU16x8
-            | BinaryOp::SaturatingSubU16x8
-            | BinaryOp::MinI8x16
-            | BinaryOp::MaxI8x16
-            | BinaryOp::MinU16x8
-            | BinaryOp::MaxU16x8
-            | BinaryOp::MinI32x4
-            | BinaryOp::MaxI32x4
-            | BinaryOp::MinU32x4
-            | BinaryOp::MaxU32x4
-            | BinaryOp::AvgU8x16
-            | BinaryOp::AvgU8x8
-            | BinaryOp::AvgU16x8
             | BinaryOp::MulHighU16x8
             | BinaryOp::MulAddWordsToI32x4
-            | BinaryOp::CmpEqU64x2
-            | BinaryOp::CmpGtI64x2
             | BinaryOp::AlignRightBytesU8x16 { .. }
             | BinaryOp::UnpackLowDoublewordsI32x4
             | BinaryOp::UnpackHighDoublewordsI32x4
@@ -626,54 +1582,10 @@ impl Selector<'_> {
             | BinaryOp::WidenAddLowU8x16ToI16x8
             | BinaryOp::WidenAddHighU8x16ToI16x8
             | BinaryOp::WidenMulU8x8ToU16x8
-            | BinaryOp::WrappingAddI16x16
-            | BinaryOp::WrappingSubI16x16
             | BinaryOp::MulAddWordsI16x16ToI32x8
-            | BinaryOp::WrappingAddI32x8
-            | BinaryOp::WrappingSubI32x8
-            | BinaryOp::WrappingMulI32x8
             | BinaryOp::PackI32x8PairToI16x16Saturating
             | BinaryOp::NarrowPairI16x16ToU8x32Saturating
-            | BinaryOp::WrappingAddU8x32
-            | BinaryOp::WrappingSubU8x32
-            | BinaryOp::SaturatingAddU8x32
-            | BinaryOp::SaturatingAddI8x32
-            | BinaryOp::WrappingAddU16x16
-            | BinaryOp::WrappingSubU16x16
-            | BinaryOp::WrappingMulU16x16
-            | BinaryOp::SaturatingAddU16x16
-            | BinaryOp::SaturatingSubU16x16
-            | BinaryOp::MinU16x16
-            | BinaryOp::MaxU16x16
-            | BinaryOp::CmpEqU16x16
-            | BinaryOp::WrappingAddI64x4
-            | BinaryOp::WrappingSubI64x4
-            | BinaryOp::CmpEqI64x4
-            | BinaryOp::CmpGtI64x4
-            | BinaryOp::WrappingAddU16x32
-            | BinaryOp::WrappingSubU16x32
-            | BinaryOp::WrappingMulU16x32
-            | BinaryOp::SaturatingAddU16x32
-            | BinaryOp::SaturatingSubU16x32
-            | BinaryOp::MinU16x32
-            | BinaryOp::MaxU16x32
-            | BinaryOp::WrappingAddI64x8
-            | BinaryOp::WrappingSubI64x8
-            | BinaryOp::WrappingAddI8x64
-            | BinaryOp::WrappingSubI8x64
-            | BinaryOp::SaturatingAddI8x64
-            | BinaryOp::SaturatingSubI8x64
-            | BinaryOp::MinI8x64
-            | BinaryOp::MaxI8x64
-            | BinaryOp::SaturatingSubI8x32
-            | BinaryOp::MinI8x32
-            | BinaryOp::MaxI8x32
-            | BinaryOp::CmpGtI8x32
-            | BinaryOp::SaturatingSubU8x32
-            | BinaryOp::MinU8x32
             | BinaryOp::ShuffleBytesU8x32
-            | BinaryOp::MaxU8x32
-            | BinaryOp::EqualU8x32
             | BinaryOp::UnpackLowWordsInLanesI16x16
             | BinaryOp::UnpackHighWordsInLanesI16x16
             | BinaryOp::PackI32x8PairInLanesToI16x16Saturating
@@ -683,12 +1595,9 @@ impl Selector<'_> {
             | BinaryOp::UnpackHighQuadwordsInLanesI16x16
             | BinaryOp::NarrowPairInLanesI16x16ToU8x32Saturating
             | BinaryOp::BroadcastPairI16x4ToI16x16
-            | BinaryOp::CmpGeU16x8
-            | BinaryOp::CmpGtU16x8
             | BinaryOp::SubHalvingU16x8
             | BinaryOp::ShiftLanesI16x8
             | BinaryOp::ShiftLanesU16x8
-            | BinaryOp::WrappingMulI16x16
             | BinaryOp::MulHighRoundScaleI16x16
             | BinaryOp::UnpackLowDwordsInLanesI32x8
             | BinaryOp::UnpackHighDwordsInLanesI32x8
@@ -696,13 +1605,7 @@ impl Selector<'_> {
             | BinaryOp::UnpackHighBytesInLanesU8x32
             | BinaryOp::UnpackLowWordsInLanesU8x32
             | BinaryOp::UnpackHighWordsInLanesU8x32
-            | BinaryOp::MinI32x8
-            | BinaryOp::MaxI32x8
             | BinaryOp::PermuteVarI32x8
-            | BinaryOp::MinI16x16
-            | BinaryOp::MaxI16x16
-            | BinaryOp::CmpGtI16x16
-            | BinaryOp::AbsDiffI16x16
             | BinaryOp::MulHighI16x16
             | BinaryOp::MulAddBytesU8x16I8x16SaturatingToI16x8
             | BinaryOp::MulAddBytesU8x32I8x32SaturatingToI16x16
