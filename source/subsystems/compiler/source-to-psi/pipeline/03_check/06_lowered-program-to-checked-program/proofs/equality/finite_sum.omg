@@ -1,0 +1,685 @@
+// Stage 06 (`06_lowered-program-to-checked-program`) finite-sum equality rules,
+// mirroring Rust `src/proofs/equality/finite_sum.rs`.
+
+use abstraction.omg;
+use declarations_and_search.omg as ds;
+
+// ---------------------------------------------------------------------------
+// Section 4: Finite-sum equality rules (`finite_sum.rs`) & product identity
+// ---------------------------------------------------------------------------
+
+machine build_finite_sum_cases_step(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    record_type_id: u64,
+    case_ids: @[u64],
+    case_arities: @[u64],
+    case_count: u64,
+    case_offset: u64,
+    cases_out: @mutable [|ds|::FiniteSumCaseSpec],
+    case_start: u64,
+    all_payload_free: bool8
+) -> |ds|::FiniteSumBuildResult
+    requires node_count <= nodes.length
+    requires case_count <= case_ids.length
+    requires case_count <= case_arities.length
+    requires case_start <= cases_out.length
+    requires case_count <= cases_out.length - case_start
+    requires case_offset <= case_count
+    ensures result.next_node_count <= nodes.length
+    ensures result.next_case_count <= cases_out.length
+    terminates by case_count - case_offset {
+    match case_offset < case_count {
+        false ->
+            |ds|::FiniteSumBuildResult {
+                ok: true,
+                sum: |ds|::FiniteSumSpec {
+                    record_type_id: record_type_id,
+                    carrier: |abstraction|::NO_TERM,
+                    case_count: case_count,
+                    case_start: case_start,
+                    has_reconstruction: case_count > 0u64 && all_payload_free
+                },
+                next_case_count: case_start + case_count,
+                next_node_count: node_count
+            },
+        true -> {
+            let write_slot: u64 = case_start + case_offset;
+            let case_id: u64 = case_ids[case_offset];
+            let case_arity: u64 = case_arities[case_offset];
+            let test_payload: u64 = match write_slot <= |ds|::MAX_SAFE_U64 {
+                true -> |ds|::BUILTIN_SUM_CASE_TEST_BASE + write_slot,
+                false -> |ds|::BUILTIN_SUM_CASE_TEST_BASE
+            };
+            let ctor_payload: u64 = match write_slot <= |ds|::MAX_SAFE_U64 {
+                true -> |ds|::BUILTIN_SUM_CONSTRUCTOR_BASE + write_slot,
+                false -> |ds|::BUILTIN_SUM_CONSTRUCTOR_BASE
+            };
+            let test_node: |abstraction|::ArenaWriteResult = |ds|::insert_const_node(nodes, node_count, test_payload);
+            match test_node.ok {
+                false ->
+                    |ds|::FiniteSumBuildResult {
+                        ok: false,
+                        sum: |ds|::FiniteSumSpec {
+                            record_type_id: record_type_id,
+                            carrier: |abstraction|::NO_TERM,
+                            case_count: 0u64,
+                            case_start: case_start,
+                            has_reconstruction: false
+                        },
+                        next_case_count: case_start,
+                        next_node_count: node_count
+                    },
+                true -> {
+                    let ctor_node: |abstraction|::ArenaWriteResult = |ds|::insert_const_node(nodes, test_node.next_len, ctor_payload);
+                    match ctor_node.ok {
+                        false ->
+                            |ds|::FiniteSumBuildResult {
+                                ok: false,
+                                sum: |ds|::FiniteSumSpec {
+                                    record_type_id: record_type_id,
+                                    carrier: |abstraction|::NO_TERM,
+                                    case_count: 0u64,
+                                    case_start: case_start,
+                                    has_reconstruction: false
+                                },
+                                next_case_count: case_start,
+                                next_node_count: test_node.next_len
+                            },
+                        true -> {
+                            cases_out[write_slot] = |ds|::FiniteSumCaseSpec {
+                                case_id: case_id,
+                                arity: case_arity,
+                                test_handle: test_node.handle,
+                                constructor_handle: ctor_node.handle
+                            };
+                            build_finite_sum_cases_step(
+                                nodes,
+                                ctor_node.next_len,
+                                record_type_id,
+                                case_ids,
+                                case_arities,
+                                case_count,
+                                case_offset + 1u64,
+                                cases_out,
+                                case_start,
+                                all_payload_free && case_arity == 0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `finite_sum.rs::Sum::of`.
+public machine build_finite_sum(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    record_type_id: u64,
+    carrier: u64,
+    case_ids: @[u64],
+    case_arities: @[u64],
+    case_count: u64,
+    cases_out: @mutable [|ds|::FiniteSumCaseSpec],
+    existing_case_count: u64
+) -> |ds|::FiniteSumBuildResult
+    requires node_count <= nodes.length
+    requires case_count <= case_ids.length
+    requires case_count <= case_arities.length
+    requires existing_case_count <= cases_out.length
+    ensures result.next_node_count <= nodes.length
+    ensures result.next_case_count <= cases_out.length {
+    match case_count == 0u64 || !(case_count <= cases_out.length - existing_case_count) {
+        true ->
+            |ds|::FiniteSumBuildResult {
+                ok: false,
+                sum: |ds|::FiniteSumSpec {
+                    record_type_id: record_type_id,
+                    carrier: carrier,
+                    case_count: 0u64,
+                    case_start: existing_case_count,
+                    has_reconstruction: false
+                },
+                next_case_count: existing_case_count,
+                next_node_count: node_count
+            },
+        false -> {
+            let built: |ds|::FiniteSumBuildResult = build_finite_sum_cases_step(
+                nodes,
+                node_count,
+                record_type_id,
+                case_ids,
+                case_arities,
+                case_count,
+                0u64,
+                cases_out,
+                existing_case_count,
+                true
+            );
+            |ds|::FiniteSumBuildResult {
+                ok: built.ok,
+                sum: |ds|::FiniteSumSpec {
+                    record_type_id: built.sum.record_type_id,
+                    carrier: carrier,
+                    case_count: built.sum.case_count,
+                    case_start: built.sum.case_start,
+                    has_reconstruction: built.sum.has_reconstruction
+                },
+                next_case_count: built.next_case_count,
+                next_node_count: built.next_node_count
+            }
+        }
+    }
+}
+
+machine rebuild_finite_sum_step(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    case_two_constant: u64,
+    cases: @[|ds|::FiniteSumCaseSpec],
+    case_start: u64,
+    case_count: u64,
+    observed_bits: @[u64],
+    remaining_index: u64,
+    selected: u64
+) -> |abstraction|::ArenaWriteResult
+    requires node_count <= nodes.length
+    requires case_start <= cases.length
+    requires case_count <= cases.length - case_start
+    requires case_count <= observed_bits.length
+    requires remaining_index <= case_count
+    ensures result.next_len <= nodes.length
+    terminates by remaining_index {
+    match remaining_index == 0u64 {
+        true -> |abstraction|::ArenaWriteResult { ok: true, handle: selected, next_len: node_count },
+        false -> {
+            let current_index: u64 = remaining_index - 1u64;
+            let case_index: u64 = case_start + current_index;
+            match case_index < cases.length {
+                false -> |abstraction|::ArenaWriteResult {
+                        ok: false,
+                        handle: |abstraction|::NO_TERM,
+                        next_len: node_count
+                    },
+                true -> {
+                    let scrutinee: u64 = observed_bits[current_index];
+                    let constructor: u64 = cases[case_index].constructor_handle;
+                    let with_scrutinee: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(nodes, node_count, case_two_constant, scrutinee);
+                    match with_scrutinee.ok {
+                        false -> with_scrutinee,
+                        true -> {
+                            let with_zero: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(
+                                nodes,
+                                with_scrutinee.next_len,
+                                with_scrutinee.handle,
+                                constructor
+                            );
+                            match with_zero.ok {
+                                false -> with_zero,
+                                true -> {
+                                    let with_one: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(
+                                        nodes,
+                                        with_zero.next_len,
+                                        with_zero.handle,
+                                        selected
+                                    );
+                                    match with_one.ok {
+                                        false -> with_one,
+                                        true ->
+                                            rebuild_finite_sum_step(
+                                                nodes,
+                                                with_one.next_len,
+                                                case_two_constant,
+                                                cases,
+                                                case_start,
+                                                case_count,
+                                                observed_bits,
+                                                current_index,
+                                                with_one.handle
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `finite_sum.rs::Sum::rebuild`.
+public machine rebuild_finite_sum_term(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    cases: @[|ds|::FiniteSumCaseSpec],
+    case_start: u64,
+    case_count: u64,
+    observed_bits: @[u64]
+) -> |abstraction|::ArenaWriteResult
+    requires node_count <= nodes.length
+    requires case_start <= cases.length
+    requires case_count <= cases.length - case_start
+    requires case_count <= observed_bits.length
+    ensures result.next_len <= nodes.length {
+    match case_count == 0u64 {
+        true -> |abstraction|::ArenaWriteResult {
+                ok: false,
+                handle: |abstraction|::NO_TERM,
+                next_len: node_count
+            },
+        false -> {
+            let last_index: u64 = case_count - 1u64;
+            let default_constructor: u64 = cases[case_start + last_index].constructor_handle;
+            match last_index == 0u64 {
+                true -> |abstraction|::ArenaWriteResult { ok: true, handle: default_constructor, next_len: node_count },
+                false -> {
+                    let case_two_const: |abstraction|::ArenaWriteResult = |ds|::insert_const_node(nodes, node_count, |ds|::BUILTIN_CASE_TWO);
+                    match case_two_const.ok {
+                        false -> case_two_const,
+                        true ->
+                            rebuild_finite_sum_step(
+                                nodes,
+                                case_two_const.next_len,
+                                case_two_const.handle,
+                                cases,
+                                case_start,
+                                case_count,
+                                observed_bits,
+                                last_index,
+                                default_constructor
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prove_same_constructor_single_case(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    current_case: |ds|::FiniteSumCaseSpec,
+    boolean_carrier: u64,
+    two_zero_term: u64,
+    left_term: u64,
+    right_term: u64,
+    citations: @[|ds|::EqualityRule],
+    citation_count: u64,
+    search_steps: u64
+) -> |ds|::EqualitySearchResult
+    requires node_count <= nodes.length
+    requires citation_count <= citations.length
+    ensures result.next_node_count <= nodes.length {
+    let left_bit: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(nodes, node_count, current_case.test_handle, left_term);
+    transition left_bit.ok {
+        false ->
+            |ds|::EqualitySearchResult {
+                status: |ds|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |ds|::no_budget_limit(),
+                remaining_steps: search_steps,
+                proof_steps_used: 0u64,
+                next_node_count: node_count,
+                met_term: |abstraction|::NO_TERM
+            },
+        true -> {
+            mutable empty_licenses: [|ds|::OperationLicense; 1];
+            let left_member: |ds|::EqualitySearchResult = |ds|::run_search_equality_local(
+                nodes,
+                left_bit.next_len,
+                boolean_carrier,
+                left_bit.handle,
+                two_zero_term,
+                citations,
+                citation_count,
+                @empty_licenses[..],
+                0u64,
+                search_steps
+            );
+            transition left_member.status != |ds|::SEARCH_STATUS_PROVED {
+                true -> left_member,
+                false -> {
+                    let right_bit: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(
+                        nodes,
+                        left_member.next_node_count,
+                        current_case.test_handle,
+                        right_term
+                    );
+                    transition right_bit.ok {
+                        false ->
+                            |ds|::EqualitySearchResult {
+                                status: |ds|::SEARCH_STATUS_NO_PROOF,
+                                budget_limit: |ds|::no_budget_limit(),
+                                remaining_steps: search_steps,
+                                proof_steps_used: 0u64,
+                                next_node_count: left_member.next_node_count,
+                                met_term: |abstraction|::NO_TERM
+                            },
+                        true -> {
+                            let right_member: |ds|::EqualitySearchResult = |ds|::run_search_equality_local(
+                                nodes,
+                                right_bit.next_len,
+                                boolean_carrier,
+                                right_bit.handle,
+                                two_zero_term,
+                                citations,
+                                citation_count,
+                                @empty_licenses[..],
+                                0u64,
+                                search_steps
+                            );
+                            match right_member.status == |ds|::SEARCH_STATUS_PROVED {
+                                true ->
+                                    |ds|::EqualitySearchResult {
+                                        status: |ds|::SEARCH_STATUS_PROVED,
+                                        budget_limit: |ds|::no_budget_limit(),
+                                        remaining_steps: right_member.remaining_steps,
+                                        proof_steps_used: 1u64,
+                                        next_node_count: right_member.next_node_count,
+                                        met_term: current_case.constructor_handle
+                                    },
+                                false -> right_member
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prove_same_constructor_step(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    sum: |ds|::FiniteSumSpec,
+    cases: @[|ds|::FiniteSumCaseSpec],
+    total_case_count: u64,
+    boolean_carrier: u64,
+    two_zero_term: u64,
+    left_term: u64,
+    right_term: u64,
+    citations: @[|ds|::EqualityRule],
+    citation_count: u64,
+    case_offset: u64,
+    search_steps: u64
+) -> |ds|::EqualitySearchResult
+    requires node_count <= nodes.length
+    requires total_case_count <= cases.length
+    requires sum.case_start <= total_case_count
+    requires sum.case_count <= total_case_count - sum.case_start
+    requires case_offset <= sum.case_count
+    requires citation_count <= citations.length
+    ensures result.next_node_count <= nodes.length
+    terminates by sum.case_count - case_offset {
+    transition case_offset < sum.case_count {
+        false ->
+            |ds|::EqualitySearchResult {
+                status: |ds|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |ds|::no_budget_limit(),
+                remaining_steps: search_steps,
+                proof_steps_used: 0u64,
+                next_node_count: node_count,
+                met_term: |abstraction|::NO_TERM
+            },
+        true -> {
+            let attempt: |ds|::EqualitySearchResult = prove_same_constructor_single_case(
+                nodes,
+                node_count,
+                cases[sum.case_start + case_offset],
+                boolean_carrier,
+                two_zero_term,
+                left_term,
+                right_term,
+                citations,
+                citation_count,
+                search_steps
+            );
+            transition attempt.status == |ds|::SEARCH_STATUS_NO_PROOF {
+                false -> attempt,
+                true ->
+                    prove_same_constructor_step(
+                        nodes,
+                        attempt.next_node_count,
+                        sum,
+                        cases,
+                        total_case_count,
+                        boolean_carrier,
+                        two_zero_term,
+                        left_term,
+                        right_term,
+                        citations,
+                        citation_count,
+                        case_offset + 1u64,
+                        search_steps
+                    )
+            }
+        }
+    }
+}
+
+// 1:1 with `finite_sum.rs::Sum::prove_same_constructor`.
+public machine prove_finite_sum_same_constructor(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    sum: |ds|::FiniteSumSpec,
+    cases: @[|ds|::FiniteSumCaseSpec],
+    total_case_count: u64,
+    boolean_carrier: u64,
+    left_term: u64,
+    right_term: u64,
+    citations: @[|ds|::EqualityRule],
+    citation_count: u64,
+    search_steps: u64
+) -> |ds|::EqualitySearchResult
+    requires node_count <= nodes.length
+    requires total_case_count <= cases.length
+    requires citation_count <= citations.length
+    ensures result.next_node_count <= nodes.length {
+    match sum.has_reconstruction && sum.case_start <= total_case_count && sum.case_count <= total_case_count - sum.case_start {
+        false ->
+            |ds|::EqualitySearchResult {
+                status: |ds|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |ds|::no_budget_limit(),
+                remaining_steps: search_steps,
+                proof_steps_used: 0u64,
+                next_node_count: node_count,
+                met_term: |abstraction|::NO_TERM
+            },
+        true -> {
+            let two_zero: |abstraction|::ArenaWriteResult = |ds|::insert_const_node(nodes, node_count, |ds|::BUILTIN_TWO_ZERO);
+            match two_zero.ok {
+                false ->
+                    |ds|::EqualitySearchResult {
+                        status: |ds|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |ds|::no_budget_limit(),
+                        remaining_steps: search_steps,
+                        proof_steps_used: 0u64,
+                        next_node_count: node_count,
+                        met_term: |abstraction|::NO_TERM
+                    },
+                true ->
+                    prove_same_constructor_step(
+                        nodes,
+                        two_zero.next_len,
+                        sum,
+                        cases,
+                        total_case_count,
+                        boolean_carrier,
+                        two_zero.handle,
+                        left_term,
+                        right_term,
+                        citations,
+                        citation_count,
+                        0u64,
+                        search_steps
+                    )
+            }
+        }
+    }
+}
+
+machine prove_case_test_bits_step(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    sum: |ds|::FiniteSumSpec,
+    cases: @[|ds|::FiniteSumCaseSpec],
+    total_case_count: u64,
+    boolean_carrier: u64,
+    left_term: u64,
+    right_term: u64,
+    citations: @[|ds|::EqualityRule],
+    citation_count: u64,
+    case_offset: u64,
+    last_case_index: u64,
+    search_steps: u64
+) -> |ds|::EqualitySearchResult
+    requires node_count <= nodes.length
+    requires total_case_count <= cases.length
+    requires sum.case_start <= total_case_count
+    requires sum.case_count <= total_case_count - sum.case_start
+    requires last_case_index < sum.case_count
+    requires case_offset <= last_case_index
+    requires citation_count <= citations.length
+    ensures result.next_node_count <= nodes.length
+    terminates by last_case_index - case_offset {
+    match case_offset < last_case_index && case_offset < sum.case_count {
+        false ->
+            |ds|::EqualitySearchResult {
+                status: |ds|::SEARCH_STATUS_PROVED,
+                budget_limit: |ds|::no_budget_limit(),
+                remaining_steps: search_steps,
+                proof_steps_used: last_case_index,
+                next_node_count: node_count,
+                met_term: right_term
+            },
+        true -> {
+            let current_case: |ds|::FiniteSumCaseSpec = cases[sum.case_start + case_offset];
+            let left_bit: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(nodes, node_count, current_case.test_handle, left_term);
+            match left_bit.ok {
+                false ->
+                    |ds|::EqualitySearchResult {
+                        status: |ds|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |ds|::no_budget_limit(),
+                        remaining_steps: search_steps,
+                        proof_steps_used: 0u64,
+                        next_node_count: node_count,
+                        met_term: |abstraction|::NO_TERM
+                    },
+                true -> {
+                    let right_bit: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(nodes, left_bit.next_len, current_case.test_handle, right_term);
+                    match right_bit.ok {
+                        false ->
+                            |ds|::EqualitySearchResult {
+                                status: |ds|::SEARCH_STATUS_NO_PROOF,
+                                budget_limit: |ds|::no_budget_limit(),
+                                remaining_steps: search_steps,
+                                proof_steps_used: 0u64,
+                                next_node_count: left_bit.next_len,
+                                met_term: |abstraction|::NO_TERM
+                            },
+                        true -> {
+                            mutable empty_licenses: [|ds|::OperationLicense; 1];
+                            let bit_proved: |ds|::EqualitySearchResult = |ds|::run_search_equality_local(
+                                nodes,
+                                right_bit.next_len,
+                                boolean_carrier,
+                                left_bit.handle,
+                                right_bit.handle,
+                                citations,
+                                citation_count,
+                                @empty_licenses[..],
+                                0u64,
+                                search_steps
+                            );
+                            match bit_proved.status == |ds|::SEARCH_STATUS_PROVED {
+                                true ->
+                                    prove_case_test_bits_step(
+                                        nodes,
+                                        bit_proved.next_node_count,
+                                        sum,
+                                        cases,
+                                        total_case_count,
+                                        boolean_carrier,
+                                        left_term,
+                                        right_term,
+                                        citations,
+                                        citation_count,
+                                        case_offset + 1u64,
+                                        last_case_index,
+                                        search_steps
+                                    ),
+                                false ->
+                                    match bit_proved.status == |ds|::SEARCH_STATUS_NO_PROOF {
+                                        true ->
+                                            prove_finite_sum_same_constructor(
+                                                nodes,
+                                                bit_proved.next_node_count,
+                                                sum,
+                                                cases,
+                                                total_case_count,
+                                                boolean_carrier,
+                                                left_term,
+                                                right_term,
+                                                citations,
+                                                citation_count,
+                                                search_steps
+                                            ),
+                                        false -> bit_proved
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `finite_sum.rs::Sum::prove_from_case_tests`.
+public machine prove_finite_sum_from_case_tests(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    sum: |ds|::FiniteSumSpec,
+    cases: @[|ds|::FiniteSumCaseSpec],
+    total_case_count: u64,
+    boolean_carrier: u64,
+    left_term: u64,
+    right_term: u64,
+    citations: @[|ds|::EqualityRule],
+    citation_count: u64,
+    search_steps: u64
+) -> |ds|::EqualitySearchResult
+    requires node_count <= nodes.length
+    requires total_case_count <= cases.length
+    requires citation_count <= citations.length
+    ensures result.next_node_count <= nodes.length {
+    match sum.has_reconstruction && sum.case_count > 0u64 && sum.case_start <= total_case_count && sum.case_count <= total_case_count - sum.case_start {
+        false ->
+            |ds|::EqualitySearchResult {
+                status: |ds|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |ds|::no_budget_limit(),
+                remaining_steps: search_steps,
+                proof_steps_used: 0u64,
+                next_node_count: node_count,
+                met_term: |abstraction|::NO_TERM
+            },
+        true ->
+            prove_case_test_bits_step(
+                nodes,
+                node_count,
+                sum,
+                cases,
+                total_case_count,
+                boolean_carrier,
+                left_term,
+                right_term,
+                citations,
+                citation_count,
+                0u64,
+                sum.case_count - 1u64,
+                search_steps
+            )
+    }
+}

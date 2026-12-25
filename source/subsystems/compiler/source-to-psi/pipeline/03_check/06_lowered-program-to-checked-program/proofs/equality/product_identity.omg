@@ -4,6 +4,7 @@
 
 use abstraction.omg;
 use declarations_and_search.omg as ds;
+use finite_sum.omg as fs;
 
 // ---------------------------------------------------------------------------
 // Record product identity decomposition & quotient soundness fallback
@@ -165,7 +166,7 @@ machine prove_product_field_fallback(
     let sum_index: u64 = find_finite_sum_for_carrier(sums, sum_count, field.carrier);
     transition sum_index < sum_count {
         true -> {
-            let sum_result: |ds|::EqualitySearchResult = |ds|::prove_finite_sum_from_case_tests(
+            let sum_result: |ds|::EqualitySearchResult = |fs|::prove_finite_sum_from_case_tests(
                 nodes,
                 node_count,
                 sums[sum_index],
@@ -622,7 +623,7 @@ public machine prove_identity_with_decomposition_slice(
             let sum_index: u64 = find_finite_sum_for_carrier(sums, sum_count, carrier);
             match sum_index < sum_count {
                 true -> {
-                    let sum_result: |ds|::EqualitySearchResult = |ds|::prove_finite_sum_from_case_tests(
+                    let sum_result: |ds|::EqualitySearchResult = |fs|::prove_finite_sum_from_case_tests(
                         nodes,
                         direct.next_node_count,
                         sums[sum_index],

@@ -5,6 +5,7 @@
 use abstraction.omg;
 use rearrangement.omg;
 use declarations_and_search.omg as equality_core;
+use finite_sum.omg;
 use product_identity.omg as product_id;
 use equality.omg as eq_ep;
 
@@ -1159,7 +1160,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
     let enum_case_ids: [u64; 3] = [1u64, 2u64, 3u64];
     let enum_arities: [u64; 3] = [0u64, 0u64, 0u64];
     mutable sum_cases: [|equality_core|::FiniteSumCaseSpec; 8];
-    let enum_built: |equality_core|::FiniteSumBuildResult = |equality_core|::build_finite_sum(
+    let enum_built: |equality_core|::FiniteSumBuildResult = |finite_sum|::build_finite_sum(
         @mutable nodes[..],
         8u64,
         500u64,
@@ -1175,7 +1176,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
 
     let payload_case_ids: [u64; 2] = [1u64, 2u64];
     let payload_arities: [u64; 2] = [0u64, 1u64];
-    let payload_built: |equality_core|::FiniteSumBuildResult = |equality_core|::build_finite_sum(
+    let payload_built: |equality_core|::FiniteSumBuildResult = |finite_sum|::build_finite_sum(
         @mutable nodes[..],
         enum_built.next_node_count,
         501u64,
@@ -1190,7 +1191,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
 
     // Rebuild canonical nested CaseTwo term from observed test bits.
     let bits: [u64; 3] = [3u64, 3u64, 3u64];
-    let rebuilt_sum: |abstraction|::ArenaWriteResult = |equality_core|::rebuild_finite_sum_term(
+    let rebuilt_sum: |abstraction|::ArenaWriteResult = |finite_sum|::rebuild_finite_sum_term(
         @mutable nodes[..],
         payload_built.next_node_count,
         @sum_cases[..],
@@ -1228,7 +1229,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
                     proof_id: 2u64
                 }
             ];
-            let proved_by_bits: |equality_core|::EqualitySearchResult = |equality_core|::prove_finite_sum_from_case_tests(
+            let proved_by_bits: |equality_core|::EqualitySearchResult = |finite_sum|::prove_finite_sum_from_case_tests(
                 @mutable nodes[..],
                 base + 4u64,
                 enum_built.sum,
@@ -1258,7 +1259,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
                     proof_id: 4u64
                 }
             ];
-            let proved_by_ctor: |equality_core|::EqualitySearchResult = |equality_core|::prove_finite_sum_from_case_tests(
+            let proved_by_ctor: |equality_core|::EqualitySearchResult = |finite_sum|::prove_finite_sum_from_case_tests(
                 @mutable nodes[..],
                 proved_by_bits.next_node_count,
                 enum_built.sum,
