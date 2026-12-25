@@ -1949,6 +1949,181 @@ machine classify_executions(
     }
 }
 
+data PreparedIndexResult [copy] {
+    status: u32;
+    direct: bool8;
+}
+
+data PreparedHelpersResult [copy] {
+    status: u32;
+    direct: bool8;
+    sorted_count: u64;
+}
+
+machine settle_summary_with_status(
+    status: u32
+) -> SettleSummary {
+    mutable out: SettleSummary;
+    out.status = status;
+    out
+}
+
+machine prepare_scope_index(
+    scopes: @[AdmittedScopeRow],
+    scope_index_scratch: @mutable [SiSiteIndex]
+) -> PreparedIndexResult {
+    let scope_count: u64 = scopes.length;
+    let direct: bool8 = scopes_strictly_sorted(scopes, 0, scope_count);
+    match {
+        direct -> PreparedIndexResult { status: SI_OK, direct: true },
+        scope_index_scratch.length < scope_count -> PreparedIndexResult { status: SI_ERR_CAPACITY, direct: false },
+        _ -> {
+            fill_scope_indices(scopes, scope_index_scratch, 0, scope_count);
+            heapsort_site_indices(scope_index_scratch, scope_count);
+            let status: u32 = match site_indices_have_duplicate(scope_index_scratch, 0, scope_count) {
+                true -> SI_ERR_DUPLICATE_SCOPE,
+                false -> SI_OK
+            };
+            PreparedIndexResult { status: status, direct: false }
+        }
+    }
+}
+
+machine prepare_helper_scratch(
+    helpers: @[AdmittedHelperRow],
+    helper_scratch: @mutable [AdmittedHelperRow]
+) -> PreparedHelpersResult {
+    let helper_count: u64 = helpers.length;
+    let direct: bool8 = helpers_strictly_sorted_sites(helpers, 0, helper_count);
+    match {
+        direct -> PreparedHelpersResult { status: SI_OK, direct: true, sorted_count: 0 },
+        helper_scratch.length < helper_count -> PreparedHelpersResult { status: SI_ERR_CAPACITY, direct: false, sorted_count: 0 },
+        _ -> {
+            copy_helpers(helpers, helper_scratch, 0, helper_count);
+            heapsort_helpers(helper_scratch, helper_count);
+            match helpers_has_conflict(helper_scratch, 0, helper_count) {
+                true -> PreparedHelpersResult {
+                        status: SI_ERR_CONFLICTING_HELPER_KIND,
+                        direct: false,
+                        sorted_count: 0
+                    },
+                false -> {
+                    let sorted_count: u64 = deduplicate_helpers(helper_scratch, 0, 0, helper_count);
+                    PreparedHelpersResult { status: SI_OK, direct: false, sorted_count: sorted_count }
+                }
+            }
+        }
+    }
+}
+
+machine prepare_boundary_index(
+    boundaries: @[BoundaryDecl],
+    boundary_index_scratch: @mutable [SiKeyIndex]
+) -> PreparedIndexResult {
+    let boundary_count: u64 = boundaries.length;
+    let direct: bool8 = boundaries_strictly_sorted(boundaries, 0, boundary_count);
+    match {
+        direct -> PreparedIndexResult { status: SI_OK, direct: true },
+        boundary_index_scratch.length < boundary_count -> PreparedIndexResult { status: SI_ERR_CAPACITY, direct: false },
+        _ -> {
+            fill_boundary_indices(boundaries, boundary_index_scratch, 0, boundary_count);
+            heapsort_key_indices(boundary_index_scratch, boundary_count);
+            let status: u32 = match key_indices_have_duplicate(boundary_index_scratch, 0, boundary_count) {
+                true -> SI_ERR_DUPLICATE_BOUNDARY,
+                false -> SI_OK
+            };
+            PreparedIndexResult { status: status, direct: false }
+        }
+    }
+}
+
+machine finalize_settled_executions(
+    executions_out: @mutable [ExecutionPair],
+    raw_execution_count: u64,
+    boundaries: @[BoundaryDecl],
+    bounds_direct: bool8,
+    boundary_index_scratch: @[SiKeyIndex]
+) -> SettleSummary
+    requires bounds_direct || boundaries.length <= boundary_index_scratch.length {
+    match raw_execution_count > executions_out.length {
+        true -> settle_summary_with_status(SI_ERR_CAPACITY),
+        false -> {
+            mutable settled_len: u64 = raw_execution_count;
+            mutable execs_conflict: bool8 = false;
+            match raw_execution_count > 1 {
+                true -> {
+                    match executions_are_sorted(executions_out, 1, raw_execution_count) {
+                        true -> {},
+                        false -> heapsort_executions(executions_out, raw_execution_count)
+                    };
+                    execs_conflict = executions_have_conflict(executions_out, 1, raw_execution_count);
+                    settled_len = deduplicate_executions(executions_out, 0, 0, raw_execution_count);
+                },
+                false -> {}
+            };
+            let final_settled: u64 = settled_len;
+            match {
+                execs_conflict -> settle_summary_with_status(SI_ERR_CONFLICTING_EXECUTION_KIND),
+                final_settled > executions_out.length -> settle_summary_with_status(SI_ERR_CAPACITY),
+                _ -> {
+                    mutable out: SettleSummary;
+                    let cls_status: u32 = classify_executions(executions_out, 0, final_settled, boundaries, bounds_direct, boundary_index_scratch);
+                    out.status = cls_status;
+                    match cls_status == SI_OK {
+                        true -> {
+                            out.settlement_count = final_settled;
+                        },
+                        false -> {}
+                    };
+                    out
+                }
+            }
+        }
+    }
+}
+
+machine collect_and_finalize_static_interrupts(
+    plan_ops: @[PlanOperation],
+    boundaries: @[BoundaryDecl],
+    bounds_prep: PreparedIndexResult,
+    boundary_index_scratch: @[SiKeyIndex],
+    scopes: @[AdmittedScopeRow],
+    scopes_prep: PreparedIndexResult,
+    scope_index_scratch: @[SiSiteIndex],
+    helpers: @[AdmittedHelperRow],
+    helpers_prep: PreparedHelpersResult,
+    helper_scratch: @[AdmittedHelperRow],
+    executions_out: @mutable [ExecutionPair]
+) -> SettleSummary {
+    match helpers_prep.sorted_count <= helper_scratch.length && (scopes_prep.direct || scopes.length <= scope_index_scratch.length) && (bounds_prep.direct
+            || boundaries.length <= boundary_index_scratch.length) {
+        false -> settle_summary_with_status(SI_ERR_CAPACITY),
+        true -> {
+            mutable execs_len: u64 = 0;
+            let collect_status: u32 = collect_settle_executions(
+                plan_ops,
+                0,
+                boundaries,
+                bounds_prep.direct,
+                boundary_index_scratch,
+                scopes,
+                scopes_prep.direct,
+                scope_index_scratch,
+                helpers,
+                helpers_prep.direct,
+                helper_scratch,
+                helpers_prep.sorted_count,
+                executions_out,
+                @mutable execs_len
+            );
+            match collect_status != SI_OK {
+                true -> settle_summary_with_status(collect_status),
+                false -> finalize_settled_executions(executions_out, execs_len, boundaries, bounds_prep.direct, boundary_index_scratch)
+            }
+        }
+    }
+}
+
 public machine settle_static_interrupts(
     plan_psi: u64,
     cohort_psi: u64,
@@ -1961,200 +2136,36 @@ public machine settle_static_interrupts(
     boundary_index_scratch: @mutable [SiKeyIndex],
     executions_out: @mutable [ExecutionPair]
 ) -> SettleSummary {
-    mutable out: SettleSummary;
-    transition cohort_psi != plan_psi {
-        true -> {
-            out.status = SI_ERR_COHORT_PSI_MISMATCH;
-            out
-        },
-        false -> {
-            let scope_count: u64 = scopes.length;
-            let helper_count: u64 = helpers.length;
-            let boundary_count: u64 = boundaries.length;
-            match !all_helpers_valid_static_interrupt_op(helpers, 0, helper_count) {
-                true -> {
-                    out.status = SI_ERR_INVALID_KIND;
-                    out
-                },
+    match {
+        cohort_psi != plan_psi -> settle_summary_with_status(SI_ERR_COHORT_PSI_MISMATCH),
+        !all_helpers_valid_static_interrupt_op(helpers, 0, helpers.length) -> settle_summary_with_status(SI_ERR_INVALID_KIND),
+        _ -> {
+            let scopes_prep: PreparedIndexResult = prepare_scope_index(scopes, scope_index_scratch);
+            match scopes_prep.status != SI_OK {
+                true -> settle_summary_with_status(scopes_prep.status),
                 false -> {
-                    let scopes_direct: bool8 = scopes_strictly_sorted(scopes, 0, scope_count);
-                    let scopes_status: u32 = match scopes_direct {
-                        true -> SI_OK,
-                        false ->
-                            match scope_index_scratch.length < scope_count {
-                                true -> SI_ERR_CAPACITY,
-                                false -> {
-                                    fill_scope_indices(scopes, scope_index_scratch, 0, scope_count);
-                                    heapsort_site_indices(scope_index_scratch, scope_count);
-                                    match site_indices_have_duplicate(scope_index_scratch, 0, scope_count) {
-                                        true -> SI_ERR_DUPLICATE_SCOPE,
-                                        false -> SI_OK
-                                    }
-                                }
-                            }
-                    };
-                    match scopes_status != SI_OK {
-                        true -> {
-                            out.status = scopes_status;
-                            out
-                        },
+                    let helpers_prep: PreparedHelpersResult = prepare_helper_scratch(helpers, helper_scratch);
+                    match helpers_prep.status != SI_OK {
+                        true -> settle_summary_with_status(helpers_prep.status),
                         false -> {
-                            let helpers_direct: bool8 = helpers_strictly_sorted_sites(helpers, 0, helper_count);
-                            mutable helpers_sorted_n: u64 = 0;
-                            let helpers_status: u32 = match helpers_direct {
-                                true -> SI_OK,
-                                false ->
-                                    match helper_scratch.length < helper_count {
-                                        true -> SI_ERR_CAPACITY,
-                                        false -> {
-                                            copy_helpers(helpers, helper_scratch, 0, helper_count);
-                                            heapsort_helpers(helper_scratch, helper_count);
-                                            match helpers_has_conflict(helper_scratch, 0, helper_count) {
-                                                true -> SI_ERR_CONFLICTING_HELPER_KIND,
-                                                false -> {
-                                                    helpers_sorted_n = deduplicate_helpers(helper_scratch, 0, 0, helper_count);
-                                                    SI_OK
-                                                }
-                                            }
-                                        }
-                                    }
-                            };
-                            match helpers_status != SI_OK {
-                                true -> {
-                                    out.status = helpers_status;
-                                    out
-                                },
-                                false -> {
-                                    let bounds_direct: bool8 = boundaries_strictly_sorted(boundaries, 0, boundary_count);
-                                    let bounds_status: u32 = match bounds_direct {
-                                        true -> SI_OK,
-                                        false ->
-                                            match boundary_index_scratch.length < boundary_count {
-                                                true -> SI_ERR_CAPACITY,
-                                                false -> {
-                                                    fill_boundary_indices(boundaries, boundary_index_scratch, 0, boundary_count);
-                                                    heapsort_key_indices(boundary_index_scratch, boundary_count);
-                                                    match key_indices_have_duplicate(boundary_index_scratch, 0, boundary_count) {
-                                                        true -> SI_ERR_DUPLICATE_BOUNDARY,
-                                                        false -> SI_OK
-                                                    }
-                                                }
-                                            }
-                                    };
-                                    match bounds_status != SI_OK {
-                                        true -> {
-                                            out.status = bounds_status;
-                                            out
-                                        },
-                                        false ->
-                                            match !boundaries_have_any_static_interrupt(boundaries, 0, boundary_count) {
-                                                true -> {
-                                                    out.status = SI_OK;
-                                                    out
-                                                },
-                                                false -> {
-                                                    let final_helper_count: u64 = helpers_sorted_n;
-                                                    match final_helper_count > helper_scratch.length || (!scopes_direct && scope_count > scope_index_scratch.length)
-                                                            || (!bounds_direct && boundary_count > boundary_index_scratch.length) {
-                                                        true -> {
-                                                            out.status = SI_ERR_CAPACITY;
-                                                            out
-                                                        },
-                                                        false -> {
-                                                            mutable execs_len: u64 = 0;
-                                                            let collect_status: u32 = collect_settle_executions(
-                                                                plan_ops,
-                                                                0,
-                                                                boundaries,
-                                                                bounds_direct,
-                                                                boundary_index_scratch,
-                                                                scopes,
-                                                                scopes_direct,
-                                                                scope_index_scratch,
-                                                                helpers,
-                                                                helpers_direct,
-                                                                helper_scratch,
-                                                                final_helper_count,
-                                                                executions_out,
-                                                                @mutable execs_len
-                                                            );
-                                                            match collect_status != SI_OK {
-                                                                true -> {
-                                                                    out.status = collect_status;
-                                                                    out
-                                                                },
-                                                                false -> {
-                                                                    let raw_execution_count: u64 = execs_len;
-                                                                    match raw_execution_count > executions_out.length {
-                                                                        true -> {
-                                                                            out.status = SI_ERR_CAPACITY;
-                                                                            out
-                                                                        },
-                                                                        false -> {
-                                                                            mutable settled_len: u64 = raw_execution_count;
-                                                                            mutable execs_conflict: bool8 = false;
-                                                                            match raw_execution_count > 1 {
-                                                                                true -> {
-                                                                                    match executions_are_sorted(executions_out, 1, raw_execution_count) {
-                                                                                        true -> {},
-                                                                                        false -> heapsort_executions(executions_out, raw_execution_count)
-                                                                                    };
-                                                                                    execs_conflict = executions_have_conflict(
-                                                                                        executions_out,
-                                                                                        1,
-                                                                                        raw_execution_count
-                                                                                    );
-                                                                                    settled_len = deduplicate_executions(
-                                                                                        executions_out,
-                                                                                        0,
-                                                                                        0,
-                                                                                        raw_execution_count
-                                                                                    );
-                                                                                },
-                                                                                false -> {}
-                                                                            };
-                                                                            let final_settled: u64 = settled_len;
-                                                                            match execs_conflict {
-                                                                                true -> {
-                                                                                    out.status = SI_ERR_CONFLICTING_EXECUTION_KIND;
-                                                                                    out
-                                                                                },
-                                                                                false ->
-                                                                                    match final_settled > executions_out.length {
-                                                                                        true -> {
-                                                                                            out.status = SI_ERR_CAPACITY;
-                                                                                            out
-                                                                                        },
-                                                                                        false -> {
-                                                                                            let cls_status: u32 = classify_executions(
-                                                                                                executions_out,
-                                                                                                0,
-                                                                                                final_settled,
-                                                                                                boundaries,
-                                                                                                bounds_direct,
-                                                                                                boundary_index_scratch
-                                                                                            );
-                                                                                            out.status = cls_status;
-                                                                                            match cls_status == SI_OK {
-                                                                                                true -> {
-                                                                                                    out.settlement_count = final_settled;
-                                                                                                },
-                                                                                                false -> {}
-                                                                                            };
-                                                                                            out
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
+                            let bounds_prep: PreparedIndexResult = prepare_boundary_index(boundaries, boundary_index_scratch);
+                            match {
+                                bounds_prep.status != SI_OK -> settle_summary_with_status(bounds_prep.status),
+                                !boundaries_have_any_static_interrupt(boundaries, 0, boundaries.length) -> settle_summary_with_status(SI_OK),
+                                _ ->
+                                    collect_and_finalize_static_interrupts(
+                                        plan_ops,
+                                        boundaries,
+                                        bounds_prep,
+                                        boundary_index_scratch,
+                                        scopes,
+                                        scopes_prep,
+                                        scope_index_scratch,
+                                        helpers,
+                                        helpers_prep,
+                                        helper_scratch,
+                                        executions_out
+                                    )
                             }
                         }
                     }
