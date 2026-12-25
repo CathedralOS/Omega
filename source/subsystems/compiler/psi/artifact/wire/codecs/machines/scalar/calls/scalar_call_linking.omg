@@ -95,6 +95,19 @@ machine projected_loans(
                 projection.position == 0 || !|inputs|::writable(row.access) ->
                     projected_loans(bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1),
                 row.place == 0 || row.place > caller.layout.first.length || callee.record_result.reference -> false,
+                row.storage != 0 && row.primitive.tag == 0 -> {
+                    let field: u64 = projection.position - 1;
+                    let check: |obligations|::Obligation = |obligations|::Obligation {
+                        clauses: projection.requirements,
+                        first: caller.layout.first[row.place - 1] as u64,
+                        count: projection.owner_width,
+                        ..
+                    };
+                    transition projected_record_fields(bytes, caller, callee, check, row.place, field, remaining, row.count, recursive, 0) {
+                        false -> false,
+                        true -> projected_loans(bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1)
+                    }
+                },
                 _ -> {
                     let field: u64 = projection.position - 1;
                     let element: |scalar|::ScalarType = caller.layout.array_elements[row.place - 1];
@@ -127,6 +140,45 @@ machine projected_loans(
                         element.tag == 0 && !|obligations|::restores(bytes, caller, check, field, output) -> false,
                         _ -> projected_loans(bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1)
                     }
+                }
+            }
+        }
+    }
+
+    machine projected_record_fields(
+        bytes: @[u8],
+        caller: @|scalar|::ScalarBodyResult,
+        callee: @|scalar|::ScalarBodyResult,
+        check: |obligations|::Obligation,
+        place: u64,
+        base_field: u64,
+        formal_place: u64,
+        count: u64,
+        recursive: bool8,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let caller_field: u64 = base_field +| offset;
+                let ty: |scalar|::ScalarType = |field_layout|::local_field_type(@caller.layout, place, caller_field);
+                let subject: |conditions|::Term = |conditions|::Term::Field { place: formal_place, slot: offset };
+                let output: |ranges|::ScalarInterval = match recursive {
+                    true -> |ranges|::full_range(ty),
+                    false ->
+                        |range_evidence|::narrow(
+                            @callee.result_bound.exit_conditions,
+                            subject,
+                            |ranges|::full_range(ty),
+                            callee.result_bound.exit_conditions.count
+                        )
+                };
+                transition {
+                    ty.tag == 0 || !|scalar|::same_qualified_type(ty, |field_layout|::local_field_type(@callee.layout, formal_place, offset)) -> false,
+                    !|obligations|::restores(bytes, caller, check, caller_field, output) -> false,
+                    _ -> projected_record_fields(bytes, caller, callee, check, place, base_field, formal_place, count, recursive, offset + 1)
                 }
             }
         }

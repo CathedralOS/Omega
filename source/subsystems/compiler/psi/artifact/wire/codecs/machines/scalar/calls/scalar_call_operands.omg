@@ -235,26 +235,49 @@ public machine pass_argument(
                         }
                     }
                 },
-                source.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+                source.access != |tags|::ACCESS_MUTABLE_BORROW && source.access != |tags|::ACCESS_SHARED_BORROW -> false,
                 path.segments[path.len - 1].tag != |paths|::SEG_FIELD -> false,
                 _ -> {
                     let home: |local_records|::Place = locals.slots[place - 1];
-                    let field: u64 = path.segments[path.len - 1].value;
-                    path.len = path.len - 1;
-                    let index: u64 = |local_records|::field_position(locals, place, @path, field, true);
-                    let slot: u64 = home.first +| index;
+                    let member: |local_records|::Member = |local_records|::copy_member(locals, place, @source.path);
                     transition {
                         home.case_count != 0 || home.extent != 0 || home.referent != 0 || home.byte_view || home.primitive -> false,
-                        index >= home.count || slot >= locals.scalars.length || !|local_records|::pass_record(locals, place, source.access) -> false,
+                        member.storage != 0 && !member.byte_view && member.width > 0 && member.first <= home.count && member.width <= home.count - member.first -> {
+                            transition |local_records|::pass_record(locals, place, source.access) {
+                                false -> false,
+                                true -> {
+                                    input.projection = |inputs|::Projection {
+                                        position: member.first +| 1,
+                                        owner_width: home.count,
+                                        requirements: home.requirements
+                                    };
+                                    input.count = member.width;
+                                    input.array_extent = 0;
+                                    input.storage = member.storage;
+                                    input.primitive = |places|::ScalarTypeWire { .. };
+                                    true
+                                }
+                            }
+                        },
+                        source.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
                         _ -> {
-                            input.projection = |inputs|::Projection {
-                                position: index + 1,
-                                owner_width: home.count,
-                                requirements: home.requirements
-                            };
-                            input.primitive = locals.scalars[slot];
-                            input.count = 1;
-                            true
+                            let field: u64 = path.segments[path.len - 1].value;
+                            path.len = path.len - 1;
+                            let index: u64 = |local_records|::field_position(locals, place, @path, field, true);
+                            let slot: u64 = home.first +| index;
+                            transition {
+                                index >= home.count || slot >= locals.scalars.length || !|local_records|::pass_record(locals, place, source.access) -> false,
+                                _ -> {
+                                    input.projection = |inputs|::Projection {
+                                        position: index + 1,
+                                        owner_width: home.count,
+                                        requirements: home.requirements
+                                    };
+                                    input.primitive = locals.scalars[slot];
+                                    input.count = 1;
+                                    true
+                                }
+                            }
                         }
                     }
                 }
@@ -341,7 +364,7 @@ public machine read_record_arguments(
                         access: source.access,
                         ..
                     };
-                    transition !pass_argument(locals, @source, @mutable value) || !|inputs|::record_use(@mutable uses, value.place, value.access) {
+                    transition !pass_argument(locals, @source, @mutable value) || !|inputs|::argument_disjoint(records, @record_rows[..], $span, value) {
                         true -> false,
                         false -> {
                             match !locals.closed && |inputs|::writable(source.access) {

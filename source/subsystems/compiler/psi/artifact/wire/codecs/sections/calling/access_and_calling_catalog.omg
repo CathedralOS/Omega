@@ -221,6 +221,7 @@ public data BoundaryMachineRow [copy] {
     boundary_id: u64;
     has_declaration: bool8;
     has_numeric_intrinsic: bool8;
+    numeric_intrinsic_start: u64;
     identity: u32;
     owner: u32;
     role: u8;
@@ -798,6 +799,7 @@ public machine read_boundary_machine_row(
                 true -> declaration_result.status,
                 false -> {
                     let has_numeric_intrinsic: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                    let numeric_intrinsic_start: u64 = reader.offset;
                     let intrinsic_status: u8 = match {
                         has_numeric_intrinsic.status != |codec|::CODEC_OK -> has_numeric_intrinsic.status,
                         _ ->
@@ -844,6 +846,10 @@ public machine read_boundary_machine_row(
                                                     row.boundary_id = boundary_id.value;
                                                     row.has_declaration = has_declaration.value;
                                                     row.has_numeric_intrinsic = has_numeric_intrinsic.value;
+                                                    row.numeric_intrinsic_start = match has_numeric_intrinsic.value {
+                                                        true -> numeric_intrinsic_start,
+                                                        false -> 0u64
+                                                    };
                                                     row.identity = identity.value;
                                                     row.owner = owner.value;
                                                     row.role = role.value;

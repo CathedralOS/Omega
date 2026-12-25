@@ -183,6 +183,61 @@ public machine record_use(
     }
 }
 
+// Check that a new structural argument does not alias any previously accepted
+// argument in the same call span. Disjoint projected field ranges of the same
+// root place do not conflict even when one or both are writable.
+public machine argument_disjoint(
+    table: @Table,
+    record_rows: @[Input],
+    span: Span,
+    value: Input
+) -> bool8 {
+    transition value.place == 0 || value.place > |sets|::CAPACITY {
+        true -> false,
+        false -> scan_prior(table, record_rows, span.first as u64, span.count as u64, value)
+    }
+
+    machine ranges_disjoint(
+        left: Input,
+        right: Input
+    ) -> bool8 {
+        let left_pos: u64 = left.projection.position;
+        let right_pos: u64 = right.projection.position;
+        transition left_pos == 0 || right_pos == 0 || left.count == 0 || right.count == 0 {
+            true -> false,
+            false -> {
+                let left_start: u64 = left_pos - 1;
+                let right_start: u64 = right_pos - 1;
+                (left_start +| left.count) <= right_start || (right_start +| right.count) <= left_start
+            }
+        }
+    }
+
+    machine scan_prior(
+        table: @Table,
+        record_rows: @[Input],
+        first: u64,
+        remaining: u64,
+        value: Input
+    ) -> bool8
+        terminates by remaining {
+        let slot: u64 = first +| (remaining -| 1);
+        transition {
+            remaining == 0 -> true,
+            slot >= table.count || slot >= record_rows.length -> false,
+            _ -> {
+                let prior: Input = record_rows[slot];
+                let same_place: bool8 = prior.place == value.place;
+                let both_shared: bool8 = prior.access == |tags|::ACCESS_SHARED_BORROW && value.access == |tags|::ACCESS_SHARED_BORROW;
+                transition same_place && !both_shared && !ranges_disjoint(prior, value) {
+                    true -> false,
+                    false -> scan_prior(table, record_rows, first, remaining - 1, value)
+                }
+            }
+        }
+    }
+}
+
 // Both reference modes introduce regions. A formal's field count is
 // filled in by its parameter place declaration, before linking calls.
 public machine append(
@@ -240,7 +295,7 @@ machine same_storage(
         actual.projection.position == 0 ->
             actual.storage == formal.storage || (actual.view_element != 0 && formal.view_element != 0 && actual.view_element == formal.view_element
                 && actual.count == 2 && formal.count == 2),
-        actual.access == |tags|::ACCESS_SHARED_BORROW && actual.count > 0 && actual.storage != 0 ->
+        (actual.access == |tags|::ACCESS_SHARED_BORROW || actual.access == |tags|::ACCESS_MUTABLE_BORROW) && actual.count > 0 && actual.storage != 0 && field.tag == 0 ->
             actual.projection.position <= actual.projection.owner_width && actual.count == formal.count && actual.count <= actual.projection.owner_width -| (actual.projection.position -| 1)
                 && actual.array_extent == 0 && actual.storage == formal.storage,
         _ ->

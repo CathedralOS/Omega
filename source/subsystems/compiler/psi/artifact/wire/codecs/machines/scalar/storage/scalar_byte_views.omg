@@ -2,9 +2,11 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/layout/native_record_places.omg as local_records;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as result_wire;
 use {wire}/cursor.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 use {psi_declaration_encoding}/wire.omg;
@@ -65,19 +67,39 @@ public machine establish_reference(
     records: @mutable |inputs|::Table,
     record_rows: @mutable [|inputs|::Input]
 ) -> bool8 {
+    let has_storage: bool8 = operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable source: |operands|::StructuralArgument;
     let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+    let view_offset: |wire|::ReadU64Result = match has_storage && status == |err|::CODEC_OK {
+        true -> |wire|::read_id(@mutable reader, bytes),
+        false -> |wire|::ReadU64Result { status: |err|::CODEC_OK, value: 0u64 }
+    };
+    let view_form: |wire|::ReadU8Result = match has_storage && status == |err|::CODEC_OK && view_offset.status == |err|::CODEC_OK {
+        true -> |wire|::read_u8(@mutable reader, bytes),
+        false -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: 0u8 }
+    };
+    let view_scalar: |places|::ReadScalarTypeResult = match has_storage && status == |err|::CODEC_OK && view_offset.status == |err|::CODEC_OK
+            && view_form.status == |err|::CODEC_OK && view_form.value == |storage_ops|::STORAGE_VIEW_SCALAR {
+        true -> |places|::decode_scalar_type_wire(@mutable reader, bytes),
+        false -> |places|::ReadScalarTypeResult {
+                status: |err|::CODEC_OK,
+                value: |places|::ScalarTypeWire { .. }
+            }
+    };
+    let storage_ok: bool8 = !has_storage || (view_offset.status == |err|::CODEC_OK && view_offset.value != 0u64 && view_form.status == |err|::CODEC_OK
+        && view_form.value == |storage_ops|::STORAGE_VIEW_SCALAR && view_scalar.status == |err|::CODEC_OK);
     cursor_position.offset = reader.offset;
     let place: u64 = source.place;
     let result: u64 = produced.prefix.slot_id;
     let record: bool8 = result != 0 && result <= locals.slots.length && locals.slots[result - 1].record_loan;
     let scalar: bool8 = !record && source.path.len == 0;
     let local: bool8 = scalar && place >(layout.parameters.span.count as u64) && place <= locals.slots.length && locals.slots[place - 1].primitive
-        && locals.slots[place - 1].producer != 0 && |local_records|::stable_record(locals, place) && source.access == |tags|::ACCESS_MUTABLE_BORROW;
+        && locals.slots[place - 1].producer != 0 && |local_records|::stable_record(locals, place) && (source.access == |tags|::ACCESS_MUTABLE_BORROW
+        || (has_storage && source.access == |tags|::ACCESS_SHARED_BORROW));
     mutable input: |inputs|::Input = |inputs|::Input { place: place, access: source.access, .. };
     transition {
-        status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || result == 0 || result > locals.slots.length -> false,
+        status != |err|::CODEC_OK || !storage_ok || place == 0 || place > locals.slots.length || result == 0 || result > locals.slots.length -> false,
         scalar && !local && !|local_records|::permits_loan(locals, place, source.access) -> false,
         scalar && locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
         !|call_operands|::pass_argument(locals, @source, @mutable input) -> false,
@@ -88,26 +110,39 @@ public machine establish_reference(
                 true -> |scalar|::admitted_type(input.primitive),
                 false -> |field_layout|::local_field_type(layout, place, position -| 1)
             };
-            match home.record_loan || local {
+            let source_ty: |scalar|::ScalarType = |field_layout|::local_field_type(layout, place, 0);
+            let target_ty: |scalar|::ScalarType = |field_layout|::local_field_type(layout, result, 0);
+            let stored_ty: |scalar|::ScalarType = |scalar|::admitted_type(view_scalar.value);
+            let source_bytes: u64 = |element_views|::view_stride(source_ty);
+            let target_bytes: u64 = |element_views|::view_stride(target_ty);
+            let storage_view_valid: bool8 = has_storage && position == 0 && !home.record_loan && home.count == 1 && locals.slots[place - 1].primitive
+                && stored_ty.tag != 0 && |scalar|::same_type(source_ty, stored_ty) && source_bytes > 0 && target_bytes > 0 && target_bytes <= source_bytes;
+            match home.record_loan || local || has_storage {
                 true -> {
-                    input.storage = home.referent;
+                    input.storage = match has_storage {
+                        true -> locals.slots[place - 1].storage,
+                        false -> home.referent
+                    };
                     input.count = home.count;
                 },
                 false -> {}
             };
             transition {
                 !home.live || home.referent == 0 || source.access != home.access || |local_records|::has_open_views(locals) -> false,
-                position == 0 && home.referent != locals.slots[place - 1].storage -> false,
-                position != 0 && (home.count != 1 || !|scalar|::same_qualified_type(projected, |field_layout|::local_field_type(layout, result, 0))) -> false,
+                has_storage && !storage_view_valid -> false,
+                !has_storage && position == 0 && home.referent != locals.slots[place - 1].storage -> false,
+                position != 0 && (home.count != 1 || !|scalar|::same_qualified_type(projected, target_ty)) -> false,
                 home.record_loan && (position != 0 || home.count != locals.slots[place - 1].count) -> false,
-                (!scalar || local) && !|inputs|::append(records, record_rows, @mutable operation.record_arguments, input) -> false,
+                (!scalar || local || has_storage) && !|inputs|::append(records, record_rows, @mutable operation.record_arguments, input) -> false,
                 _ -> {
+                    operation.kind = |storage_ops|::OP_ESTABLISH_REFERENCE;
                     operation.left = result;
                     operation.right = place;
+                    operation.constant = view_offset.value;
                     locals.open_reference = result;
                     locals.slots[result - 1].origin = place;
                     locals.slots[result - 1].projection = input.projection;
-                    mark_address(locals, layout, records, record_rows, place, entry && !scalar)
+                    mark_address(locals, layout, records, record_rows, place, entry && (!scalar || has_storage))
                 }
             }
         }
@@ -396,21 +431,25 @@ machine copy_literal_bytes(
 )
     requires byte_index <= source.length && source.length == destination.length
     terminates by source.length - byte_index {
-    transition {
-        source.length >= 16u64 && byte_index <= source.length - 16u64 -> {
-            |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
-            |byte_obs|::store_u64_le(destination, byte_index + 8u64, |byte_obs|::load_u64_le(source, byte_index + 8u64));
-            copy_literal_bytes(source, destination, byte_index + 16u64)
-        },
-        source.length >= 8u64 && byte_index <= source.length - 8u64 -> {
-            |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
-            copy_literal_bytes(source, destination, byte_index + 8u64)
-        },
-        byte_index < source.length -> {
-            destination[byte_index] = source[byte_index];
-            copy_literal_bytes(source, destination, byte_index + 1u64)
-        },
-        _ -> {}
+    transition byte_index < source.length {
+        false -> {},
+        true -> {
+            transition {
+                source.length >= 16u64 && byte_index <= source.length - 16u64 -> {
+                    |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+                    |byte_obs|::store_u64_le(destination, byte_index + 8u64, |byte_obs|::load_u64_le(source, byte_index + 8u64));
+                    copy_literal_bytes(source, destination, byte_index + 16u64)
+                },
+                source.length >= 8u64 && byte_index <= source.length - 8u64 -> {
+                    |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+                    copy_literal_bytes(source, destination, byte_index + 8u64)
+                },
+                _ -> {
+                    destination[byte_index] = source[byte_index];
+                    copy_literal_bytes(source, destination, byte_index + 1u64)
+                }
+            }
+        }
     }
 }
 

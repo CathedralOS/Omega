@@ -17,6 +17,7 @@ use codecs/layout/native_record_places.omg as homes;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/machines/scalar/tests/scalar_machine_body_test.omg as fixtures;
 use codecs/machines/scalar/calls/scalar_call_linking.omg as call_linking;
+use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
 use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 
@@ -1683,5 +1684,188 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
         @params[..],
         0,
         lower_lt_mid
+    ));
+}
+
+public machine test_projected_nested_record_borrows_and_disjoint_ranges()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    let u64_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(64));
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.total = 6;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 10u64,
+        first: 0u64,
+        count: 6u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.readable_parameters = |sets|::single(1);
+    locals.writable_parameters = |sets|::single(1);
+    locals.first_member[0] = 0u64;
+    locals.member_count = 3u64;
+    // Member 0: topo_dag (id=10, storage=20, fields 0..2).
+    locals.members[0] = |homes|::Member {
+        id: 10u64,
+        identity: 10u64,
+        storage: 20u64,
+        first: 0u64,
+        width: 2u64,
+        next: 1u64,
+        nested: true,
+        ..
+    };
+    // Member 1: graph_dag (id=11, storage=21, fields 2..4).
+    locals.members[1] = |homes|::Member {
+        id: 11u64,
+        identity: 11u64,
+        storage: 21u64,
+        first: 2u64,
+        width: 2u64,
+        next: 2u64,
+        nested: true,
+        ..
+    };
+    // Member 2: positions (id=12, storage=22, fields 4..6).
+    locals.members[2] = |homes|::Member {
+        id: 12u64,
+        identity: 12u64,
+        storage: 22u64,
+        first: 4u64,
+        width: 2u64,
+        next: 3u64,
+        nested: true,
+        ..
+    };
+    locals.scalars[0] = u64_wire;
+    locals.scalars[1] = u64_wire;
+    locals.scalars[2] = u64_wire;
+    locals.scalars[3] = u64_wire;
+    locals.scalars[4] = u64_wire;
+    locals.scalars[5] = u64_wire;
+
+    // Positive twin: 3 disjoint projected borrows from same root place 1:
+    //   arg 0: @mutable main.topo_dag (field 10, 18B)
+    //   arg 1: @main.graph_dag (field 11, 18B)
+    //   arg 2: @mutable main.positions (field 12, 18B)
+    mutable wire: [u8; 54];
+    wire[0] = 1u8;
+    wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    wire[9] = 1u8;
+    wire[13] = |places|::SEG_FIELD;
+    wire[14] = 10u8;
+    wire[18] = 1u8;
+    wire[26] = |tags|::ACCESS_SHARED_BORROW;
+    wire[27] = 1u8;
+    wire[31] = |places|::SEG_FIELD;
+    wire[32] = 11u8;
+    wire[36] = 1u8;
+    wire[44] = |tags|::ACCESS_MUTABLE_BORROW;
+    wire[45] = 1u8;
+    wire[49] = |places|::SEG_FIELD;
+    wire[50] = 12u8;
+
+    mutable records: |inputs|::Table;
+    mutable record_rows: [|inputs|::Input; 16];
+    mutable span: |inputs|::Span;
+    mutable pos: |cursor|::Cursor;
+    |fixtures|::require_true(|call_operands|::read_record_arguments(
+        @wire[..],
+        @mutable pos,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        3u64,
+        |inputs|::Uses { .. }
+    ));
+    |fixtures|::require_true(pos.offset == wire.length && span.count == 3u16 && span.loans == 3u16);
+    |fixtures|::require_true(record_rows[0].projection.position == 1u64 && record_rows[0].count == 2u64 && record_rows[0].storage == 20u64);
+    |fixtures|::require_true(record_rows[1].projection.position == 3u64 && record_rows[1].count == 2u64 && record_rows[1].storage == 21u64);
+    |fixtures|::require_true(record_rows[2].projection.position == 5u64 && record_rows[2].count == 2u64 && record_rows[2].storage == 22u64);
+
+    // Positive twin: matches accepts both shared and mutable projected nested-record borrows against matching formals.
+    mutable formals_span: |inputs|::Span;
+    |fixtures|::require_true(|inputs|::append(
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable formals_span,
+        |inputs|::Input {
+            place: 1u64,
+            storage: 20u64,
+            count: 2u64,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ));
+    |fixtures|::require_true(|inputs|::append(
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable formals_span,
+        |inputs|::Input {
+            place: 2u64,
+            storage: 21u64,
+            count: 2u64,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    ));
+    |fixtures|::require_true(|inputs|::append(
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable formals_span,
+        |inputs|::Input {
+            place: 3u64,
+            storage: 22u64,
+            count: 2u64,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ));
+    |fixtures|::require_true(|inputs|::matches(@records, @record_rows[..], span, formals_span));
+
+    // Negative twin 1: mismatched storage ID on projected nested-record borrow fails closed.
+    record_rows[3].storage = 99u64;
+    |fixtures|::require_true(!|inputs|::matches(@records, @record_rows[..], span, formals_span));
+
+    // Negative twin 2: overlapping projected borrows on same root (@mutable main.topo_dag + @main.topo_dag) fail closed.
+    wire[32] = 10u8;
+    records.count = 0;
+    span = |inputs|::Span { .. };
+    pos.offset = 0;
+    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+        @wire[..36],
+        @mutable pos,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        2u64,
+        |inputs|::Uses { .. }
+    ));
+
+    // Negative twin 3: whole-place borrow + projected borrow on same root fails closed.
+    mutable whole_and_proj: [u8; 31];
+    whole_and_proj[0] = 1u8;
+    whole_and_proj[8] = |tags|::ACCESS_SHARED_BORROW;
+    whole_and_proj[13] = 1u8;
+    whole_and_proj[21] = |tags|::ACCESS_MUTABLE_BORROW;
+    whole_and_proj[22] = 1u8;
+    whole_and_proj[26] = |places|::SEG_FIELD;
+    whole_and_proj[27] = 10u8;
+    records.count = 0;
+    span = |inputs|::Span { .. };
+    pos.offset = 0;
+    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+        @whole_and_proj[..],
+        @mutable pos,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        2u64,
+        |inputs|::Uses { .. }
     ));
 }

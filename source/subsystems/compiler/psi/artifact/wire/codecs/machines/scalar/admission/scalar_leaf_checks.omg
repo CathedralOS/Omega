@@ -73,6 +73,13 @@ public machine valid_scalar_operation(
     transition {
         kind == |scalar|::SELECT_MACHINE -> operation.callee != 0 && |scalar|::same_type(result, |scalar|::callable_type(result.contract_id)),
         kind == |scalar|::CALL_MACHINE -> |scalar|::same_qualified_type(left, |scalar|::callable_type(operation.callee)),
+        kind == |structural|::OP_IEEE_FLOAT_CONSTANT ->
+            operation.obligation == 0 && operation.constant_high == 0 && |scalar|::is_float(result) && (result.width == 64u16 || operation.constant <= 4294967295u64),
+        kind == |structural|::OP_IEEE_FLOAT_COMPARE ->
+            operation.obligation == 0 && operation.constant_high == 0 && |scalar|::is_boolean(result) && |scalar|::is_float(left) && |scalar|::same_type(
+                left,
+                right
+            ) && operation.constant <= (|structural|::FLOAT_CMP_GREATER_OR_EQUAL as u64),
         !native_checked_integer(kind) -> valid_leaf(operation, left, right),
         operation.kind != |structural|::OP_TRAPPING_INTEGER && operation.obligation == 0 -> false,
         kind == |structural|::OP_INTEGER_EXACT_CAST ->

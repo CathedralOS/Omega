@@ -3,6 +3,12 @@ use codecs/machines/scalar_machine_body.omg as body;
 use codecs/layout/record_inputs.omg as inputs;
 use {wire}/codec_bytes.omg as bytes;
 use codecs/structural/structural_operation_encode.omg as structural;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use codecs/layout/native_record_places.omg as homes;
+use codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
+use codecs/machines/scalar/admission/scalar_leaf_checks.omg as leaf_checks;
 
 // Rust named Psi export of tick(x: u32) = x +% 1. The source artifact has
 // SHA-256 97b75d57873d067578543718b411605d6a07cb215ce97833b1f1053d18c71f87.
@@ -1128,6 +1134,180 @@ public machine test_scalar_operand_types()
     // The next operation tag requires proof data.
     operation.kind = 21;
     require_true(!|body|::valid_leaf(@operation, word, word));
+}
+
+public machine test_ieee_float_constant_and_compare_twins()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap {
+    let f32_ty: |body|::ScalarType = |body|::float_type(32u16);
+    let f64_ty: |body|::ScalarType = |body|::float_type(64u16);
+    let bool_ty: |body|::ScalarType = |body|::boolean_type();
+    let none_ty: |body|::ScalarType = |body|::unknown_type();
+    mutable routes: |crash_routes|::RoutePool;
+    mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_rows: [|body|::RuntimeIndex; 4];
+    mutable rr_pool: |body|::RecordResultPool;
+    mutable rr_rows: [|inputs|::RecordResult; 4];
+    mutable records: |inputs|::Table;
+    mutable record_rows: [|inputs|::Input; 4];
+    mutable args: [u64; 4];
+    mutable locals: |homes|::Locals;
+    mutable layout: |body|::FieldLayout;
+    let empty_site: |body|::CallSite = |body|::CallSite { .. };
+    let empty_prod: |results|::DecodeOperationResult = |results|::DecodeOperationResult { .. };
+
+    // Positive twin 1: OP_IEEE_FLOAT_CONSTANT Binary64 (100.0 = 0x4059000000000000).
+    let f64_wire: [u8; 9] = [
+        |places|::FLOAT_BINARY64,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x59u8,
+        0x40u8
+    ];
+    mutable pos: |cursor|::Cursor;
+    mutable f64_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 1u64,
+        kind: |structural|::OP_IEEE_FLOAT_CONSTANT,
+        result: |body|::ScalarValue { id: 1u64, scalar_type: f64_ty },
+        ..
+    };
+    require_true(|body|::read_operands(
+        @f64_wire[..],
+        @mutable pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rt_rows[..],
+        @mutable rr_pool,
+        @mutable rr_rows[..],
+        @mutable f64_op,
+        empty_site,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable args[..],
+        @mutable locals,
+        @empty_prod,
+        @mutable layout,
+        true
+    ));
+    require_true(pos.offset == f64_wire.length && f64_op.constant == 4636737291354636288u64);
+    require_true(|leaf_checks|::valid_scalar_operation(@f64_op, none_ty, none_ty));
+
+    // Positive twin 2: OP_IEEE_FLOAT_CONSTANT Binary32 (1.0f32 = 0x3f800000).
+    let f32_wire: [u8; 5] = [|places|::FLOAT_BINARY32, 0u8, 0u8, 0x80u8, 0x3fu8];
+    pos.offset = 0;
+    mutable f32_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_IEEE_FLOAT_CONSTANT,
+        result: |body|::ScalarValue { id: 2u64, scalar_type: f32_ty },
+        ..
+    };
+    require_true(|body|::read_operands(
+        @f32_wire[..],
+        @mutable pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rt_rows[..],
+        @mutable rr_pool,
+        @mutable rr_rows[..],
+        @mutable f32_op,
+        empty_site,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable args[..],
+        @mutable locals,
+        @empty_prod,
+        @mutable layout,
+        true
+    ));
+    require_true(pos.offset == f32_wire.length && f32_op.constant == 1065353216u64);
+    require_true(|leaf_checks|::valid_scalar_operation(@f32_op, none_ty, none_ty));
+
+    // Negative twin 1: Binary32 wire into f64 result fails closed; invalid format tag 3 fails closed.
+    pos.offset = 0;
+    mutable bad_fmt_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 3u64,
+        kind: |structural|::OP_IEEE_FLOAT_CONSTANT,
+        result: |body|::ScalarValue { id: 3u64, scalar_type: f64_ty },
+        ..
+    };
+    require_true(!|body|::read_operands(
+        @f32_wire[..],
+        @mutable pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rt_rows[..],
+        @mutable rr_pool,
+        @mutable rr_rows[..],
+        @mutable bad_fmt_op,
+        empty_site,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable args[..],
+        @mutable locals,
+        @empty_prod,
+        @mutable layout,
+        true
+    ));
+
+    // Positive twin 3: OP_IEEE_FLOAT_COMPARE (FLOAT_CMP_LESS, left=1, right=2) on (f64, f64) -> bool.
+    mutable cmp_wire: [u8; 17];
+    cmp_wire[0] = |structural|::FLOAT_CMP_LESS;
+    cmp_wire[1] = 1u8;
+    cmp_wire[9] = 2u8;
+    pos.offset = 0;
+    mutable cmp_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 4u64,
+        kind: |structural|::OP_IEEE_FLOAT_COMPARE,
+        result: |body|::ScalarValue { id: 4u64, scalar_type: bool_ty },
+        ..
+    };
+    require_true(|body|::read_operands(
+        @cmp_wire[..],
+        @mutable pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rt_rows[..],
+        @mutable rr_pool,
+        @mutable rr_rows[..],
+        @mutable cmp_op,
+        empty_site,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable args[..],
+        @mutable locals,
+        @empty_prod,
+        @mutable layout,
+        true
+    ));
+    require_true(pos.offset == cmp_wire.length && cmp_op.left == 1u64 && cmp_op.right == 2u64 && cmp_op.constant == (|structural|::FLOAT_CMP_LESS as u64));
+    require_true(|leaf_checks|::valid_scalar_operation(@cmp_op, f64_ty, f64_ty));
+
+    // Negative twins 2 & 3: mixed float widths and out-of-range cmp tag fail closed.
+    require_true(!|leaf_checks|::valid_scalar_operation(@cmp_op, f32_ty, f64_ty));
+    cmp_wire[0] = 6u8;
+    pos.offset = 0;
+    require_true(!|body|::read_operands(
+        @cmp_wire[..],
+        @mutable pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rt_rows[..],
+        @mutable rr_pool,
+        @mutable rr_rows[..],
+        @mutable cmp_op,
+        empty_site,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable args[..],
+        @mutable locals,
+        @empty_prod,
+        @mutable layout,
+        true
+    ));
 }
 
 public machine test_checked_rust_machine()
