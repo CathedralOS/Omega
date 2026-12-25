@@ -735,8 +735,8 @@ data BatchUsage [copy] {
 }
 
 // Pack register-target functions up to every batch representation ceiling
-// (`MAX_BATCH_FUNCTIONS = 128`, `MAX_BATCH_BLOCKS = 1024`, `MAX_BATCH_OPERATIONS = 2560`,
-// `MAX_BATCH_FACTS = 2560`, `MAX_BATCH_BINDINGS = 4096`, `MAX_BATCH_ARGUMENTS = 4096`)
+// (`MAX_BATCH_FUNCTIONS = 128`, `MAX_BATCH_BLOCKS = 2048`, `MAX_BATCH_OPERATIONS = 8192`,
+// `MAX_BATCH_FACTS = 8192`, `MAX_BATCH_BINDINGS = 16384`, `MAX_BATCH_ARGUMENTS = 16384`)
 // while always advancing by >= 1 so an oversized single function fails closed in admission.
 machine batch_end(
     input: @|abstract_ir|::AdmittedNativeInputProgram,

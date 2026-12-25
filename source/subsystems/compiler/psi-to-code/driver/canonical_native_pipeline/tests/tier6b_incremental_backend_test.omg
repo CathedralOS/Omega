@@ -8,6 +8,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/hashes/digest_encoder.omg as de;
 
@@ -41,8 +42,25 @@ public data Tier6bTestFn = machine(bufs: @mutable Tier6bTestBufs) reaches |vm|::
 public machine with_tier6b_bufs<const Test: Tier6bTestFn>()
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: Tier6bTestBufs;
-    Test(@mutable bufs);
+    match |vm_pages|::allocate_zeroed::<Tier6bTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable bufs_page: |vm_pages|::PageBuffer<Tier6bTestBufs> = move raw_bufs;
+            let bufs_slice: @mutable [Tier6bTestBufs] = |vm_pages|::as_mut_slice::<Tier6bTestBufs>(@mutable bufs_page);
+            match bufs_slice.length >= 1u64 {
+                true -> {
+                    Test(@mutable bufs_slice[0u64]);
+                    |vm_pages|::release_plain::<Tier6bTestBufs>(move bufs_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<Tier6bTestBufs>(move bufs_page);
+                    crash Trap;
+                }
+            }
+        }
+    }
 }
 
 public trait Tier6bIncrementalBackendTests {
