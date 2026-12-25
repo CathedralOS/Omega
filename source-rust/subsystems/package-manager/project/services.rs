@@ -169,9 +169,23 @@ impl SourceHost<'_, '_> {
     }
 
     pub(super) fn ensure_live_settled(&mut self, index: usize) -> Result<(), PackageCommandError> {
+        if self.settled[index].build.has_live_source() {
+            return Ok(());
+        }
+        self.materialize_settled(index)
+    }
+
+    pub(super) fn ensure_live_settled_with_graph(
+        &mut self,
+        index: usize,
+    ) -> Result<(), PackageCommandError> {
         if self.settled[index].build.has_live_source() && self.settled[index].graph.is_some() {
             return Ok(());
         }
+        self.materialize_settled(index)
+    }
+
+    fn materialize_settled(&mut self, index: usize) -> Result<(), PackageCommandError> {
         let child = self.settled[index].source.clone();
         let purpose = self.settled[index].build.inputs().compilation_purpose();
         let executed = self.member_or_execute(&child, purpose, &Default::default(), None)?;
