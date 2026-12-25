@@ -378,6 +378,9 @@ public const FAST_OP_PROJ_SCALAR_WRITE: u8 = 17u8;
 public const FAST_OP_BIN_U64_IMM: u8 = 18u8;
 public const FAST_OP_STRUCT_U64_RMW_IMM: u8 = 19u8;
 public const FAST_OP_CMP_BRANCH: u8 = 20u8;
+public const FAST_OP_INC_JUMP: u8 = 21u8;
+public const FAST_OP_BIN_U64_IMM_BIN: u8 = 22u8;
+public const FAST_OP_BIN_U64_STORE: u8 = 23u8;
 
 public data FastOp [copy] {
     kind: u8;
@@ -437,6 +440,7 @@ public data CallFrame [copy] {
     place_count: u64;
     max_place_id: u64;
     dir_epoch: u32;
+    dir_base_enc: u32;
     // Resumable ordered cleanup-action cursor for active terminator exit.
     cleanup_mode: u8;
     cleanup_offset: u64;

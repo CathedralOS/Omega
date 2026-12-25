@@ -1332,6 +1332,18 @@ machine exec_one_fast_op(
                     };
                     2u8
                 },
+                |st|::FAST_OP_BIN_U64_STORE -> {
+                    let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.a);
+                    let places: @[|st|::PlaceSlot] = |st|::opt_as_slice::<|st|::PlaceSlot>(@vm.places);
+                    match slot.found && slot.index < places.length && places[slot.index].binding.path.len == 0u8 && fast.e == 0u64 {
+                        true -> {
+                            let base_type: u64 = places[slot.index].binding.type_id;
+                            _ = resolve_fast_scalar_store_ident(stypes, vm, op_index, base_type, fast.b);
+                        },
+                        false -> {}
+                    };
+                    2u8
+                },
                 |st|::FAST_OP_REBIND_SIMPLE -> exec_fast_rebind_simple(vm, fast),
                 |st|::FAST_OP_RELEASE_ROOT -> {
                     let slot: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.a);
@@ -1414,7 +1426,10 @@ machine exec_one_fast_op(
 // ============================================================================
 
 const HOT_MAX_U64: u64 = 18446744073709551615u64;
-const HOT_MAX_U32_IDX: u64 = 4294967294u64;
+const HOT_MAX_U32_IDX: u64 = 2147483640u64;
+const HOT_U64_SLOT_BIT: u32 = 2147483648u32;
+const HOT_SLOT_INDEX_MASK: u32 = 2147483647u32;
+const HOT_DIR_WIN_SIZE: u64 = 128u64;
 const HOT_MAX_DIR_EPOCH: u32 = 4294967290u32;
 
 data HotCursor [copy] {
@@ -1431,6 +1446,9 @@ data HotCursor [copy] {
     p_max: u64;
     dir_epoch: u32;
     next_dir_epoch: u32;
+    dir_base: u64;
+    dir_span: u64;
+    dir_valid_floor: u64;
     cell_count: u64;
     case_count: u64;
     byte_field_count: u64;
@@ -1445,6 +1463,23 @@ data HotCursor [copy] {
     work_left: u64;
     last_arr_root: u64;
     last_arr_base: u64;
+}
+
+machine hot_is_clean_u64_val(
+    val: @|vals|::ScalarVal
+) -> bool8 {
+    val.tag == |vals|::VAL_INT && val.sign == |places|::INT_WIRE_UNSIGNED && val.width_bits == 64u16 && val.qualifications == 0u64
+}
+
+machine hot_pack_scalar_slot(
+    slot: u64,
+    is_u64: bool8
+) -> u32
+    requires slot < HOT_MAX_U32_IDX {
+    match is_u64 {
+        true -> (slot as u32) | HOT_U64_SLOT_BIT,
+        false -> (slot as u32) & HOT_SLOT_INDEX_MASK
+    }
 }
 
 machine hot_release_place_at_slot(
@@ -1467,15 +1502,17 @@ machine hot_release_place_at_slot(
                 false -> {}
             };
             places[last].id = 0u64;
-            match id < dir.length && dir[id].place.epoch == cur.dir_epoch {
+            let di: u64 = cur.dir_base +% id;
+            match id < cur.dir_span && di < dir.length && dir[di].place.epoch == cur.dir_epoch {
                 true -> {
-                    dir[id].place.epoch = 0u32;
+                    dir[di].place.epoch = 0u32;
                 },
                 false -> {}
             };
-            match slot_idx != last && moved_id != id && moved_id < dir.length && dir[moved_id].place.epoch == cur.dir_epoch && slot_idx < HOT_MAX_U32_IDX {
+            let mdi: u64 = cur.dir_base +% moved_id;
+            match slot_idx != last && moved_id != id && moved_id < cur.dir_span && mdi < dir.length && dir[mdi].place.epoch == cur.dir_epoch && slot_idx < HOT_MAX_U32_IDX {
                 true -> {
-                    dir[moved_id].place.slot = slot_idx as u32;
+                    dir[mdi].place.slot = slot_idx as u32;
                 },
                 false -> {}
             };
@@ -1534,52 +1571,27 @@ machine hot_find_scalar_slot(
         true -> |st|::IndexLookupResult { found: false, index: 0u64 },
         false -> {
             let end: u64 = cur.s_base + cur.s_count;
-            let hit: bool8 = cur.dir_epoch != 0u32 && id < dir.length && dir[id].scalar.epoch == cur.dir_epoch;
+            let di: u64 = cur.dir_base +% id;
+            let dir_ok: bool8 = cur.dir_epoch != 0u32 && id < cur.dir_span && di < dir.length;
+            let hit: bool8 = dir_ok && dir[di].scalar.epoch == cur.dir_epoch;
             transition hit {
                 true -> {
-                    let hint: u64 = dir[id].scalar.slot as u64;
+                    let hint: u64 = (dir[di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64;
                     match hint >= cur.s_base && hint < end && hint < scalars.length && scalars[hint].id == id {
                         true -> |st|::IndexLookupResult { found: true, index: hint },
                         false -> hot_scan_scalar_loop(scalars, id, cur.s_base, end)
                     }
                 },
                 false -> {
-                    transition id <= cur.s_count {
+                    let scanned: |st|::IndexLookupResult = hot_scan_scalar_loop(scalars, id, cur.s_base, end);
+                    match scanned.found && dir_ok && scanned.index < scalars.length && scanned.index < HOT_MAX_U32_IDX {
                         true -> {
-                            let slot: u64 = cur.s_base +% (id - 1u64);
-                            match slot < scalars.length && scalars[slot].id == id {
-                                true -> {
-                                    match cur.dir_epoch != 0u32 && id < dir.length && slot < HOT_MAX_U32_IDX {
-                                        true -> {
-                                            dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: slot as u32 };
-                                        },
-                                        false -> {}
-                                    };
-                                    |st|::IndexLookupResult { found: true, index: slot }
-                                },
-                                false -> {
-                                    let scanned: |st|::IndexLookupResult = hot_scan_scalar_loop(scalars, id, cur.s_base, end);
-                                    match scanned.found && cur.dir_epoch != 0u32 && id < dir.length && scanned.index < HOT_MAX_U32_IDX {
-                                        true -> {
-                                            dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: scanned.index as u32 };
-                                        },
-                                        false -> {}
-                                    };
-                                    scanned
-                                }
-                            }
+                            let packed: u32 = hot_pack_scalar_slot(scanned.index, hot_is_clean_u64_val(@scalars[scanned.index].val));
+                            dir[di].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: packed };
                         },
-                        false -> {
-                            let scanned: |st|::IndexLookupResult = hot_scan_scalar_loop(scalars, id, cur.s_base, end);
-                            match scanned.found && cur.dir_epoch != 0u32 && id < dir.length && scanned.index < HOT_MAX_U32_IDX {
-                                true -> {
-                                    dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: scanned.index as u32 };
-                                },
-                                false -> {}
-                            };
-                            scanned
-                        }
-                    }
+                        false -> {}
+                    };
+                    scanned
                 }
             }
         }
@@ -1616,52 +1628,26 @@ machine hot_find_place_slot(
         true -> |st|::IndexLookupResult { found: false, index: 0u64 },
         false -> {
             let end: u64 = cur.p_base + cur.p_count;
-            let hit: bool8 = cur.dir_epoch != 0u32 && id < dir.length && dir[id].place.epoch == cur.dir_epoch;
+            let di: u64 = cur.dir_base +% id;
+            let dir_ok: bool8 = cur.dir_epoch != 0u32 && id < cur.dir_span && di < dir.length;
+            let hit: bool8 = dir_ok && dir[di].place.epoch == cur.dir_epoch;
             transition hit {
                 true -> {
-                    let hint: u64 = dir[id].place.slot as u64;
+                    let hint: u64 = dir[di].place.slot as u64;
                     match hint >= cur.p_base && hint < end && hint < places.length && places[hint].id == id {
                         true -> |st|::IndexLookupResult { found: true, index: hint },
                         false -> hot_scan_place_loop(places, id, cur.p_base, end)
                     }
                 },
                 false -> {
-                    transition id <= cur.p_count {
+                    let scanned: |st|::IndexLookupResult = hot_scan_place_loop(places, id, cur.p_base, end);
+                    match scanned.found && dir_ok && scanned.index < HOT_MAX_U32_IDX {
                         true -> {
-                            let slot: u64 = cur.p_base +% (id - 1u64);
-                            match slot < places.length && places[slot].id == id {
-                                true -> {
-                                    match cur.dir_epoch != 0u32 && id < dir.length && slot < HOT_MAX_U32_IDX {
-                                        true -> {
-                                            dir[id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: slot as u32 };
-                                        },
-                                        false -> {}
-                                    };
-                                    |st|::IndexLookupResult { found: true, index: slot }
-                                },
-                                false -> {
-                                    let scanned: |st|::IndexLookupResult = hot_scan_place_loop(places, id, cur.p_base, end);
-                                    match scanned.found && cur.dir_epoch != 0u32 && id < dir.length && scanned.index < HOT_MAX_U32_IDX {
-                                        true -> {
-                                            dir[id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: scanned.index as u32 };
-                                        },
-                                        false -> {}
-                                    };
-                                    scanned
-                                }
-                            }
+                            dir[di].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: scanned.index as u32 };
                         },
-                        false -> {
-                            let scanned: |st|::IndexLookupResult = hot_scan_place_loop(places, id, cur.p_base, end);
-                            match scanned.found && cur.dir_epoch != 0u32 && id < dir.length && scanned.index < HOT_MAX_U32_IDX {
-                                true -> {
-                                    dir[id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: scanned.index as u32 };
-                                },
-                                false -> {}
-                            };
-                            scanned
-                        }
-                    }
+                        false -> {}
+                    };
+                    scanned
                 }
             }
         }
@@ -1674,8 +1660,9 @@ machine hot_has_scalar_room(
     cur: @HotCursor,
     id: u64
 ) -> bool8 {
+    let di: u64 = cur.dir_base +% id;
     cur.s_base <= scalars.length && cur.s_count < scalars.length - cur.s_base && cur.s_base + cur.s_count < HOT_MAX_U32_IDX && cur.s_count < HOT_MAX_U64
-        && cur.dir_epoch != 0u32 && id < dir.length
+        && cur.dir_epoch != 0u32 && id < cur.dir_span && di < dir.length
 }
 
 machine hot_set_scalar(
@@ -1685,32 +1672,44 @@ machine hot_set_scalar(
     id: u64,
     val: |vals|::ScalarVal
 ) -> bool8 {
+    let di: u64 = cur.dir_base +% id;
     transition cur.s_base <= scalars.length && cur.s_count < scalars.length - cur.s_base && cur.s_base + cur.s_count < HOT_MAX_U32_IDX && cur.s_count < HOT_MAX_U64
-            && cur.dir_epoch != 0u32 && id < dir.length {
+            && cur.dir_epoch != 0u32 && id < cur.dir_span && di < dir.length {
         false -> false,
         true -> {
             let end: u64 = cur.s_base + cur.s_count;
+            let is_u64: bool8 = hot_is_clean_u64_val(@val);
             transition id > cur.s_max {
                 true -> {
                     scalars[end] = |st|::ScalarSlot { id: id, val: val };
                     cur.s_count = cur.s_count + 1u64;
                     cur.s_max = id;
                     cur.scalar_top = end + 1u64;
-                    dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                    dir[di].scalar = |st|::FrameDirEntry {
+                        epoch: cur.dir_epoch,
+                        slot: hot_pack_scalar_slot(end, is_u64)
+                    };
                     true
                 },
                 false -> {
                     let found: |st|::IndexLookupResult = hot_find_scalar_slot(@scalars[..], dir, cur, id);
-                    transition found.found && found.index < scalars.length {
+                    transition found.found && found.index < scalars.length && found.index < HOT_MAX_U32_IDX {
                         true -> {
                             scalars[found.index].val = val;
+                            dir[di].scalar = |st|::FrameDirEntry {
+                                epoch: cur.dir_epoch,
+                                slot: hot_pack_scalar_slot(found.index, is_u64)
+                            };
                             true
                         },
                         false -> {
                             scalars[end] = |st|::ScalarSlot { id: id, val: val };
                             cur.s_count = cur.s_count + 1u64;
                             cur.scalar_top = end + 1u64;
-                            dir[id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                            dir[di].scalar = |st|::FrameDirEntry {
+                                epoch: cur.dir_epoch,
+                                slot: hot_pack_scalar_slot(end, is_u64)
+                            };
                             true
                         }
                     }
@@ -1740,15 +1739,18 @@ machine hot_release_place(
                 false -> {}
             };
             places[last].id = 0u64;
-            match id < dir.length && dir[id].place.epoch == cur.dir_epoch {
+            let di: u64 = cur.dir_base +% id;
+            match id < cur.dir_span && di < dir.length && dir[di].place.epoch == cur.dir_epoch {
                 true -> {
-                    dir[id].place.epoch = 0u32;
+                    dir[di].place.epoch = 0u32;
                 },
                 false -> {}
             };
-            match slot.index != last && moved_id != id && moved_id < dir.length && dir[moved_id].place.epoch == cur.dir_epoch && slot.index < HOT_MAX_U32_IDX {
+            let mdi: u64 = cur.dir_base +% moved_id;
+            match slot.index != last && moved_id != id && moved_id < cur.dir_span && mdi < dir.length && dir[mdi].place.epoch == cur.dir_epoch
+                    && slot.index < HOT_MAX_U32_IDX {
                 true -> {
-                    dir[moved_id].place.slot = slot.index as u32;
+                    dir[mdi].place.slot = slot.index as u32;
                 },
                 false -> {}
             };
@@ -1828,9 +1830,10 @@ machine hot_check_struct_arg(
 ) -> CheckedStructArgSlot {
     let req_acc: u8 = packed_acc & 127u8;
     let deref_once: bool8 = (packed_acc & 128u8) != 0u8;
-    let dir_hit: bool8 = cur.dir_epoch != 0u32 && arg_place_id < dir.length && dir[arg_place_id].place.epoch == cur.dir_epoch;
+    let di: u64 = cur.dir_base +% arg_place_id;
+    let dir_hit: bool8 = cur.dir_epoch != 0u32 && arg_place_id < cur.dir_span && di < dir.length && dir[di].place.epoch == cur.dir_epoch;
     let slot: |st|::IndexLookupResult = match dir_hit {
-        true -> |st|::IndexLookupResult { found: true, index: dir[arg_place_id].place.slot as u64 },
+        true -> |st|::IndexLookupResult { found: true, index: dir[di].place.slot as u64 },
         false -> hot_find_place_slot(places, dir, cur, arg_place_id)
     };
     transition slot.found && slot.index < places.length && places[slot.index].id == arg_place_id {
@@ -1872,71 +1875,6 @@ machine hot_scalar_matches(
     match ty.tag == |places|::SCALAR_INTEGER && ty.sub_tag == |places|::INT_WIRE_UNSIGNED && ty.width_bits == 64u16 {
         true -> val.tag == |vals|::VAL_INT && val.sign == |places|::INT_WIRE_UNSIGNED && val.width_bits == 64u16,
         false -> |vals|::scalar_matches_type(val, ty)
-    }
-}
-
-machine hot_op_leaf_copy(
-    places_mut: @mutable [|st|::PlaceSlot],
-    dir_mut: @mutable [|st|::FrameDirPair],
-    cur: @mutable HotCursor,
-    fast: @|st|::FastOp
-) -> u8 {
-    let s_hit: bool8 = cur.dir_epoch != 0u32 && fast.b < dir_mut.length && dir_mut[fast.b].place.epoch == cur.dir_epoch;
-    let slot: |st|::IndexLookupResult = match s_hit {
-        true -> |st|::IndexLookupResult { found: true, index: dir_mut[fast.b].place.slot as u64 },
-        false -> hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.b)
-    };
-    let dst_absent: bool8 = (fast.a > cur.p_max) || !hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.a).found;
-    transition slot.found && slot.index < places_mut.length && places_mut[slot.index].id == fast.b && dst_absent && cur.p_base <= places_mut.length
-            && cur.p_count < places_mut.length - cur.p_base && cur.p_base + cur.p_count < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32
-            && fast.a < dir_mut.length {
-        false -> 2u8,
-        true -> {
-            let v_kind: u8 = places_mut[slot.index].binding.kind;
-            let v_acc: u8 = places_mut[slot.index].binding.access;
-            let v_type: u64 = places_mut[slot.index].binding.type_id;
-            let is_byte_desc: bool8 = v_kind == |st|::PLACE_BYTES_SEMANTIC || v_kind == |st|::PLACE_BYTES_ARENA;
-            let shared_ok: bool8 = v_kind != |st|::PLACE_BYTES_ARENA || v_acc != |tags|::ACCESS_SHARED_BORROW || (v_type == fast.c && hot_permits_argument(
-                v_acc,
-                |tags|::ACCESS_SHARED_BORROW
-            ));
-            transition is_byte_desc && shared_ok {
-                false -> 2u8,
-                true -> {
-                    let end: u64 = cur.p_base + cur.p_count;
-                    cur.work_left = cur.work_left -| 1u64;
-                    places_mut[end].id = fast.a;
-                    match v_kind == |st|::PLACE_BYTES_SEMANTIC {
-                        true -> {
-                            places_mut[end].binding.access = v_acc;
-                            places_mut[end].binding.kind = v_kind;
-                            places_mut[end].binding.layout = |st|::ScalarViewLayout { cells_per_element: 1u64, .. };
-                            places_mut[end].binding.root_id = places_mut[slot.index].binding.root_id;
-                            places_mut[end].binding.type_id = fast.c;
-                            places_mut[end].binding.offset = places_mut[slot.index].binding.offset;
-                            places_mut[end].binding.len = places_mut[slot.index].binding.len;
-                            places_mut[end].binding.cap = places_mut[slot.index].binding.cap;
-                            places_mut[end].binding.path.len = 0u8;
-                            places_mut[end].binding.path.tags = 0u64;
-                        },
-                        false -> {
-                            places_mut[end].binding = places_mut[slot.index].binding;
-                            places_mut[end].binding.type_id = fast.c;
-                        }
-                    };
-                    cur.p_count = cur.p_count + 1u64;
-                    match fast.a > cur.p_max {
-                        true -> {
-                            cur.p_max = fast.a;
-                        },
-                        false -> {}
-                    };
-                    dir_mut[fast.a].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
-                    cur.place_top = end + 1u64;
-                    0u8
-                }
-            }
-        }
     }
 }
 
@@ -2010,8 +1948,9 @@ machine hot_bind_callee_place(
     req_acc: u8
 ) -> bool8 {
     let end: u64 = cur.p_base +% cur.p_count;
+    let ddi: u64 = cur.dir_base +% dst_place_id;
     transition src_slot < places.length && end < places.length && end < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32
-            && dst_place_id < dir.length {
+            && dst_place_id < cur.dir_span && ddi < dir.length {
         false -> false,
         true -> {
             let skind: u8 = places[src_slot].binding.kind;
@@ -2054,7 +1993,7 @@ machine hot_bind_callee_place(
                 true -> dst_place_id,
                 false -> cur.p_max
             };
-            dir[dst_place_id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+            dir[ddi].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
             cur.place_top = end + 1u64;
             true
         }
@@ -2146,11 +2085,62 @@ machine hot_lookup_array_cell_idx(
     }
 }
 
-machine hot_is_u64_scalar(
-    slot: @|st|::ScalarSlot,
-    expected_id: u64
-) -> bool8 {
-    slot.id == expected_id && slot.val.tag == |vals|::VAL_INT && slot.val.sign == |places|::INT_WIRE_UNSIGNED && slot.val.width_bits == 64u16
+machine hot_u64_slot(
+    dir_ro: @[|st|::FrameDirPair],
+    cur: @HotCursor,
+    id: u64,
+    miss: u64
+) -> u64 {
+    let di: u64 = cur.dir_base +% id;
+    match id < cur.dir_span && di < dir_ro.length && dir_ro[di].scalar.epoch == cur.dir_epoch && dir_ro[di].scalar.slot >= HOT_U64_SLOT_BIT {
+        true -> (dir_ro[di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64,
+        false -> miss
+    }
+}
+
+machine hot_any_scalar_slot(
+    dir_ro: @[|st|::FrameDirPair],
+    cur: @HotCursor,
+    id: u64,
+    miss: u64
+) -> u64 {
+    let di: u64 = cur.dir_base +% id;
+    match id < cur.dir_span && di < dir_ro.length && dir_ro[di].scalar.epoch == cur.dir_epoch {
+        true -> (dir_ro[di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64,
+        false -> miss
+    }
+}
+
+machine hot_place_slot(
+    dir_ro: @[|st|::FrameDirPair],
+    cur: @HotCursor,
+    id: u64,
+    miss: u64
+) -> u64 {
+    let di: u64 = cur.dir_base +% id;
+    match id < cur.dir_span && di < dir_ro.length && dir_ro[di].place.epoch == cur.dir_epoch {
+        true -> dir_ro[di].place.slot as u64,
+        false -> miss
+    }
+}
+
+machine hot_write_u64_cell_val(
+    cell: @mutable |st|::LeafCell,
+    res: u64
+) {
+    match cell.val.tag == |vals|::VAL_INT && cell.val.sign == |places|::INT_WIRE_UNSIGNED && cell.val.width_bits == 64u16 && cell.val.qualifications == 0u64 {
+        true -> {
+            cell.val.lo = res;
+        },
+        false -> {
+            cell.val.tag = |vals|::VAL_INT;
+            cell.val.sign = |places|::INT_WIRE_UNSIGNED;
+            cell.val.width_bits = 64u16;
+            cell.val.lo = res;
+            cell.val.hi = 0u64;
+            cell.val.qualifications = 0u64;
+        }
+    };
 }
 
 machine hot_scalar_matches_ref(
@@ -2250,6 +2240,10 @@ machine hot_save_caller_frame(
     cf.max_scalar_id = cur.s_max;
     cf.place_count = cur.p_count;
     cf.max_place_id = cur.p_max;
+    cf.dir_base_enc = match cur.dir_span == HOT_DIR_WIN_SIZE && cur.dir_base < HOT_MAX_U32_IDX {
+        true -> (cur.dir_base + 1u64) as u32,
+        false -> 0u32
+    };
     cf.has_scalar_result = fast.b != 0u64;
     cf.result_value_id = fast.b;
     cf.has_struct_result = fast.c != 0u64;
@@ -2260,7 +2254,8 @@ machine hot_init_callee_frame(
     nf: @mutable |st|::CallFrame,
     cur: @HotCursor,
     machine_idx: u64,
-    callee_epoch: u32
+    callee_epoch: u32,
+    callee_dir_enc: u32
 ) {
     nf.machine_idx = machine_idx;
     nf.no_normal = false;
@@ -2269,6 +2264,7 @@ machine hot_init_callee_frame(
     nf.scalar_base = cur.scalar_top;
     nf.place_base = cur.place_top;
     nf.dir_epoch = callee_epoch;
+    nf.dir_base_enc = callee_dir_enc;
     nf.cleanup_mode = |st|::CLEANUP_NONE;
     nf.cleanup_invoked_owned = false;
 }
@@ -2276,7 +2272,8 @@ machine hot_init_callee_frame(
 machine hot_restore_caller_from_ref(
     cf: @|st|::CallFrame,
     cur: @mutable HotCursor,
-    caller: u64
+    caller: u64,
+    dir_len: u64
 ) {
     cur.fidx = caller;
     cur.frame_depth = caller +% 1u64;
@@ -2291,6 +2288,15 @@ machine hot_restore_caller_from_ref(
     cur.p_count = cf.place_count;
     cur.p_max = cf.max_place_id;
     cur.dir_epoch = cf.dir_epoch;
+    let enc: u32 = cf.dir_base_enc;
+    cur.dir_base = match enc != 0u32 {
+        true -> (enc - 1u32) as u64,
+        false -> 0u64
+    };
+    cur.dir_span = match enc != 0u32 {
+        true -> HOT_DIR_WIN_SIZE,
+        false -> dir_len
+    };
 }
 
 machine hot_write_literal_place(
@@ -2375,14 +2381,14 @@ machine hot_bind_fast_place_copy(
                     let s_len: u64 = places[src_slot].binding.len;
                     let s_cap: u64 = places[src_slot].binding.cap;
                     let src_w: bool8 = sk == |st|::PLACE_HOME && places[src_slot].binding.layout.writable && req_acc != |tags|::ACCESS_SHARED_BORROW;
-                    let src_plain: bool8 = sk == |st|::PLACE_BYTES_SEMANTIC || (places[src_slot].binding.layout.cells_per_element == 1u64 && !src_w);
+                    let src_c1: bool8 = sk == |st|::PLACE_BYTES_SEMANTIC || places[src_slot].binding.layout.cells_per_element == 1u64;
                     let dst: @mutable |st|::PlaceSlot = @mutable places[dst_slot];
-                    let dst_plain: bool8 = (dst.binding.kind == |st|::PLACE_BYTES_SEMANTIC || (dst.binding.kind == |st|::PLACE_HOME && !dst.binding.layout.writable))
-                        && dst.binding.layout.cells_per_element == 1u64;
+                    let same_layout: bool8 = src_c1 && (dst.binding.kind == |st|::PLACE_BYTES_SEMANTIC || dst.binding.kind == |st|::PLACE_HOME)
+                        && dst.binding.layout.cells_per_element == 1u64 && dst.binding.layout.writable == src_w;
                     dst.id = dst_place_id;
                     dst.binding.access = req_acc;
                     dst.binding.kind = sk;
-                    match src_plain && dst_plain {
+                    match same_layout {
                         true -> {},
                         false -> {
                             dst.binding.layout = |st|::ScalarViewLayout { cells_per_element: 1u64, writable: src_w, .. };
@@ -2456,16 +2462,15 @@ machine hot_direct_call_fast(
                     && sc_room && pl_room && dir_ok {
                 false -> false,
                 true -> {
-                    let s0_idx: u64 = match sc_cnt == 1u8 && fast.d < dir_mut.length && dir_mut[fast.d].scalar.epoch == cur.dir_epoch {
-                        true -> dir_mut[fast.d].scalar.slot as u64,
+                    let s0_idx: u64 = match sc_cnt == 1u8 {
+                        true -> hot_u64_slot(@dir_mut[..], cur, fast.d, scalars_mut.length),
                         false -> scalars_mut.length
                     };
                     let sc0_is_u64: bool8 = sig.sc0_ty.tag == |places|::SCALAR_INTEGER && sig.sc0_ty.sub_tag == |places|::INT_WIRE_UNSIGNED && sig.sc0_ty.width_bits == 64u16;
-                    let s0_ok: bool8 = sc_cnt == 0u8 || (s0_idx < scalars_mut.length && sc0_is_u64 && hot_is_u64_scalar(@scalars_mut[s0_idx], fast.d)
-                        && scalars_mut[s0_idx].val.qualifications == 0u64);
+                    let s0_ok: bool8 = sc_cnt == 0u8 || (s0_idx < scalars_mut.length && sc0_is_u64);
                     let a0_deref: bool8 = (fast.aux_c & 128u8) != 0u8;
-                    let a0_slot: u64 = match st_cnt >= 1u8 && fast.f < dir_mut.length && dir_mut[fast.f].place.epoch == cur.dir_epoch {
-                        true -> dir_mut[fast.f].place.slot as u64,
+                    let a0_slot: u64 = match st_cnt >= 1u8 {
+                        true -> hot_place_slot(@dir_mut[..], cur, fast.f, places_mut.length),
                         false -> places_mut.length
                     };
                     let a0_ok: bool8 = match {
@@ -2480,8 +2485,8 @@ machine hot_direct_call_fast(
                         _ -> false
                     };
                     let a1_deref: bool8 = (fast.aux_d & 128u8) != 0u8;
-                    let a1_slot: u64 = match st_cnt == 2u8 && fast.g < dir_mut.length && dir_mut[fast.g].place.epoch == cur.dir_epoch {
-                        true -> dir_mut[fast.g].place.slot as u64,
+                    let a1_slot: u64 = match st_cnt == 2u8 {
+                        true -> hot_place_slot(@dir_mut[..], cur, fast.g, places_mut.length),
                         false -> places_mut.length
                     };
                     let a1_ok: bool8 = match {
@@ -2506,8 +2511,28 @@ machine hot_direct_call_fast(
                             let callee_epoch: u32 = cur.next_dir_epoch + 1u32;
                             cur.next_dir_epoch = callee_epoch;
                             cur.work_left = cur.work_left - 1u64;
+                            let callee_win: bool8 = next_fidx < 32u64 && (next_fidx + 1u64) * HOT_DIR_WIN_SIZE <= dir_mut.length && (sc_cnt == 0u8
+                                || sig.sc0_id < HOT_DIR_WIN_SIZE) && (st_cnt < 1u8 || sig.st0_place < HOT_DIR_WIN_SIZE) && (st_cnt < 2u8 || sig.st1_place < HOT_DIR_WIN_SIZE);
+                            let c_base: u64 = match callee_win {
+                                true -> next_fidx * HOT_DIR_WIN_SIZE,
+                                false -> 0u64
+                            };
+                            let c_span: u64 = match callee_win {
+                                true -> HOT_DIR_WIN_SIZE,
+                                false -> dir_mut.length
+                            };
+                            let c_enc: u32 = match callee_win {
+                                true -> (c_base + 1u64) as u32,
+                                false -> 0u32
+                            };
+                            match !callee_win {
+                                true -> {
+                                    cur.dir_valid_floor = next_fidx;
+                                },
+                                false -> {}
+                            };
                             hot_save_caller_frame(@mutable frames_mut[caller_fidx], cur, @($fast));
-                            hot_init_callee_frame(@mutable frames_mut[next_fidx], cur, fast.a, callee_epoch);
+                            hot_init_callee_frame(@mutable frames_mut[next_fidx], cur, fast.a, callee_epoch, c_enc);
                             let em: @|st|::BlockMeta = @blocks_ro[entry_slot].meta;
                             cur.fidx = next_fidx;
                             cur.frame_depth = next_fidx + 1u64;
@@ -2520,29 +2545,37 @@ machine hot_direct_call_fast(
                             cur.s_base = sb;
                             cur.p_base = pb;
                             cur.dir_epoch = callee_epoch;
-                            match sc_cnt == 1u8 && s0_idx < scalars_mut.length && sb < scalars_mut.length && sig.sc0_id < dir_mut.length {
+                            cur.dir_base = c_base;
+                            cur.dir_span = c_span;
+                            let sc0_di: u64 = c_base +% sig.sc0_id;
+                            match sc_cnt == 1u8 && s0_idx < scalars_mut.length && sb < scalars_mut.length && sig.sc0_id < c_span && sc0_di < dir_mut.length {
                                 true -> {
                                     let lo0: u64 = scalars_mut[s0_idx].val.lo;
                                     hot_write_u64_slot(@mutable scalars_mut[sb], sig.sc0_id, lo0);
                                     cur.s_count = 1u64;
                                     cur.s_max = sig.sc0_id;
                                     cur.scalar_top = sb + 1u64;
-                                    dir_mut[sig.sc0_id].scalar = |st|::FrameDirEntry { epoch: callee_epoch, slot: sb as u32 };
+                                    dir_mut[sc0_di].scalar.epoch = callee_epoch;
+                                    dir_mut[sc0_di].scalar.slot = (sb as u32) | HOT_U64_SLOT_BIT;
                                 },
                                 false -> {
                                     cur.s_count = 0u64;
                                     cur.s_max = 0u64;
                                 }
                             };
-                            match st_cnt >= 1u8 && sig.st0_place < dir_mut.length {
+                            let st0_di: u64 = c_base +% sig.st0_place;
+                            match st_cnt >= 1u8 && sig.st0_place < c_span && st0_di < dir_mut.length {
                                 true -> {
                                     _ = hot_bind_fast_place_copy(places_mut, a0_slot, pb, sig.st0_place, sig.st0_type, sig.st0_acc);
-                                    dir_mut[sig.st0_place].place = |st|::FrameDirEntry { epoch: callee_epoch, slot: pb as u32 };
-                                    match st_cnt == 2u8 && sig.st1_place < dir_mut.length {
+                                    dir_mut[st0_di].place.epoch = callee_epoch;
+                                    dir_mut[st0_di].place.slot = pb as u32;
+                                    let st1_di: u64 = c_base +% sig.st1_place;
+                                    match st_cnt == 2u8 && sig.st1_place < c_span && st1_di < dir_mut.length {
                                         true -> {
                                             let p1: u64 = pb + 1u64;
                                             _ = hot_bind_fast_place_copy(places_mut, a1_slot, p1, sig.st1_place, sig.st1_type, sig.st1_acc);
-                                            dir_mut[sig.st1_place].place = |st|::FrameDirEntry { epoch: callee_epoch, slot: p1 as u32 };
+                                            dir_mut[st1_di].place.epoch = callee_epoch;
+                                            dir_mut[st1_di].place.slot = p1 as u32;
                                             cur.p_count = 2u64;
                                             cur.p_max = match sig.st1_place > sig.st0_place {
                                                 true -> sig.st1_place,
@@ -2597,20 +2630,22 @@ machine hot_exec_direct_call(
                     && sc_room && pl_room && dir_ok {
                 false -> false,
                 true -> {
+                    let s0_di: u64 = cur.dir_base +% fast.d;
                     let s0_idx: u64 = match fast.aux_a >= 1u8 {
                         false -> 0u64,
                         true ->
-                            match cur.dir_epoch != 0u32 && fast.d < dir_mut.length && dir_mut[fast.d].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.d].scalar.slot as u64,
+                            match cur.dir_epoch != 0u32 && fast.d < cur.dir_span && s0_di < dir_mut.length && dir_mut[s0_di].scalar.epoch == cur.dir_epoch {
+                                true -> (dir_mut[s0_di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64,
                                 false -> hot_find_scalar_idx(@scalars_mut[..], dir_mut, cur, fast.d)
                             }
                     };
                     let s0_ok: bool8 = fast.aux_a < 1u8 || (s0_idx < scalars_mut.length && hot_scalar_matches_ref(@scalars_mut[s0_idx], fast.d, sig.sc0_ty));
+                    let s1_di: u64 = cur.dir_base +% fast.e;
                     let s1_idx: u64 = match s0_ok && fast.aux_a >= 2u8 {
                         false -> 0u64,
                         true ->
-                            match cur.dir_epoch != 0u32 && fast.e < dir_mut.length && dir_mut[fast.e].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.e].scalar.slot as u64,
+                            match cur.dir_epoch != 0u32 && fast.e < cur.dir_span && s1_di < dir_mut.length && dir_mut[s1_di].scalar.epoch == cur.dir_epoch {
+                                true -> (dir_mut[s1_di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64,
                                 false -> hot_find_scalar_idx(@scalars_mut[..], dir_mut, cur, fast.e)
                             }
                     };
@@ -2619,11 +2654,12 @@ machine hot_exec_direct_call(
                         fast.e,
                         sig.sc1_ty
                     )));
+                    let a0_di: u64 = cur.dir_base +% fast.f;
                     let a0_slot: u64 = match {
                         !s1_ok -> places_mut.length,
                         fast.aux_b < 1u8 -> 0u64,
-                        (fast.aux_c & 128u8) == 0u8 && cur.dir_epoch != 0u32 && fast.f < dir_mut.length && dir_mut[fast.f].place.epoch == cur.dir_epoch -> {
-                            let sl: u64 = dir_mut[fast.f].place.slot as u64;
+                        (fast.aux_c & 128u8) == 0u8 && cur.dir_epoch != 0u32 && fast.f < cur.dir_span && a0_di < dir_mut.length && dir_mut[a0_di].place.epoch == cur.dir_epoch -> {
+                            let sl: u64 = dir_mut[a0_di].place.slot as u64;
                             match sl < places_mut.length && hot_struct_arg_fast_ok(
                                     @places_mut[sl],
                                     fast.f,
@@ -2640,11 +2676,12 @@ machine hot_exec_direct_call(
                         _ -> hot_check_struct_arg_idx(@places_mut[..], dir_mut, stypes, cur, fast.f, fast.aux_c, sig.st0_type, sig.st0_mult, sig.st0_acc)
                     };
                     let a0_ok: bool8 = s1_ok && (fast.aux_b < 1u8 || a0_slot < places_mut.length);
+                    let a1_di: u64 = cur.dir_base +% fast.g;
                     let a1_slot: u64 = match {
                         !a0_ok -> places_mut.length,
                         fast.aux_b < 2u8 -> 0u64,
-                        (fast.aux_d & 128u8) == 0u8 && cur.dir_epoch != 0u32 && fast.g < dir_mut.length && dir_mut[fast.g].place.epoch == cur.dir_epoch -> {
-                            let sl: u64 = dir_mut[fast.g].place.slot as u64;
+                        (fast.aux_d & 128u8) == 0u8 && cur.dir_epoch != 0u32 && fast.g < cur.dir_span && a1_di < dir_mut.length && dir_mut[a1_di].place.epoch == cur.dir_epoch -> {
+                            let sl: u64 = dir_mut[a1_di].place.slot as u64;
                             match sl < places_mut.length && hot_struct_arg_fast_ok(
                                     @places_mut[sl],
                                     fast.g,
@@ -2683,8 +2720,30 @@ machine hot_exec_direct_call(
                             let callee_epoch: u32 = cur.next_dir_epoch + 1u32;
                             cur.next_dir_epoch = callee_epoch;
                             cur.work_left = cur.work_left -| 1u64;
+                            let callee_win: bool8 = next_fidx < 32u64 && (next_fidx + 1u64) * HOT_DIR_WIN_SIZE <= dir_mut.length && (fast.aux_a < 1u8
+                                || sig.sc0_id < HOT_DIR_WIN_SIZE) && (fast.aux_a < 2u8 || sig.sc1_id < HOT_DIR_WIN_SIZE) && (fast.aux_b < 1u8
+                                || sig.st0_place < HOT_DIR_WIN_SIZE) && (fast.aux_b < 2u8 || sig.st1_place < HOT_DIR_WIN_SIZE) && (fast.aux_b < 3u8
+                                || sig.st2_place < HOT_DIR_WIN_SIZE);
+                            let c_base: u64 = match callee_win {
+                                true -> next_fidx * HOT_DIR_WIN_SIZE,
+                                false -> 0u64
+                            };
+                            let c_span: u64 = match callee_win {
+                                true -> HOT_DIR_WIN_SIZE,
+                                false -> dir_mut.length
+                            };
+                            let c_enc: u32 = match callee_win {
+                                true -> (c_base + 1u64) as u32,
+                                false -> 0u32
+                            };
+                            match !callee_win {
+                                true -> {
+                                    cur.dir_valid_floor = next_fidx;
+                                },
+                                false -> {}
+                            };
                             hot_save_caller_frame(@mutable frames_mut[caller_fidx], cur, fast);
-                            hot_init_callee_frame(@mutable frames_mut[next_fidx], cur, fast.a, callee_epoch);
+                            hot_init_callee_frame(@mutable frames_mut[next_fidx], cur, fast.a, callee_epoch, c_enc);
                             let em: @|st|::BlockMeta = @blocks_ro[entry_slot].meta;
                             cur.fidx = next_fidx;
                             cur.frame_depth = next_fidx + 1u64;
@@ -2699,7 +2758,10 @@ machine hot_exec_direct_call(
                             cur.p_count = 0u64;
                             cur.p_max = 0u64;
                             cur.dir_epoch = callee_epoch;
-                            match fast.aux_a >= 1u8 && s0_idx < scalars_mut.length && cur.s_base < scalars_mut.length && sig.sc0_id < dir_mut.length
+                            cur.dir_base = c_base;
+                            cur.dir_span = c_span;
+                            let sc0_di: u64 = c_base +% sig.sc0_id;
+                            match fast.aux_a >= 1u8 && s0_idx < scalars_mut.length && cur.s_base < scalars_mut.length && sig.sc0_id < c_span && sc0_di < dir_mut.length
                                     && cur.s_base < HOT_MAX_U32_IDX {
                                 true -> {
                                     let slot0: u64 = cur.s_base;
@@ -2709,7 +2771,10 @@ machine hot_exec_direct_call(
                                     cur.s_count = 1u64;
                                     cur.s_max = sig.sc0_id;
                                     cur.scalar_top = slot0 + 1u64;
-                                    dir_mut[sig.sc0_id].scalar = |st|::FrameDirEntry { epoch: callee_epoch, slot: slot0 as u32 };
+                                    dir_mut[sc0_di].scalar = |st|::FrameDirEntry {
+                                        epoch: callee_epoch,
+                                        slot: hot_pack_scalar_slot(slot0, hot_is_clean_u64_val(@v0))
+                                    };
                                 },
                                 false -> {}
                             };
@@ -2717,7 +2782,9 @@ machine hot_exec_direct_call(
                                 true -> {
                                     let v1: |vals|::ScalarVal = scalars_mut[s1_idx].val;
                                     let slot1: u64 = cur.s_base +% 1u64;
-                                    match sig.sc1_id != sig.sc0_id && slot1 < scalars_mut.length && sig.sc1_id < dir_mut.length && slot1 < HOT_MAX_U32_IDX {
+                                    let sc1_di: u64 = c_base +% sig.sc1_id;
+                                    match sig.sc1_id != sig.sc0_id && slot1 < scalars_mut.length && sig.sc1_id < c_span && sc1_di < dir_mut.length
+                                            && slot1 < HOT_MAX_U32_IDX {
                                         true -> {
                                             scalars_mut[slot1].id = sig.sc1_id;
                                             scalars_mut[slot1].val = v1;
@@ -2727,7 +2794,10 @@ machine hot_exec_direct_call(
                                                 false -> cur.s_max
                                             };
                                             cur.scalar_top = slot1 + 1u64;
-                                            dir_mut[sig.sc1_id].scalar = |st|::FrameDirEntry { epoch: callee_epoch, slot: slot1 as u32 };
+                                            dir_mut[sc1_di].scalar = |st|::FrameDirEntry {
+                                                epoch: callee_epoch,
+                                                slot: hot_pack_scalar_slot(slot1, hot_is_clean_u64_val(@v1))
+                                            };
                                         },
                                         false -> {
                                             _ = hot_set_scalar(scalars_mut, dir_mut, cur, sig.sc1_id, v1);
@@ -2739,7 +2809,8 @@ machine hot_exec_direct_call(
                             match fast.aux_b >= 1u8 {
                                 true -> {
                                     let p0: u64 = cur.p_base;
-                                    match p0 < HOT_MAX_U32_IDX && sig.st0_place < dir_mut.length && hot_bind_fast_place_copy(
+                                    let st0_di: u64 = c_base +% sig.st0_place;
+                                    match p0 < HOT_MAX_U32_IDX && sig.st0_place < c_span && st0_di < dir_mut.length && hot_bind_fast_place_copy(
                                             places_mut,
                                             a0_slot,
                                             p0,
@@ -2751,7 +2822,7 @@ machine hot_exec_direct_call(
                                             cur.p_count = 1u64;
                                             cur.p_max = sig.st0_place;
                                             cur.place_top = p0 + 1u64;
-                                            dir_mut[sig.st0_place].place = |st|::FrameDirEntry { epoch: callee_epoch, slot: p0 as u32 };
+                                            dir_mut[st0_di].place = |st|::FrameDirEntry { epoch: callee_epoch, slot: p0 as u32 };
                                         },
                                         false -> {
                                             _ = hot_bind_callee_place(places_mut, dir_mut, cur, a0_slot, sig.st0_place, sig.st0_type, sig.st0_acc);
@@ -2763,7 +2834,8 @@ machine hot_exec_direct_call(
                             match fast.aux_b >= 2u8 {
                                 true -> {
                                     let p1: u64 = cur.p_base +% cur.p_count;
-                                    match p1 < HOT_MAX_U32_IDX && sig.st1_place < dir_mut.length && hot_bind_fast_place_copy(
+                                    let st1_di: u64 = c_base +% sig.st1_place;
+                                    match p1 < HOT_MAX_U32_IDX && sig.st1_place < c_span && st1_di < dir_mut.length && hot_bind_fast_place_copy(
                                             places_mut,
                                             a1_slot,
                                             p1,
@@ -2778,7 +2850,7 @@ machine hot_exec_direct_call(
                                                 false -> cur.p_max
                                             };
                                             cur.place_top = p1 + 1u64;
-                                            dir_mut[sig.st1_place].place = |st|::FrameDirEntry { epoch: callee_epoch, slot: p1 as u32 };
+                                            dir_mut[st1_di].place = |st|::FrameDirEntry { epoch: callee_epoch, slot: p1 as u32 };
                                         },
                                         false -> {
                                             _ = hot_bind_callee_place(places_mut, dir_mut, cur, a1_slot, sig.st1_place, sig.st1_type, sig.st1_acc);
@@ -2810,8 +2882,73 @@ machine hot_exec_field_and_place_op(
     views_mut: @mutable [|st|::ByteFieldCell],
     cur: @mutable HotCursor,
     fast: @|st|::FastOp
-) -> bool8 {
+) -> bool8
+    terminates? {
     match fast.kind {
+        |st|::FAST_OP_BOOL_CONST -> {
+            match cur.dir_epoch != 0u32 && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= 1u64 {
+                false -> false,
+                true -> hot_store_bool_scalar(scalars_mut, dir_mut, cur, fast.a, fast.aux_u16, fast.b, 1u64, 1u8) == 1u8
+            }
+        },
+        |st|::FAST_OP_INT_CONST -> {
+            match cur.dir_epoch != 0u32 && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= 1u64 {
+                false -> false,
+                true ->
+                    hot_store_scalar_fields(scalars_mut, dir_mut, cur, fast.a, fast.aux_c, fast.aux_d, fast.aux_u16, fast.e, fast.f, fast.d, 1u64, 1u8) == 1u8
+            }
+        },
+        |st|::FAST_OP_PROJ_SCALAR_READ -> {
+            let ps: u64 = hot_place_slot(@dir_mut[..], cur, fast.b, places_mut.length);
+            let root: u64 = match ps < places_mut.length {
+                true -> hot_array_read_root(@places_mut[ps], fast.b),
+                false -> 0u64
+            };
+            match root != 0u64 && cur.dir_epoch != 0u32 && cur.work_left >= 1u64 && cur.cell_count <= cells_mut.length && cur.scalar_top < scalars_mut.length
+                    && cur.scalar_top < HOT_MAX_U32_IDX {
+                false -> false,
+                true -> {
+                    let fid: u64 = fast.c;
+                    let c_idx: u64 = hot_find_cell_single_idx(@cells_mut[..], root, fid, 0u64, cur.cell_count);
+                    match c_idx < cur.cell_count && c_idx < cells_mut.length && cells_mut[c_idx].opaque_identity == 0u64 {
+                        true ->
+                            hot_store_scalar_fields(
+                                scalars_mut,
+                                dir_mut,
+                                cur,
+                                fast.a,
+                                cells_mut[c_idx].val.tag,
+                                cells_mut[c_idx].val.sign,
+                                cells_mut[c_idx].val.width_bits,
+                                cells_mut[c_idx].val.lo,
+                                cells_mut[c_idx].val.hi,
+                                cells_mut[c_idx].val.qualifications,
+                                1u64,
+                                1u8
+                            ) == 1u8,
+                        false ->
+                            match cur.cell_count <= 64u64 {
+                                false -> false,
+                                true ->
+                                    hot_store_scalar_fields(
+                                        scalars_mut,
+                                        dir_mut,
+                                        cur,
+                                        fast.a,
+                                        fast.aux_c,
+                                        fast.aux_d,
+                                        fast.aux_u16,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        1u64,
+                                        1u8
+                                    ) == 1u8
+                            }
+                    }
+                }
+            }
+        },
         |st|::FAST_OP_BOOL_NOT -> {
             let got: |st|::IndexLookupResult = hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, fast.b);
             transition got.found && got.index < scalars_mut.length && hot_has_scalar_room(@scalars_mut[..], @dir_mut[..], cur, fast.a) {
@@ -2903,8 +3040,10 @@ machine hot_exec_field_and_place_op(
         |st|::FAST_OP_LEAF_COPY_SIMPLE -> {
             let slot: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.b);
             let dst_existing: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.a);
+            let ddi: u64 = cur.dir_base +% fast.a;
             transition slot.found && slot.index < places_mut.length && !dst_existing.found && cur.p_base <= places_mut.length && cur.p_count < places_mut.length - cur.p_base
-                    && cur.p_base + cur.p_count < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && fast.a < dir_mut.length {
+                    && cur.p_base + cur.p_count < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && fast.a < cur.dir_span
+                    && ddi < dir_mut.length {
                 false -> false,
                 true -> {
                     let v_kind: u8 = places_mut[slot.index].binding.kind;
@@ -2930,7 +3069,7 @@ machine hot_exec_field_and_place_op(
                                 },
                                 false -> {}
                             };
-                            dir_mut[fast.a].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                            dir_mut[ddi].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
                             cur.place_top = end + 1u64;
                             true
                         }
@@ -2941,8 +3080,10 @@ machine hot_exec_field_and_place_op(
         |st|::FAST_OP_REBIND_SIMPLE -> {
             let slot: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.b);
             let dst_existing: |st|::IndexLookupResult = hot_find_place_slot(@places_mut[..], dir_mut, cur, fast.a);
+            let ddi: u64 = cur.dir_base +% fast.a;
             transition slot.found && slot.index < places_mut.length && !dst_existing.found && cur.p_base <= places_mut.length && cur.p_count < places_mut.length - cur.p_base
-                    && cur.p_base + cur.p_count < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && fast.a < dir_mut.length {
+                    && cur.p_base + cur.p_count < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && fast.a < cur.dir_span
+                    && ddi < dir_mut.length {
                 false -> false,
                 true -> {
                     let b_kind: u8 = places_mut[slot.index].binding.kind;
@@ -2964,7 +3105,7 @@ machine hot_exec_field_and_place_op(
                                 },
                                 false -> {}
                             };
-                            dir_mut[fast.a].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                            dir_mut[ddi].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
                             cur.place_top = end + 1u64;
                             true
                         }
@@ -2986,32 +3127,6 @@ machine hot_exec_field_and_place_op(
     }
 }
 
-machine hot_restore_caller_frame(
-    frames_mut: @[|st|::CallFrame],
-    cur: @mutable HotCursor,
-    caller_fidx: u64
-) -> bool8 {
-    transition caller_fidx < frames_mut.length {
-        false -> false,
-        true -> {
-            cur.fidx = caller_fidx;
-            cur.frame_depth = caller_fidx + 1u64;
-            cur.machine_idx = frames_mut[caller_fidx].machine_idx;
-            cur.block_slot = frames_mut[caller_fidx].block_slot as u64;
-            cur.op_index = frames_mut[caller_fidx].op_index;
-            cur.ops_remaining = frames_mut[caller_fidx].ops_remaining;
-            cur.s_base = frames_mut[caller_fidx].scalar_base;
-            cur.s_count = frames_mut[caller_fidx].scalar_count;
-            cur.s_max = frames_mut[caller_fidx].max_scalar_id;
-            cur.p_base = frames_mut[caller_fidx].place_base;
-            cur.p_count = frames_mut[caller_fidx].place_count;
-            cur.p_max = frames_mut[caller_fidx].max_place_id;
-            cur.dir_epoch = frames_mut[caller_fidx].dir_epoch;
-            true
-        }
-    }
-}
-
 machine hot_set_place_binding(
     places_mut: @mutable [|st|::PlaceSlot],
     dir_mut: @mutable [|st|::FrameDirPair],
@@ -3027,7 +3142,9 @@ machine hot_set_place_binding(
         },
         false -> {
             let end: u64 = cur.p_base +% cur.p_count;
-            transition end < places_mut.length && end < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && place_id < dir_mut.length {
+            let di: u64 = cur.dir_base +% place_id;
+            transition end < places_mut.length && end < HOT_MAX_U32_IDX && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && place_id < cur.dir_span
+                    && di < dir_mut.length {
                 false -> false,
                 true -> {
                     places_mut[end].id = place_id;
@@ -3039,7 +3156,7 @@ machine hot_set_place_binding(
                         },
                         false -> {}
                     };
-                    dir_mut[place_id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
+                    dir_mut[di].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
                     cur.place_top = end +% 1u64;
                     true
                 }
@@ -3066,12 +3183,13 @@ machine hot_exec_jump_with_args(
             let st_cnt: u8 = meta.term_st_count;
             let clean0: u64 = meta.term_val_id;
             let clean1: u64 = meta.term_target_b;
+            let a0_di: u64 = cur.dir_base +% meta.term_arg0_id;
             let a0_lu: |st|::IndexLookupResult = match arg_cnt >= 1u8 {
                 true ->
-                    match cur.dir_epoch != 0u32 && meta.term_arg0_id < dir_mut.length && dir_mut[meta.term_arg0_id].scalar.epoch == cur.dir_epoch {
+                    match cur.dir_epoch != 0u32 && meta.term_arg0_id < cur.dir_span && a0_di < dir_mut.length && dir_mut[a0_di].scalar.epoch == cur.dir_epoch {
                         true -> |st|::IndexLookupResult {
                                 found: true,
-                                index: dir_mut[meta.term_arg0_id].scalar.slot as u64
+                                index: (dir_mut[a0_di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64
                             },
                         false -> hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, meta.term_arg0_id)
                     },
@@ -3079,12 +3197,13 @@ machine hot_exec_jump_with_args(
             };
             let a0_ok: bool8 = arg_cnt < 1u8 || (a0_lu.found && a0_lu.index < scalars_mut.length && scalars_mut[a0_lu.index].id == meta.term_arg0_id
                 && scalars_mut[a0_lu.index].val.qualifications == 0u64 && hot_scalar_matches(scalars_mut[a0_lu.index].val, tmeta.param_sc0_ty));
+            let a1_di: u64 = cur.dir_base +% meta.term_arg1_id;
             let a1_lu: |st|::IndexLookupResult = match a0_ok && arg_cnt >= 2u8 {
                 true ->
-                    match cur.dir_epoch != 0u32 && meta.term_arg1_id < dir_mut.length && dir_mut[meta.term_arg1_id].scalar.epoch == cur.dir_epoch {
+                    match cur.dir_epoch != 0u32 && meta.term_arg1_id < cur.dir_span && a1_di < dir_mut.length && dir_mut[a1_di].scalar.epoch == cur.dir_epoch {
                         true -> |st|::IndexLookupResult {
                                 found: true,
-                                index: dir_mut[meta.term_arg1_id].scalar.slot as u64
+                                index: (dir_mut[a1_di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64
                             },
                         false -> hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, meta.term_arg1_id)
                     },
@@ -3092,13 +3211,11 @@ machine hot_exec_jump_with_args(
             };
             let a1_ok: bool8 = a0_ok && (arg_cnt < 2u8 || (a1_lu.found && a1_lu.index < scalars_mut.length && scalars_mut[a1_lu.index].id == meta.term_arg1_id
                 && scalars_mut[a1_lu.index].val.qualifications == 0u64 && hot_scalar_matches(scalars_mut[a1_lu.index].val, tmeta.param_sc1_ty)));
+            let st_di: u64 = cur.dir_base +% meta.term_st_arg_id;
             let st_lu: |st|::IndexLookupResult = match a1_ok && st_cnt >= 1u8 {
                 true ->
-                    match cur.dir_epoch != 0u32 && meta.term_st_arg_id < dir_mut.length && dir_mut[meta.term_st_arg_id].place.epoch == cur.dir_epoch {
-                        true -> |st|::IndexLookupResult {
-                                found: true,
-                                index: dir_mut[meta.term_st_arg_id].place.slot as u64
-                            },
+                    match cur.dir_epoch != 0u32 && meta.term_st_arg_id < cur.dir_span && st_di < dir_mut.length && dir_mut[st_di].place.epoch == cur.dir_epoch {
+                        true -> |st|::IndexLookupResult { found: true, index: dir_mut[st_di].place.slot as u64 },
                         false -> hot_find_place_slot(@places_mut[..], dir_mut, cur, meta.term_st_arg_id)
                     },
                 false -> |st|::IndexLookupResult { found: true, index: 0u64 }
@@ -3110,11 +3227,14 @@ machine hot_exec_jump_with_args(
             ) && meta.term_st_arg_acc == tmeta.param_st_acc && places_mut[st_lu.index].binding.type_id == tmeta.param_st_type));
             let st_noop: bool8 = st_cnt == 0u8 || (clean0 == 0u64 && clean1 == 0u64 && meta.term_st_arg_id == tmeta.param_st_id && st_lu.index < places_mut.length
                 && places_mut[st_lu.index].binding.access == tmeta.param_st_acc);
+            let p0_di: u64 = cur.dir_base +% tmeta.param_sc0_id;
+            let p1_di: u64 = cur.dir_base +% tmeta.param_sc1_id;
+            let pst_di: u64 = cur.dir_base +% tmeta.param_st_id;
             let sc_room: bool8 = arg_cnt == 0u8 || (cur.s_base <= scalars_mut.length && cur.s_count <= scalars_mut.length - cur.s_base && 2u64 <= scalars_mut.length - cur.s_base - cur.s_count
-                && cur.s_base + cur.s_count < HOT_MAX_U32_IDX - 4u64 && cur.s_count < HOT_MAX_U64 - 4u64 && cur.dir_epoch != 0u32 && tmeta.param_sc0_id < dir_mut.length
-                && (arg_cnt < 2u8 || tmeta.param_sc1_id < dir_mut.length));
+                && cur.s_base + cur.s_count < HOT_MAX_U32_IDX - 4u64 && cur.s_count < HOT_MAX_U64 - 4u64 && cur.dir_epoch != 0u32 && tmeta.param_sc0_id < cur.dir_span
+                && p0_di < dir_mut.length && (arg_cnt < 2u8 || (tmeta.param_sc1_id < cur.dir_span && p1_di < dir_mut.length)));
             let pl_room: bool8 = st_noop || (cur.p_base <= places_mut.length && cur.p_count < places_mut.length - cur.p_base && cur.p_base + cur.p_count < HOT_MAX_U32_IDX
-                && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && tmeta.param_st_id < dir_mut.length);
+                && cur.p_count < HOT_MAX_U64 && cur.dir_epoch != 0u32 && tmeta.param_st_id < cur.dir_span && pst_di < dir_mut.length);
             transition st_ok && sc_room && pl_room {
                 false -> false,
                 true -> {
@@ -3147,12 +3267,13 @@ machine hot_exec_jump_with_args(
                     };
                     match arg_cnt >= 1u8 {
                         true ->
-                            match dir_mut[tmeta.param_sc0_id].scalar.epoch == cur.dir_epoch {
+                            match dir_mut[p0_di].scalar.epoch == cur.dir_epoch {
                                 true -> {
-                                    let ps0: u64 = dir_mut[tmeta.param_sc0_id].scalar.slot as u64;
-                                    match ps0 < scalars_mut.length && scalars_mut[ps0].id == tmeta.param_sc0_id {
+                                    let ps0: u64 = (dir_mut[p0_di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64;
+                                    match ps0 < scalars_mut.length && ps0 < HOT_MAX_U32_IDX && scalars_mut[ps0].id == tmeta.param_sc0_id {
                                         true -> {
                                             scalars_mut[ps0].val = v0;
+                                            dir_mut[p0_di].scalar.slot = hot_pack_scalar_slot(ps0, hot_is_clean_u64_val(@v0));
                                         },
                                         false -> {
                                             _ = hot_set_scalar(scalars_mut, dir_mut, cur, tmeta.param_sc0_id, v0);
@@ -3167,12 +3288,13 @@ machine hot_exec_jump_with_args(
                     };
                     match arg_cnt >= 2u8 {
                         true ->
-                            match dir_mut[tmeta.param_sc1_id].scalar.epoch == cur.dir_epoch {
+                            match dir_mut[p1_di].scalar.epoch == cur.dir_epoch {
                                 true -> {
-                                    let ps1: u64 = dir_mut[tmeta.param_sc1_id].scalar.slot as u64;
-                                    match ps1 < scalars_mut.length && scalars_mut[ps1].id == tmeta.param_sc1_id {
+                                    let ps1: u64 = (dir_mut[p1_di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64;
+                                    match ps1 < scalars_mut.length && ps1 < HOT_MAX_U32_IDX && scalars_mut[ps1].id == tmeta.param_sc1_id {
                                         true -> {
                                             scalars_mut[ps1].val = v1;
+                                            dir_mut[p1_di].scalar.slot = hot_pack_scalar_slot(ps1, hot_is_clean_u64_val(@v1));
                                         },
                                         false -> {
                                             _ = hot_set_scalar(scalars_mut, dir_mut, cur, tmeta.param_sc1_id, v1);
@@ -3278,8 +3400,12 @@ machine hot_exec_terminator(
                 },
                 |st|::TERM_FAST_CONDITIONAL -> {
                     let c_id: u64 = meta.term_val_id;
-                    let cond: |st|::IndexLookupResult = match cur.dir_epoch != 0u32 && c_id < dir_mut.length && dir_mut[c_id].scalar.epoch == cur.dir_epoch {
-                        true -> |st|::IndexLookupResult { found: true, index: dir_mut[c_id].scalar.slot as u64 },
+                    let c_di: u64 = cur.dir_base +% c_id;
+                    let cond: |st|::IndexLookupResult = match cur.dir_epoch != 0u32 && c_id < cur.dir_span && c_di < dir_mut.length && dir_mut[c_di].scalar.epoch == cur.dir_epoch {
+                        true -> |st|::IndexLookupResult {
+                                found: true,
+                                index: (dir_mut[c_di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64
+                            },
                         false -> hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, c_id)
                     };
                     transition cond.found && cond.index < scalars_mut.length && scalars_mut[cond.index].id == c_id {
@@ -3344,55 +3470,14 @@ machine hot_exec_terminator(
                                     };
                                     cur.scalar_top = cur.s_base;
                                     cur.place_top = cur.p_base;
-                                    let restored: bool8 = hot_restore_caller_frame(@frames_mut[..], cur, caller);
-                                    match restored {
-                                        true -> {
-                                            hot_restamp_frame_dir(@scalars_mut[..], @places_mut[..], dir_mut, cur);
-                                            true
-                                        },
-                                        false -> false
-                                    }
+                                    hot_finish_return_unit(@frames_mut[..], @scalars_mut[..], @places_mut[..], dir_mut, cur, caller)
                                 }
                             }
                         }
                     }
                 },
-                |st|::TERM_FAST_RETURN_SCALAR -> {
-                    let got: |st|::IndexLookupResult = hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, meta.term_val_id);
-                    transition cur.fidx > 0u64 && cur.fidx < frames_mut.length && got.found && got.index < scalars_mut.length {
-                        false -> false,
-                        true -> {
-                            let caller: u64 = cur.fidx - 1u64;
-                            let rval: |vals|::ScalarVal = scalars_mut[got.index].val;
-                            transition !frames_mut[cur.fidx].no_normal && frames_mut[cur.fidx].root_base == cur.next_root_id && !frames_mut[caller].cleanup_invoked_owned
-                                    && frames_mut[caller].cleanup_mode == |st|::CLEANUP_NONE && meta.term_edge_a > 0u64 {
-                                false -> false,
-                                true -> {
-                                    let want_res: bool8 = frames_mut[caller].has_scalar_result;
-                                    let res_id: u64 = frames_mut[caller].result_value_id;
-                                    let c_sbase: u64 = frames_mut[caller].scalar_base;
-                                    let c_scnt: u64 = frames_mut[caller].scalar_count;
-                                    let c_epoch: u32 = frames_mut[caller].dir_epoch;
-                                    let room_ok: bool8 = !want_res || (c_sbase <= scalars_mut.length && c_scnt < scalars_mut.length - c_sbase
-                                        && c_sbase +% c_scnt < HOT_MAX_U32_IDX && c_scnt < HOT_MAX_U64 && c_epoch != 0u32 && res_id < dir_mut.length);
-                                    transition room_ok {
-                                        false -> false,
-                                        true -> {
-                                            cur.work_left = cur.work_left -| 1u64;
-                                            cur.scalar_top = cur.s_base;
-                                            cur.place_top = cur.p_base;
-                                            let restored: bool8 = hot_restore_caller_frame(@frames_mut[..], cur, caller);
-                                            match restored {
-                                                true -> hot_finish_return_scalar(scalars_mut, places_mut, dir_mut, cur, want_res, res_id, rval),
-                                                false -> false
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
+                |st|::TERM_FAST_RETURN_SCALAR ->
+                    hot_exec_term_return_scalar(frames_mut, scalars_mut, @places_mut[..], dir_mut, cur, meta.term_val_id, meta.term_edge_a),
                 _ -> false
             }
         }
@@ -3434,16 +3519,109 @@ machine hot_eval_u64_cmp(
     }
 }
 
-machine hot_finish_return_scalar(
+machine hot_exec_term_return_scalar(
+    frames_ro: @[|st|::CallFrame],
     scalars_mut: @mutable [|st|::ScalarSlot],
-    places_mut: @[|st|::PlaceSlot],
+    places_ro: @[|st|::PlaceSlot],
     dir_mut: @mutable [|st|::FrameDirPair],
     cur: @mutable HotCursor,
+    val_id: u64,
+    edge_a: u64
+) -> bool8 {
+    let got: |st|::IndexLookupResult = hot_find_scalar_slot(@scalars_mut[..], dir_mut, cur, val_id);
+    transition cur.fidx > 0u64 && cur.fidx < frames_ro.length && got.found && got.index < scalars_mut.length {
+        false -> false,
+        true -> {
+            let caller: u64 = cur.fidx - 1u64;
+            let rval: |vals|::ScalarVal = scalars_mut[got.index].val;
+            transition !frames_ro[cur.fidx].no_normal && frames_ro[cur.fidx].root_base == cur.next_root_id && !frames_ro[caller].cleanup_invoked_owned
+                    && frames_ro[caller].cleanup_mode == |st|::CLEANUP_NONE && edge_a > 0u64 {
+                false -> false,
+                true -> {
+                    let want_res: bool8 = frames_ro[caller].has_scalar_result;
+                    let res_id: u64 = frames_ro[caller].result_value_id;
+                    let c_sbase: u64 = frames_ro[caller].scalar_base;
+                    let c_scnt: u64 = frames_ro[caller].scalar_count;
+                    let c_epoch: u32 = frames_ro[caller].dir_epoch;
+                    let c_enc: u32 = frames_ro[caller].dir_base_enc;
+                    let c_span: u64 = match c_enc != 0u32 {
+                        true -> HOT_DIR_WIN_SIZE,
+                        false -> dir_mut.length
+                    };
+                    let room_ok: bool8 = !want_res || (c_sbase <= scalars_mut.length && c_scnt < scalars_mut.length - c_sbase && c_sbase +% c_scnt < HOT_MAX_U32_IDX
+                        && c_scnt < HOT_MAX_U64 && c_epoch != 0u32 && res_id < c_span);
+                    transition room_ok {
+                        false -> false,
+                        true -> {
+                            cur.work_left = cur.work_left -| 1u64;
+                            cur.scalar_top = cur.s_base;
+                            cur.place_top = cur.p_base;
+                            let prev_base: u64 = cur.dir_base;
+                            let prev_span: u64 = cur.dir_span;
+                            hot_restore_caller_from_ref(@frames_ro[caller], cur, caller, dir_mut.length);
+                            hot_finish_return_scalar(scalars_mut, places_ro, dir_mut, cur, caller, prev_base, prev_span, want_res, res_id, rval)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hot_restamp_and_set_floor(
+    scalars_ro: @[|st|::ScalarSlot],
+    places_ro: @[|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    caller: u64
+) {
+    cur.dir_valid_floor = caller;
+    hot_restamp_frame_dir(scalars_ro, places_ro, dir_mut, cur);
+}
+
+machine hot_finish_return_unit(
+    frames_ro: @[|st|::CallFrame],
+    scalars_ro: @[|st|::ScalarSlot],
+    places_ro: @[|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    caller: u64
+) -> bool8 {
+    let prev_base: u64 = cur.dir_base;
+    let prev_span: u64 = cur.dir_span;
+    match caller < frames_ro.length {
+        false -> false,
+        true -> {
+            hot_restore_caller_from_ref(@frames_ro[caller], cur, caller, dir_mut.length);
+            match caller < cur.dir_valid_floor || prev_span != HOT_DIR_WIN_SIZE || cur.dir_span != HOT_DIR_WIN_SIZE || prev_base == cur.dir_base {
+                true -> hot_restamp_and_set_floor(scalars_ro, places_ro, dir_mut, cur, caller),
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+machine hot_finish_return_scalar(
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    places_ro: @[|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    caller: u64,
+    prev_base: u64,
+    prev_span: u64,
     want_res: bool8,
     res_id: u64,
     rval: |vals|::ScalarVal
 ) -> bool8 {
-    hot_restamp_frame_dir(@scalars_mut[..], places_mut, dir_mut, cur);
+    let need_restamp: bool8 = caller < cur.dir_valid_floor || prev_span != HOT_DIR_WIN_SIZE || cur.dir_span != HOT_DIR_WIN_SIZE || prev_base == cur.dir_base;
+    match need_restamp {
+        true -> {
+            cur.dir_valid_floor = caller;
+            hot_restamp_frame_dir(@scalars_mut[..], places_ro, dir_mut, cur);
+        },
+        false -> {}
+    };
     match want_res {
         true -> hot_set_scalar(scalars_mut, dir_mut, cur, res_id, rval),
         false -> true
@@ -3455,7 +3633,9 @@ machine hot_restamp_scalars_loop(
     dir_mut: @mutable [|st|::FrameDirPair],
     idx: u64,
     end: u64,
-    ep: u32
+    ep: u32,
+    dir_base: u64,
+    dir_span: u64
 )
     requires idx <= end && end <= scalars_ro.length
     terminates by end - idx {
@@ -3463,13 +3643,15 @@ machine hot_restamp_scalars_loop(
         true -> {},
         false -> {
             let sid: u64 = scalars_ro[idx].id;
-            match sid != 0u64 && sid < dir_mut.length && idx < HOT_MAX_U32_IDX {
+            let di: u64 = dir_base +% sid;
+            match sid != 0u64 && sid < dir_span && di < dir_mut.length && idx < HOT_MAX_U32_IDX {
                 true -> {
-                    dir_mut[sid].scalar = |st|::FrameDirEntry { epoch: ep, slot: idx as u32 };
+                    let packed: u32 = hot_pack_scalar_slot(idx, hot_is_clean_u64_val(@scalars_ro[idx].val));
+                    dir_mut[di].scalar = |st|::FrameDirEntry { epoch: ep, slot: packed };
                 },
                 false -> {}
             };
-            hot_restamp_scalars_loop(scalars_ro, dir_mut, idx + 1u64, end, ep)
+            hot_restamp_scalars_loop(scalars_ro, dir_mut, idx + 1u64, end, ep, dir_base, dir_span)
         }
     }
 }
@@ -3479,7 +3661,9 @@ machine hot_restamp_places_loop(
     dir_mut: @mutable [|st|::FrameDirPair],
     idx: u64,
     end: u64,
-    ep: u32
+    ep: u32,
+    dir_base: u64,
+    dir_span: u64
 )
     requires idx <= end && end <= places_ro.length
     terminates by end - idx {
@@ -3487,13 +3671,14 @@ machine hot_restamp_places_loop(
         true -> {},
         false -> {
             let pid: u64 = places_ro[idx].id;
-            match pid != 0u64 && pid < dir_mut.length && idx < HOT_MAX_U32_IDX {
+            let di: u64 = dir_base +% pid;
+            match pid != 0u64 && pid < dir_span && di < dir_mut.length && idx < HOT_MAX_U32_IDX {
                 true -> {
-                    dir_mut[pid].place = |st|::FrameDirEntry { epoch: ep, slot: idx as u32 };
+                    dir_mut[di].place = |st|::FrameDirEntry { epoch: ep, slot: idx as u32 };
                 },
                 false -> {}
             };
-            hot_restamp_places_loop(places_ro, dir_mut, idx + 1u64, end, ep)
+            hot_restamp_places_loop(places_ro, dir_mut, idx + 1u64, end, ep, dir_base, dir_span)
         }
     }
 }
@@ -3509,15 +3694,38 @@ machine hot_restamp_frame_dir(
         false -> {},
         true -> {
             match cur.s_base <= scalars_ro.length && cur.s_count <= scalars_ro.length - cur.s_base {
-                true -> hot_restamp_scalars_loop(scalars_ro, dir_mut, cur.s_base, cur.s_base + cur.s_count, ep),
+                true -> hot_restamp_scalars_loop(scalars_ro, dir_mut, cur.s_base, cur.s_base + cur.s_count, ep, cur.dir_base, cur.dir_span),
                 false -> {}
             };
             match cur.p_base <= places_ro.length && cur.p_count <= places_ro.length - cur.p_base {
-                true -> hot_restamp_places_loop(places_ro, dir_mut, cur.p_base, cur.p_base + cur.p_count, ep),
+                true -> hot_restamp_places_loop(places_ro, dir_mut, cur.p_base, cur.p_base + cur.p_count, ep, cur.dir_base, cur.dir_span),
                 false -> {}
             };
         }
     };
+}
+
+machine hot_store_u64_retype_slow(
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    dst_id: u64,
+    di: u64,
+    s_idx: u64,
+    out_lo: u64,
+    work_cost: u64,
+    ok_res: u8
+) -> u8
+    requires cur.work_left >= work_cost {
+    match di < dir_mut.length && s_idx < scalars_mut.length && s_idx < HOT_MAX_U32_IDX {
+        false -> 255u8,
+        true -> {
+            cur.work_left = cur.work_left - work_cost;
+            hot_write_u64_slot(@mutable scalars_mut[s_idx], dst_id, out_lo);
+            dir_mut[di].scalar.slot = (s_idx as u32) | HOT_U64_SLOT_BIT;
+            ok_res
+        }
+    }
 }
 
 machine hot_store_u64_scalar(
@@ -3529,36 +3737,38 @@ machine hot_store_u64_scalar(
     work_cost: u64,
     ok_res: u8
 ) -> u8
-    requires dst_id < dir_mut.length
-        && cur.scalar_top < scalars_mut.length
-        && cur.scalar_top < HOT_MAX_U32_IDX
-        && cur.work_left >= work_cost
-        && cur.dir_epoch != 0u32
+    requires cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= work_cost && cur.dir_epoch != 0u32
     terminates? {
-    let end: u64 = cur.scalar_top;
-    let d_ep: u32 = dir_mut[dst_id].scalar.epoch;
-    let s_idx: u64 = dir_mut[dst_id].scalar.slot as u64;
-    match {
-        d_ep == cur.dir_epoch && s_idx < scalars_mut.length && scalars_mut[s_idx].id == dst_id -> {
-            cur.work_left = cur.work_left - work_cost;
-            hot_write_u64_slot(@mutable scalars_mut[s_idx], dst_id, out_lo);
-            ok_res
-        },
-        d_ep != cur.dir_epoch -> {
-            cur.work_left = cur.work_left - work_cost;
-            hot_write_u64_slot(@mutable scalars_mut[end], dst_id, out_lo);
-            cur.s_count = cur.s_count +% 1u64;
-            match dst_id > cur.s_max {
-                true -> {
-                    cur.s_max = dst_id;
+    let di: u64 = cur.dir_base +% dst_id;
+    match dst_id < cur.dir_span && di < dir_mut.length {
+        false -> 255u8,
+        true -> {
+            let ep: u32 = dir_mut[di].scalar.epoch;
+            let sl: u32 = dir_mut[di].scalar.slot;
+            let s_idx: u64 = (sl & HOT_SLOT_INDEX_MASK) as u64;
+            match {
+                ep == cur.dir_epoch && sl >= HOT_U64_SLOT_BIT && s_idx < scalars_mut.length -> {
+                    cur.work_left = cur.work_left - work_cost;
+                    scalars_mut[s_idx].val.lo = out_lo;
+                    ok_res
                 },
-                false -> {}
-            };
-            cur.scalar_top = end + 1u64;
-            dir_mut[dst_id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
-            ok_res
-        },
-        _ -> 2u8
+                ep == cur.dir_epoch -> hot_store_u64_retype_slow(scalars_mut, dir_mut, cur, dst_id, di, s_idx, out_lo, work_cost, ok_res),
+                _ -> {
+                    let end: u64 = cur.scalar_top;
+                    cur.work_left = cur.work_left - work_cost;
+                    hot_write_u64_slot(@mutable scalars_mut[end], dst_id, out_lo);
+                    cur.s_count = cur.s_count +% 1u64;
+                    cur.s_max = match dst_id > cur.s_max {
+                        true -> dst_id,
+                        false -> cur.s_max
+                    };
+                    cur.scalar_top = end + 1u64;
+                    dir_mut[di].scalar.epoch = cur.dir_epoch;
+                    dir_mut[di].scalar.slot = (end as u32) | HOT_U64_SLOT_BIT;
+                    ok_res
+                }
+            }
+        }
     }
 }
 
@@ -3572,36 +3782,87 @@ machine hot_store_bool_scalar(
     work_cost: u64,
     ok_res: u8
 ) -> u8
-    requires dst_id < dir_mut.length
-        && cur.scalar_top < scalars_mut.length
-        && cur.scalar_top < HOT_MAX_U32_IDX
-        && cur.work_left >= work_cost
-        && cur.dir_epoch != 0u32
+    requires cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= work_cost && cur.dir_epoch != 0u32
     terminates? {
-    let end: u64 = cur.scalar_top;
-    let d_ep: u32 = dir_mut[dst_id].scalar.epoch;
-    let s_idx: u64 = dir_mut[dst_id].scalar.slot as u64;
-    match {
-        d_ep == cur.dir_epoch && s_idx < scalars_mut.length && scalars_mut[s_idx].id == dst_id -> {
-            cur.work_left = cur.work_left - work_cost;
-            hot_write_bool_slot(@mutable scalars_mut[s_idx], dst_id, bw, out_lo);
-            ok_res
-        },
-        d_ep != cur.dir_epoch -> {
-            cur.work_left = cur.work_left - work_cost;
-            hot_write_bool_slot(@mutable scalars_mut[end], dst_id, bw, out_lo);
-            cur.s_count = cur.s_count +% 1u64;
-            match dst_id > cur.s_max {
-                true -> {
-                    cur.s_max = dst_id;
+    let di: u64 = cur.dir_base +% dst_id;
+    match dst_id < cur.dir_span && di < dir_mut.length {
+        false -> 255u8,
+        true -> {
+            let ep: u32 = dir_mut[di].scalar.epoch;
+            let s_idx: u64 = (dir_mut[di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64;
+            match {
+                ep == cur.dir_epoch && s_idx < scalars_mut.length && s_idx < HOT_MAX_U32_IDX -> {
+                    cur.work_left = cur.work_left - work_cost;
+                    hot_write_bool_slot(@mutable scalars_mut[s_idx], dst_id, bw, out_lo);
+                    dir_mut[di].scalar.slot = s_idx as u32;
+                    ok_res
                 },
-                false -> {}
-            };
-            cur.scalar_top = end + 1u64;
-            dir_mut[dst_id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
-            ok_res
-        },
-        _ -> 2u8
+                ep != cur.dir_epoch -> {
+                    let end: u64 = cur.scalar_top;
+                    cur.work_left = cur.work_left - work_cost;
+                    hot_write_bool_slot(@mutable scalars_mut[end], dst_id, bw, out_lo);
+                    cur.s_count = cur.s_count +% 1u64;
+                    cur.s_max = match dst_id > cur.s_max {
+                        true -> dst_id,
+                        false -> cur.s_max
+                    };
+                    cur.scalar_top = end + 1u64;
+                    dir_mut[di].scalar.epoch = cur.dir_epoch;
+                    dir_mut[di].scalar.slot = end as u32;
+                    ok_res
+                },
+                _ -> 255u8
+            }
+        }
+    }
+}
+
+machine hot_store_scalar_fields_slow(
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    dst_id: u64,
+    tag: u8,
+    sign: u8,
+    bw: u16,
+    lo: u64,
+    hi: u64,
+    q: u64,
+    work_cost: u64,
+    ok_res: u8
+) -> u8
+    requires cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= work_cost && cur.dir_epoch != 0u32
+    terminates? {
+    let di: u64 = cur.dir_base +% dst_id;
+    match dst_id < cur.dir_span && di < dir_mut.length {
+        false -> 255u8,
+        true -> {
+            let ep: u32 = dir_mut[di].scalar.epoch;
+            let s_idx: u64 = (dir_mut[di].scalar.slot & HOT_SLOT_INDEX_MASK) as u64;
+            match {
+                ep == cur.dir_epoch && s_idx < scalars_mut.length && s_idx < HOT_MAX_U32_IDX -> {
+                    cur.work_left = cur.work_left - work_cost;
+                    hot_write_scalar_fields(@mutable scalars_mut[s_idx], dst_id, tag, sign, bw, lo, hi, q);
+                    dir_mut[di].scalar.slot = s_idx as u32;
+                    ok_res
+                },
+                ep != cur.dir_epoch -> {
+                    let end: u64 = cur.scalar_top;
+                    cur.work_left = cur.work_left - work_cost;
+                    hot_write_scalar_fields(@mutable scalars_mut[end], dst_id, tag, sign, bw, lo, hi, q);
+                    cur.s_count = cur.s_count +% 1u64;
+                    cur.s_max = match dst_id > cur.s_max {
+                        true -> dst_id,
+                        false -> cur.s_max
+                    };
+                    cur.scalar_top = end + 1u64;
+                    dir_mut[di].scalar.epoch = cur.dir_epoch;
+                    dir_mut[di].scalar.slot = end as u32;
+                    ok_res
+                },
+                _ -> 255u8
+            }
+        }
     }
 }
 
@@ -3619,36 +3880,11 @@ machine hot_store_scalar_fields(
     work_cost: u64,
     ok_res: u8
 ) -> u8
-    requires dst_id < dir_mut.length
-        && cur.scalar_top < scalars_mut.length
-        && cur.scalar_top < HOT_MAX_U32_IDX
-        && cur.work_left >= work_cost
-        && cur.dir_epoch != 0u32
+    requires cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.work_left >= work_cost && cur.dir_epoch != 0u32
     terminates? {
-    let end: u64 = cur.scalar_top;
-    let d_ep: u32 = dir_mut[dst_id].scalar.epoch;
-    let s_idx: u64 = dir_mut[dst_id].scalar.slot as u64;
-    match {
-        d_ep == cur.dir_epoch && s_idx < scalars_mut.length && scalars_mut[s_idx].id == dst_id -> {
-            cur.work_left = cur.work_left - work_cost;
-            hot_write_scalar_fields(@mutable scalars_mut[s_idx], dst_id, tag, sign, bw, lo, hi, q);
-            ok_res
-        },
-        d_ep != cur.dir_epoch -> {
-            cur.work_left = cur.work_left - work_cost;
-            hot_write_scalar_fields(@mutable scalars_mut[end], dst_id, tag, sign, bw, lo, hi, q);
-            cur.s_count = cur.s_count +% 1u64;
-            match dst_id > cur.s_max {
-                true -> {
-                    cur.s_max = dst_id;
-                },
-                false -> {}
-            };
-            cur.scalar_top = end + 1u64;
-            dir_mut[dst_id].scalar = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
-            ok_res
-        },
-        _ -> 2u8
+    match tag == |vals|::VAL_INT && sign == |places|::INT_WIRE_UNSIGNED && bw == 64u16 && q == 0u64 {
+        true -> hot_store_u64_scalar(scalars_mut, dir_mut, cur, dst_id, lo, work_cost, ok_res),
+        false -> hot_store_scalar_fields_slow(scalars_mut, dir_mut, cur, dst_id, tag, sign, bw, lo, hi, q, work_cost, ok_res)
     }
 }
 
@@ -3671,11 +3907,11 @@ machine hot_apply_u64_rmw_cell(
     };
     let ovf: bool8 = (tag == 24u8 && lo0 > HOT_MAX_U64 - lo1) || (tag == 25u8 && lo0 < lo1);
     match ovf {
-        true -> 2u8,
+        true -> 255u8,
         false -> {
             cur.work_left = cur.work_left - 4u64;
             cell.val.lo = hot_eval_u64_arith(tag, lo0, lo1);
-            5u8
+            4u8
         }
     }
 }
@@ -3694,14 +3930,14 @@ machine hot_take_cmp_branch(
         false -> tslot_b
     };
     match tslot < blocks_ro.length {
-        false -> 2u8,
+        false -> 255u8,
         true -> {
             let tm: @|st|::BlockMeta = @blocks_ro[tslot].meta;
             cur.work_left = cur.work_left - work_cost;
             cur.block_slot = tslot;
             cur.op_index = tm.op_start as u64;
             cur.ops_remaining = tm.op_count as u64;
-            1u8
+            0u8
         }
     }
 }
@@ -3877,15 +4113,64 @@ machine hot_pop_last_place(
 ) -> u8
     requires last < places_mut.length && cur.p_count > 0u64 {
     places_mut[last].id = 0u64;
-    match id < dir_mut.length && dir_mut[id].place.epoch == cur.dir_epoch {
+    let di: u64 = cur.dir_base +% id;
+    match id < cur.dir_span && di < dir_mut.length && dir_mut[di].place.epoch == cur.dir_epoch {
         true -> {
-            dir_mut[id].place.epoch = 0u32;
+            dir_mut[di].place.epoch = 0u32;
         },
         false -> {}
     };
     cur.p_count = cur.p_count - 1u64;
     cur.place_top = last;
     0u8
+}
+
+machine hot_finish_view_store_step(
+    frames_ro: @[|st|::CallFrame],
+    scalars_ro: @[|st|::ScalarSlot],
+    places_ro: @[|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    tail_ret: bool8,
+    fused: bool8
+) -> u8 {
+    match {
+        tail_ret && cur.fidx > 0u64 -> {
+            let caller: u64 = cur.fidx - 1u64;
+            cur.scalar_top = cur.s_base;
+            cur.place_top = cur.p_base;
+            match hot_finish_return_unit(frames_ro, scalars_ro, places_ro, dir_mut, cur, caller) {
+                true -> 0u8,
+                false -> 255u8
+            }
+        },
+        fused -> 2u8,
+        _ -> 1u8
+    }
+}
+
+machine hot_finish_array_write_step(
+    blocks_ro: @[|st|::IndexedBlock],
+    cur: @mutable HotCursor,
+    tail_j: bool8,
+    fast_g: u64,
+    mode: u8,
+    wc: u64
+) -> u8
+    requires cur.work_left >= wc {
+    match tail_j && fast_g > 0u64 {
+        true -> {
+            let tslot: u64 = fast_g - 1u64;
+            hot_take_cmp_branch(blocks_ro, cur, true, tslot, tslot, wc)
+        },
+        false -> {
+            cur.work_left = cur.work_left - wc;
+            match mode >= 2u8 {
+                true -> 3u8,
+                false -> 1u8
+            }
+        }
+    }
 }
 
 machine hot_loop(
@@ -3913,10 +4198,7 @@ machine hot_loop(
                     let term_ok: bool8 = match {
                         fk == |st|::TERM_FAST_CONDITIONAL -> {
                             let cid: u64 = meta.term_val_id;
-                            let cs: u64 = match cid < dir_mut.length && dir_mut[cid].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[cid].scalar.slot as u64,
-                                false -> scalars_mut.length
-                            };
+                            let cs: u64 = hot_any_scalar_slot(@dir_mut[..], cur, cid, scalars_mut.length);
                             match cs < scalars_mut.length && scalars_mut[cs].id == cid {
                                 false -> hot_exec_terminator(blocks_ro, frames_mut, scalars_mut, places_mut, dir_mut, cur),
                                 true -> {
@@ -3937,72 +4219,72 @@ machine hot_loop(
                                 }
                             }
                         },
-                        fk == |st|::TERM_FAST_JUMP && meta.term_jump_u64_ready && meta.term_slot_a != 0u32 -> {
+                        fk == |st|::TERM_FAST_JUMP && meta.term_arg_count == 0u8 && meta.term_st_count == 0u8 && meta.term_target_b == 0u64 && meta.term_slot_a != 0u32 && meta.term_edge_a > 0u64 -> {
                             let tslot: u64 = (meta.term_slot_a as u64) - 1u64;
-                            let ac: u8 = meta.term_arg_count;
-                            let stc: u8 = meta.term_st_count;
-                            match tslot < blocks_ro.length {
-                                false -> false,
-                                true -> {
-                                    let tm: @|st|::BlockMeta = @blocks_ro[tslot].meta;
-                                    let st_id: u64 = meta.term_st_arg_id;
-                                    let st_slot: u64 = match stc == 1u8 && st_id < dir_mut.length && dir_mut[st_id].place.epoch == cur.dir_epoch {
-                                        true -> dir_mut[st_id].place.slot as u64,
-                                        false -> places_mut.length
-                                    };
-                                    let st_ok: bool8 = stc == 0u8 || (st_slot < places_mut.length && places_mut[st_slot].id == st_id && (places_mut[st_slot].binding.kind != |st|::PLACE_HOME
-                                        || places_mut[st_slot].binding.path.len == 0u8) && places_mut[st_slot].binding.access == tm.param_st_acc
-                                        && places_mut[st_slot].binding.type_id == tm.param_st_type);
-                                    let a0id: u64 = meta.term_arg0_id;
-                                    let p0id: u64 = tm.param_sc0_id;
-                                    let a1id: u64 = meta.term_arg1_id;
-                                    let p1id: u64 = tm.param_sc1_id;
-                                    let s0: u64 = match ac >= 1u8 && a0id < dir_mut.length && dir_mut[a0id].scalar.epoch == cur.dir_epoch {
-                                        true -> dir_mut[a0id].scalar.slot as u64,
-                                        false -> scalars_mut.length
-                                    };
-                                    let d0: u64 = match ac >= 1u8 && p0id < dir_mut.length && dir_mut[p0id].scalar.epoch == cur.dir_epoch {
-                                        true -> dir_mut[p0id].scalar.slot as u64,
-                                        false -> scalars_mut.length
-                                    };
-                                    let s1: u64 = match ac == 2u8 && a1id < dir_mut.length && dir_mut[a1id].scalar.epoch == cur.dir_epoch {
-                                        true -> dir_mut[a1id].scalar.slot as u64,
-                                        false -> scalars_mut.length
-                                    };
-                                    let d1: u64 = match ac == 2u8 && p1id < dir_mut.length && dir_mut[p1id].scalar.epoch == cur.dir_epoch {
-                                        true -> dir_mut[p1id].scalar.slot as u64,
-                                        false -> scalars_mut.length
-                                    };
-                                    let sc0_ok: bool8 = ac == 0u8 || (s0 < scalars_mut.length && d0 < scalars_mut.length && scalars_mut[d0].id == p0id
-                                        && hot_is_u64_scalar(@scalars_mut[s0], a0id) && scalars_mut[s0].val.qualifications == 0u64);
-                                    let sc1_ok: bool8 = ac < 2u8 || (ac == 2u8 && s1 < scalars_mut.length && d1 < scalars_mut.length && scalars_mut[d1].id == p1id
-                                        && hot_is_u64_scalar(@scalars_mut[s1], a1id) && scalars_mut[s1].val.qualifications == 0u64);
-                                    match st_ok && sc0_ok && sc1_ok {
-                                        false -> hot_exec_terminator(blocks_ro, frames_mut, scalars_mut, places_mut, dir_mut, cur),
+                            let clean0: u64 = meta.term_val_id;
+                            match {
+                                clean0 == 0u64 && tslot < blocks_ro.length -> hot_take_zero_param_block(@blocks_ro[tslot].meta, cur, tslot),
+                                clean0 != 0u64 && tslot < blocks_ro.length && blocks_ro[tslot].meta.zero_params -> {
+                                    let ps: u64 = hot_place_slot(@dir_mut[..], cur, clean0, places_mut.length);
+                                    match ps < places_mut.length && places_mut[ps].id == clean0 && cur.p_count > 0u64 && cur.place_top > 0u64
+                                            && ps == cur.place_top - 1u64 {
                                         true -> {
-                                            let lo0: u64 = match ac >= 1u8 && s0 < scalars_mut.length {
-                                                true -> scalars_mut[s0].val.lo,
-                                                false -> 0u64
-                                            };
-                                            let lo1: u64 = match ac == 2u8 && s1 < scalars_mut.length {
-                                                true -> scalars_mut[s1].val.lo,
-                                                false -> 0u64
-                                            };
-                                            match ac >= 1u8 && d0 < scalars_mut.length {
-                                                true -> hot_write_u64_slot(@mutable scalars_mut[d0], p0id, lo0),
-                                                false -> {}
-                                            };
-                                            match ac == 2u8 && d1 < scalars_mut.length {
-                                                true -> hot_write_u64_slot(@mutable scalars_mut[d1], p1id, lo1),
-                                                false -> {}
-                                            };
+                                            let tm: @|st|::BlockMeta = @blocks_ro[tslot].meta;
                                             cur.work_left = cur.work_left - 1u64;
                                             cur.block_slot = tslot;
                                             cur.op_index = tm.op_start as u64;
                                             cur.ops_remaining = tm.op_count as u64;
+                                            _ = hot_pop_last_place(places_mut, dir_mut, cur, clean0, cur.place_top - 1u64);
                                             true
-                                        }
+                                        },
+                                        false -> hot_exec_terminator(blocks_ro, frames_mut, scalars_mut, places_mut, dir_mut, cur)
                                     }
+                                },
+                                _ -> hot_exec_terminator(blocks_ro, frames_mut, scalars_mut, places_mut, dir_mut, cur)
+                            }
+                        },
+                        fk == |st|::TERM_FAST_JUMP && meta.term_jump_u64_ready && meta.term_slot_a != 0u32 && (meta.term_slot_a as u64) - 1u64 < blocks_ro.length -> {
+                            let tslot: u64 = (meta.term_slot_a as u64) - 1u64;
+                            let tm: @|st|::BlockMeta = @blocks_ro[tslot].meta;
+                            let ac: u8 = meta.term_arg_count;
+                            let stc: u8 = meta.term_st_count;
+                            let st_slot: u64 = hot_place_slot(@dir_mut[..], cur, meta.term_st_arg_id, places_mut.length);
+                            let st_ok: bool8 = stc == 0u8 || (st_slot < places_mut.length && places_mut[st_slot].id == meta.term_st_arg_id && (places_mut[st_slot].binding.kind != |st|::PLACE_HOME
+                                || places_mut[st_slot].binding.path.len == 0u8) && places_mut[st_slot].binding.access == tm.param_st_acc && places_mut[st_slot].binding.type_id == tm.param_st_type);
+                            let s0: u64 = hot_u64_slot(@dir_mut[..], cur, meta.term_arg0_id, scalars_mut.length);
+                            let d0: u64 = hot_u64_slot(@dir_mut[..], cur, tm.param_sc0_id, scalars_mut.length);
+                            let s1: u64 = hot_u64_slot(@dir_mut[..], cur, meta.term_arg1_id, scalars_mut.length);
+                            let d1: u64 = hot_u64_slot(@dir_mut[..], cur, tm.param_sc1_id, scalars_mut.length);
+                            let sc0_ok: bool8 = ac == 0u8 || (s0 < scalars_mut.length && d0 < scalars_mut.length);
+                            let sc1_ok: bool8 = ac < 2u8 || (ac == 2u8 && s1 < scalars_mut.length && d1 < scalars_mut.length);
+                            match st_ok && sc0_ok && sc1_ok {
+                                false -> hot_exec_terminator(blocks_ro, frames_mut, scalars_mut, places_mut, dir_mut, cur),
+                                true -> {
+                                    let lo0: u64 = match ac >= 1u8 && s0 < scalars_mut.length {
+                                        true -> scalars_mut[s0].val.lo,
+                                        false -> 0u64
+                                    };
+                                    let lo1: u64 = match ac == 2u8 && s1 < scalars_mut.length {
+                                        true -> scalars_mut[s1].val.lo,
+                                        false -> 0u64
+                                    };
+                                    match ac >= 1u8 && d0 < scalars_mut.length && d0 != s0 {
+                                        true -> {
+                                            scalars_mut[d0].val.lo = lo0;
+                                        },
+                                        false -> {}
+                                    };
+                                    match ac == 2u8 && d1 < scalars_mut.length && d1 != s1 {
+                                        true -> {
+                                            scalars_mut[d1].val.lo = lo1;
+                                        },
+                                        false -> {}
+                                    };
+                                    cur.work_left = cur.work_left - 1u64;
+                                    cur.block_slot = tslot;
+                                    cur.op_index = tm.op_start as u64;
+                                    cur.ops_remaining = tm.op_count as u64;
+                                    true
                                 }
                             }
                         },
@@ -4015,9 +4297,7 @@ machine hot_loop(
                                     cur.work_left = cur.work_left - 1u64;
                                     cur.scalar_top = cur.s_base;
                                     cur.place_top = cur.p_base;
-                                    hot_restore_caller_from_ref(@frames_mut[caller], cur, caller);
-                                    hot_restamp_frame_dir(@scalars_mut[..], @places_mut[..], dir_mut, cur);
-                                    true
+                                    hot_finish_return_unit(@frames_mut[..], @scalars_mut[..], @places_mut[..], dir_mut, cur, caller)
                                 }
                             }
                         },
@@ -4033,31 +4313,147 @@ machine hot_loop(
         cur.op_index >= fast_ops.length -> false,
         _ -> {
             let fast: @mutable |st|::FastOp = @mutable fast_ops[cur.op_index];
-            let step_res: u8 = match fast.kind <= 8u8 {
-                true ->
-                    match fast.kind {
+            let fk_op: u8 = fast.kind;
+            let step_res: u8 = match {
+                fk_op <= 10u8 && fk_op >= 8u8 ->
+                    match fk_op {
+                        |st|::FAST_OP_DIRECT_CALL ->
+                            match hot_direct_call_fast(blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cur, fast) {
+                                true -> 0u8,
+                                false ->
+                                    match hot_exec_direct_call(blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cur, @($fast)) {
+                                        true -> 0u8,
+                                        false -> 255u8
+                                    }
+                            },
+                        |st|::FAST_OP_STRUCT_BYTE_VIEW_STORE -> {
+                            let mode: u8 = fast.aux_a;
+                            let fused: bool8 = mode >= 1u8;
+                            let tail_ret: bool8 = mode == 2u8 && cur.fidx > 0u64 && cur.fidx < frames_mut.length && cur.work_left >= 3u64 && !frames_mut[cur.fidx].no_normal
+                                && frames_mut[cur.fidx].root_base == cur.next_root_id && frames_mut[cur.fidx - 1u64].cleanup_mode == |st|::CLEANUP_NONE;
+                            let wc: u64 = match {
+                                tail_ret -> 3u64,
+                                fused -> 2u64,
+                                _ -> 1u64
+                            };
+                            let ds: u64 = hot_place_slot(@dir_mut[..], cur, fast.a, places_mut.length);
+                            let ss: u64 = hot_place_slot(@dir_mut[..], cur, fast.c, places_mut.length);
+                            let dest_root: u64 = match ds < places_mut.length {
+                                true -> hot_struct_read_root(@places_mut[ds], fast.a, fast.d),
+                                false -> 0u64
+                            };
+                            let src_ok: bool8 = ss < places_mut.length && places_mut[ss].id == fast.c && places_mut[ss].binding.path.len == 0u8
+                                && (!fused || places_mut[ss].binding.kind == |st|::PLACE_BYTES_SEMANTIC);
+                            match dest_root != 0u64 && src_ok && cur.work_left >= wc && (!fused || cur.ops_remaining >= 2u64) && fast.e != 0u64
+                                    && cur.byte_field_count <= views_mut.length {
+                                false -> 255u8,
+                                true -> {
+                                    let fid: u64 = fast.e - 1u64;
+                                    let hint: u64 = fast.f;
+                                    let v_idx: u64 = match hint < cur.byte_field_count && hot_view_matches_field(@views_mut[hint], dest_root, fid) {
+                                        true -> hint,
+                                        false -> hot_lookup_view_miss(@views_mut[..], cur.byte_field_count, fast, dest_root, fid)
+                                    };
+                                    let ov_ty: u64 = match fused {
+                                        true -> fast.g,
+                                        false -> 0u64
+                                    };
+                                    match v_idx < views_mut.length {
+                                        false -> 255u8,
+                                        true -> {
+                                            cur.work_left = cur.work_left - wc;
+                                            hot_store_byte_view_binding(@mutable views_mut[v_idx].binding, @places_mut[ss].binding, ov_ty);
+                                            cur.bf_mut_epoch = cur.bf_mut_epoch +% 1u64;
+                                            hot_finish_view_store_step(@frames_mut[..], @scalars_mut[..], @places_mut[..], dir_mut, cur, tail_ret, fused)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let ps: u64 = hot_place_slot(@dir_mut[..], cur, fast.a, places_mut.length);
+                            let gs: u64 = hot_any_scalar_slot(@dir_mut[..], cur, fast.c, scalars_mut.length);
+                            let root: u64 = match ps < places_mut.length {
+                                true -> hot_struct_write_root(@places_mut[ps], fast.a, fast.d),
+                                false -> 0u64
+                            };
+                            match root != 0u64 && gs < scalars_mut.length && scalars_mut[gs].id == fast.c && fast.e != 0u64 && cur.cell_count <= cells_mut.length {
+                                false -> 255u8,
+                                true -> {
+                                    let fid: u64 = fast.e - 1u64;
+                                    let hint: u64 = fast.f;
+                                    let c_idx: u64 = match hint < cur.cell_count && hot_cell_matches_field(@cells_mut[hint], root, fid) {
+                                        true -> hint,
+                                        false -> hot_lookup_cell_miss(@cells_mut[..], cur.cell_count, fast, root, fid)
+                                    };
+                                    match c_idx < cells_mut.length && cells_mut[c_idx].opaque_identity == 0u64 {
+                                        false -> 255u8,
+                                        true -> {
+                                            cur.work_left = cur.work_left - 1u64;
+                                            hot_copy_cell_val_from_scalar(@mutable cells_mut[c_idx], @scalars_mut[gs]);
+                                            1u8
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                fk_op <= 10u8 ->
+                    match fk_op {
+                        |st|::FAST_OP_ESTABLISH_LITERAL -> {
+                            let id: u64 = fast.a;
+                            let di: u64 = cur.dir_base +% id;
+                            let end: u64 = cur.place_top;
+                            match fast.d != 0u64 && id < cur.dir_span && di < dir_mut.length && dir_mut[di].place.epoch != cur.dir_epoch && end < places_mut.length
+                                    && end < HOT_MAX_U32_IDX {
+                                false -> 255u8,
+                                true -> {
+                                    cur.work_left = cur.work_left - 1u64;
+                                    hot_write_literal_place(@mutable places_mut[end], id, fast.d, fast.b, fast.c);
+                                    cur.p_count = cur.p_count +% 1u64;
+                                    cur.p_max = match id > cur.p_max {
+                                        true -> id,
+                                        false -> cur.p_max
+                                    };
+                                    dir_mut[di].place.epoch = cur.dir_epoch;
+                                    dir_mut[di].place.slot = end as u32;
+                                    cur.place_top = end + 1u64;
+                                    1u8
+                                }
+                            }
+                        },
+                        |st|::FAST_OP_BYTE_SEQ_LEN -> {
+                            let ps: u64 = hot_place_slot(@dir_mut[..], cur, fast.b, places_mut.length);
+                            let dst_id: u64 = fast.a;
+                            match ps < places_mut.length && places_mut[ps].id == fast.b && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX {
+                                false -> 255u8,
+                                true -> {
+                                    let b_acc: u8 = places_mut[ps].binding.access;
+                                    let ra: u8 = fast.aux_a;
+                                    let perm: bool8 = (ra == |tags|::ACCESS_OWNED || ra == |tags|::ACCESS_SHARED_BORROW || ra == |tags|::ACCESS_MUTABLE_BORROW)
+                                        && (b_acc == |tags|::ACCESS_OWNED || b_acc == ra || (b_acc == |tags|::ACCESS_MUTABLE_BORROW && ra != |tags|::ACCESS_OWNED));
+                                    match (places_mut[ps].binding.kind != |st|::PLACE_HOME || places_mut[ps].binding.path.len == 0u8) && perm {
+                                        false -> 255u8,
+                                        true -> hot_store_u64_scalar(scalars_mut, dir_mut, cur, dst_id, places_mut[ps].binding.len, 1u64, 1u8)
+                                    }
+                                }
+                            }
+                        },
                         |st|::FAST_OP_BIN_SCALAR -> {
-                            let i0: u64 = match fast.b < dir_mut.length && dir_mut[fast.b].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.b].scalar.slot as u64,
-                                false -> scalars_mut.length
-                            };
-                            let i1: u64 = match fast.c < dir_mut.length && dir_mut[fast.c].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.c].scalar.slot as u64,
-                                false -> scalars_mut.length
-                            };
+                            let i0: u64 = hot_u64_slot(@dir_mut[..], cur, fast.b, scalars_mut.length);
+                            let i1: u64 = hot_u64_slot(@dir_mut[..], cur, fast.c, scalars_mut.length);
                             let dst_id: u64 = fast.a;
                             let bin_kind: u8 = fast.aux_a;
                             match bin_kind != 0u8 && i0 < scalars_mut.length && i1 < scalars_mut.length && cur.scalar_top < scalars_mut.length
-                                    && cur.scalar_top < HOT_MAX_U32_IDX && dst_id < dir_mut.length && hot_is_u64_scalar(@scalars_mut[i0], fast.b)
-                                    && hot_is_u64_scalar(@scalars_mut[i1], fast.c) {
-                                false -> 2u8,
+                                    && cur.scalar_top < HOT_MAX_U32_IDX {
+                                false -> 255u8,
                                 true -> {
                                     let lo0: u64 = scalars_mut[i0].val.lo;
                                     let lo1: u64 = scalars_mut[i1].val.lo;
                                     let tag: u8 = fast.op_tag;
                                     match {
-                                        bin_kind == 1u8 && ((tag == 24u8 && lo0 > HOT_MAX_U64 - lo1) || (tag == 25u8 && lo0 < lo1)) -> 2u8,
-                                        bin_kind == 1u8 -> hot_store_u64_scalar(scalars_mut, dir_mut, cur, dst_id, hot_eval_u64_arith(tag, lo0, lo1), 1u64, 0u8),
+                                        bin_kind == 1u8 && ((tag == 24u8 && lo0 > HOT_MAX_U64 - lo1) || (tag == 25u8 && lo0 < lo1)) -> 255u8,
+                                        bin_kind == 1u8 -> hot_store_u64_scalar(scalars_mut, dir_mut, cur, dst_id, hot_eval_u64_arith(tag, lo0, lo1), 1u64, 1u8),
                                         _ ->
                                             hot_store_bool_scalar(
                                                 scalars_mut,
@@ -4067,194 +4463,32 @@ machine hot_loop(
                                                 fast.aux_b as u16,
                                                 hot_eval_u64_cmp(tag, lo0, lo1),
                                                 1u64,
-                                                0u8
+                                                1u8
                                             )
                                     }
                                 }
                             }
                         },
-                        |st|::FAST_OP_STRUCT_SCALAR_STORE -> {
-                            let ps: u64 = match fast.a < dir_mut.length && dir_mut[fast.a].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.a].place.slot as u64,
-                                false -> places_mut.length
-                            };
-                            let gs: u64 = match fast.c < dir_mut.length && dir_mut[fast.c].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.c].scalar.slot as u64,
-                                false -> scalars_mut.length
-                            };
-                            let root: u64 = match ps < places_mut.length {
-                                true -> hot_struct_write_root(@places_mut[ps], fast.a, fast.d),
-                                false -> 0u64
-                            };
-                            match root != 0u64 && gs < scalars_mut.length && scalars_mut[gs].id == fast.c && fast.e != 0u64 && cur.cell_count <= cells_mut.length {
-                                false -> 2u8,
-                                true -> {
-                                    let fid: u64 = fast.e - 1u64;
-                                    let hint: u64 = fast.f;
-                                    let c_idx: u64 = match hint < cur.cell_count && hot_cell_matches_field(@cells_mut[hint], root, fid) {
-                                        true -> hint,
-                                        false -> hot_lookup_cell_miss(@cells_mut[..], cur.cell_count, fast, root, fid)
-                                    };
-                                    match c_idx < cells_mut.length && cells_mut[c_idx].opaque_identity == 0u64 {
-                                        false -> 2u8,
-                                        true -> {
-                                            cur.work_left = cur.work_left - 1u64;
-                                            hot_copy_cell_val_from_scalar(@mutable cells_mut[c_idx], @scalars_mut[gs]);
-                                            0u8
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        |st|::FAST_OP_ESTABLISH_LITERAL -> {
-                            let id: u64 = fast.a;
-                            let end: u64 = cur.place_top;
-                            match fast.d != 0u64 && id < dir_mut.length && dir_mut[id].place.epoch != cur.dir_epoch && end < places_mut.length
-                                    && end < HOT_MAX_U32_IDX {
-                                false -> 2u8,
-                                true -> {
-                                    cur.work_left = cur.work_left - 1u64;
-                                    hot_write_literal_place(@mutable places_mut[end], id, fast.d, fast.b, fast.c);
-                                    cur.p_count = cur.p_count +% 1u64;
-                                    cur.p_max = match id > cur.p_max {
-                                        true -> id,
-                                        false -> cur.p_max
-                                    };
-                                    dir_mut[id].place = |st|::FrameDirEntry { epoch: cur.dir_epoch, slot: end as u32 };
-                                    cur.place_top = end + 1u64;
-                                    0u8
-                                }
-                            }
-                        },
-                        |st|::FAST_OP_BYTE_SEQ_LEN -> {
-                            let ps: u64 = match fast.b < dir_mut.length && dir_mut[fast.b].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.b].place.slot as u64,
-                                false -> places_mut.length
-                            };
-                            let dst_id: u64 = fast.a;
-                            match ps < places_mut.length && places_mut[ps].id == fast.b && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX
-                                    && dst_id < dir_mut.length {
-                                false -> 2u8,
-                                true -> {
-                                    let b_acc: u8 = places_mut[ps].binding.access;
-                                    let ra: u8 = fast.aux_a;
-                                    let perm: bool8 = (ra == |tags|::ACCESS_OWNED || ra == |tags|::ACCESS_SHARED_BORROW || ra == |tags|::ACCESS_MUTABLE_BORROW)
-                                        && (b_acc == |tags|::ACCESS_OWNED || b_acc == ra || (b_acc == |tags|::ACCESS_MUTABLE_BORROW && ra != |tags|::ACCESS_OWNED));
-                                    match (places_mut[ps].binding.kind != |st|::PLACE_HOME || places_mut[ps].binding.path.len == 0u8) && perm {
-                                        false -> 2u8,
-                                        true -> hot_store_u64_scalar(scalars_mut, dir_mut, cur, dst_id, places_mut[ps].binding.len, 1u64, 0u8)
-                                    }
-                                }
-                            }
-                        },
-                        |st|::FAST_OP_INT_CONST -> {
-                            let dst_id: u64 = fast.a;
-                            match cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && dst_id < dir_mut.length {
-                                false -> 2u8,
-                                true ->
-                                    hot_store_scalar_fields(
-                                        scalars_mut,
-                                        dir_mut,
-                                        cur,
-                                        dst_id,
-                                        fast.aux_c,
-                                        fast.aux_d,
-                                        fast.aux_u16,
-                                        fast.e,
-                                        fast.f,
-                                        fast.d,
-                                        1u64,
-                                        0u8
-                                    )
-                            }
-                        },
-                        |st|::FAST_OP_STRUCT_SCALAR_READ -> {
-                            let ps: u64 = match fast.b < dir_mut.length && dir_mut[fast.b].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.b].place.slot as u64,
-                                false -> places_mut.length
-                            };
-                            let dst_id: u64 = fast.a;
-                            let root: u64 = match ps < places_mut.length {
-                                true -> hot_struct_read_root(@places_mut[ps], fast.b, fast.d),
-                                false -> 0u64
-                            };
-                            match root != 0u64 && fast.e != 0u64 && cur.cell_count <= cells_mut.length && cur.scalar_top < scalars_mut.length
-                                    && cur.scalar_top < HOT_MAX_U32_IDX && dst_id < dir_mut.length {
-                                false -> 2u8,
-                                true -> {
-                                    let fid: u64 = fast.e - 1u64;
-                                    let hint: u64 = fast.f;
-                                    let c_idx: u64 = match hint < cur.cell_count && hot_cell_matches_field(@cells_mut[hint], root, fid) {
-                                        true -> hint,
-                                        false -> hot_lookup_cell_miss(@cells_mut[..], cur.cell_count, fast, root, fid)
-                                    };
-                                    let has_cell: bool8 = c_idx < cur.cell_count && cells_mut[c_idx].opaque_identity == 0u64;
-                                    let ok_ty: bool8 = !has_cell || (cells_mut[c_idx].val.tag == fast.aux_c && cells_mut[c_idx].val.sign == fast.aux_d
-                                        && cells_mut[c_idx].val.width_bits == fast.aux_u16);
-                                    match (has_cell || cur.cell_count <= 64u64) && ok_ty {
-                                        false -> 2u8,
-                                        true -> {
-                                            let out_lo: u64 = match has_cell {
-                                                true -> cells_mut[c_idx].val.lo,
-                                                false -> 0u64
-                                            };
-                                            let out_hi: u64 = match has_cell {
-                                                true -> cells_mut[c_idx].val.hi,
-                                                false -> 0u64
-                                            };
-                                            let out_q: u64 = match has_cell {
-                                                true -> cells_mut[c_idx].val.qualifications,
-                                                false -> 0u64
-                                            };
-                                            hot_store_scalar_fields(
-                                                scalars_mut,
-                                                dir_mut,
-                                                cur,
-                                                dst_id,
-                                                fast.aux_c,
-                                                fast.aux_d,
-                                                fast.aux_u16,
-                                                out_lo,
-                                                out_hi,
-                                                out_q,
-                                                1u64,
-                                                0u8
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        |st|::FAST_OP_BOOL_CONST -> {
-                            let dst_id: u64 = fast.a;
-                            match cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && dst_id < dir_mut.length {
-                                false -> 2u8,
-                                true -> hot_store_bool_scalar(scalars_mut, dir_mut, cur, dst_id, fast.aux_u16, fast.b, 1u64, 0u8)
-                            }
-                        },
-                        |st|::FAST_OP_NONE -> 2u8,
+                        |st|::FAST_OP_NONE -> 255u8,
                         _ ->
                             match hot_exec_field_and_place_op(scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur, @($fast)) {
-                                true -> 0u8,
-                                false -> 2u8
+                                true -> 1u8,
+                                false -> 255u8
                             }
                     },
-                false ->
-                    match fast.kind {
+                fk_op >= 19u8 ->
+                    match fk_op {
                         |st|::FAST_OP_CMP_BRANCH -> {
                             let mode: u8 = fast.aux_a;
                             let wc: u64 = fast.aux_b as u64;
-                            let i0: u64 = match fast.a < dir_mut.length && dir_mut[fast.a].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.a].scalar.slot as u64,
+                            let i0: u64 = hot_u64_slot(@dir_mut[..], cur, fast.a, scalars_mut.length);
+                            let i1: u64 = match mode == 0u8 {
+                                true -> hot_u64_slot(@dir_mut[..], cur, fast.b, scalars_mut.length),
                                 false -> scalars_mut.length
                             };
-                            let i1: u64 = match mode == 0u8 && fast.b < dir_mut.length && dir_mut[fast.b].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.b].scalar.slot as u64,
-                                false -> scalars_mut.length
-                            };
-                            let rhs_ok: bool8 = mode != 0u8 || (i1 < scalars_mut.length && hot_is_u64_scalar(@scalars_mut[i1], fast.b));
-                            match cur.work_left >= wc && i0 < scalars_mut.length && hot_is_u64_scalar(@scalars_mut[i0], fast.a) && rhs_ok {
-                                false -> 2u8,
+                            let rhs_ok: bool8 = mode != 0u8 || i1 < scalars_mut.length;
+                            match cur.work_left >= wc && i0 < scalars_mut.length && rhs_ok {
+                                false -> 255u8,
                                 true -> {
                                     let v0: u64 = scalars_mut[i0].val.lo;
                                     let v1: u64 = match mode == 0u8 && i1 < scalars_mut.length {
@@ -4274,68 +4508,66 @@ machine hot_loop(
                                 }
                             }
                         },
-                        |st|::FAST_OP_BIN_U64_IMM -> {
-                            let i0: u64 = match fast.b < dir_mut.length && dir_mut[fast.b].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.b].scalar.slot as u64,
+                        |st|::FAST_OP_INC_JUMP -> {
+                            let s_idx: u64 = hot_u64_slot(@dir_mut[..], cur, fast.b, scalars_mut.length);
+                            let d_idx: u64 = hot_u64_slot(@dir_mut[..], cur, fast.a, scalars_mut.length);
+                            let a1_idx: u64 = match fast.aux_c != 0u8 {
+                                true -> hot_u64_slot(@dir_mut[..], cur, fast.e, scalars_mut.length),
                                 false -> scalars_mut.length
                             };
-                            let dst_id: u64 = fast.a;
-                            let mode: u8 = fast.aux_a;
-                            match cur.work_left >= 2u64 && cur.ops_remaining >= 2u64 && i0 < scalars_mut.length && cur.scalar_top < scalars_mut.length
-                                    && cur.scalar_top < HOT_MAX_U32_IDX && dst_id < dir_mut.length && hot_is_u64_scalar(@scalars_mut[i0], fast.b) {
-                                false -> 2u8,
+                            let a1_ok: bool8 = fast.aux_c == 0u8 || a1_idx < scalars_mut.length;
+                            let st_slot: u64 = hot_place_slot(@dir_mut[..], cur, fast.f, places_mut.length);
+                            let st_ok: bool8 = fast.aux_b == 0u8 || (st_slot < places_mut.length && places_mut[st_slot].id == fast.f && (places_mut[st_slot].binding.kind != |st|::PLACE_HOME
+                                || places_mut[st_slot].binding.path.len == 0u8) && places_mut[st_slot].binding.access == fast.aux_d && places_mut[st_slot].binding.type_id == fast.g);
+                            let wc: u64 = match fast.aux_c >= 3u8 {
+                                true -> 4u64,
+                                false -> 3u64
+                            };
+                            let tslot: u64 = fast.c;
+                            match cur.work_left >= wc && s_idx < scalars_mut.length && d_idx < scalars_mut.length && a1_ok && st_ok && tslot < blocks_ro.length {
+                                false -> 255u8,
                                 true -> {
-                                    let sv: u64 = scalars_mut[i0].val.lo;
-                                    let imm: u64 = fast.e;
-                                    let lo0: u64 = match mode <= 2u8 {
+                                    let sv: u64 = scalars_mut[s_idx].val.lo;
+                                    let lo0: u64 = match fast.aux_a == 1u8 {
                                         true -> sv,
-                                        false -> imm
+                                        false -> fast.d
                                     };
-                                    let lo1: u64 = match mode <= 2u8 {
-                                        true -> imm,
+                                    let lo1: u64 = match fast.aux_a == 1u8 {
+                                        true -> fast.d,
                                         false -> sv
                                     };
-                                    let is_arith: bool8 = mode == 1u8 || mode == 3u8;
                                     let tag: u8 = fast.op_tag;
-                                    match {
-                                        is_arith && ((tag == 24u8 && lo0 > HOT_MAX_U64 - lo1) || (tag == 25u8 && lo0 < lo1)) -> 2u8,
-                                        is_arith -> hot_store_u64_scalar(scalars_mut, dir_mut, cur, dst_id, hot_eval_u64_arith(tag, lo0, lo1), 2u64, 3u8),
-                                        _ ->
-                                            hot_store_bool_scalar(
-                                                scalars_mut,
-                                                dir_mut,
-                                                cur,
-                                                dst_id,
-                                                fast.aux_b as u16,
-                                                hot_eval_u64_cmp(tag, lo0, lo1),
-                                                2u64,
-                                                3u8
-                                            )
+                                    let new_v: u64 = hot_eval_u64_arith(tag, lo0, lo1);
+                                    let ovf: bool8 = (tag == 24u8 && lo0 > HOT_MAX_U64 - lo1) || (tag == 25u8 && lo0 < lo1);
+                                    let rank_ok: bool8 = match {
+                                        fast.aux_c < 3u8 -> true,
+                                        fast.aux_c == 3u8 -> a1_idx < scalars_mut.length && scalars_mut[a1_idx].val.lo >= sv,
+                                        _ -> a1_idx < scalars_mut.length && scalars_mut[a1_idx].val.lo >= new_v
+                                    };
+                                    match ovf || !rank_ok {
+                                        true -> 255u8,
+                                        false -> {
+                                            scalars_mut[d_idx].val.lo = new_v;
+                                            let tm: @|st|::BlockMeta = @blocks_ro[tslot].meta;
+                                            cur.work_left = cur.work_left - wc;
+                                            cur.block_slot = tslot;
+                                            cur.op_index = tm.op_start as u64;
+                                            cur.ops_remaining = tm.op_count as u64;
+                                            0u8
+                                        }
                                     }
                                 }
                             }
                         },
-                        |st|::FAST_OP_DIRECT_CALL ->
-                            match hot_direct_call_fast(blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cur, fast) {
-                                true -> 1u8,
-                                false ->
-                                    match hot_exec_direct_call(blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cur, @($fast)) {
-                                        true -> 1u8,
-                                        false -> 2u8
-                                    }
-                            },
                         |st|::FAST_OP_STRUCT_U64_RMW_IMM -> {
-                            let ps: u64 = match fast.a < dir_mut.length && dir_mut[fast.a].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.a].place.slot as u64,
-                                false -> places_mut.length
-                            };
+                            let ps: u64 = hot_place_slot(@dir_mut[..], cur, fast.a, places_mut.length);
                             let root: u64 = match ps < places_mut.length {
                                 true -> hot_struct_write_root(@places_mut[ps], fast.a, fast.d),
                                 false -> 0u64
                             };
                             match root != 0u64 && cur.work_left >= 4u64 && cur.ops_remaining >= 4u64 && fast.e != 0u64 && fast.e - 1u64 == fast.c
                                     && cur.cell_count <= cells_mut.length {
-                                false -> 2u8,
+                                false -> 255u8,
                                 true -> {
                                     let fid: u64 = fast.c;
                                     let hint: u64 = fast.f;
@@ -4346,25 +4578,208 @@ machine hot_loop(
                                     match c_idx < cur.cell_count && cells_mut[c_idx].opaque_identity == 0u64 && cells_mut[c_idx].val.tag == |vals|::VAL_INT
                                             && cells_mut[c_idx].val.sign == |places|::INT_WIRE_UNSIGNED && cells_mut[c_idx].val.width_bits == 64u16
                                             && cells_mut[c_idx].val.qualifications == 0u64 {
-                                        false -> 2u8,
+                                        false -> 255u8,
                                         true -> hot_apply_u64_rmw_cell(@mutable cells_mut[c_idx], cur, fast.op_tag, fast.aux_a, fast.g)
                                     }
                                 }
                             }
                         },
-                        |st|::FAST_OP_PROJ_SCALAR_READ -> {
-                            let ps: u64 = match fast.b < dir_mut.length && dir_mut[fast.b].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.b].place.slot as u64,
-                                false -> places_mut.length
+                        |st|::FAST_OP_BIN_U64_IMM_BIN -> {
+                            let ix: u64 = hot_u64_slot(@dir_mut[..], cur, fast.b, scalars_mut.length);
+                            let iy: u64 = hot_u64_slot(@dir_mut[..], cur, fast.c, scalars_mut.length);
+                            match cur.work_left >= 3u64 && cur.ops_remaining >= 3u64 && ix < scalars_mut.length && iy < scalars_mut.length && cur.scalar_top < scalars_mut.length
+                                    && cur.scalar_top < HOT_MAX_U32_IDX {
+                                false -> 255u8,
+                                true -> {
+                                    let xv: u64 = scalars_mut[ix].val.lo;
+                                    let yv: u64 = scalars_mut[iy].val.lo;
+                                    let a0: u64 = match fast.aux_a == 1u8 {
+                                        true -> xv,
+                                        false -> fast.e
+                                    };
+                                    let a1: u64 = match fast.aux_a == 1u8 {
+                                        true -> fast.e,
+                                        false -> xv
+                                    };
+                                    let t1: u8 = fast.op_tag;
+                                    let ovf1: bool8 = (t1 == 24u8 && a0 > HOT_MAX_U64 - a1) || (t1 == 25u8 && a0 < a1);
+                                    let mid: u64 = hot_eval_u64_arith(t1, a0, a1);
+                                    let b0: u64 = match fast.aux_c != 0u8 {
+                                        true -> mid,
+                                        false -> yv
+                                    };
+                                    let b1: u64 = match fast.aux_c != 0u8 {
+                                        true -> yv,
+                                        false -> mid
+                                    };
+                                    let t2: u8 = fast.aux_b;
+                                    let ovf2: bool8 = (t2 == 24u8 && b0 > HOT_MAX_U64 - b1) || (t2 == 25u8 && b0 < b1);
+                                    match ovf1 || ovf2 {
+                                        true -> 255u8,
+                                        false -> hot_store_u64_scalar(scalars_mut, dir_mut, cur, fast.a, hot_eval_u64_arith(t2, b0, b1), 3u64, 3u8)
+                                    }
+                                }
+                            }
+                        },
+                        |st|::FAST_OP_BIN_U64_STORE -> {
+                            let ps: u64 = hot_place_slot(@dir_mut[..], cur, fast.a, places_mut.length);
+                            let ig: u64 = hot_u64_slot(@dir_mut[..], cur, fast.g, scalars_mut.length);
+                            let ih: u64 = hot_u64_slot(@dir_mut[..], cur, fast.h, scalars_mut.length);
+                            let root: u64 = match ps < places_mut.length {
+                                true -> hot_struct_write_root(@places_mut[ps], fast.a, fast.d),
+                                false -> 0u64
+                            };
+                            match root != 0u64 && cur.work_left >= 2u64 && cur.ops_remaining >= 2u64 && ig < scalars_mut.length && ih < scalars_mut.length
+                                    && fast.e != 0u64 && cur.cell_count <= cells_mut.length {
+                                false -> 255u8,
+                                true -> {
+                                    let lo0: u64 = scalars_mut[ig].val.lo;
+                                    let lo1: u64 = scalars_mut[ih].val.lo;
+                                    let tag: u8 = fast.op_tag;
+                                    let fid: u64 = fast.e - 1u64;
+                                    let hint: u64 = fast.f;
+                                    let c_idx: u64 = match hint < cur.cell_count && hot_cell_matches_field(@cells_mut[hint], root, fid) {
+                                        true -> hint,
+                                        false -> hot_lookup_cell_miss(@cells_mut[..], cur.cell_count, fast, root, fid)
+                                    };
+                                    let ovf: bool8 = (tag == 24u8 && lo0 > HOT_MAX_U64 - lo1) || (tag == 25u8 && lo0 < lo1);
+                                    match !ovf && c_idx < cells_mut.length && cells_mut[c_idx].opaque_identity == 0u64 {
+                                        false -> 255u8,
+                                        true -> {
+                                            cur.work_left = cur.work_left - 2u64;
+                                            hot_write_u64_cell_val(@mutable cells_mut[c_idx], hot_eval_u64_arith(tag, lo0, lo1));
+                                            2u8
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> 255u8
+                    },
+                _ ->
+                    match fk_op {
+                        |st|::FAST_OP_ARRAY_ELEM_READ -> {
+                            let mode: u8 = fast.aux_a;
+                            let wc: u64 = match mode >= 2u8 {
+                                true -> 3u64,
+                                false -> 1u64
+                            };
+                            let ok_r: u8 = match mode >= 2u8 {
+                                true -> 3u8,
+                                false -> 1u8
+                            };
+                            let ps: u64 = hot_place_slot(@dir_mut[..], cur, fast.b, places_mut.length);
+                            let idx_s: u64 = match {
+                                mode == 1u8 -> scalars_mut.length,
+                                mode == 0u8 -> hot_any_scalar_slot(@dir_mut[..], cur, fast.c, scalars_mut.length),
+                                _ -> hot_u64_slot(@dir_mut[..], cur, fast.c, scalars_mut.length)
                             };
                             let dst_id: u64 = fast.a;
                             let root: u64 = match ps < places_mut.length {
                                 true -> hot_array_read_root(@places_mut[ps], fast.b),
                                 false -> 0u64
                             };
-                            match root != 0u64 && cur.cell_count <= cells_mut.length && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX
-                                    && dst_id < dir_mut.length {
-                                false -> 2u8,
+                            let idx_ok: bool8 = match {
+                                mode == 1u8 -> true,
+                                mode < 3u8 -> idx_s < scalars_mut.length,
+                                _ -> idx_s < scalars_mut.length && scalars_mut[idx_s].val.lo <= HOT_MAX_U64 - fast.d
+                            };
+                            match root != 0u64 && idx_ok && cur.work_left >= wc && (mode < 2u8 || cur.ops_remaining >= 3u64) && cur.scalar_top < scalars_mut.length
+                                    && cur.scalar_top < HOT_MAX_U32_IDX {
+                                false -> 255u8,
+                                true -> {
+                                    let elem_idx: u64 = hot_elem_idx(mode, fast.c, fast.d, @scalars_mut[..], idx_s);
+                                    let hint: u64 = cur.last_arr_base +% elem_idx;
+                                    let c_idx: u64 = match cur.last_arr_root == root && hint < cur.cell_count && hint < cells_mut.length && hot_cell_matches_index(
+                                            @cells_mut[hint],
+                                            root,
+                                            elem_idx
+                                        ) {
+                                        true -> hint,
+                                        false -> hot_lookup_array_cell_idx(@cells_mut[..], cur, root, elem_idx)
+                                    };
+                                    match c_idx < cells_mut.length && cells_mut[c_idx].opaque_identity == 0u64 {
+                                        false -> 255u8,
+                                        true -> {
+                                            let cv: @|vals|::ScalarVal = @cells_mut[c_idx].val;
+                                            hot_store_scalar_fields(
+                                                scalars_mut,
+                                                dir_mut,
+                                                cur,
+                                                dst_id,
+                                                cv.tag,
+                                                cv.sign,
+                                                cv.width_bits,
+                                                cv.lo,
+                                                cv.hi,
+                                                cv.qualifications,
+                                                wc,
+                                                ok_r
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        |st|::FAST_OP_ARRAY_ELEM_WRITE -> {
+                            let mode: u8 = fast.aux_a;
+                            let tail_j: bool8 = fast.g != 0u64;
+                            let base_wc: u64 = match mode >= 2u8 {
+                                true -> 3u64,
+                                false -> 1u64
+                            };
+                            let wc: u64 = match tail_j {
+                                true -> base_wc + 1u64,
+                                false -> base_wc
+                            };
+                            let ps: u64 = hot_place_slot(@dir_mut[..], cur, fast.a, places_mut.length);
+                            let idx_s: u64 = match {
+                                mode == 1u8 -> scalars_mut.length,
+                                mode == 0u8 -> hot_any_scalar_slot(@dir_mut[..], cur, fast.b, scalars_mut.length),
+                                _ -> hot_u64_slot(@dir_mut[..], cur, fast.b, scalars_mut.length)
+                            };
+                            let val_s: u64 = hot_any_scalar_slot(@dir_mut[..], cur, fast.c, scalars_mut.length);
+                            let root: u64 = match ps < places_mut.length {
+                                true -> hot_array_write_root(@places_mut[ps], fast.a),
+                                false -> 0u64
+                            };
+                            let idx_ok: bool8 = match {
+                                mode == 1u8 -> true,
+                                mode < 3u8 -> idx_s < scalars_mut.length,
+                                _ -> idx_s < scalars_mut.length && scalars_mut[idx_s].val.lo <= HOT_MAX_U64 - fast.d
+                            };
+                            match root != 0u64 && idx_ok && cur.work_left >= wc && (mode < 2u8 || cur.ops_remaining >= 3u64) && val_s < scalars_mut.length {
+                                false -> 255u8,
+                                true -> {
+                                    let elem_idx: u64 = hot_elem_idx(mode, fast.b, fast.d, @scalars_mut[..], idx_s);
+                                    let hint: u64 = cur.last_arr_base +% elem_idx;
+                                    let c_idx: u64 = match cur.last_arr_root == root && hint < cur.cell_count && hint < cells_mut.length && hot_cell_matches_index(
+                                            @cells_mut[hint],
+                                            root,
+                                            elem_idx
+                                        ) {
+                                        true -> hint,
+                                        false -> hot_lookup_array_cell_idx(@cells_mut[..], cur, root, elem_idx)
+                                    };
+                                    match c_idx < cells_mut.length && cells_mut[c_idx].opaque_identity == 0u64 {
+                                        false -> 255u8,
+                                        true -> {
+                                            hot_copy_cell_val_from_scalar(@mutable cells_mut[c_idx], @scalars_mut[val_s]);
+                                            hot_finish_array_write_step(blocks_ro, cur, tail_j, fast.g, mode, wc)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        |st|::FAST_OP_PROJ_SCALAR_READ -> {
+                            let ps: u64 = hot_place_slot(@dir_mut[..], cur, fast.b, places_mut.length);
+                            let dst_id: u64 = fast.a;
+                            let root: u64 = match ps < places_mut.length {
+                                true -> hot_array_read_root(@places_mut[ps], fast.b),
+                                false -> 0u64
+                            };
+                            match root != 0u64 && cur.cell_count <= cells_mut.length && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX {
+                                false -> 255u8,
                                 true -> {
                                     let fid: u64 = fast.c;
                                     let hint: u64 = fast.f;
@@ -4374,7 +4789,7 @@ machine hot_loop(
                                     };
                                     let has_cell: bool8 = c_idx < cur.cell_count && cells_mut[c_idx].opaque_identity == 0u64;
                                     match has_cell || cur.cell_count <= 64u64 {
-                                        false -> 2u8,
+                                        false -> 255u8,
                                         true -> {
                                             let out_tag: u8 = match has_cell {
                                                 true -> cells_mut[c_idx].val.tag,
@@ -4412,242 +4827,66 @@ machine hot_loop(
                                                 out_hi,
                                                 out_q,
                                                 1u64,
-                                                0u8
+                                                1u8
                                             )
                                         }
                                     }
                                 }
                             }
                         },
-                        |st|::FAST_OP_STRUCT_BYTE_VIEW_STORE -> {
-                            let fused: bool8 = fast.aux_a == 1u8;
-                            let wc: u64 = match fused {
-                                true -> 2u64,
-                                false -> 1u64
-                            };
-                            let ok_r: u8 = match fused {
-                                true -> 3u8,
-                                false -> 0u8
-                            };
-                            let ds: u64 = match fast.a < dir_mut.length && dir_mut[fast.a].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.a].place.slot as u64,
-                                false -> places_mut.length
-                            };
-                            let ss: u64 = match fast.c < dir_mut.length && dir_mut[fast.c].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.c].place.slot as u64,
-                                false -> places_mut.length
-                            };
-                            let dest_root: u64 = match ds < places_mut.length {
-                                true -> hot_struct_read_root(@places_mut[ds], fast.a, fast.d),
-                                false -> 0u64
-                            };
-                            let src_ok: bool8 = ss < places_mut.length && places_mut[ss].id == fast.c && places_mut[ss].binding.path.len == 0u8
-                                && (!fused || places_mut[ss].binding.kind == |st|::PLACE_BYTES_SEMANTIC);
-                            match dest_root != 0u64 && src_ok && cur.work_left >= wc && (!fused || cur.ops_remaining >= 2u64) && fast.e != 0u64
-                                    && cur.byte_field_count <= views_mut.length {
-                                false -> 2u8,
-                                true -> {
-                                    let fid: u64 = fast.e - 1u64;
-                                    let hint: u64 = fast.f;
-                                    let v_idx: u64 = match hint < cur.byte_field_count && hot_view_matches_field(@views_mut[hint], dest_root, fid) {
-                                        true -> hint,
-                                        false -> hot_lookup_view_miss(@views_mut[..], cur.byte_field_count, fast, dest_root, fid)
-                                    };
-                                    let ov_ty: u64 = match fused {
-                                        true -> fast.g,
-                                        false -> 0u64
-                                    };
-                                    match v_idx < views_mut.length {
-                                        false -> 2u8,
-                                        true -> {
-                                            cur.work_left = cur.work_left - wc;
-                                            hot_store_byte_view_binding(@mutable views_mut[v_idx].binding, @places_mut[ss].binding, ov_ty);
-                                            cur.bf_mut_epoch = cur.bf_mut_epoch +% 1u64;
-                                            ok_r
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        |st|::FAST_OP_ARRAY_ELEM_READ -> {
-                            let mode: u8 = fast.aux_a;
-                            let wc: u64 = match mode >= 2u8 {
-                                true -> 3u64,
-                                false -> 1u64
-                            };
-                            let ok_r: u8 = match mode >= 2u8 {
-                                true -> 4u8,
-                                false -> 0u8
-                            };
-                            let ps: u64 = match fast.b < dir_mut.length && dir_mut[fast.b].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.b].place.slot as u64,
-                                false -> places_mut.length
-                            };
-                            let idx_s: u64 = match mode != 1u8 && fast.c < dir_mut.length && dir_mut[fast.c].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.c].scalar.slot as u64,
-                                false -> scalars_mut.length
-                            };
+                        |st|::FAST_OP_BIN_U64_IMM -> {
+                            let i0: u64 = hot_u64_slot(@dir_mut[..], cur, fast.b, scalars_mut.length);
                             let dst_id: u64 = fast.a;
-                            let root: u64 = match ps < places_mut.length {
-                                true -> hot_array_read_root(@places_mut[ps], fast.b),
-                                false -> 0u64
-                            };
-                            let idx_ok: bool8 = match {
-                                mode == 1u8 -> true,
-                                mode == 0u8 -> idx_s < scalars_mut.length && scalars_mut[idx_s].id == fast.c,
-                                mode == 2u8 -> idx_s < scalars_mut.length && hot_is_u64_scalar(@scalars_mut[idx_s], fast.c),
-                                _ ->
-                                    idx_s < scalars_mut.length && hot_is_u64_scalar(@scalars_mut[idx_s], fast.c) && scalars_mut[idx_s].val.lo <= HOT_MAX_U64 - fast.d
-                            };
-                            match root != 0u64 && idx_ok && cur.work_left >= wc && (mode < 2u8 || cur.ops_remaining >= 3u64) && cur.scalar_top < scalars_mut.length
-                                    && cur.scalar_top < HOT_MAX_U32_IDX && dst_id < dir_mut.length {
-                                false -> 2u8,
+                            let mode: u8 = fast.aux_a;
+                            match cur.work_left >= 2u64 && cur.ops_remaining >= 2u64 && i0 < scalars_mut.length && cur.scalar_top < scalars_mut.length
+                                    && cur.scalar_top < HOT_MAX_U32_IDX {
+                                false -> 255u8,
                                 true -> {
-                                    let elem_idx: u64 = hot_elem_idx(mode, fast.c, fast.d, @scalars_mut[..], idx_s);
-                                    let hint: u64 = cur.last_arr_base +% elem_idx;
-                                    let c_idx: u64 = match cur.last_arr_root == root && hint < cur.cell_count && hint < cells_mut.length && hot_cell_matches_index(
-                                            @cells_mut[hint],
-                                            root,
-                                            elem_idx
-                                        ) {
-                                        true -> hint,
-                                        false -> hot_lookup_array_cell_idx(@cells_mut[..], cur, root, elem_idx)
+                                    let sv: u64 = scalars_mut[i0].val.lo;
+                                    let imm: u64 = fast.e;
+                                    let lo0: u64 = match mode <= 2u8 {
+                                        true -> sv,
+                                        false -> imm
                                     };
-                                    match c_idx < cells_mut.length && cells_mut[c_idx].opaque_identity == 0u64 {
-                                        false -> 2u8,
-                                        true -> {
-                                            let cv: @|vals|::ScalarVal = @cells_mut[c_idx].val;
-                                            hot_store_scalar_fields(
+                                    let lo1: u64 = match mode <= 2u8 {
+                                        true -> imm,
+                                        false -> sv
+                                    };
+                                    let is_arith: bool8 = mode == 1u8 || mode == 3u8;
+                                    let tag: u8 = fast.op_tag;
+                                    match {
+                                        is_arith && ((tag == 24u8 && lo0 > HOT_MAX_U64 - lo1) || (tag == 25u8 && lo0 < lo1)) -> 255u8,
+                                        is_arith -> hot_store_u64_scalar(scalars_mut, dir_mut, cur, dst_id, hot_eval_u64_arith(tag, lo0, lo1), 2u64, 2u8),
+                                        _ ->
+                                            hot_store_bool_scalar(
                                                 scalars_mut,
                                                 dir_mut,
                                                 cur,
                                                 dst_id,
-                                                cv.tag,
-                                                cv.sign,
-                                                cv.width_bits,
-                                                cv.lo,
-                                                cv.hi,
-                                                cv.qualifications,
-                                                wc,
-                                                ok_r
+                                                fast.aux_b as u16,
+                                                hot_eval_u64_cmp(tag, lo0, lo1),
+                                                2u64,
+                                                2u8
                                             )
-                                        }
                                     }
                                 }
                             }
                         },
-                        |st|::FAST_OP_ARRAY_ELEM_WRITE -> {
-                            let mode: u8 = fast.aux_a;
-                            let wc: u64 = match mode >= 2u8 {
-                                true -> 3u64,
-                                false -> 1u64
-                            };
-                            let ok_r: u8 = match mode >= 2u8 {
-                                true -> 4u8,
-                                false -> 0u8
-                            };
-                            let ps: u64 = match fast.a < dir_mut.length && dir_mut[fast.a].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.a].place.slot as u64,
-                                false -> places_mut.length
-                            };
-                            let idx_s: u64 = match mode != 1u8 && fast.b < dir_mut.length && dir_mut[fast.b].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.b].scalar.slot as u64,
-                                false -> scalars_mut.length
-                            };
-                            let val_s: u64 = match fast.c < dir_mut.length && dir_mut[fast.c].scalar.epoch == cur.dir_epoch {
-                                true -> dir_mut[fast.c].scalar.slot as u64,
-                                false -> scalars_mut.length
-                            };
-                            let root: u64 = match ps < places_mut.length {
-                                true -> hot_array_write_root(@places_mut[ps], fast.a),
-                                false -> 0u64
-                            };
-                            let idx_ok: bool8 = match {
-                                mode == 1u8 -> true,
-                                mode == 0u8 -> idx_s < scalars_mut.length && scalars_mut[idx_s].id == fast.b,
-                                mode == 2u8 -> idx_s < scalars_mut.length && hot_is_u64_scalar(@scalars_mut[idx_s], fast.b),
-                                _ ->
-                                    idx_s < scalars_mut.length && hot_is_u64_scalar(@scalars_mut[idx_s], fast.b) && scalars_mut[idx_s].val.lo <= HOT_MAX_U64 - fast.d
-                            };
-                            match root != 0u64 && idx_ok && cur.work_left >= wc && (mode < 2u8 || cur.ops_remaining >= 3u64) && val_s < scalars_mut.length
-                                    && scalars_mut[val_s].id == fast.c {
-                                false -> 2u8,
-                                true -> {
-                                    let elem_idx: u64 = hot_elem_idx(mode, fast.b, fast.d, @scalars_mut[..], idx_s);
-                                    let hint: u64 = cur.last_arr_base +% elem_idx;
-                                    let c_idx: u64 = match cur.last_arr_root == root && hint < cur.cell_count && hint < cells_mut.length && hot_cell_matches_index(
-                                            @cells_mut[hint],
-                                            root,
-                                            elem_idx
-                                        ) {
-                                        true -> hint,
-                                        false -> hot_lookup_array_cell_idx(@cells_mut[..], cur, root, elem_idx)
-                                    };
-                                    match c_idx < cells_mut.length && cells_mut[c_idx].opaque_identity == 0u64 {
-                                        false -> 2u8,
-                                        true -> {
-                                            cur.work_left = cur.work_left - wc;
-                                            hot_copy_cell_val_from_scalar(@mutable cells_mut[c_idx], @scalars_mut[val_s]);
-                                            ok_r
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        |st|::FAST_OP_RELEASE_ROOT -> {
-                            let id: u64 = fast.a;
-                            let ps: u64 = match id < dir_mut.length && dir_mut[id].place.epoch == cur.dir_epoch {
-                                true -> dir_mut[id].place.slot as u64,
-                                false -> places_mut.length
-                            };
-                            match ps < places_mut.length && places_mut[ps].id == id && cur.p_count > 0u64 && cur.place_top > 0u64 && cur.place_top <= places_mut.length
-                                    && ps < cur.place_top {
-                                false -> 2u8,
-                                true -> {
-                                    let last: u64 = cur.place_top - 1u64;
-                                    cur.work_left = cur.work_left - 1u64;
-                                    match ps == last {
-                                        true -> hot_pop_last_place(places_mut, dir_mut, cur, id, last),
-                                        false ->
-                                            match hot_release_place_at_slot(places_mut, dir_mut, cur, id, ps) {
-                                                true -> 0u8,
-                                                false -> 2u8
-                                            }
-                                    }
-                                }
-                            }
-                        },
-                        |st|::FAST_OP_LEAF_COPY_SIMPLE -> hot_op_leaf_copy(places_mut, dir_mut, cur, @($fast)),
                         _ ->
                             match hot_exec_field_and_place_op(scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur, @($fast)) {
-                                true -> 0u8,
-                                false -> 2u8
+                                true -> 1u8,
+                                false -> 255u8
                             }
                     }
             };
-            transition {
-                step_res == 0u8 -> {
-                    cur.op_index = cur.op_index +% 1u64;
-                    cur.ops_remaining = cur.ops_remaining -% 1u64;
+            transition step_res <= 4u8 {
+                true -> {
+                    let adv: u64 = step_res as u64;
+                    cur.op_index = cur.op_index +% adv;
+                    cur.ops_remaining = cur.ops_remaining -% adv;
                     hot_loop(fast_ops, blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur)
                 },
-                step_res == 3u8 -> {
-                    cur.op_index = cur.op_index +% 2u64;
-                    cur.ops_remaining = cur.ops_remaining -% 2u64;
-                    hot_loop(fast_ops, blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur)
-                },
-                step_res == 4u8 -> {
-                    cur.op_index = cur.op_index +% 3u64;
-                    cur.ops_remaining = cur.ops_remaining -% 3u64;
-                    hot_loop(fast_ops, blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur)
-                },
-                step_res == 5u8 -> {
-                    cur.op_index = cur.op_index +% 4u64;
-                    cur.ops_remaining = cur.ops_remaining -% 4u64;
-                    hot_loop(fast_ops, blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur)
-                },
-                step_res == 1u8 -> hot_loop(fast_ops, blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -4673,6 +4912,8 @@ machine sync_frames_on_hot_exit(
     transition index >= depth {
         true -> {},
         false -> {
+            frames_mut[index].dir_epoch = 0u32;
+            frames_mut[index].dir_base_enc = 0u32;
             match index > entry_fidx {
                 true -> {
                     frames_mut[index].cell_base = cell_count;
@@ -4757,6 +4998,25 @@ machine run_hoisted_hot_burst_live(
             cur.next_dir_epoch = fresh_ep;
             cur.dir_epoch = fresh_ep;
             frames_mut[fidx].dir_epoch = fresh_ep;
+            let max_id: u64 = match cur.s_max >= cur.p_max {
+                true -> cur.s_max,
+                false -> cur.p_max
+            };
+            let windowed: bool8 = fidx < 32u64 && max_id < HOT_DIR_WIN_SIZE && (fidx + 1u64) * HOT_DIR_WIN_SIZE <= dir_mut.length;
+            let dbase: u64 = match windowed {
+                true -> fidx * HOT_DIR_WIN_SIZE,
+                false -> 0u64
+            };
+            cur.dir_base = dbase;
+            cur.dir_span = match windowed {
+                true -> HOT_DIR_WIN_SIZE,
+                false -> dir_mut.length
+            };
+            cur.dir_valid_floor = fidx;
+            frames_mut[fidx].dir_base_enc = match windowed {
+                true -> (dbase + 1u64) as u32,
+                false -> 0u32
+            };
             hot_restamp_frame_dir(@scalars_mut[..], @places_mut[..], dir_mut, cur);
             _ = hot_loop(fast_ops_mut, blocks_ro, spans_ro, stypes, frames_mut, scalars_mut, places_mut, dir_mut, cells_mut, views_mut, cur);
         },
@@ -5019,6 +5279,9 @@ machine run_hoisted_hot_burst(
                 p_max: frames_mut[fidx].max_place_id,
                 dir_epoch: frames_mut[fidx].dir_epoch,
                 next_dir_epoch: vm.next_frame_dir_epoch,
+                dir_base: 0u64,
+                dir_span: 0u64,
+                dir_valid_floor: fidx,
                 cell_count: vm.cell_count,
                 case_count: vm.case_count,
                 byte_field_count: vm.byte_field_count,
