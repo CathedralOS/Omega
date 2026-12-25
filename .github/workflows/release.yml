@@ -10,12 +10,17 @@ on:
         description: Existing release tag to bundle (e.g. v0.1.0)
         required: true
         type: string
+      target:
+        description: Target filter (all, unix, windows, or an exact target triple)
+        required: false
+        default: all
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ inputs.tag }}
+  group: release-${{ inputs.tag }}-${{ inputs.target }}
   cancel-in-progress: false
 
 jobs:
@@ -25,12 +30,14 @@ jobs:
     outputs:
       tag: ${{ steps.validate.outputs.tag }}
       version: ${{ steps.validate.outputs.version }}
+      matrix: ${{ steps.validate.outputs.matrix }}
     steps:
       - name: Validate release tag and ensure GitHub Release exists
         id: validate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
@@ -42,8 +49,28 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Omega $TAG" --latest --generate-notes
           fi
+          MATRIX="$(python3 - "$TARGET" <<'PY'
+          import json, sys
+          flt = sys.argv[1]
+          entries = [
+              {"target": "x86_64-unknown-linux-gnu", "runner": "ubuntu-24.04", "os": "unix"},
+              {"target": "aarch64-unknown-linux-gnu", "runner": "ubuntu-24.04-arm", "os": "unix"},
+              {"target": "aarch64-apple-darwin", "runner": "macos-15", "os": "unix"},
+              {"target": "x86_64-apple-darwin", "runner": "macos-15-intel", "os": "unix"},
+              {"target": "x86_64-pc-windows-msvc", "runner": "windows-latest", "os": "windows"},
+              {"target": "aarch64-pc-windows-msvc", "runner": "windows-11-arm", "os": "windows"},
+          ]
+          if flt != "all":
+              entries = [entry for entry in entries if entry["os"] == flt or entry["target"] == flt]
+          if not entries:
+              sys.stderr.write(f"Unknown target filter: {flt}\n")
+              sys.exit(1)
+          print(json.dumps({"include": entries}, separators=(",", ":")))
+          PY
+          )"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
 
   bundle:
     needs: prepare
@@ -51,27 +78,15 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-24.04
-            os: unix
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
-            os: unix
-          - target: aarch64-apple-darwin
-            runner: macos-15
-            os: unix
-          - target: x86_64-apple-darwin
-            runner: macos-15-intel
-            os: unix
-          - target: x86_64-pc-windows-msvc
-            runner: windows-latest
-            os: windows
-          - target: aarch64-pc-windows-msvc
-            runner: windows-11-arm
-            os: windows
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     steps:
+      - name: Enable Git longpaths (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          git config --system core.longpaths true
+          git config --global core.longpaths true
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.prepare.outputs.tag }}
