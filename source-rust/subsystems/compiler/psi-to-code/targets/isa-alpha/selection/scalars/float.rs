@@ -1991,16 +1991,12 @@ impl Selector<'_> {
                 let check_mag = self.label();
                 let do_swap = self.label();
                 let ordered = self.label();
-                let align_loop = self.label();
-                let align_div = self.label();
                 let align_sticky = self.label();
                 let sticky_only = self.label();
                 let aligned = self.label();
                 let do_add = self.label();
                 let do_sub = self.label();
                 let add_sticky = self.label();
-                let norm_loop = self.label();
-                let norm_step = self.label();
                 let pack_set_sticky = self.label();
                 let pack_ready = self.label();
 
@@ -2049,13 +2045,9 @@ impl Selector<'_> {
                     Instruction::Imm(SCRATCH, 50),
                     Instruction::JumpLess(SCRATCH, TEMP6, sticky_only),
                     Instruction::Imm(TEMP7, 1),
-                    Instruction::Imm(RIGHT_SCRATCH, 1),
-                    Instruction::Label(align_loop),
-                    Instruction::JumpZero(TEMP6, align_div),
-                    Instruction::Add(TEMP7, TEMP7),
-                    Instruction::Sub(TEMP6, RIGHT_SCRATCH),
-                    Instruction::Jump(align_loop),
-                    Instruction::Label(align_div),
+                ]);
+                self.emit_pow2_scale(TEMP7, TEMP6, RIGHT_SCRATCH, 50);
+                self.code.extend([
                     Instruction::Mov(SCRATCH, FMA_ABSC),
                     Instruction::Mod(SCRATCH, TEMP7),
                     Instruction::Div(FMA_ABSC, TEMP7),
@@ -2096,15 +2088,9 @@ impl Selector<'_> {
                     Instruction::Label(do_sub),
                     Instruction::Sub(FMA_PHI, FMA_ABSC),
                     Instruction::JumpZero(FMA_PHI, return_cancel_zero),
-                    Instruction::Imm(SCRATCH, 1u64 << 50),
-                    Instruction::Imm(RIGHT_SCRATCH, 1),
-                    Instruction::Label(norm_loop),
-                    Instruction::JumpLess(FMA_PHI, SCRATCH, norm_step),
-                    Instruction::Jump(f32_pack),
-                    Instruction::Label(norm_step),
-                    Instruction::Add(FMA_PHI, FMA_PHI),
-                    Instruction::Sub(FMA_EP, RIGHT_SCRATCH),
-                    Instruction::Jump(norm_loop),
+                ]);
+                self.emit_normalize_up(FMA_PHI, FMA_EP, 1u64 << 50, None, RIGHT_SCRATCH);
+                self.code.extend([
                     // Compress `[2^50, 2^51 - 1]` -> `TEMP2` in `[2^26, 2^27 - 1]` with sticky bit 0.
                     Instruction::Label(f32_pack),
                     Instruction::Imm(SCRATCH, 1u64 << 24),
@@ -2140,11 +2126,7 @@ impl Selector<'_> {
                 let ordered = self.label();
                 let sticky_only = self.label();
                 let shift_small = self.label();
-                let med_loop = self.label();
-                let med_div = self.label();
                 let med_no_lo = self.label();
-                let small_loop = self.label();
-                let small_div = self.label();
                 let apply_sticky = self.label();
                 let set_sticky = self.label();
                 let aligned = self.label();
@@ -2253,16 +2235,13 @@ impl Selector<'_> {
                     // Medium shift (`55 <= diff <= 108`): `k = diff - 55`.
                     Instruction::Sub(TEMP6, SCRATCH),
                     Instruction::Imm(TEMP7, 1),
-                    Instruction::Imm(RIGHT_SCRATCH, 1),
-                    Instruction::Label(med_loop),
-                    Instruction::JumpZero(TEMP6, med_div),
-                    Instruction::Add(TEMP7, TEMP7),
-                    Instruction::Sub(TEMP6, RIGHT_SCRATCH),
-                    Instruction::Jump(med_loop),
-                    Instruction::Label(med_div),
+                ]);
+                self.emit_pow2_scale(TEMP7, TEMP6, RIGHT_SCRATCH, 53);
+                self.code.extend([
                     Instruction::Mov(SCRATCH, FMA_ABSC),
                     Instruction::Mod(SCRATCH, TEMP7),
                     Instruction::JumpZero(FMA_CLO, med_no_lo),
+                    Instruction::Imm(RIGHT_SCRATCH, 1),
                     Instruction::Add(SCRATCH, RIGHT_SCRATCH),
                     Instruction::Label(med_no_lo),
                     Instruction::Mov(FMA_CLO, FMA_ABSC),
@@ -2272,13 +2251,9 @@ impl Selector<'_> {
                     // Small shift (`1 <= diff <= 54`).
                     Instruction::Label(shift_small),
                     Instruction::Imm(TEMP7, 1),
-                    Instruction::Imm(RIGHT_SCRATCH, 1),
-                    Instruction::Label(small_loop),
-                    Instruction::JumpZero(TEMP6, small_div),
-                    Instruction::Add(TEMP7, TEMP7),
-                    Instruction::Sub(TEMP6, RIGHT_SCRATCH),
-                    Instruction::Jump(small_loop),
-                    Instruction::Label(small_div),
+                ]);
+                self.emit_pow2_scale(TEMP7, TEMP6, RIGHT_SCRATCH, 54);
+                self.code.extend([
                     Instruction::Imm(TEMP4, base55),
                     Instruction::Div(TEMP4, TEMP7), // 2^(55 - diff)
                     Instruction::Mov(SCRATCH, FMA_CLO),

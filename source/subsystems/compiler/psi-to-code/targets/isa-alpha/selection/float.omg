@@ -2753,16 +2753,7 @@ public machine emit_ieee_float_fma_directed(
                     |tape|::pair(t, out, |tape|::JLT, 3u8, 13u8);
                     let sticky_only: u64 = |tape|::forward(t, out);
                     |tape|::immediate(t, out, 14u8, 1u64);
-                    |tape|::immediate(t, out, 4u8, 1u64);
-                    let align_loop: u64 = t.length;
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 13u8);
-                    let align_div: u64 = |tape|::forward(t, out);
-                    |tape|::pair(t, out, |tape|::ADD, 14u8, 14u8);
-                    |tape|::pair(t, out, |tape|::SUB, 13u8, 4u8);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, align_loop);
-                    |tape|::resolve(t, out, align_div);
+                    emit_pow2_scale(t, out, 14u8, 13u8, 4u8, 50u64);
                     |tape|::pair(t, out, |tape|::MOV, 3u8, 33u8);
                     |tape|::pair(t, out, |tape|::MOD, 3u8, 14u8);
                     |tape|::pair(t, out, |tape|::DIV, 33u8, 14u8);
@@ -2825,18 +2816,7 @@ public machine emit_ieee_float_fma_directed(
                     |tape|::byte(t, out, |tape|::JZ);
                     |tape|::byte(t, out, 38u8);
                     let cancel_z: u64 = |tape|::forward(t, out);
-                    |tape|::immediate(t, out, 3u8, 1125899906842624u64); // 1 << 50
-                    |tape|::immediate(t, out, 4u8, 1u64);
-                    let norm_loop: u64 = t.length;
-                    |tape|::pair(t, out, |tape|::JLT, 38u8, 3u8);
-                    let norm_step: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let pack_sub: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, norm_step);
-                    |tape|::pair(t, out, |tape|::ADD, 38u8, 38u8);
-                    |tape|::pair(t, out, |tape|::SUB, 39u8, 4u8);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, norm_loop);
+                    emit_normalize_up(t, out, 38u8, 39u8, 1125899906842624u64, false, 0u64, 4u8, 50u64);
 
                     // Compress `[2^50, 2^51 - 1]` -> `R9` in `[2^26, 2^27 - 1]` with sticky bit 0.
                     |tape|::resolve(t, out, pack_c_zero);
@@ -2844,7 +2824,6 @@ public machine emit_ieee_float_fma_directed(
                     |tape|::resolve(t, out, pack_add_c0);
                     |tape|::resolve(t, out, pack_add_co);
                     |tape|::resolve(t, out, pack_add_cs);
-                    |tape|::resolve(t, out, pack_sub);
                     |tape|::immediate(t, out, 3u8, 16777216u64); // 1 << 24
                     |tape|::pair(t, out, |tape|::MOV, 13u8, 38u8);
                     |tape|::pair(t, out, |tape|::MOD, 13u8, 3u8);
@@ -2985,21 +2964,13 @@ public machine emit_ieee_float_fma_directed(
                     // Medium shift (`55 <= diff <= 108`): `k = diff - 55`.
                     |tape|::pair(t, out, |tape|::SUB, 13u8, 3u8);
                     |tape|::immediate(t, out, 14u8, 1u64);
-                    |tape|::immediate(t, out, 4u8, 1u64);
-                    let med_loop: u64 = t.length;
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 13u8);
-                    let med_div: u64 = |tape|::forward(t, out);
-                    |tape|::pair(t, out, |tape|::ADD, 14u8, 14u8);
-                    |tape|::pair(t, out, |tape|::SUB, 13u8, 4u8);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, med_loop);
-                    |tape|::resolve(t, out, med_div);
+                    emit_pow2_scale(t, out, 14u8, 13u8, 4u8, 53u64);
                     |tape|::pair(t, out, |tape|::MOV, 3u8, 33u8);
                     |tape|::pair(t, out, |tape|::MOD, 3u8, 14u8);
                     |tape|::byte(t, out, |tape|::JZ);
                     |tape|::byte(t, out, 36u8);
                     let med_no_lo: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 4u8, 1u64);
                     |tape|::pair(t, out, |tape|::ADD, 3u8, 4u8);
                     |tape|::resolve(t, out, med_no_lo);
                     |tape|::pair(t, out, |tape|::MOV, 36u8, 33u8);
@@ -3010,16 +2981,7 @@ public machine emit_ieee_float_fma_directed(
                     // Small shift (`1 <= diff <= 54`).
                     |tape|::resolve(t, out, shift_small);
                     |tape|::immediate(t, out, 14u8, 1u64);
-                    |tape|::immediate(t, out, 4u8, 1u64);
-                    let small_loop: u64 = t.length;
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 13u8);
-                    let small_div: u64 = |tape|::forward(t, out);
-                    |tape|::pair(t, out, |tape|::ADD, 14u8, 14u8);
-                    |tape|::pair(t, out, |tape|::SUB, 13u8, 4u8);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, small_loop);
-                    |tape|::resolve(t, out, small_div);
+                    emit_pow2_scale(t, out, 14u8, 13u8, 4u8, 54u64);
                     |tape|::immediate(t, out, 11u8, base55);
                     |tape|::pair(t, out, |tape|::DIV, 11u8, 14u8); // 2^(55 - diff)
                     |tape|::pair(t, out, |tape|::MOV, 3u8, 36u8);
