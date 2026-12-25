@@ -576,6 +576,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             if let Some(site) = &speculation_site {
                 site.policy.begin_diamond();
             }
+            let ordered_difference_pair = ordered_difference_compared_pair(
+                cond,
+                &function.blocks[header_idx].instructions,
+                trailing_flag_group_start,
+            );
             let arm_chain_safe = |arm_blocks: &[usize]| -> bool {
                 let mut local_flags = false;
                 arm_blocks.iter().all(|&block_index| {
@@ -588,7 +593,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                         MAX_RETURN_PER_ARM_INSTS,
                         MAX_RETURN_PER_ARM_NON_COPY,
                         &mut local_flags,
-                        speculation_site.as_ref(),
+                        ArmSpeculationContext {
+                            literal: speculation_site.as_ref(),
+                            ordered_difference_pair,
+                        },
                     )
                 })
             };
@@ -1114,6 +1122,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         if let Some(site) = &speculation_site {
             site.policy.begin_diamond();
         }
+        let ordered_difference_pair = ordered_difference_compared_pair(
+            cond,
+            &function.blocks[header_idx].instructions,
+            trailing_flag_group_start,
+        );
         if has_settlement_in_arms
             || total_non_copy > total_max_nc
             || !then_blocks
@@ -1128,7 +1141,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                         clobberable_flag_units,
                         arm_max_insts,
                         arm_max_nc,
-                        speculation_site.as_ref(),
+                        ArmSpeculationContext {
+                            literal: speculation_site.as_ref(),
+                            ordered_difference_pair,
+                        },
                     )
                 })
         {

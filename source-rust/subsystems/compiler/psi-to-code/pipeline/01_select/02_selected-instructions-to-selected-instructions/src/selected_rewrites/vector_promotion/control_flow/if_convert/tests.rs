@@ -2354,3 +2354,308 @@ fn if_convert_guards_header_boundary_settlements_at_trailing_flag_group() {
         );
     }
 }
+
+#[test]
+fn ordered_difference_exact_subtract_if_converts_only_for_compared_pair_own_obligation() {
+    let env = register_environment::baseline_target_register_environment(
+        target::NativeTarget::macos_arm64(),
+    )
+    .unwrap();
+    let keys = env.selected_keys();
+    let gpr = env.constraint(keys.subtract_i64).unwrap().operands[0].class;
+    let cmp_row = env.constraint(keys.compare_i64).unwrap();
+    let br_row = env.constraint(keys.conditional_branch).unwrap();
+    let sub_row = env.constraint(keys.subtract_i64).unwrap();
+    let ret_row = env.constraint(keys.return_i64).unwrap();
+    let ob_then = semantic_vocabulary::ObligationId::new(10).unwrap();
+    let ob_else = semantic_vocabulary::ObligationId::new(11).unwrap();
+    let ob_extra = semantic_vocabulary::ObligationId::new(12).unwrap();
+    let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
+
+    let build = |use_unrelated_operand: bool, extra_obligation: bool| {
+        let mut then_prov = SelectedInstructionProvenance::default();
+        then_prov.obligations.push(ob_then);
+        if extra_obligation {
+            then_prov.obligations.push(ob_extra);
+        }
+        let mut else_prov = SelectedInstructionProvenance::default();
+        else_prov.obligations.push(ob_else);
+
+        let then_rhs = if use_unrelated_operand {
+            VirtualRegisterId(2)
+        } else {
+            VirtualRegisterId(1)
+        };
+        let blocks = vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::CompareI64,
+                    constraint: keys.compare_i64,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(0),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: VirtualRegisterId(1),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ]
+                    .into(),
+                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                    clobbers: (cmp_row.clobbers.as_slice()).into(),
+                    provenance: SelectedInstructionProvenance::default(),
+                }],
+                terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                        constraint: keys.conditional_branch,
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                        clobbers: (br_row.clobbers.as_slice()).into(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_not_less: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                    when_less: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
+                        block: SelectedBlockId(2),
+                        source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::ExactSubtractI64 {
+                        obligation: ob_then,
+                        accepted_fact: fact,
+                    },
+                    constraint: keys.subtract_i64,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(0),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: then_rhs,
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 2,
+                            virtual_register: VirtualRegisterId(3),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ]
+                    .into(),
+                    implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
+                    clobbers: (sub_row.clobbers.as_slice()).into(),
+                    provenance: then_prov,
+                }],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: keys.return_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(3),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: ret_row.operands[0].fixed_view,
+                            tied_to: None,
+                            early_clobber: false,
+                        }]
+                        .into(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: semantic_vocabulary::EdgeId::new(3).unwrap(),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::ExactSubtractI64 {
+                        obligation: ob_else,
+                        accepted_fact: fact,
+                    },
+                    constraint: keys.subtract_i64,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(1),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: VirtualRegisterId(0),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 2,
+                            virtual_register: VirtualRegisterId(4),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ]
+                    .into(),
+                    implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
+                    clobbers: (sub_row.clobbers.as_slice()).into(),
+                    provenance: else_prov,
+                }],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(5),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: keys.return_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(4),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: ret_row.operands[0].fixed_view,
+                            tied_to: None,
+                            early_clobber: false,
+                        }]
+                        .into(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: semantic_vocabulary::EdgeId::new(4).unwrap(),
+                },
+            },
+        ];
+        let vregs = vec![
+            test_vreg(
+                0,
+                gpr,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+            ),
+            test_vreg(
+                1,
+                gpr,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+            ),
+            test_vreg(
+                2,
+                gpr,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(3).unwrap(),
+                    parameter_index: 2,
+                },
+            ),
+            test_vreg(
+                3,
+                gpr,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+            ),
+            test_vreg(
+                4,
+                gpr,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+        ];
+        test_function(vregs, Vec::new(), blocks)
+    };
+
+    let mut ordered = build(false, false);
+    assert!(
+        if_convert_diamonds(&mut ordered, &env, &keys, gpr),
+        "ordered difference ExactSubtractI64 over the compared pair should if-convert"
+    );
+    assert!(
+        ordered.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }))
+    );
+
+    let mut unrelated = build(true, false);
+    assert!(
+        !if_convert_diamonds(&mut unrelated, &env, &keys, gpr),
+        "ExactSubtractI64 over unrelated operands must stay un-hoisted"
+    );
+
+    let mut extra_ob = build(false, true);
+    assert!(
+        !if_convert_diamonds(&mut extra_ob, &env, &keys, gpr),
+        "ExactSubtractI64 with an extra unrelated obligation must stay un-hoisted"
+    );
+}

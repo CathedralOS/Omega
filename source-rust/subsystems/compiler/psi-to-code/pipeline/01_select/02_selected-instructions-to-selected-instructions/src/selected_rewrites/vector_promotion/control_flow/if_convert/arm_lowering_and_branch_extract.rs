@@ -230,6 +230,77 @@ pub(in crate::selected_rewrites::vector_promotion) fn is_unconditionally_total_i
     )
 }
 
+pub(super) struct ArmSpeculationContext<'a, 'b> {
+    pub(super) literal: Option<&'a LiteralSpeculationSite<'b, 'b>>,
+    pub(super) ordered_difference_pair: Option<(VirtualRegisterId, VirtualRegisterId)>,
+}
+
+pub(super) fn ordered_difference_compared_pair(
+    cond: SelectI64Condition,
+    header_insts: &[SelectedInstruction],
+    trailing_flag_group_start: Option<usize>,
+) -> Option<(VirtualRegisterId, VirtualRegisterId)> {
+    let is_ordering = matches!(
+        cond,
+        SelectI64Condition::U64LessThan
+            | SelectI64Condition::U64LessOrEqual
+            | SelectI64Condition::U64GreaterThan
+            | SelectI64Condition::U64GreaterOrEqual
+            | SelectI64Condition::I64LessThan
+            | SelectI64Condition::I64LessOrEqual
+            | SelectI64Condition::I64GreaterThan
+            | SelectI64Condition::I64GreaterOrEqual
+    );
+    if !is_ordering {
+        return None;
+    }
+    let cmp_inst = header_insts.get(trailing_flag_group_start?)?;
+    if cmp_inst.kind != SelectedInstructionKind::CompareI64 {
+        return None;
+    }
+    let [left, right] = cmp_inst.operands.as_slice() else {
+        return None;
+    };
+    let lhs = left.virtual_register;
+    let rhs = right.virtual_register;
+    (lhs != rhs).then_some((lhs, rhs))
+}
+
+/// Ordered-difference arms (`a >= b ? a - b : b - a`) compute an exact
+/// subtraction over the exact register pair compared by the diamond's header.
+/// Hardware 64-bit subtraction never traps, and admitting only the instruction's
+/// own exact-subtraction obligation lets if-conversion expose the symmetric
+/// `SelectI64` pattern without speculating unrelated branch-guarded obligations.
+fn is_ordered_difference_exact_subtract(
+    inst: &SelectedInstruction,
+    compared_pair: Option<(VirtualRegisterId, VirtualRegisterId)>,
+) -> bool {
+    let Some((lhs, rhs)) = compared_pair else {
+        return false;
+    };
+    let SelectedInstructionKind::ExactSubtractI64 { obligation, .. } = inst.kind else {
+        return false;
+    };
+    let [left, right, _] = inst.operands.as_slice() else {
+        return false;
+    };
+    let matches_pair = (left.virtual_register == lhs && right.virtual_register == rhs)
+        || (left.virtual_register == rhs && right.virtual_register == lhs);
+    if !matches_pair {
+        return false;
+    }
+    match (
+        inst.provenance.obligations.as_slice(),
+        inst.provenance.inlined_obligations(),
+    ) {
+        ([local], []) => *local == obligation,
+        ([], [(machine, source)]) => {
+            *source == obligation && inst.provenance.inlined_machine() == Some(*machine)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn successor_is_plain(succ: &selected_instructions::SelectedSuccessor) -> bool {
     succ.structural_case.as_ref().is_none_or(|case| {
         case.cleanup_actions.is_empty()
@@ -409,7 +480,7 @@ pub(super) fn arm_instructions_are_safe_with_limits(
     max_insts: usize,
     max_non_copy: usize,
     local_flags_defined: &mut bool,
-    literal_speculation: Option<&LiteralSpeculationSite<'_, '_>>,
+    speculation: ArmSpeculationContext<'_, '_>,
 ) -> bool {
     let (eff_non_copy, ccmp_discount) = count_effective_non_copy(insts);
     if insts.len() > max_insts + ccmp_discount || eff_non_copy > max_non_copy {
@@ -418,11 +489,15 @@ pub(super) fn arm_instructions_are_safe_with_limits(
     for inst in insts {
         // One narrow decision covers both rejection points below: a proved
         // in-bounds read of a published immutable literal may be speculated.
-        let speculative_literal_load = literal_speculation.is_some_and(|site| site.admits(inst));
+        let speculative_literal_load = speculation.literal.is_some_and(|site| site.admits(inst));
         if !speculative_literal_load
             && (mem_access_insts.contains(&inst.id)
                 || (inst.provenance.has_any_obligations()
-                    && !is_unconditionally_total_imm_shift(&inst.kind)))
+                    && !is_unconditionally_total_imm_shift(&inst.kind)
+                    && !is_ordered_difference_exact_subtract(
+                        inst,
+                        speculation.ordered_difference_pair,
+                    )))
         {
             return false;
         }
@@ -578,7 +653,7 @@ pub(super) fn arm_instructions_are_safe(
     clobberable_flag_units: Option<&[register_model::RegisterUnitId]>,
     max_insts: usize,
     max_non_copy: usize,
-    literal_speculation: Option<&LiteralSpeculationSite<'_, '_>>,
+    speculation: ArmSpeculationContext<'_, '_>,
 ) -> bool {
     let mut local_flags_defined = false;
     arm_instructions_are_safe_with_limits(
@@ -590,7 +665,7 @@ pub(super) fn arm_instructions_are_safe(
         max_insts,
         max_non_copy,
         &mut local_flags_defined,
-        literal_speculation,
+        speculation,
     )
 }
 

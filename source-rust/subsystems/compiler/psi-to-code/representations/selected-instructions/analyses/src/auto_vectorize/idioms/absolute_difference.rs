@@ -122,7 +122,17 @@ fn admitted_subtraction(instruction: &SelectedInstruction) -> bool {
 }
 
 fn plain_edge(edge: &SelectedSuccessor) -> bool {
-    edge.work.is_empty() && edge.structural_bindings.is_empty() && edge.structural_case.is_none()
+    let edge_work_claims_own_edge = edge.work.is_empty()
+        || edge.psi_edge.is_some_and(|psi_edge| {
+            edge.work.iter().all(|settlement| {
+                settlement.units != 0
+                    && settlement.site
+                        == operation_evidence::provenance::PsiProvenance::Edge(psi_edge)
+            })
+        });
+    edge_work_claims_own_edge
+        && edge.structural_bindings.is_empty()
+        && edge.structural_case.is_none()
 }
 
 struct Body<'a> {
@@ -351,23 +361,25 @@ pub(in crate::auto_vectorize) fn recognize(
         return None;
     }
     let mut preheader = None;
+    let mut preheader_edge = None;
     for block in &function.blocks {
         if blocks.contains(&block.id) {
             continue;
         }
         for edge in terminator_successors(&block.terminator) {
-            if edge.block == header.id
-                && (block.id == header.id
+            if edge.block == header.id {
+                if block.id == header.id
                     || preheader.replace(block).is_some()
-                    || !edge.bindings.is_empty()
                     || !edge.structural_bindings.is_empty()
                     || edge.structural_case.is_some()
                     || terminator_instruction(&block.terminator)
                         .vreg_defs()
                         .next()
-                        .is_some())
-            {
-                return None;
+                        .is_some()
+                {
+                    return None;
+                }
+                preheader_edge = Some(edge);
             }
         }
     }
@@ -472,6 +484,16 @@ pub(in crate::auto_vectorize) fn recognize(
         }
     }
     let (output, form) = result?;
+    if let Some(edge) = preheader_edge
+        && edge.bindings.iter().any(|binding| match binding.transport {
+            SelectedValueTransport::Unused => false,
+            SelectedValueTransport::Registers { parameter, .. } => {
+                parameter != index && Some(parameter) != carried
+            }
+        })
+    {
+        return None;
+    }
     let escapes = |id| id != index && Some(id) != carried && body.values.contains_key(&id);
     if let LoopLimit::Register(bound) = limit
         && body.values.contains_key(&bound)
@@ -613,5 +635,43 @@ mod operation_tests {
             None
         );
         assert_eq!(Operation::new(Difference::Wrapped, 1), None);
+    }
+
+    #[test]
+    fn plain_edge_admits_own_edge_work_and_refuses_unclaimed_work() {
+        let edge_id = semantic_vocabulary::EdgeId::new(7).unwrap();
+        let other_edge = semantic_vocabulary::EdgeId::new(8).unwrap();
+        let make_edge = |psi_edge, work| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge,
+            block: SelectedBlockId(1),
+            source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work,
+        };
+        assert!(plain_edge(&make_edge(Some(edge_id), Vec::new())));
+        assert!(plain_edge(&make_edge(
+            Some(edge_id),
+            vec![operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Edge(edge_id),
+                units: 1,
+            }]
+        )));
+        assert!(!plain_edge(&make_edge(
+            Some(edge_id),
+            vec![operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Edge(other_edge),
+                units: 1,
+            }]
+        )));
+        assert!(!plain_edge(&make_edge(
+            None,
+            vec![operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Edge(edge_id),
+                units: 1,
+            }]
+        )));
     }
 }

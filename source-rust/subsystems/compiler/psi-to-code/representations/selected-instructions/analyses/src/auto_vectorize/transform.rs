@@ -302,7 +302,13 @@ pub(super) fn transform_loop(
     let byte_sum = !memory.x86 && shift == 0 && matches!(lp.output, LoopOutput::Reduce(_));
     let batch = byte_sum
         && !matches!(lp.limit, LoopLimit::Constant(end) if end < absolute_difference::BYTE_BATCH + 16);
-    let scalar_header_id = SelectedBlockId(next_block_id(function)?);
+    let first_new_id = next_block_id(function)?;
+    let batch_header_id = batch.then_some(SelectedBlockId(first_new_id));
+    let scalar_header_id = SelectedBlockId(
+        first_new_id
+            .checked_add(u32::from(batch))
+            .ok_or(VectorizationError::MalformedLoop)?,
+    );
     let vec_guard_id = SelectedBlockId(
         scalar_header_id
             .0
@@ -414,6 +420,28 @@ pub(super) fn transform_loop(
         when_less: op_cont_edge(vec_guard_id),
     };
 
+    let (header_entry_instructions, header_entry_term, batch_header_block) =
+        if let Some(batch_header_id) = batch_header_id {
+            let entry_jump = SelectedTerminator::Jump {
+                instruction: build_inst(
+                    alloc_inst(next_inst_id),
+                    SelectedInstructionKind::Jump,
+                    constraints.jump,
+                    &[],
+                    catalog,
+                    op_prov.clone(),
+                )?,
+                successor: op_cont_edge(batch_header_id),
+            };
+            (
+                Vec::new(),
+                entry_jump,
+                Some((batch_header_id, header_instructions, new_header_term)),
+            )
+        } else {
+            (header_instructions, new_header_term, None)
+        };
+
     let header_mut = function
         .block_mut(lp.header_block)
         .ok_or(VectorizationError::MalformedLoop)?;
@@ -421,16 +449,24 @@ pub(super) fn transform_loop(
         && sum.reloads != 0
     {
         let scalar_test = header_mut.instructions.split_off(sum.reloads);
-        header_mut.instructions.extend(header_instructions);
+        header_mut.instructions.extend(header_entry_instructions);
         scalar_test
     } else {
-        std::mem::replace(&mut header_mut.instructions, header_instructions)
+        std::mem::replace(&mut header_mut.instructions, header_entry_instructions)
     };
-    let orig_header_term = std::mem::replace(&mut header_mut.terminator, new_header_term);
+    let orig_header_term = std::mem::replace(&mut header_mut.terminator, header_entry_term);
     let op_origin = SelectedBlockOrigin::Operation {
         source: lp.header_src_block,
         operation: lp.owner_op,
     };
+    if let Some((batch_header_id, batch_header_insts, batch_header_term)) = batch_header_block {
+        function.blocks.push(SelectedBlock {
+            id: batch_header_id,
+            origin: op_origin,
+            instructions: batch_header_insts,
+            terminator: batch_header_term,
+        });
+    }
     function.blocks.push(SelectedBlock {
         id: scalar_header_id,
         origin: op_origin,
@@ -1842,11 +1878,7 @@ pub(super) fn transform_loop(
                         catalog,
                         op_prov.clone(),
                     )?,
-                    successor: op_cont_edge(if batch {
-                        lp.header_block
-                    } else {
-                        scalar_header_id
-                    }),
+                    successor: op_cont_edge(batch_header_id.unwrap_or(scalar_header_id)),
                 },
             });
         }
