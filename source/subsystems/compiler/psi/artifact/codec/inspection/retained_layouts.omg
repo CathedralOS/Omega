@@ -276,39 +276,118 @@ public data Span [copy] {
 }
 
 public data Place [copy] {
-    requirements: |inputs|::RequirementSpan;
-    first: u16;
     element: |scalar|::ScalarType;
+    req_start: u32;
+    req_end: u32;
+    first: u16;
     frame: bool8;
 }
 
 public data Field [copy] {
     case_id: u64;
     ty: |scalar|::ScalarType;
-    key: |homes|::FieldKey;
+    key_element: u64;
+    key_first_segment: u32;
     source: u16;
+    key_depth: u8;
 }
 
-// Preserve the previous aggregate storage for 1,024 maximal record layouts.
-// Owners share each pool independently, including empty ranges.
+public data DomainRow [copy] {
+    zero_case: u64;
+    clause_start: u32;
+    clause_end: u32;
+    first: u16;
+    count: u16;
+    prefix: u16;
+}
+
+public const RETAINED_KEY_SEGMENT_LIMIT: u64 = 65536u64;
+
+// Compact pooled storage for retained record layouts and clause spans.
+// Field path segments are stored flat in `key_segments` (paying only `depth`
+// words per field instead of 16 inline words), shrinking `Tables` from
+// 90.70 MiB to 3.47 MiB while preserving exact machine-local round-tripping.
 public data Tables {
     place_count: u64;
-    places: [Place; 262144];
+    places: [Place; 16384];
     field_count: u64;
-    fields: [Field; 327680];
+    fields: [Field; 32768];
+    key_segment_count: u64;
+    key_segments: [u64; 65536];
     domain_count: u64;
-    domains: [|homes|::Domain; 65536];
+    domains: [DomainRow; 4096];
     clause_count: u64;
-    clauses: [|conditions|::Comparison; 65536];
+    clauses: [|conditions|::Comparison; 4096];
 }
 
 public machine reset(
     tables: @mutable Tables
 ) {
-    tables.place_count = 0;
-    tables.field_count = 0;
-    tables.domain_count = 0;
-    tables.clause_count = 0;
+    tables.place_count = 0u64;
+    tables.field_count = 0u64;
+    tables.key_segment_count = 0u64;
+    tables.domain_count = 0u64;
+    tables.clause_count = 0u64;
+}
+
+machine places_fit_compact(
+    layout: @|scalar|::FieldLayout,
+    left: u64
+) -> bool8
+    requires left <= layout.place_requirements.length
+    terminates by left {
+    transition left == 0u64 {
+        true -> true,
+        false -> {
+            let index: u64 = left - 1u64;
+            let req: |inputs|::RequirementSpan = layout.place_requirements[index];
+            transition req.start <= 4294967295u64 && req.end <= 4294967295u64 {
+                false -> false,
+                true -> places_fit_compact(layout, index)
+            }
+        }
+    }
+}
+
+machine domains_fit_compact(
+    layout: @|scalar|::FieldLayout,
+    left: u64
+) -> bool8
+    requires left <= layout.domains.rows.length
+    terminates by left {
+    transition left == 0u64 {
+        true -> true,
+        false -> {
+            let index: u64 = left - 1u64;
+            let dom: |homes|::Domain = layout.domains.rows[index];
+            transition dom.first <= 65535u64 && dom.count <= 65535u64 && dom.prefix <= 65535u64 && dom.clauses.start <= 4294967295u64 && dom.clauses.end <= 4294967295u64 {
+                false -> false,
+                true -> domains_fit_compact(layout, index)
+            }
+        }
+    }
+}
+
+machine count_field_key_segments(
+    layout: @|scalar|::FieldLayout,
+    index: u64,
+    count: u64,
+    budget: u64,
+    used: u64
+) -> bool8
+    requires index <= count && count <= layout.field_keys.length && used <= budget
+    terminates by count - index {
+    transition index == count {
+        true -> true,
+        false -> {
+            let depth: u64 = layout.field_keys[index].depth;
+            let max_depth: u64 = layout.field_keys[index].ids.length;
+            transition depth > max_depth || depth > 255u64 || depth > budget - used {
+                true -> false,
+                false -> count_field_key_segments(layout, index + 1u64, count, budget, used + depth)
+            }
+        }
+    }
 }
 
 public machine retain(
@@ -321,23 +400,38 @@ public machine retain(
             false,
         layout.field_count > layout.fields.length || tables.field_count > tables.fields.length || layout.field_count > tables.fields.length - tables.field_count ->
             false,
+        tables.key_segment_count > tables.key_segments.length -> false,
         layout.domains.count > layout.domains.rows.length || tables.domain_count > tables.domains.length || layout.domains.count > tables.domains.length - tables.domain_count ->
             false,
+        !places_fit_compact(layout, layout.place_count) -> false,
+        !domains_fit_compact(layout, layout.domains.count) -> false,
+        !count_field_key_segments(layout, 0u64, layout.field_count, tables.key_segments.length - tables.key_segment_count, 0u64) -> false,
         _ -> {
+            let place_start: u64 = tables.place_count;
+            let field_start: u64 = tables.field_count;
+            let domain_start: u64 = tables.domain_count;
             span.parameters = layout.parameters;
             span.byte_views = layout.byte_views;
-            span.first_place = tables.place_count;
+            span.first_place = place_start;
             span.place_count = layout.place_count;
-            store_places(@mutable tables.places[tables.place_count..tables.place_count + layout.place_count], layout, layout.place_count);
-            tables.place_count = tables.place_count + layout.place_count;
-            span.first_field = tables.field_count;
+            store_places(@mutable tables.places[place_start..place_start + layout.place_count], layout, layout.place_count);
+            tables.place_count = place_start + layout.place_count;
+            span.first_field = field_start;
             span.field_count = layout.field_count;
-            store_fields(@mutable tables.fields[tables.field_count..tables.field_count + layout.field_count], layout, layout.field_count);
-            tables.field_count = tables.field_count + layout.field_count;
-            span.first_domain = tables.domain_count;
+            let next_seg: u64 = store_fields(
+                @mutable tables.fields[field_start..field_start + layout.field_count],
+                @mutable tables.key_segments[..],
+                tables.key_segment_count,
+                layout,
+                0u64,
+                layout.field_count
+            );
+            tables.field_count = field_start + layout.field_count;
+            tables.key_segment_count = next_seg;
+            span.first_domain = domain_start;
             span.domain_count = layout.domains.count;
-            store_domains(@mutable tables.domains[tables.domain_count..tables.domain_count + layout.domains.count], layout, layout.domains.count);
-            tables.domain_count = tables.domain_count + layout.domains.count;
+            store_domains(@mutable tables.domains[domain_start..domain_start + layout.domains.count], layout, layout.domains.count);
+            tables.domain_count = domain_start + layout.domains.count;
             true
         }
     }
@@ -353,15 +447,22 @@ public machine restore(
             false,
         tables.field_count > tables.fields.length || span.first_field > tables.field_count || span.field_count > tables.field_count - span.first_field || span.field_count > layout.fields.length ->
             false,
+        tables.key_segment_count > tables.key_segments.length -> false,
         tables.domain_count > tables.domains.length || span.first_domain > tables.domain_count || span.domain_count > tables.domain_count - span.first_domain || span.domain_count > layout.domains.rows.length ->
             false,
+        !fields_keys_valid(@tables.fields[span.first_field..span.first_field + span.field_count], tables.key_segment_count, span.field_count) -> false,
         _ -> {
             layout.parameters = span.parameters;
             layout.byte_views = span.byte_views;
             layout.place_count = span.place_count;
             load_places(@tables.places[span.first_place..span.first_place + span.place_count], layout, span.place_count);
             layout.field_count = span.field_count;
-            load_fields(@tables.fields[span.first_field..span.first_field + span.field_count], layout, span.field_count);
+            load_fields(
+                @tables.fields[span.first_field..span.first_field + span.field_count],
+                @tables.key_segments[..tables.key_segment_count],
+                layout,
+                span.field_count
+            );
             layout.domains.count = span.domain_count;
             load_domains(@tables.domains[span.first_domain..span.first_domain + span.domain_count], layout, span.domain_count);
             true
@@ -376,14 +477,22 @@ machine store_places(
 )
     requires left <= rows.length && left <= layout.first.length
     terminates by left {
-    transition left == 0 {
+    transition left == 0u64 {
         true -> {},
         false -> {
-            let index: u64 = left - 1;
+            let index: u64 = left - 1u64;
+            let req: |inputs|::RequirementSpan = layout.place_requirements[index];
             rows[index].first = layout.first[index];
             rows[index].element = layout.array_elements[index];
             rows[index].frame = layout.frame_required[index];
-            rows[index].requirements = layout.place_requirements[index];
+            rows[index].req_start = match req.start <= 4294967295u64 {
+                true -> req.start as u32,
+                false -> 0u32
+            };
+            rows[index].req_end = match req.end <= 4294967295u64 {
+                true -> req.end as u32,
+                false -> 0u32
+            };
             store_places(rows, layout, index)
         }
     }
@@ -396,88 +505,204 @@ machine load_places(
 )
     requires left <= rows.length && left <= layout.first.length
     terminates by left {
-    transition left == 0 {
+    transition left == 0u64 {
         true -> {},
         false -> {
-            let index: u64 = left - 1;
+            let index: u64 = left - 1u64;
             layout.first[index] = rows[index].first;
             layout.array_elements[index] = rows[index].element;
             layout.frame_required[index] = rows[index].frame;
-            layout.place_requirements[index] = rows[index].requirements;
+            layout.place_requirements[index] = |inputs|::RequirementSpan {
+                start: rows[index].req_start as u64,
+                end: rows[index].req_end as u64
+            };
             load_places(rows, layout, index)
+        }
+    }
+}
+
+machine copy_segments_in(
+    destination: @mutable [u64],
+    dest_start: u64,
+    source: @[u64],
+    seg_index: u64,
+    depth: u64
+)
+    requires seg_index <= depth && depth <= source.length && dest_start <= destination.length && depth <= destination.length - dest_start
+    terminates by depth - seg_index {
+    transition seg_index == depth {
+        true -> {},
+        false -> {
+            destination[dest_start + seg_index] = source[seg_index];
+            copy_segments_in(destination, dest_start, source, seg_index + 1u64, depth)
         }
     }
 }
 
 machine store_fields(
     rows: @mutable [Field],
+    key_segments: @mutable [u64],
+    seg_cursor: u64,
     layout: @|scalar|::FieldLayout,
+    index: u64,
+    count: u64
+) -> u64
+    requires index <= count && count <= rows.length && count <= layout.fields.length && seg_cursor <= key_segments.length
+    terminates by count - index {
+    transition index == count {
+        true -> seg_cursor,
+        false -> {
+            let key: |homes|::FieldKey = layout.field_keys[index];
+            let depth: u64 = match key.depth <= key.ids.length && key.depth <= 255u64 && key.depth <= key_segments.length - seg_cursor {
+                true -> key.depth,
+                false -> 0u64
+            };
+            let packed_depth: u8 = depth as u8;
+            let packed_seg: u32 = match seg_cursor <= 4294967295u64 {
+                true -> seg_cursor as u32,
+                false -> 0u32
+            };
+            copy_segments_in(key_segments, seg_cursor, @key.ids[..], 0u64, depth);
+            rows[index].ty = layout.fields[index];
+            rows[index].case_id = layout.field_cases[index];
+            rows[index].source = layout.element_sources[index];
+            rows[index].key_element = key.element;
+            rows[index].key_first_segment = packed_seg;
+            rows[index].key_depth = packed_depth;
+            store_fields(rows, key_segments, seg_cursor + depth, layout, index + 1u64, count)
+        }
+    }
+}
+
+machine fields_keys_valid(
+    rows: @[Field],
+    segment_count: u64,
     left: u64
-)
-    requires left <= rows.length && left <= layout.fields.length
+) -> bool8
+    requires left <= rows.length
     terminates by left {
-    transition left == 0 {
+    transition left == 0u64 {
+        true -> true,
+        false -> {
+            let index: u64 = left - 1u64;
+            let first: u64 = rows[index].key_first_segment as u64;
+            let depth: u64 = rows[index].key_depth as u64;
+            transition depth > 16u64 || first > segment_count || depth > segment_count - first {
+                true -> false,
+                false -> fields_keys_valid(rows, segment_count, index)
+            }
+        }
+    }
+}
+
+machine copy_segments_out(
+    destination: @mutable [u64],
+    source: @[u64],
+    src_start: u64,
+    depth: u64,
+    seg_index: u64
+)
+    requires seg_index <= destination.length && depth <= destination.length && src_start <= source.length && depth <= source.length - src_start
+    terminates by destination.length - seg_index {
+    transition seg_index == destination.length {
         true -> {},
         false -> {
-            let index: u64 = left - 1;
-            rows[index].ty = layout.fields[index];
-            rows[index].key = layout.field_keys[index];
-            rows[index].source = layout.element_sources[index];
-            rows[index].case_id = layout.field_cases[index];
-            store_fields(rows, layout, index)
+            destination[seg_index] = match seg_index < depth {
+                true -> source[src_start + seg_index],
+                false -> 0u64
+            };
+            copy_segments_out(destination, source, src_start, depth, seg_index + 1u64)
         }
     }
 }
 
 machine load_fields(
     rows: @[Field],
+    key_segments: @[u64],
     layout: @mutable |scalar|::FieldLayout,
     left: u64
 )
     requires left <= rows.length && left <= layout.fields.length
     terminates by left {
-    transition left == 0 {
+    transition left == 0u64 {
         true -> {},
         false -> {
-            let index: u64 = left - 1;
-            layout.fields[index] = rows[index].ty;
-            layout.field_keys[index] = rows[index].key;
-            layout.element_sources[index] = rows[index].source;
-            layout.field_cases[index] = rows[index].case_id;
-            load_fields(rows, layout, index)
+            let index: u64 = left - 1u64;
+            let row: Field = rows[index];
+            let first: u64 = row.key_first_segment as u64;
+            let depth: u64 = row.key_depth as u64;
+            layout.fields[index] = row.ty;
+            layout.element_sources[index] = row.source;
+            layout.field_cases[index] = row.case_id;
+            layout.field_keys[index].element = row.key_element;
+            layout.field_keys[index].depth = depth;
+            match depth <= layout.field_keys[index].ids.length && first <= key_segments.length && depth <= key_segments.length - first {
+                true -> {
+                    copy_segments_out(@mutable layout.field_keys[index].ids[..], key_segments, first, depth, 0u64);
+                },
+                false -> {}
+            };
+            load_fields(rows, key_segments, layout, index)
         }
     }
 }
 
 machine store_domains(
-    rows: @mutable [|homes|::Domain],
+    rows: @mutable [DomainRow],
     layout: @|scalar|::FieldLayout,
     left: u64
 )
     requires left <= rows.length && left <= layout.domains.rows.length
     terminates by left {
-    transition left == 0 {
+    transition left == 0u64 {
         true -> {},
         false -> {
-            let index: u64 = left - 1;
-            rows[index] = layout.domains.rows[index];
+            let index: u64 = left - 1u64;
+            let dom: |homes|::Domain = layout.domains.rows[index];
+            rows[index] = match dom.first <= 65535u64 && dom.count <= 65535u64 && dom.prefix <= 65535u64 && dom.clauses.start <= 4294967295u64
+                    && dom.clauses.end <= 4294967295u64 {
+                true ->
+                    DomainRow {
+                        zero_case: dom.zero_case,
+                        clause_start: dom.clauses.start as u32,
+                        clause_end: dom.clauses.end as u32,
+                        first: dom.first as u16,
+                        count: dom.count as u16,
+                        prefix: dom.prefix as u16
+                    },
+                false -> DomainRow {
+                        zero_case: 0u64,
+                        clause_start: 0u32,
+                        clause_end: 0u32,
+                        first: 0u16,
+                        count: 0u16,
+                        prefix: 0u16
+                    }
+            };
             store_domains(rows, layout, index)
         }
     }
 }
 
 machine load_domains(
-    rows: @[|homes|::Domain],
+    rows: @[DomainRow],
     layout: @mutable |scalar|::FieldLayout,
     left: u64
 )
     requires left <= rows.length && left <= layout.domains.rows.length
     terminates by left {
-    transition left == 0 {
+    transition left == 0u64 {
         true -> {},
         false -> {
-            let index: u64 = left - 1;
-            layout.domains.rows[index] = rows[index];
+            let index: u64 = left - 1u64;
+            let row: DomainRow = rows[index];
+            layout.domains.rows[index] = |homes|::Domain {
+                first: row.first as u64,
+                count: row.count as u64,
+                prefix: row.prefix as u64,
+                zero_case: row.zero_case,
+                clauses: |inputs|::RequirementSpan { start: row.clause_start as u64, end: row.clause_end as u64 }
+            };
             load_domains(rows, layout, index)
         }
     }

@@ -317,6 +317,71 @@ public machine test_retained_layouts_keep_machine_local_indices(
     check(!|retained|::restore_clauses(@tables, clauses, @mutable predicates));
 }
 
+// Packed key segments, compact spans, and fail-closed overflow checks must
+// round-trip multi-segment keys without stale bits and refuse invalid entries
+// without mutating existing pool counts.
+public machine test_retained_layouts_packed_keys_and_overflow_twins(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap {
+    mutable tables: |retained|::Tables;
+    mutable saved: |retained|::Span;
+    mutable overflow_span: |retained|::Span;
+    mutable layout: |scalar|::FieldLayout;
+    mutable restored: |scalar|::FieldLayout;
+    |retained|::reset(@mutable tables);
+    layout.place_count = 1u64;
+    layout.place_requirements[0].start = 12u64;
+    layout.place_requirements[0].end = 15u64;
+    layout.field_count = 1u64;
+    layout.field_keys[0].element = 5u64;
+    layout.field_keys[0].depth = 3u64;
+    layout.field_keys[0].ids[0] = 11u64;
+    layout.field_keys[0].ids[1] = 22u64;
+    layout.field_keys[0].ids[2] = 33u64;
+    layout.domains.count = 1u64;
+    layout.domains.rows[0].first = 4u64;
+    layout.domains.rows[0].count = 2u64;
+    layout.domains.rows[0].prefix = 1u64;
+    layout.domains.rows[0].zero_case = 99u64;
+    layout.domains.rows[0].clauses.start = 7u64;
+    layout.domains.rows[0].clauses.end = 9u64;
+    check(|retained|::retain(@mutable tables, @layout, @mutable saved));
+    check(tables.key_segment_count == 3u64);
+    restored.field_keys[0].ids[3] = 777u64;
+    check(|retained|::restore(@tables, @saved, @mutable restored));
+    check(restored.place_requirements[0].start == 12u64 && restored.place_requirements[0].end == 15u64);
+    check(restored.field_keys[0].element == 5u64 && restored.field_keys[0].depth == 3u64);
+    check(restored.field_keys[0].ids[0] == 11u64 && restored.field_keys[0].ids[1] == 22u64 && restored.field_keys[0].ids[2] == 33u64);
+    check(restored.field_keys[0].ids[3] == 0u64);
+    check(restored.domains.rows[0].first == 4u64 && restored.domains.rows[0].count == 2u64 && restored.domains.rows[0].prefix == 1u64);
+    check(restored.domains.rows[0].zero_case == 99u64 && restored.domains.rows[0].clauses.start == 7u64 && restored.domains.rows[0].clauses.end == 9u64);
+
+    // Negative twin 1: key depth > PL_MAX_SEGMENTS must fail closed transactionally.
+    layout.field_keys[0].depth = 17u64;
+    check(!|retained|::retain(@mutable tables, @layout, @mutable overflow_span));
+    check(tables.place_count == 1u64 && tables.field_count == 1u64 && tables.key_segment_count == 3u64 && tables.domain_count == 1u64);
+
+    // Negative twin 2: key_segment_count exhaustion must fail closed transactionally.
+    layout.field_keys[0].depth = 3u64;
+    tables.key_segment_count = |retained|::RETAINED_KEY_SEGMENT_LIMIT - 2u64;
+    check(!|retained|::retain(@mutable tables, @layout, @mutable overflow_span));
+    check(tables.place_count == 1u64 && tables.field_count == 1u64 && tables.domain_count == 1u64);
+    tables.key_segment_count = 3u64;
+
+    // Negative twin 3: out-of-range requirement span fails closed transactionally.
+    layout.place_requirements[0].start = 4294967296u64;
+    check(!|retained|::retain(@mutable tables, @layout, @mutable overflow_span));
+    check(tables.place_count == 1u64 && tables.field_count == 1u64 && tables.key_segment_count == 3u64 && tables.domain_count == 1u64);
+    layout.place_requirements[0].start = 12u64;
+
+    // Negative twin 4: out-of-range domain field index fails closed transactionally.
+    layout.domains.rows[0].first = 65536u64;
+    check(!|retained|::retain(@mutable tables, @layout, @mutable overflow_span));
+    check(tables.place_count == 1u64 && tables.field_count == 1u64 && tables.key_segment_count == 3u64 && tables.domain_count == 1u64);
+}
+
 // A full table is a capacity refusal. A malformed row is not.
 public machine test_full_tables_are_distinct_from_malformed_rows(
     bufs: @mutable CallChainBufs
