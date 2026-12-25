@@ -606,3 +606,56 @@ fn compact_code_pools_into_unused_high_registers_and_respects_runtime_helper_ret
         ]
     );
 }
+
+#[test]
+fn compact_code_forwards_three_instruction_dead_scratch_alu_sequences() {
+    let machine_id = MachineId::new(5).expect("valid machine id");
+    let function = Label::Function(machine_id);
+    let code = vec![
+        Instruction::Label(function),
+        // 1. In-place left (`dst == left`): 3 -> 1 instruction.
+        Instruction::Mov(Fixed(3), Fixed(16)),
+        Instruction::Add(Fixed(3), Fixed(17)),
+        Instruction::Mov(Fixed(16), Fixed(3)),
+        // 2. Commutative in-place right (`dst == right` on ADD): 3 -> 1 instruction.
+        Instruction::Mov(Fixed(3), Fixed(17)),
+        Instruction::Add(Fixed(3), Fixed(16)),
+        Instruction::Mov(Fixed(16), Fixed(3)),
+        // 3. Three distinct registers (`SUB`): 3 -> 2 instructions.
+        Instruction::Mov(Fixed(3), Fixed(17)),
+        Instruction::Sub(Fixed(3), Fixed(18)),
+        Instruction::Mov(Fixed(16), Fixed(3)),
+        // 4. Non-commutative with `dst == right` (`SUB`): MUST NOT fold!
+        Instruction::Mov(Fixed(3), Fixed(17)),
+        Instruction::Sub(Fixed(3), Fixed(16)),
+        Instruction::Mov(Fixed(16), Fixed(3)),
+        // 5. `Imm(R3, K); Sub(R3, src); Mov(dst, R3)` (`dst != src`): 3 -> 2 instructions.
+        Instruction::Imm(Fixed(3), 1),
+        Instruction::Sub(Fixed(3), Fixed(17)),
+        Instruction::Mov(Fixed(16), Fixed(3)),
+        // 6. Self-add (`Mov(R3, R16); Add(R3, R3); Mov(R16, R3)`): 3 -> 1 instruction.
+        Instruction::Mov(Fixed(3), Fixed(16)),
+        Instruction::Add(Fixed(3), Fixed(3)),
+        Instruction::Mov(Fixed(16), Fixed(3)),
+        Instruction::Return,
+    ];
+
+    let (_startup, compacted) = Tape::compact_code(code);
+    assert_eq!(
+        compacted,
+        vec![
+            Instruction::Label(function),
+            Instruction::Add(Fixed(16), Fixed(17)),
+            Instruction::Add(Fixed(16), Fixed(17)),
+            Instruction::Mov(Fixed(16), Fixed(17)),
+            Instruction::Sub(Fixed(16), Fixed(18)),
+            Instruction::Mov(Fixed(3), Fixed(17)),
+            Instruction::Sub(Fixed(3), Fixed(16)),
+            Instruction::Mov(Fixed(16), Fixed(3)),
+            Instruction::Imm(Fixed(16), 1),
+            Instruction::Sub(Fixed(16), Fixed(17)),
+            Instruction::Add(Fixed(16), Fixed(16)),
+            Instruction::Return,
+        ]
+    );
+}
