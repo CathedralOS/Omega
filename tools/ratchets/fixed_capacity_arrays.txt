@@ -12,4 +12,3 @@
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/resolve_source_batch.omg
 17 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/type_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg
-1 source/subsystems/compiler/source-to-psi/representations/syntax-trees/storage/owner.omg

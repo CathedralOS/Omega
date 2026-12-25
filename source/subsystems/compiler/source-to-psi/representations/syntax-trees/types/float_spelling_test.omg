@@ -2,8 +2,9 @@
 
 use types/float_spelling.omg as fs;
 use storage/owner.omg as own;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data FloatSpellingTestBufs {
+public data FloatSpellingTestBufs [linear] {
     left_owner: |own|::SyntaxTextOwner;
     right_owner: |own|::SyntaxTextOwner;
     left_slab: [u8; 256];
@@ -14,15 +15,44 @@ public trait FloatSpellingTests {
     machine run(
         bufs: @mutable FloatSpellingTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data FloatSpellingTestFn = machine(bufs: @mutable FloatSpellingTestBufs) crashes? Trap;
+public data FloatSpellingTestFn = machine(bufs: @mutable FloatSpellingTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_float_spelling_bufs<const Test: FloatSpellingTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: FloatSpellingTestBufs;
-    Test(@mutable bufs);
+    match |own|::owner_create() {
+        |own|::SyntaxTextOwnerCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |own|::SyntaxTextOwnerCreateOutcome::Ok { owner as left_owner } ->
+            match |own|::owner_create() {
+                |own|::SyntaxTextOwnerCreateOutcome::Failed -> {
+                    |own|::owner_release(move left_owner);
+                    crash Trap;
+                },
+                |own|::SyntaxTextOwnerCreateOutcome::Ok { owner as right_owner } -> {
+                    mutable bufs: FloatSpellingTestBufs = FloatSpellingTestBufs {
+                        left_owner: move left_owner,
+                        right_owner: move right_owner,
+                        left_slab: zero_value::<[u8; 256]>(),
+                        right_slab: zero_value::<[u8; 256]>()
+                    };
+                    Test(@mutable bufs);
+                    let {
+                        left_owner as done_left,
+                        right_owner as done_right,
+                        left_slab as _,
+                        right_slab as _
+                    } = move bufs;
+                    |own|::owner_release(move done_right);
+                    |own|::owner_release(move done_left);
+                }
+            }
+    }
 }
 
 machine require_true(
@@ -47,6 +77,7 @@ public machine test_float_spelling_equivalence_negation_and_nan_payload(
     bufs: @mutable FloatSpellingTestBufs
 )
     satisfies FloatSpellingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Left slab: "1.25f32" at offset 0 (len 7).
     bufs.left_slab[0u64] = 49u8;

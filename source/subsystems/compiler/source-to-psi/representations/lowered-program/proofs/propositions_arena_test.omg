@@ -1,30 +1,99 @@
 // Unit & parity tests for `propositions_arena.omg`.
 
 use proofs/propositions_arena.omg as pa;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data PropositionsArenaTestBufs {
+public data PropositionsArenaTestBufs [linear] {
     rows: |pa|::ArenaRows;
     slices: |pa|::ArenaSlices;
     col: |pa|::ArenaSharedColumn;
     po_graph: |pa|::PostorderGraph;
     po_scratch: |pa|::PostorderScratch;
-    elem_a: [u32; 4];
-    elem_b: [u32; 4];
 }
 
 public trait PropositionsArenaTests {
     machine run(
         bufs: @mutable PropositionsArenaTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data PropositionsArenaTestFn = machine(bufs: @mutable PropositionsArenaTestBufs) crashes? Trap;
+public data PropositionsArenaTestFn = machine(bufs: @mutable PropositionsArenaTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_propositions_arena_bufs<const Test: PropositionsArenaTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: PropositionsArenaTestBufs;
-    Test(@mutable bufs);
+    match |pa|::pa_rows_create() {
+        |pa|::ArenaRowsCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pa|::ArenaRowsCreateOutcome::Ok { rows } ->
+            match |pa|::pa_slices_create() {
+                |pa|::ArenaSlicesCreateOutcome::Failed -> {
+                    |pa|::pa_rows_release(move rows);
+                    crash Trap;
+                },
+                |pa|::ArenaSlicesCreateOutcome::Ok { slices } ->
+                    match |pa|::pa_col_create() {
+                        |pa|::ArenaSharedColumnCreateOutcome::Failed -> {
+                            |pa|::pa_slices_release(move slices);
+                            |pa|::pa_rows_release(move rows);
+                            crash Trap;
+                        },
+                        |pa|::ArenaSharedColumnCreateOutcome::Ok { column as col } -> run_with_graph_and_scratch::<Test>(move rows, move slices, move col)
+                    }
+            }
+    }
+
+    machine run_with_graph_and_scratch<const Body: PropositionsArenaTestFn>(
+        rows: |pa|::ArenaRows,
+        slices: |pa|::ArenaSlices,
+        col: |pa|::ArenaSharedColumn
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        match |pa|::pa_postorder_graph_create() {
+            |pa|::PostorderGraphCreateOutcome::Failed -> {
+                |pa|::pa_col_release(move col);
+                |pa|::pa_slices_release(move slices);
+                |pa|::pa_rows_release(move rows);
+                crash Trap;
+            },
+            |pa|::PostorderGraphCreateOutcome::Ok { graph as po_graph } ->
+                match |pa|::pa_postorder_scratch_create() {
+                    |pa|::PostorderScratchCreateOutcome::Failed -> {
+                        |pa|::pa_postorder_graph_release(move po_graph);
+                        |pa|::pa_col_release(move col);
+                        |pa|::pa_slices_release(move slices);
+                        |pa|::pa_rows_release(move rows);
+                        crash Trap;
+                    },
+                    |pa|::PostorderScratchCreateOutcome::Ok { scratch as po_scratch } -> {
+                        mutable bufs: PropositionsArenaTestBufs = PropositionsArenaTestBufs {
+                            rows: move rows,
+                            slices: move slices,
+                            col: move col,
+                            po_graph: move po_graph,
+                            po_scratch: move po_scratch
+                        };
+                        Body(@mutable bufs);
+                        let {
+                            rows as done_rows,
+                            slices as done_slices,
+                            col as done_col,
+                            po_graph as done_graph,
+                            po_scratch as done_scratch
+                        } = move bufs;
+                        |pa|::pa_postorder_scratch_release(move done_scratch);
+                        |pa|::pa_postorder_graph_release(move done_graph);
+                        |pa|::pa_col_release(move done_col);
+                        |pa|::pa_slices_release(move done_slices);
+                        |pa|::pa_rows_release(move done_rows);
+                    }
+                }
+        }
+    }
 }
 
 machine assert_ok(
@@ -44,6 +113,7 @@ public machine test_rows_collisions_body_phase_sharing_and_columns(
     bufs: @mutable PropositionsArenaTestBufs
 )
     satisfies PropositionsArenaTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |pa|::pa_rows_reset(@mutable bufs.rows);
 
@@ -89,47 +159,171 @@ public machine test_slices_interning_and_iterative_postorder(
     bufs: @mutable PropositionsArenaTestBufs
 )
     satisfies PropositionsArenaTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |pa|::pa_slices_reset(@mutable bufs.slices);
 
-    bufs.elem_a[0u64] = 7u32;
-    bufs.elem_a[1u64] = 8u32;
-    bufs.elem_b[0u64] = 9u32;
-    bufs.elem_b[1u64] = 10u32;
-    bufs.elem_b[2u64] = 11u32;
+    let elem_a: [u32; 2] = [7u32, 8u32];
+    let elem_b: [u32; 3] = [9u32, 10u32, 11u32];
 
     // Empty slice fast path.
-    let sp_empty: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_a[0u64..0u64]);
+    let sp_empty: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @elem_a[0u64..0u64]);
     assert_ok(sp_empty.start == 0u32 && sp_empty.len == 0u32);
 
-    let sp_a1: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_a[0u64..2u64]);
-    let sp_a2: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_a[0u64..2u64]);
+    let sp_a1: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @elem_a[0u64..2u64]);
+    let sp_a2: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @elem_a[0u64..2u64]);
     assert_ok(sp_a1.start == 0u32 && sp_a1.len == 2u32 && sp_a2.start == 0u32 && sp_a2.len == 2u32);
 
     assert_ok(|pa|::pa_slices_share_body(@mutable bufs.slices));
     // Re-interning body slice returns original body span; new slice appends at offset 2.
-    let sp_a3: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_a[0u64..2u64]);
-    let sp_b1: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_b[0u64..3u64]);
-    let sp_b2: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @bufs.elem_b[0u64..3u64]);
+    let sp_a3: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @elem_a[0u64..2u64]);
+    let sp_b1: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @elem_b[0u64..3u64]);
+    let sp_b2: |pa|::ArenaSpan = |pa|::pa_slices_intern(@mutable bufs.slices, @elem_b[0u64..3u64]);
     assert_ok(sp_a3.start == 0u32 && sp_a3.len == 2u32);
     assert_ok(sp_b1.start == 2u32 && sp_b1.len == 3u32 && sp_b2.start == 2u32 && sp_b2.len == 3u32);
 
     // Iterative postorder tree: root(0, weight=10) -> [1(weight=20) -> [3(weight=3), 4(weight=4)], 2(weight=5)].
     // Total postorder sum = 10 + (20 + 3 + 4) + 5 = 42.
-    bufs.po_graph.children[0u64] = 1u32;
-    bufs.po_graph.children[1u64] = 2u32;
-    bufs.po_graph.children[2u64] = 3u32;
-    bufs.po_graph.children[3u64] = 4u32;
-    bufs.po_graph.children_len = 4u64;
-    bufs.po_graph.nodes[0u64] = |pa|::PostorderNode { weight: 10u64, children_start: 0u32, children_len: 2u32 };
-    bufs.po_graph.nodes[1u64] = |pa|::PostorderNode { weight: 20u64, children_start: 2u32, children_len: 2u32 };
-    bufs.po_graph.nodes[2u64] = |pa|::PostorderNode { weight: 5u64, children_start: 0u32, children_len: 0u32 };
-    bufs.po_graph.nodes[3u64] = |pa|::PostorderNode { weight: 3u64, children_start: 0u32, children_len: 0u32 };
-    bufs.po_graph.nodes[4u64] = |pa|::PostorderNode { weight: 4u64, children_start: 0u32, children_len: 0u32 };
-    bufs.po_graph.nodes_len = 5u64;
+    |pa|::pa_postorder_graph_reset(@mutable bufs.po_graph);
+    assert_ok(|pa|::pa_postorder_graph_push_child(@mutable bufs.po_graph, 1u32));
+    assert_ok(|pa|::pa_postorder_graph_push_child(@mutable bufs.po_graph, 2u32));
+    assert_ok(|pa|::pa_postorder_graph_push_child(@mutable bufs.po_graph, 3u32));
+    assert_ok(|pa|::pa_postorder_graph_push_child(@mutable bufs.po_graph, 4u32));
+    assert_ok(|pa|::pa_postorder_graph_push_node(@mutable bufs.po_graph, |pa|::PostorderNode { weight: 10u64, children_start: 0u32, children_len: 2u32 }));
+    assert_ok(|pa|::pa_postorder_graph_push_node(@mutable bufs.po_graph, |pa|::PostorderNode { weight: 20u64, children_start: 2u32, children_len: 2u32 }));
+    assert_ok(|pa|::pa_postorder_graph_push_node(@mutable bufs.po_graph, |pa|::PostorderNode { weight: 5u64, children_start: 0u32, children_len: 0u32 }));
+    assert_ok(|pa|::pa_postorder_graph_push_node(@mutable bufs.po_graph, |pa|::PostorderNode { weight: 3u64, children_start: 0u32, children_len: 0u32 }));
+    assert_ok(|pa|::pa_postorder_graph_push_node(@mutable bufs.po_graph, |pa|::PostorderNode { weight: 4u64, children_start: 0u32, children_len: 0u32 }));
 
     assert_ok(|pa|::pa_postorder_sum(@bufs.po_graph, @mutable bufs.po_scratch, 0u32) == 42u64);
     assert_ok(|pa|::pa_postorder_sum(@bufs.po_graph, @mutable bufs.po_scratch, 2u32) == 5u64);
     // Negative twin: out-of-range root fails closed with 0.
     assert_ok(|pa|::pa_postorder_sum(@bufs.po_graph, @mutable bufs.po_scratch, 99u32) == 0u64);
+}
+
+public machine test_dynamic_growth_beyond_legacy_64_row_and_128_elem_caps(
+    bufs: @mutable PropositionsArenaTestBufs
+)
+    satisfies PropositionsArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    |pa|::pa_rows_reset(@mutable bufs.rows);
+    |pa|::pa_slices_reset(@mutable bufs.slices);
+    |pa|::pa_col_reset(@mutable bufs.col);
+    |pa|::pa_postorder_graph_reset(@mutable bufs.po_graph);
+
+    // Intern 160 distinct rows (> legacy 64-row cap, triggering bucket rehash) and verify dedup.
+    fill_rows(@mutable bufs.rows, 0u64, 160u64);
+    assert_ok(|pa|::pa_rows_intern(@mutable bufs.rows, 1000u64) == 0u32);
+    assert_ok(|pa|::pa_rows_intern(@mutable bufs.rows, 1159u64) == 159u32);
+    let last_row: |pa|::ArenaRowLookup = |pa|::pa_rows_get(@bufs.rows, 159u32);
+    assert_ok(last_row.found && last_row.value == 1159u64);
+
+    // Push 100 distinct 2-element slices = 200 elements (> legacy 64-span / 128-elem caps).
+    fill_slices(@mutable bufs.slices, 0u64, 100u64);
+    assert_ok(bufs.slices.phase.spans_len == 100u64 && bufs.slices.phase.elements_len == 200u64);
+
+    // Push 100 column values (> legacy 64-row cap).
+    fill_col(@mutable bufs.col, 0u64, 100u64);
+    let last_col: |pa|::ArenaColLookup = |pa|::pa_col_get(@bufs.col, 99u32);
+    assert_ok(last_col.found && last_col.value == 199u32);
+
+    // Postorder chain of 90 nodes (> legacy 64-node cap): weights 1..90, sum = 90*91/2 = 4095.
+    build_chain(@mutable bufs.po_graph, 0u64, 90u64);
+    assert_ok(|pa|::pa_postorder_sum(@bufs.po_graph, @mutable bufs.po_scratch, 0u32) == 4095u64);
+
+    machine fill_rows(
+        rows: @mutable |pa|::ArenaRows,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 1000u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                let id: u32 = |pa|::pa_rows_intern(rows, 1000u64 + index);
+                assert_ok(id == index as u32);
+                fill_rows(rows, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_slices(
+        slices: @mutable |pa|::ArenaSlices,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 1000u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                let pair: [u32; 2] = [(index * 2u64) as u32, (index * 2u64 + 1u64) as u32];
+                let sp: |pa|::ArenaSpan = |pa|::pa_slices_intern(slices, @pair[..]);
+                assert_ok(sp.len == 2u32 && (sp.start as u64) == index * 2u64);
+                fill_slices(slices, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_col(
+        col: @mutable |pa|::ArenaSharedColumn,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 1000u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                assert_ok(|pa|::pa_col_push(col, (100u64 + index) as u32));
+                fill_col(col, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine build_chain(
+        graph: @mutable |pa|::PostorderGraph,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 1000u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                let has_child: bool8 = index + 1u64 < limit;
+                let child_start: u32 = match has_child {
+                    true -> index as u32,
+                    false -> 0u32
+                };
+                let child_len: u32 = match has_child {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                match has_child {
+                    true -> assert_ok(|pa|::pa_postorder_graph_push_child(graph, (index + 1u64) as u32)),
+                    false -> {}
+                };
+                assert_ok(|pa|::pa_postorder_graph_push_node(
+                    graph,
+                    |pa|::PostorderNode {
+                        weight: index + 1u64,
+                        children_start: child_start,
+                        children_len: child_len
+                    }
+                ));
+                build_chain(graph, index + 1u64, limit)
+            }
+        }
+    }
 }

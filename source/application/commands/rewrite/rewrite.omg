@@ -45,6 +45,7 @@ use project_build/inputs/slab_views.omg;
 const ARTIFACT_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const ORIGINAL_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const UPDATED_BUF_INITIAL_BYTES: u64 = 4194304u64;
+const REWRITE_EDITS_INITIAL_CAPACITY: u64 = 256u64;
 
 data RewriteWorkspace {
     children: |bundled|::Workspace;
@@ -55,7 +56,6 @@ data RewriteWorkspace {
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     analysis: |analysis|::Workspace;
-    edits: [|rw_plan|::PlannedEditRow; 64];
 }
 
 machine allocate_bytes_buffer(
@@ -161,7 +161,7 @@ machine plan_rewrite(
     request: |args|::RewriteRequest,
     checked: @|frontend|::Stage06Workspace,
     scratch: @mutable |analysis|::Workspace,
-    edits: @mutable [|rw_plan|::PlannedEditRow],
+    edits_buf: @mutable |db|::DynamicBuffer<|rw_plan|::PlannedEditRow>,
     updated: @mutable [u8]
 ) -> RewritePlan
     reaches |process|::StandardError + |vmem|::OsPageMemory {
@@ -171,14 +171,50 @@ machine plan_rewrite(
             |err|::ErrorConsole::write_line(": rewrite rejected target path");
             RewritePlan::Finished { exit_code: |cmd_policies|::REWRITE_FAILURE_EXIT }
         },
-        true -> {
-            let outcome: |analysis|::Outcome = |analysis|::plan(source, request.rule_mask, checked, scratch, edits, updated);
-            match outcome {
-                |analysis|::Outcome::Unchanged -> RewritePlan::Finished {
-                        exit_code: |cmd_policies|::rewrite_outcome_exit(request.check, 0)
-                    },
-                |analysis|::Outcome::Refused { reason } -> RewritePlan::Finished { exit_code: report_analysis_failure(display_path, reason) },
-                |analysis|::Outcome::Changed { edit_count, written_length } -> RewritePlan::Changed { edit_count: edit_count, written_length: written_length }
+        true -> plan_growing(display_path, source, request, checked, scratch, edits_buf, updated, 8u64)
+    }
+
+    machine plan_growing(
+        display_path: @[u8],
+        source: @[u8],
+        request: |args|::RewriteRequest,
+        checked: @|frontend|::Stage06Workspace,
+        scratch: @mutable |analysis|::Workspace,
+        edits_buf: @mutable |db|::DynamicBuffer<|rw_plan|::PlannedEditRow>,
+        updated: @mutable [u8],
+        attempts: u64
+    ) -> RewritePlan
+        reaches |process|::StandardError + |vmem|::OsPageMemory
+        terminates by attempts {
+        transition attempts == 0u64 {
+            true -> RewritePlan::Finished {
+                    exit_code: report_analysis_failure(display_path, |analysis|::Refusal::Planning)
+                },
+            false -> {
+                let edits_slice: @mutable [|rw_plan|::PlannedEditRow] = |db|::as_mut_slice::<|rw_plan|::PlannedEditRow>(edits_buf);
+                let outcome: |analysis|::Outcome = |analysis|::plan(source, request.rule_mask, checked, scratch, edits_slice, updated);
+                match outcome {
+                    |analysis|::Outcome::Unchanged -> RewritePlan::Finished {
+                            exit_code: |cmd_policies|::rewrite_outcome_exit(request.check, 0)
+                        },
+                    |analysis|::Outcome::Changed { edit_count, written_length } ->
+                        RewritePlan::Changed { edit_count: edit_count, written_length: written_length },
+                    |analysis|::Outcome::Refused { reason } ->
+                        match reason in |analysis|::Refusal::Planning {
+                            true -> {
+                                let current_len: u64 = edits_buf.length;
+                                let next_len: u64 = match current_len >= REWRITE_EDITS_INITIAL_CAPACITY && current_len <= 1048576u64 {
+                                    true -> current_len + current_len,
+                                    false -> REWRITE_EDITS_INITIAL_CAPACITY
+                                };
+                                match next_len > current_len && |db|::resize_zeroed_in_place::<|rw_plan|::PlannedEditRow>(edits_buf, next_len) {
+                                    true -> plan_growing(display_path, source, request, checked, scratch, edits_buf, updated, attempts - 1u64),
+                                    false -> RewritePlan::Finished { exit_code: report_analysis_failure(display_path, reason) }
+                                }
+                            },
+                            false -> RewritePlan::Finished { exit_code: report_analysis_failure(display_path, reason) }
+                        }
+                }
             }
         }
     }
@@ -234,12 +270,53 @@ machine rewrite_standalone(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let plan: RewritePlan = plan_rewrite(display_path, source, request, frontend_workspace, @mutable ws.analysis, @mutable ws.edits[..], updated_bytes);
+    transition |db|::allocate_zeroed::<|rw_plan|::PlannedEditRow>(REWRITE_EDITS_INITIAL_CAPACITY) {
+        |db|::CreateOutcome::Failed -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+        |db|::CreateOutcome::Ok { buffer as edits_raw } -> {
+            mutable edits_buf: |db|::DynamicBuffer<|rw_plan|::PlannedEditRow> = move edits_raw;
+            let code: i32 = blocks? rewrite_standalone_with_edits(
+                inventory,
+                display_path,
+                logical_path,
+                prefix,
+                source,
+                request,
+                ws,
+                @mutable edits_buf,
+                updated_bytes,
+                frontend_workspace
+            );
+            |db|::release::<|rw_plan|::PlannedEditRow>(move edits_buf);
+            code
+        }
+    }
+}
+
+machine rewrite_standalone_with_edits(
+    inventory: @|capture|::Inventory,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    source: @[u8],
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace,
+    edits_buf: @mutable |db|::DynamicBuffer<|rw_plan|::PlannedEditRow>,
+    updated_bytes: @mutable [u8],
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let plan: RewritePlan = plan_rewrite(display_path, source, request, frontend_workspace, @mutable ws.analysis, edits_buf, updated_bytes);
     transition plan {
         RewritePlan::Finished { exit_code } -> exit_code,
         RewritePlan::Changed { edit_count, written_length } -> {
+            let edits_view: @[|rw_plan|::PlannedEditRow] = |db|::as_slice::<|rw_plan|::PlannedEditRow>(@($edits_buf));
             transition {
-                edit_count > ws.edits.length || written_length > updated_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                edit_count > edits_view.length || written_length > updated_bytes.length ->
+                    report_analysis_failure(display_path, |analysis|::Refusal::Application),
                 _ -> {
                     let replacement: @[u8] = @updated_bytes[..written_length];
                     // check_product consumes parsed syntax. Never re-use the original page.
@@ -265,7 +342,7 @@ machine rewrite_standalone(
                                     report_check_refusal(recheck, display_path, frontend_workspace, request.verbose);
                                     recheck_failed()
                                 },
-                                false -> blocks? finish(display_path, prefix.length, prefix.length, source, request, @ws.edits[..edit_count], replacement)
+                                false -> blocks? finish(display_path, prefix.length, prefix.length, source, request, @edits_view[..edit_count], replacement)
                             }
                         }
                     }
@@ -802,6 +879,7 @@ machine stage_product(
     ws: @mutable RewriteWorkspace,
     bound_pool: @mutable [u8],
     bound_checked: @mutable |frontend|::Stage06Workspace,
+    edits_buf: @mutable |db|::DynamicBuffer<|rw_plan|::PlannedEditRow>,
     original_bytes: @mutable [u8],
     updated_bytes: @mutable [u8],
     path: @mutable [u8]
@@ -836,7 +914,7 @@ machine stage_product(
                                 request,
                                 bound_checked,
                                 @mutable ws.analysis,
-                                @mutable ws.edits[..],
+                                edits_buf,
                                 updated_bytes
                             );
                             transition plan {
@@ -1059,55 +1137,65 @@ machine rewrite_with_build_buffers(
         ) {
         true -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         false -> {
-            let primary: u64 = ws.bound.primary;
-            mutable path: [u8; 12288];
-            let staged: StagedProduct = stage_product(
-                display_path,
-                prefix,
-                request,
-                ws,
-                |page_slabs|::borrow_bytes(@mutable slabs.root.bound_pool),
-                @mutable slabs.bound_checked,
-                original_bytes,
-                updated_bytes,
-                @mutable path[..]
-            );
-            transition staged {
-                StagedProduct::Finished { exit_code } -> exit_code,
-                StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
-                    let ready: bool8 = blocks? prepare_product(
-                        command,
+            transition |db|::allocate_zeroed::<|rw_plan|::PlannedEditRow>(REWRITE_EDITS_INITIAL_CAPACITY) {
+                |db|::CreateOutcome::Failed -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                |db|::CreateOutcome::Ok { buffer as edits_raw } -> {
+                    mutable edits_buf: |db|::DynamicBuffer<|rw_plan|::PlannedEditRow> = move edits_raw;
+                    let primary: u64 = ws.bound.primary;
+                    mutable path: [u8; 12288];
+                    let staged: StagedProduct = stage_product(
                         display_path,
-                        logical_path,
                         prefix,
-                        root,
-                        build_res,
-                        plan_request,
-                        inventory,
-                        target,
+                        request,
                         ws,
-                        library_bytes,
-                        frontend_workspace,
-                        slabs,
-                        build_buffers
+                        |page_slabs|::borrow_bytes(@mutable slabs.root.bound_pool),
+                        @mutable slabs.bound_checked,
+                        @mutable edits_buf,
+                        original_bytes,
+                        updated_bytes,
+                        @mutable path[..]
                     );
-                    transition {
-                        !ready || ws.bound.primary != primary -> recheck_failed(),
-                        end > path.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                        original_length > original_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                        written_length > updated_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                        edit_count > ws.edits.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                        _ ->
-                            blocks? finish(
-                                @path[..end],
-                                prefix.length,
-                                name_start,
-                                @original_bytes[..original_length],
-                                request,
-                                @ws.edits[..edit_count],
-                                @updated_bytes[..written_length]
-                            )
-                    }
+                    let exit_code: i32 = match staged {
+                        StagedProduct::Finished { exit_code as code } -> code,
+                        StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
+                            let ready: bool8 = blocks? prepare_product(
+                                command,
+                                display_path,
+                                logical_path,
+                                prefix,
+                                root,
+                                build_res,
+                                plan_request,
+                                inventory,
+                                target,
+                                ws,
+                                library_bytes,
+                                frontend_workspace,
+                                slabs,
+                                build_buffers
+                            );
+                            let edits_view: @[|rw_plan|::PlannedEditRow] = |db|::as_slice::<|rw_plan|::PlannedEditRow>(@edits_buf);
+                            match {
+                                !ready || ws.bound.primary != primary -> recheck_failed(),
+                                end > path.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                original_length > original_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                written_length > updated_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                edit_count > edits_view.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                _ ->
+                                    blocks? finish(
+                                        @path[..end],
+                                        prefix.length,
+                                        name_start,
+                                        @original_bytes[..original_length],
+                                        request,
+                                        @edits_view[..edit_count],
+                                        @updated_bytes[..written_length]
+                                    )
+                            }
+                        }
+                    };
+                    |db|::release::<|rw_plan|::PlannedEditRow>(move edits_buf);
+                    exit_code
                 }
             }
         }

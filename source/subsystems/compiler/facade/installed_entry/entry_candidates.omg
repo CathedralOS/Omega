@@ -3,6 +3,7 @@
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_sources.omg as provenance;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_policy.omg as policy_text;
 use entry_identity.omg as identity;
+use entry_surface.omg as surface_codec;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_storage.omg as storage_parent;
 use {backend_target}/target_profile.omg as targets;
@@ -151,33 +152,54 @@ public machine installed_projection_create(
                                     |frontend|::workspace_release(move candidates);
                                     InstalledProjectionCreateOutcome::Failed
                                 },
-                                |syntax|::ParsedTextCreateOutcome::Ok { parsed as calling_page } -> {
-                                    transition |plans|::shapes_create() {
-                                        |plans|::ShapesCreateOutcome::Failed -> {
-                                            |syntax|::parsed_text_release(move calling_page);
-                                            |storage_parent|::page_release(move storage);
-                                            |projection|::local_surface_release(move surface);
-                                            |frontend|::workspace_release(move candidates);
-                                            InstalledProjectionCreateOutcome::Failed
-                                        },
-                                        |plans|::ShapesCreateOutcome::Ok { shapes as helpers } ->
-                                            InstalledProjectionCreateOutcome::Ok {
-                                                projection: InstalledProjection {
-                                                    candidates: move candidates,
-                                                    surface: move surface,
-                                                    helpers: move helpers,
-                                                    storage: move storage,
-                                                    calling_page: move calling_page,
-                                                    names: zero_value::<|identity|::Names>(),
-                                                    initialized: false
-                                                }
-                                            }
-                                    }
-                                }
+                                |syntax|::ParsedTextCreateOutcome::Ok { parsed as calling_page } ->
+                                    installed_projection_create_tail(move candidates, move surface, move storage, move calling_page)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine installed_projection_create_tail(
+    candidates: |frontend|::Workspace,
+    surface: |projection|::LocalSurface,
+    storage: |storage_parent|::Page,
+    calling_page: |syntax|::ParsedText
+) -> InstalledProjectionCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |plans|::shapes_create() {
+        |plans|::ShapesCreateOutcome::Failed -> {
+            |syntax|::parsed_text_release(move calling_page);
+            |storage_parent|::page_release(move storage);
+            |projection|::local_surface_release(move surface);
+            |frontend|::workspace_release(move candidates);
+            InstalledProjectionCreateOutcome::Failed
+        },
+        |plans|::ShapesCreateOutcome::Ok { shapes as helpers } -> {
+            transition |identity|::names_create() {
+                |identity|::NamesCreateOutcome::Failed -> {
+                    |plans|::shapes_release(move helpers);
+                    |syntax|::parsed_text_release(move calling_page);
+                    |storage_parent|::page_release(move storage);
+                    |projection|::local_surface_release(move surface);
+                    |frontend|::workspace_release(move candidates);
+                    InstalledProjectionCreateOutcome::Failed
+                },
+                |identity|::NamesCreateOutcome::Ok { names } ->
+                    InstalledProjectionCreateOutcome::Ok {
+                        projection: InstalledProjection {
+                            candidates: move candidates,
+                            surface: move surface,
+                            helpers: move helpers,
+                            storage: move storage,
+                            calling_page: move calling_page,
+                            names: move names,
+                            initialized: false
+                        }
+                    }
             }
         }
     }
@@ -193,9 +215,10 @@ public machine installed_projection_release(
         helpers,
         storage,
         calling_page,
-        names as _,
+        names,
         initialized as _
     } = move projection;
+    |identity|::names_release(move names);
     |plans|::shapes_release(move helpers);
     |syntax|::parsed_text_release(move calling_page);
     |storage_parent|::page_release(move storage);
@@ -273,6 +296,7 @@ machine append_projection(
     crashes? Trap {
     let declaration: u64 = names.declaration.length;
     let application: u64 = names.application.length;
+    let surface_bytes: @[u8] = |surface_codec|::surface_slice(@names.service);
     let surface: u64 = names.service.length;
     let machine_name: u64 = names.policy_machine.length;
     let entry_name: u64 = names.policy_entry.length;
@@ -281,7 +305,7 @@ machine append_projection(
             match {
                 generation == 0 || names.generation != generation || names.source_id != source_id as u64 -> false,
                 slot.owner != |targets|::PROFILE_UEFI_X64 && !check_policy_paged(policy, names, selected_surface) -> false,
-                declaration > names.declaration.bytes.length || application > names.application.bytes.length || surface > names.service.bytes.length -> false,
+                declaration > names.declaration.bytes.length || application > names.application.bytes.length || surface > surface_bytes.length -> false,
                 machine_name > names.policy_machine.bytes.length || entry_name > names.policy_entry.bytes.length -> false,
                 _ ->
                     |publisher|::append_toolchain_entry(
@@ -290,7 +314,7 @@ machine append_projection(
                         physical_source_digest,
                         @names.declaration.bytes[..declaration],
                         @names.application.bytes[..application],
-                        @names.service.bytes[..surface],
+                        @surface_bytes[..surface],
                         @names.policy_machine.bytes[..machine_name],
                         @names.policy_entry.bytes[..entry_name],
                         |policy_text|::text(@names.calling.proof_declaration),

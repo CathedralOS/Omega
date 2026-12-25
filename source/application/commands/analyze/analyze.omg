@@ -619,6 +619,7 @@ machine alloc_pool_2(
 
 data AnalyzePool3 [linear] {
     visited_scratch: |db|::DynamicBuffer<bool8>;
+    external_roots: |db|::DynamicBuffer<u64>;
     entry_bodies: |db|::DynamicBuffer<|sa|::EntryJumpBody>;
     machine_names: |db|::DynamicBuffer<|model|::TextSlice>;
 }
@@ -631,9 +632,10 @@ machine release_pool_3(
     pool: AnalyzePool3
 )
     reaches |vmem|::OsPageMemory {
-    let { visited_scratch, entry_bodies, machine_names } = move pool;
+    let { visited_scratch, external_roots, entry_bodies, machine_names } = move pool;
     |db|::release::<|model|::TextSlice>(move machine_names);
     |db|::release::<|sa|::EntryJumpBody>(move entry_bodies);
+    |db|::release::<u64>(move external_roots);
     |db|::release::<bool8>(move visited_scratch);
 }
 
@@ -643,26 +645,37 @@ machine alloc_pool_3(
     transition allocate_zeroed_buffer::<bool8>(MAX_TYPES) {
         |db|::CreateOutcome::Failed -> AnalyzePool3Outcome::Failed,
         |db|::CreateOutcome::Ok { buffer as f0 } -> {
-            transition allocate_zeroed_buffer::<|sa|::EntryJumpBody>(512u64) {
+            transition allocate_zeroed_buffer::<u64>(MAX_TYPES) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<bool8>(move f0);
                     AnalyzePool3Outcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as f1 } -> {
-                    transition allocate_zeroed_buffer::<|model|::TextSlice>(512u64) {
+                |db|::CreateOutcome::Ok { buffer as f_roots } -> {
+                    transition allocate_zeroed_buffer::<|sa|::EntryJumpBody>(512u64) {
                         |db|::CreateOutcome::Failed -> {
-                            |db|::release::<|sa|::EntryJumpBody>(move f1);
+                            |db|::release::<u64>(move f_roots);
                             |db|::release::<bool8>(move f0);
                             AnalyzePool3Outcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as f2 } ->
-                            AnalyzePool3Outcome::Ok {
-                                pool: AnalyzePool3 {
-                                    visited_scratch: move f0,
-                                    entry_bodies: move f1,
-                                    machine_names: move f2
-                                }
+                        |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                            transition allocate_zeroed_buffer::<|model|::TextSlice>(512u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<|sa|::EntryJumpBody>(move f1);
+                                    |db|::release::<u64>(move f_roots);
+                                    |db|::release::<bool8>(move f0);
+                                    AnalyzePool3Outcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as f2 } ->
+                                    AnalyzePool3Outcome::Ok {
+                                        pool: AnalyzePool3 {
+                                            visited_scratch: move f0,
+                                            external_roots: move f_roots,
+                                            entry_bodies: move f1,
+                                            machine_names: move f2
+                                        }
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -1585,6 +1598,7 @@ data AnalyzeViews<'buf> {
     records_scratch: @'buf mutable [|layout|::MeasuredRecord];
     placements_scratch: @'buf mutable [|ordering|::Placement];
     visited_scratch: @'buf mutable [bool8];
+    external_roots: @'buf mutable [u64];
     entry_bodies: @'buf mutable [|sa|::EntryJumpBody];
     machine_names: @'buf mutable [|model|::TextSlice];
     blk_ids: @'buf mutable [u64];
@@ -1635,7 +1649,7 @@ machine run_with_views_g3(
     requires views.type_shapes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES, views.field_specs.length >= MAX_FIELDS
     requires views.field_identities.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES
     requires views.constraint_field_refs.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.placements_scratch.length >= MAX_FIELDS
-    requires views.visited_scratch.length >= MAX_TYPES, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
     requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
     requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
     requires views.blk_param_ids.length >= 2048u64, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
@@ -1691,7 +1705,7 @@ machine run_with_views_g2(
     requires views.type_shapes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES, views.field_specs.length >= MAX_FIELDS
     requires views.field_identities.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES
     requires views.constraint_field_refs.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.placements_scratch.length >= MAX_FIELDS
-    requires views.visited_scratch.length >= MAX_TYPES, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
     requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
     requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -1743,7 +1757,7 @@ machine run_with_views_g1(
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    transition views.visited_scratch.length >= MAX_TYPES && views.entry_bodies.length >= 512u64 && views.machine_names.length >= 512u64 {
+    transition views.visited_scratch.length >= MAX_TYPES && views.external_roots.length >= MAX_TYPES && views.entry_bodies.length >= 512u64 && views.machine_names.length >= 512u64 {
         false -> 1i32,
         true -> {
             transition views.blk_ids.length >= MAX_BLOCKS && views.blk_offsets.length >= MAX_BLOCKS && views.blk_ops_starts.length >= MAX_BLOCKS {
@@ -1844,6 +1858,7 @@ machine run_analysis_with_borrowed_views(
     let v_records_scratch: @mutable [|layout|::MeasuredRecord] = |db|::as_mut_slice::<|layout|::MeasuredRecord>(@mutable g0.p2.records_scratch);
     let v_placements_scratch: @mutable [|ordering|::Placement] = |db|::as_mut_slice::<|ordering|::Placement>(@mutable g0.p2.placements_scratch);
     let v_visited_scratch: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable g1.p0.visited_scratch);
+    let v_external_roots: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p0.external_roots);
     let v_entry_bodies: @mutable [|sa|::EntryJumpBody] = |db|::as_mut_slice::<|sa|::EntryJumpBody>(@mutable g1.p0.entry_bodies);
     let v_machine_names: @mutable [|model|::TextSlice] = |db|::as_mut_slice::<|model|::TextSlice>(@mutable g1.p0.machine_names);
     let v_blk_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p1.blk_ids);
@@ -1895,6 +1910,7 @@ machine run_analysis_with_borrowed_views(
         records_scratch: v_records_scratch,
         placements_scratch: v_placements_scratch,
         visited_scratch: v_visited_scratch,
+        external_roots: v_external_roots,
         entry_bodies: v_entry_bodies,
         machine_names: v_machine_names,
         blk_ids: v_blk_ids,
@@ -5749,7 +5765,7 @@ machine analyze_layout(
     requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
     requires views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS
     requires views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES
-    requires views.type_shapes.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
+    requires views.type_shapes.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES
     requires type_count <= MAX_TYPES, identity_count <= 16384, identity_count <= identities.length
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost
     terminates? {
@@ -5800,7 +5816,7 @@ machine measure_layout(
 ) -> LayoutPass
     requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
     requires views.field_specs.length >= MAX_FIELDS, views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS
-    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
+    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES
     requires type_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost
@@ -5867,7 +5883,7 @@ machine analyze_padding_with_buffers(
 ) -> LayoutPass
     requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
     requires views.field_specs.length >= MAX_FIELDS, views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS
-    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
+    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES
     requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
     reaches |time_host|::TimeHost
@@ -5877,7 +5893,6 @@ machine analyze_padding_with_buffers(
         false -> {
             let type_count: u64 = records.type_count;
             let padding_start: |timings|::Sample = |timings|::sample(trace.enabled);
-            mutable external_roots: [u64; MAX_TYPES];
             let root_count: u64 = |constraint_roots|::collect(
                 semantic,
                 @scratch.tables,
@@ -5886,13 +5901,13 @@ machine analyze_padding_with_buffers(
                 views.calling_abi_signatures,
                 views.native_layouts,
                 counts,
-                @mutable external_roots[..type_count]
+                @mutable views.external_roots[..type_count]
             );
             let constrained: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
                 @views.constraint_nodes[..type_count],
                 type_count,
                 @views.constraint_field_refs[..extraction.constraint_count],
-                @external_roots[..root_count],
+                @views.external_roots[..root_count],
                 root_count,
                 identity_count,
                 pending_buf,
@@ -5951,7 +5966,7 @@ machine analyze_padding(
 ) -> LayoutPass
     requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
     requires views.field_specs.length >= MAX_FIELDS, views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS
-    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
+    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES
     requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost
