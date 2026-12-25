@@ -686,7 +686,6 @@
 64 source/subsystems/compiler/psi/artifact/publication/machine_provenance.omg
 104 source/subsystems/compiler/psi/artifact/wire/codecs/calls/boundary_application_wire/boundary_application_wire.omg
 52 source/subsystems/compiler/psi/artifact/wire/codecs/layout/native_record_places.omg
-112 source/subsystems/compiler/psi/artifact/wire/codecs/layout/target_layouts.omg
 72 source/subsystems/compiler/psi/artifact/wire/codecs/machines/assembly_exit/assembly_exit.omg
 56 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar/rows/scalar_operation_rows.omg
 72 source/subsystems/compiler/psi/artifact/wire/codecs/machines/suspension_wire/suspension_wire.omg
@@ -694,7 +693,6 @@
 76 source/subsystems/compiler/psi/artifact/wire/codecs/machines/terminator_wire/terminator_wire.omg
 80 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/math_proof_slots.omg
 56 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_params_and_borrows/proof_params_and_borrows.omg
-112 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_scope.omg
 52 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_scope_wire/proof_scope_wire.omg
 64 source/subsystems/compiler/psi/artifact/wire/codecs/providers/installed_interrupts.omg
 92 source/subsystems/compiler/psi/artifact/wire/codecs/providers/service_schema_wire/service_schema_wire.omg
