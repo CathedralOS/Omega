@@ -1,5 +1,6 @@
 // The reserved words of the source language. Contextual spellings such
 // as "blocks" are ordinary identifiers here, as in Rust KeywordKind.
+use byte_words.omg as words;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega_source_text}/source_text.omg as st;
 
@@ -104,104 +105,37 @@ public machine span_eq_bytes(
     }
 }
 
-machine classify_word(
-    word: @[u8]
+// Keywords of two to eight bytes, indexed by keyword_slot. As in tokens.omg,
+// the packed word's zero bytes also check the length. Unused slots hold zero.
+const KEYWORD_WORDS: [u64; 64] = [
+    435728179558u64, 0u64, 435610544247u64, 0u64, 0u64, 0u64, 0u64, 0u64, 28550371649741165u64, 127970521019507u64, 0u64, 0u64, 0u64, 109304441107824u64, 0u64,
+    448345170285u64, 26217u64, 1936619375u64, 1953722216u64, 1718379891u64, 1702195828u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 1635017060u64,
+    8317701429086023523u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 7628140u64, 0u64, 31075949809397606u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 121437875889522u64,
+    435744240755u64, 1702063205u64, 0u64, 6648693u64, 0u64, 0u64, 0u64, 0u64, 34184235038435692u64, 0u64, 7886488383309048944u64, 1886351212u64, 0u64, 0u64,
+    1852139639u64, 0u64, 0u64, 127978876068212u64, 29537u64
+];
+const KEYWORD_KINDS: [u8; 64] = [
+    16u8, 1u8, 37u8, 1u8, 1u8, 1u8, 1u8, 1u8, 23u8, 31u8, 1u8, 1u8, 1u8, 27u8, 1u8, 24u8, 19u8, 25u8, 18u8, 29u8, 34u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 14u8,
+    13u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 20u8, 1u8, 17u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 28u8, 30u8, 15u8, 1u8, 35u8, 1u8, 1u8, 1u8, 1u8, 21u8, 1u8, 26u8, 22u8,
+    1u8, 1u8, 36u8, 1u8, 1u8, 32u8, 10u8
+];
+
+// The multiplier gives each short keyword its own slot.
+machine keyword_slot(
+    word: u64
+) -> u64
+    ensures result < 64 {
+    ((word *% 17622985709128128349u64) >> 58u64) % 64u64
+}
+
+// Classifies a spelling packed little-endian with zeros above it.
+public machine short_word_kind(
+    word: u64
 ) -> u8 {
-    transition word.length {
-        2 -> {
-            let b0: u8 = word[0u64];
-            let b1: u8 = word[1u64];
-            match {
-                b0 == 97u8 && b1 == 115u8 -> KW_AS,
-                b0 == 105u8 && b1 == 102u8 -> KW_IF,
-                _ -> IDENT
-            }
-        },
-        3 -> {
-            let b0: u8 = word[0u64];
-            let b1: u8 = word[1u64];
-            let b2: u8 = word[2u64];
-            match {
-                b0 == 108u8 && b1 == 101u8 && b2 == 116u8 -> KW_LET,
-                b0 == 117u8 && b1 == 115u8 && b2 == 101u8 -> KW_USE,
-                _ -> IDENT
-            }
-        },
-        4 -> {
-            let value: u32 = |byte_obs|::load_u32_le(word, 0u64);
-            match value {
-                1635017060u32 -> KW_DATA,
-                1702063205u32 -> KW_ELSE,
-                1953722216u32 -> KW_HOST,
-                1886351212u32 -> KW_LOOP,
-                1936619375u32 -> KW_OWNS,
-                1718379891u32 -> KW_SELF,
-                1702195828u32 -> KW_TRUE,
-                1852139639u32 -> KW_WHEN,
-                _ -> IDENT
-            }
-        },
-        5 -> {
-            let head: u32 = |byte_obs|::load_u32_le(word, 0u64);
-            let tail: u8 = word[4u64];
-            match {
-                head == 1936482662u32 && tail == 101u8 -> KW_FALSE,
-                head == 1668571501u32 && tail == 104u8 -> KW_MATCH,
-                head == 1952543859u32 && tail == 101u8 -> KW_STATE,
-                head == 1818847351u32 && tail == 101u8 -> KW_WHILE,
-                _ -> IDENT
-            }
-        },
-        6 -> {
-            let head: u32 = |byte_obs|::load_u32_le(word, 0u64);
-            let tail0: u8 = word[4u64];
-            let tail1: u8 = word[5u64];
-            match {
-                head == 1818391920u32 && tail0 == 105u8 && tail1 == 99u8 -> KW_PUBLIC,
-                head == 1970562418u32 && tail0 == 114u8 && tail1 == 110u8 -> KW_RETURN,
-                head == 1970435187u32 && tail0 == 99u8 && tail1 == 116u8 -> KW_STRUCT,
-                head == 1735549300u32 && tail0 == 101u8 && tail1 == 116u8 -> KW_TARGET,
-                _ -> IDENT
-            }
-        },
-        7 -> {
-            let head: u32 = |byte_obs|::load_u32_le(word, 0u64);
-            let tail0: u8 = word[4u64];
-            let tail1: u8 = word[5u64];
-            let tail2: u8 = word[6u64];
-            match {
-                head == 1701998438u32 && tail0 == 105u8 && tail1 == 103u8 && tail2 == 110u8 -> KW_FOREIGN,
-                head == 1919052140u32 && tail0 == 97u8 && tail1 == 114u8 && tail2 == 121u8 -> KW_LIBRARY,
-                head == 1751343469u32 && tail0 == 105u8 && tail1 == 110u8 && tail2 == 101u8 -> KW_MACHINE,
-                _ -> IDENT
-            }
-        },
-        8 -> {
-            let value: u64 = |byte_obs|::load_u64_le(word, 0u64);
-            match value {
-                8317701429086023523u64 -> KW_CONTAINS,
-                7886488383309048944u64 -> KW_PLATFORM,
-                _ -> IDENT
-            }
-        },
-        10 -> {
-            let head: u64 = |byte_obs|::load_u64_le(word, 0u64);
-            let tail0: u8 = word[8u64];
-            let tail1: u8 = word[9u64];
-            match {
-                head == 7596562542729650531u64 && tail0 == 116u8 && tail1 == 121u8 -> KW_CAPABILITY,
-                head == 7598814415774904948u64 && tail0 == 111u8 && tail1 == 110u8 -> KW_TRANSITION,
-                _ -> IDENT
-            }
-        },
-        18 -> {
-            let s_cc: [u8; 18] = "calling_convention";
-            match span_eq_bytes(word, 0u64, 18u64, @s_cc[..]) {
-                true -> KW_CALLING_CONVENTION,
-                _ -> IDENT
-            }
-        },
-        _ -> IDENT
+    let slot: u64 = keyword_slot(word);
+    match KEYWORD_WORDS[slot] == word {
+        true -> KEYWORD_KINDS[slot],
+        false -> IDENT
     }
 }
 
@@ -212,6 +146,53 @@ public machine classify_keyword(
 ) -> u8 {
     transition start <= source.length && byte_length <= source.length - start {
         false -> IDENT,
-        true -> classify_word(@source[start..start + byte_length])
+        true ->
+            match byte_length {
+                0 -> IDENT,
+                1 -> IDENT,
+                10 -> classify_ten(@source[start..start + byte_length]),
+                18 -> classify_eighteen(source, start),
+                _ -> classify_short(source, start, byte_length)
+            }
+    }
+
+    machine classify_short(
+        source: @[u8],
+        start: u64,
+        byte_length: u64
+    ) -> u8
+        requires start <= source.length, byte_length <= source.length - start {
+        transition byte_length <= 8 {
+            true -> short_word_kind(|words|::load_short(source, start, byte_length)),
+            false -> IDENT
+        }
+    }
+
+    machine classify_ten(
+        spelling: @[u8]
+    ) -> u8 {
+        transition spelling.length == 10 {
+            true -> {
+                let head: u64 = |byte_obs|::load_u64_le(spelling, 0u64);
+                let ninth: u8 = spelling[8u64];
+                let tenth: u8 = spelling[9u64];
+                match {
+                    head == 7596562542729650531u64 && ninth == 116u8 && tenth == 121u8 -> KW_CAPABILITY,
+                    head == 7598814415774904948u64 && ninth == 111u8 && tenth == 110u8 -> KW_TRANSITION,
+                    _ -> IDENT
+                }
+            },
+            false -> IDENT
+        }
+    }
+
+    machine classify_eighteen(
+        source: @[u8],
+        start: u64
+    ) -> u8 {
+        match span_eq_bytes(source, start, 18u64, "calling_convention") {
+            true -> KW_CALLING_CONVENTION,
+            false -> IDENT
+        }
     }
 }

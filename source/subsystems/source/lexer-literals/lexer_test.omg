@@ -557,6 +557,19 @@ public machine lex_adversarial_block_comment_depth_bound(
     }
 }
 
+// The one-byte-at-a-time definition that the word scan has to match.
+machine scalar_identifier_end(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    terminates by source.length - position {
+    transition position < source.length && |identifiers|::is_ident_cont(source[position]) {
+        true -> scalar_identifier_end(source, position + 1),
+        false -> position
+    }
+}
+
 machine check_identifier_boundary(
     source: @[u8],
     expected: u64,
@@ -564,9 +577,9 @@ machine check_identifier_boundary(
 )
     requires source.length >= 1
     crashes? Trap {
-    let scalar: u64 = |identifiers|::identifier_end(source, 1);
+    let scalar: u64 = scalar_identifier_end(source, 1);
     require_true(scalar == expected);
-    require_true(|windows|::identifier_end(source, 1) == scalar);
+    require_true(|identifiers|::identifier_end(source, 1) == scalar);
     require_true(|lex|::lex_slice(source, stream));
     require_true(stream.tokens[1].kind == |vocabulary|::TOK_IDENT && stream.tokens[1].start == 0 && stream.tokens[1].len == scalar);
 }
@@ -585,8 +598,8 @@ public machine lex_identifier_windows(
     check_identifier_boundary("aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ_09bQ8+", 32, stream);
     check_identifier_boundary("aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ_09bQ8a", 33, stream);
     check_identifier_boundary("aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ+", 34, stream);
-    require_true(|windows|::identifier_end("!Z_1abcde23456xy+0123", 1) == 16);
-    require_true(|windows|::identifier_end("", 0) == 0);
+    require_true(|identifiers|::identifier_end("!Z_1abcde23456xy+0123", 1) == 16);
+    require_true(|identifiers|::identifier_end("", 0) == 0);
     // Zero-borrow SWAR edge checks: adjacent space+'!' (32,33), tab+non-ws, non-ASCII, quote/escape, and newline boundaries.
     require_true(|windows|::whitespace_end(" !       ", 0) == 1);
     require_true(|windows|::whitespace_end("        !       ", 0) == 8);
@@ -598,5 +611,289 @@ public machine lex_identifier_windows(
     let non_ascii_ident: [u8; 10] = [
         97u8, 98u8, 99u8, 0xe1u8, 100u8, 101u8, 102u8, 103u8, 104u8, 105u8
     ];
-    require_true(|windows|::identifier_end(@non_ascii_ident[..], 0) == 3);
+    require_true(|identifiers|::identifier_end(@non_ascii_ident[..], 0) == 3);
+}
+
+// Lexed at the end of input, before spaces, and with one more letter. These
+// reach the packed tail, the single word load, and the length check.
+machine check_keyword(
+    spelling: @[u8],
+    kind: u16,
+    stream: @mutable |lex|::TokenStream
+)
+    requires spelling.length <= 10
+    crashes? Trap {
+    let width: u64 = spelling.length;
+    require_true(|lex|::lex_slice(spelling, stream) && stream.count == 1);
+    require_true(stream.tokens[1].kind == kind && stream.tokens[1].len == width);
+    mutable padded: [u8; 24] = "                        ";
+    copy_bytes(@mutable padded[..], 0, spelling, 0);
+    require_true(|lex|::lex_slice(@padded[..], stream) && stream.count == 1);
+    require_true(stream.tokens[1].kind == kind && stream.tokens[1].len == width);
+    padded[width] = 120;
+    require_true(|lex|::lex_slice(@padded[..], stream) && stream.count == 1);
+    require_true(stream.tokens[1].kind == |vocabulary|::TOK_IDENT && stream.tokens[1].len == width + 1);
+}
+
+machine copy_bytes(
+    output: @mutable [u8],
+    offset: u64,
+    source: @[u8],
+    index: u64
+)
+    requires index <= source.length, offset <= output.length, source.length <= output.length - offset
+    terminates by source.length - index {
+    transition index < source.length {
+        true -> {
+            output[offset + index] = source[index];
+            copy_bytes(output, offset, source, index + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine lex_every_keyword(
+    stream: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap {
+    check_keyword("machine", |vocabulary|::TOK_MACHINE, stream);
+    check_keyword("data", |vocabulary|::TOK_DATA, stream);
+    check_keyword("use", |vocabulary|::TOK_USE, stream);
+    check_keyword("as", |vocabulary|::TOK_AS, stream);
+    check_keyword("public", |vocabulary|::TOK_PUBLIC, stream);
+    check_keyword("let", |vocabulary|::TOK_LET, stream);
+    check_keyword("mutable", |vocabulary|::TOK_MUTABLE, stream);
+    check_keyword("transition", |vocabulary|::TOK_TRANSITION, stream);
+    check_keyword("requires", |vocabulary|::TOK_REQUIRES, stream);
+    check_keyword("ensures", |vocabulary|::TOK_ENSURES, stream);
+    check_keyword("reaches", |vocabulary|::TOK_REACHES, stream);
+    check_keyword("crashes", |vocabulary|::TOK_CRASHES, stream);
+    check_keyword("true", |vocabulary|::TOK_TRUE, stream);
+    check_keyword("false", |vocabulary|::TOK_FALSE, stream);
+    check_keyword("in", |vocabulary|::TOK_IN, stream);
+    check_keyword("case", |vocabulary|::TOK_CASE, stream);
+    check_keyword("trait", |vocabulary|::TOK_TRAIT, stream);
+    check_keyword("satisfies", |vocabulary|::TOK_SATISFIES, stream);
+    check_keyword("const", |vocabulary|::TOK_CONST, stream);
+    check_keyword("boundary", |vocabulary|::TOK_BOUNDARY, stream);
+    check_keyword("match", |vocabulary|::TOK_MATCH, stream);
+    check_keyword("write", |vocabulary|::TOK_WRITE, stream);
+    check_keyword("move", |vocabulary|::TOK_MOVE, stream);
+    check_keyword("suspends", |vocabulary|::TOK_SUSPENDS, stream);
+    check_keyword("blocks", |vocabulary|::TOK_BLOCKS, stream);
+    check_keyword("invokes", |vocabulary|::TOK_INVOKES, stream);
+    check_keyword("suspend", |vocabulary|::TOK_SUSPEND, stream);
+    check_keyword("block", |vocabulary|::TOK_BLOCK, stream);
+    check_keyword("crash", |vocabulary|::TOK_CRASH, stream);
+    check_keyword("domain", |vocabulary|::TOK_DOMAIN, stream);
+    check_keyword("terminates", |vocabulary|::TOK_TERMINATES, stream);
+    check_keyword("some", |vocabulary|::TOK_SOME, stream);
+    check_keyword("asm", |vocabulary|::TOK_ASM, stream);
+    check_keyword("clobbers", |vocabulary|::TOK_CLOBBERS, stream);
+}
+
+// Every stop byte lands on every lane of a word, at every distance from the
+// start and the end of input.
+public machine lex_word_boundary_stops(
+    stream: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap {
+    check_boundaries(0, stream);
+
+    machine check_boundaries(
+        case_index: u64,
+        stream: @mutable |lex|::TokenStream
+    )
+        requires case_index <= 289
+        crashes? Trap
+        terminates by 289 - case_index {
+        transition case_index < 289 {
+            true -> {
+                check_boundary(case_index / 17, case_index % 17, stream);
+                check_boundaries(case_index + 1, stream)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_boundary(
+        lead: u64,
+        text: u64,
+        stream: @mutable |lex|::TokenStream
+    )
+        requires lead <= 16, text <= 16
+        crashes? Trap {
+        mutable buffer: [u8; 64];
+        // Strings: a closing quote, end of input, a line break, and escapes.
+        let quoted: u64 = write_case(@mutable buffer, lead, "\"", text, "\"");
+        expect_token(@buffer[0..quoted], |vocabulary|::TOK_STRING, lead, text + 2, stream);
+        expect_refusal(@buffer[0..quoted - 1], lead, text + 1, stream);
+        let broken: u64 = write_case(@mutable buffer, lead, "\"", text, "\n\"");
+        expect_refusal(@buffer[0..broken], lead + 1 + text, 1, stream);
+        let returned: u64 = write_case(@mutable buffer, lead, "\"", text, "\r\"");
+        expect_refusal(@buffer[0..returned], lead + 1 + text, 1, stream);
+        let escaped: u64 = write_case(@mutable buffer, lead, "\"", text, "\\\"\xc3\xa9\"");
+        expect_token(@buffer[0..escaped], |vocabulary|::TOK_STRING, lead, text + 6, stream);
+        let unsupported: u64 = write_case(@mutable buffer, lead, "\"", text, "\\q\"");
+        expect_refusal(@buffer[0..unsupported], lead + 1 + text, 2, stream);
+        // Words: non-ASCII text can't continue one.
+        let word: u64 = write_case(@mutable buffer, lead, "_", text, " ");
+        expect_token(@buffer[0..word], |vocabulary|::TOK_IDENT, lead, text + 1, stream);
+        expect_token(@buffer[0..word - 1], |vocabulary|::TOK_IDENT, lead, text + 1, stream);
+        let foreign: u64 = write_case(@mutable buffer, lead, "_", text, "\xc3\xa9");
+        expect_refusal(@buffer[0..foreign], lead + 1 + text, 0, stream);
+        // Comments leave only the token after them.
+        let line: u64 = write_case(@mutable buffer, lead, "//", text, "\nz");
+        expect_token(@buffer[0..line], |vocabulary|::TOK_IDENT, lead + text + 3, 1, stream);
+        let block: u64 = write_case(@mutable buffer, lead, "/*", text, "*/z");
+        expect_token(@buffer[0..block], |vocabulary|::TOK_IDENT, lead + text + 4, 1, stream);
+        expect_refusal(@buffer[0..block - 2], lead, 0, stream);
+    }
+
+    machine write_case(
+        buffer: @mutable [u8; 64],
+        lead: u64,
+        opening: @[u8],
+        text: u64,
+        closing: @[u8]
+    ) -> u64
+        requires lead <= 16, text <= 16, opening.length <= 2, closing.length <= 5
+        ensures result == lead + opening.length + text + closing.length {
+        fill(@mutable buffer[0..lead], 32, 0);
+        copy_bytes(@mutable buffer[..], lead, opening, 0);
+        let text_start: u64 = lead + opening.length;
+        fill(@mutable buffer[text_start..text_start + text], 97, 0);
+        copy_bytes(@mutable buffer[..], text_start + text, closing, 0);
+        text_start + text + closing.length
+    }
+
+    machine fill(
+        output: @mutable [u8],
+        byte: u8,
+        index: u64
+    )
+        requires index <= output.length
+        terminates by output.length - index {
+        transition index < output.length {
+            true -> {
+                output[index] = byte;
+                fill(output, byte, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine expect_token(
+        source: @[u8],
+        kind: u16,
+        start: u64,
+        length: u64,
+        stream: @mutable |lex|::TokenStream
+    )
+        crashes? Trap {
+        require_true(|lex|::lex_slice(source, stream) && stream.count == 1);
+        require_true(stream.tokens[1].kind == kind && stream.tokens[1].start == start && stream.tokens[1].len == length);
+    }
+
+    machine expect_refusal(
+        source: @[u8],
+        start: u64,
+        length: u64,
+        stream: @mutable |lex|::TokenStream
+    )
+        crashes? Trap {
+        require_true(!|lex|::lex_slice(source, stream) && !stream.ok);
+        require_true(stream.err_pos == start && stream.err_len == length);
+    }
+}
+
+// Each operator, longest match first, with and without room for a word load.
+public machine lex_operator_table(
+    stream: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap {
+    check_operator("::", |vocabulary|::TOK_COLON2, stream);
+    check_operator("==", |vocabulary|::TOK_EQ2, stream);
+    check_operator("!=", |vocabulary|::TOK_NEQ, stream);
+    check_operator("<=", |vocabulary|::TOK_LE, stream);
+    check_operator(">=", |vocabulary|::TOK_GE, stream);
+    check_operator("&&", |vocabulary|::TOK_AMP2, stream);
+    check_operator("||", |vocabulary|::TOK_PIPE2, stream);
+    check_operator("..", |vocabulary|::TOK_DOT2, stream);
+    check_operator("..=", |vocabulary|::TOK_DOT2EQ, stream);
+    check_operator("<<", |vocabulary|::TOK_SHL, stream);
+    check_operator(">>", |vocabulary|::TOK_SHR, stream);
+    check_operator("->", |vocabulary|::TOK_ARROW, stream);
+    check_operator("+%", |vocabulary|::TOK_PLUS_PCT, stream);
+    check_operator("+|", |vocabulary|::TOK_PLUS_PIPE, stream);
+    check_operator("+!", |vocabulary|::TOK_PLUS_BANG, stream);
+    check_operator("-%", |vocabulary|::TOK_MINUS_PCT, stream);
+    check_operator("-|", |vocabulary|::TOK_MINUS_PIPE, stream);
+    check_operator("-!", |vocabulary|::TOK_MINUS_BANG, stream);
+    check_operator("*%", |vocabulary|::TOK_STAR_PCT, stream);
+    check_operator("*|", |vocabulary|::TOK_STAR_PIPE, stream);
+    check_operator("*!", |vocabulary|::TOK_STAR_BANG, stream);
+    check_operator("/%", |vocabulary|::TOK_SLASH_PCT, stream);
+    check_operator("/|", |vocabulary|::TOK_SLASH_PIPE, stream);
+    check_operator("/!", |vocabulary|::TOK_SLASH_BANG, stream);
+    check_operator("%%", |vocabulary|::TOK_PCT_PCT, stream);
+    check_operator("%|", |vocabulary|::TOK_PCT_PIPE, stream);
+    check_operator("%!", |vocabulary|::TOK_PCT_BANG, stream);
+    check_operator("<<%", |vocabulary|::TOK_SHL_PCT, stream);
+    check_operator("<<|", |vocabulary|::TOK_SHL_PIPE, stream);
+    check_operator("<<!", |vocabulary|::TOK_SHL_BANG, stream);
+    check_operator(">>%", |vocabulary|::TOK_SHR_PCT, stream);
+    check_operator(">>|", |vocabulary|::TOK_SHR_PIPE, stream);
+    check_operator(">>!", |vocabulary|::TOK_SHR_BANG, stream);
+    check_operator("{", |vocabulary|::TOK_LBRACE, stream);
+    check_operator("}", |vocabulary|::TOK_RBRACE, stream);
+    check_operator("(", |vocabulary|::TOK_LPAREN, stream);
+    check_operator(")", |vocabulary|::TOK_RPAREN, stream);
+    check_operator("[", |vocabulary|::TOK_LBRACKET, stream);
+    check_operator("]", |vocabulary|::TOK_RBRACKET, stream);
+    check_operator(";", |vocabulary|::TOK_SEMI, stream);
+    check_operator(":", |vocabulary|::TOK_COLON, stream);
+    check_operator(",", |vocabulary|::TOK_COMMA, stream);
+    check_operator(".", |vocabulary|::TOK_DOT, stream);
+    check_operator("@", |vocabulary|::TOK_AT, stream);
+    check_operator("|", |vocabulary|::TOK_PIPE, stream);
+    check_operator("+", |vocabulary|::TOK_PLUS, stream);
+    check_operator("-", |vocabulary|::TOK_MINUS, stream);
+    check_operator("*", |vocabulary|::TOK_STAR, stream);
+    check_operator("/", |vocabulary|::TOK_SLASH, stream);
+    check_operator("%", |vocabulary|::TOK_PERCENT, stream);
+    check_operator("=", |vocabulary|::TOK_EQ, stream);
+    check_operator("<", |vocabulary|::TOK_LT, stream);
+    check_operator(">", |vocabulary|::TOK_GT, stream);
+    check_operator("!", |vocabulary|::TOK_BANG, stream);
+    check_operator("&", |vocabulary|::TOK_AMP, stream);
+    check_operator("~", |vocabulary|::TOK_TILDE, stream);
+    check_operator("^", |vocabulary|::TOK_CARET, stream);
+    check_operator("$", |vocabulary|::TOK_DOLLAR, stream);
+    check_operator("#", |vocabulary|::TOK_HASH, stream);
+    check_operator("?", |vocabulary|::TOK_QUESTION, stream);
+    // A third byte joins only the operators that take one.
+    require_true(|lex|::lex_slice("+%| ..= ... <<= >>>", stream) && stream.count == 9);
+    require_true(stream.tokens[1].kind == |vocabulary|::TOK_PLUS_PCT && stream.tokens[2].kind == |vocabulary|::TOK_PIPE);
+    require_true(stream.tokens[3].kind == |vocabulary|::TOK_DOT2EQ && stream.tokens[4].kind == |vocabulary|::TOK_DOT2);
+    require_true(stream.tokens[5].kind == |vocabulary|::TOK_DOT && stream.tokens[6].kind == |vocabulary|::TOK_SHL);
+    require_true(stream.tokens[7].kind == |vocabulary|::TOK_EQ && stream.tokens[8].kind == |vocabulary|::TOK_SHR);
+
+    machine check_operator(
+        spelling: @[u8],
+        kind: u16,
+        stream: @mutable |lex|::TokenStream
+    )
+        requires spelling.length <= 3
+        crashes? Trap {
+        require_true(|lex|::lex_slice(spelling, stream) && stream.count == 1);
+        require_true(stream.tokens[1].kind == kind && stream.tokens[1].len == spelling.length);
+        mutable padded: [u8; 12] = "          a ";
+        copy_bytes(@mutable padded[..], 0, spelling, 0);
+        require_true(|lex|::lex_slice(@padded[..], stream) && stream.count == 2);
+        require_true(stream.tokens[1].kind == kind && stream.tokens[1].len == spelling.length);
+    }
 }

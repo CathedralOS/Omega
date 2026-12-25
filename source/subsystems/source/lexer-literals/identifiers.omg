@@ -1,4 +1,7 @@
 // ASCII identifier rules shared by ordinary names and numeric suffixes.
+use byte_words.omg as words;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 // Flat 256-byte L1d class table: 0 = other, 1 = ASCII digit, 2 = ident start.
 const IDENT_CLASS: [u8; 256] = [
     0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
@@ -37,8 +40,20 @@ public machine identifier_end(
     requires position <= source.length
     ensures result >= position, result <= source.length
     terminates by source.length - position {
-    transition position < source.length && IDENT_CLASS[source[position] as u64] != 0u8 {
-        true -> identifier_end(source, position + 1),
-        false -> position
+    transition {
+        source.length - position >= 8u64 -> {
+            let stops: u64 = |words|::identifier_stops(|byte_obs|::load_u64_le(source, position));
+            transition stops == 0u64 {
+                true -> identifier_end(source, position + 8u64),
+                false -> |words|::first_offset(position, source.length, stops)
+            }
+        },
+        position < source.length -> {
+            transition IDENT_CLASS[source[position] as u64] != 0u8 {
+                true -> identifier_end(source, position + 1u64),
+                false -> position
+            }
+        },
+        _ -> position
     }
 }

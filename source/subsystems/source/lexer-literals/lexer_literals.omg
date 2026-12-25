@@ -2,10 +2,14 @@
 //
 // Directory map:
 // - `tokens.omg`: shared token kinds, spans, and keyword classification
-// - `lexer.omg`: bounded lexer using portable 8-byte SWAR routines in `window_scans.omg`
+// - `lexer.omg`: bounded lexer that classifies a word with one eight-byte load
+// - `byte_words.omg`: byte-class masks and lane arithmetic over eight-byte words
+// - `window_scans.omg`: whitespace, comment, and string text scans built on those masks
 // - `identifiers.omg`: ASCII/Unicode identifier start and continuation checks
 // - `numbers.omg`: integer and floating-point literal scanning
 // - `quoted_bytes.omg`: string and byte literal validation and decoding
+// - `keywords.omg`: reserved words of the hosted formatter and rewriter
+// - `utf8.omg`: UTF-8 validation and line/column lookup
 
 use identifiers.omg as id;
 use numbers.omg as num;

@@ -1,4 +1,5 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {source_lexer_literals}/byte_words.omg as words;
 use {source_lexer_literals}/window_scans.omg as windows;
 // Lossless code-token stream with anchored comments and blank-line metadata.
 // Mirrors `source-rust/subsystems/source/format/stream.rs` and `source-lexer`,
@@ -271,11 +272,12 @@ machine scan_line_comment(
 machine scan_block_comment(
     source_bytes: @[u8],
     start: u64,
-    byte_position: u64,
+    text_start: u64,
     depth: u64
 ) -> ScanStep
-    requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position {
+    requires text_start <= source_bytes.length
+    terminates by source_bytes.length - text_start {
+    let byte_position: u64 = |windows|::skip_block_comment_text(source_bytes, text_start);
     transition byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
@@ -313,10 +315,11 @@ machine scan_block_comment(
 machine scan_string(
     source_bytes: @[u8],
     start: u64,
-    byte_position: u64
+    text_start: u64
 ) -> ScanStep
-    requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position {
+    requires text_start <= source_bytes.length
+    terminates by source_bytes.length - text_start {
+    let byte_position: u64 = |windows|::skip_quoted_chunks(source_bytes, text_start);
     transition byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
@@ -373,11 +376,15 @@ machine is_raw_quote_start(
     }
 }
 
-machine scan_punctuation(
+// Byte length of each punctuation kind, or zero for any other kind.
+const PUNCTUATION_WIDTH: [u8; 128] = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x02\x02\x02\x01\x02\x02\x02\x02\x02\x01\x02\x02\x02\x02\x01\x02\x02\x02\x02\x01\x02\x02\x02\x02\x01\x02\x02\x03\x03\x03\x01\x02\x01\x02\x03\x01\x02\x01\x02\x01\x02\x01\x01\x01\x01\x02\x01\x02\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+
+// The longest punctuation at start, or FK_NONE.
+machine punctuation_kind(
     source_bytes: @[u8],
     start: u64,
     first_byte: u8
-) -> ScanStep
+) -> u8
     requires start < source_bytes.length {
     let has_second_byte: bool8 = start + 1 < source_bytes.length;
     let second_byte: u8 = match has_second_byte {
@@ -392,113 +399,113 @@ machine scan_punctuation(
     transition first_byte {
         43 ->
             match { // '+'
-                second_byte == 37 -> ok_step(start + 2, FK_PLUS_PCT),
-                second_byte == 124 -> ok_step(start + 2, FK_PLUS_PIPE),
-                second_byte == 33 -> ok_step(start + 2, FK_PLUS_BANG),
-                second_byte == 61 -> ok_step(start + 2, FK_PLUS_EQ),
-                _ -> ok_step(start + 1, FK_PLUS)
+                second_byte == 37 -> FK_PLUS_PCT,
+                second_byte == 124 -> FK_PLUS_PIPE,
+                second_byte == 33 -> FK_PLUS_BANG,
+                second_byte == 61 -> FK_PLUS_EQ,
+                _ -> FK_PLUS
             },
         45 ->
             match { // '-'
-                second_byte == 37 -> ok_step(start + 2, FK_MINUS_PCT),
-                second_byte == 124 -> ok_step(start + 2, FK_MINUS_PIPE),
-                second_byte == 33 -> ok_step(start + 2, FK_MINUS_BANG),
-                second_byte == 62 -> ok_step(start + 2, FK_ARROW),
-                second_byte == 61 -> ok_step(start + 2, FK_MINUS_EQ),
-                _ -> ok_step(start + 1, FK_MINUS)
+                second_byte == 37 -> FK_MINUS_PCT,
+                second_byte == 124 -> FK_MINUS_PIPE,
+                second_byte == 33 -> FK_MINUS_BANG,
+                second_byte == 62 -> FK_ARROW,
+                second_byte == 61 -> FK_MINUS_EQ,
+                _ -> FK_MINUS
             },
         42 ->
             match { // '*'
-                second_byte == 37 -> ok_step(start + 2, FK_STAR_PCT),
-                second_byte == 124 -> ok_step(start + 2, FK_STAR_PIPE),
-                second_byte == 33 -> ok_step(start + 2, FK_STAR_BANG),
-                second_byte == 61 -> ok_step(start + 2, FK_STAR_EQ),
-                _ -> ok_step(start + 1, FK_STAR)
+                second_byte == 37 -> FK_STAR_PCT,
+                second_byte == 124 -> FK_STAR_PIPE,
+                second_byte == 33 -> FK_STAR_BANG,
+                second_byte == 61 -> FK_STAR_EQ,
+                _ -> FK_STAR
             },
         47 ->
             match { // '/'
-                second_byte == 37 -> ok_step(start + 2, FK_SLASH_PCT),
-                second_byte == 124 -> ok_step(start + 2, FK_SLASH_PIPE),
-                second_byte == 33 -> ok_step(start + 2, FK_SLASH_BANG),
-                second_byte == 61 -> ok_step(start + 2, FK_SLASH_EQ),
-                _ -> ok_step(start + 1, FK_SLASH)
+                second_byte == 37 -> FK_SLASH_PCT,
+                second_byte == 124 -> FK_SLASH_PIPE,
+                second_byte == 33 -> FK_SLASH_BANG,
+                second_byte == 61 -> FK_SLASH_EQ,
+                _ -> FK_SLASH
             },
         37 ->
             match { // '%'
-                second_byte == 37 -> ok_step(start + 2, FK_PERCENT_PCT),
-                second_byte == 124 -> ok_step(start + 2, FK_PERCENT_PIPE),
-                second_byte == 33 -> ok_step(start + 2, FK_PERCENT_BANG),
-                second_byte == 61 -> ok_step(start + 2, FK_PERCENT_EQ),
-                _ -> ok_step(start + 1, FK_PERCENT)
+                second_byte == 37 -> FK_PERCENT_PCT,
+                second_byte == 124 -> FK_PERCENT_PIPE,
+                second_byte == 33 -> FK_PERCENT_BANG,
+                second_byte == 61 -> FK_PERCENT_EQ,
+                _ -> FK_PERCENT
             },
         60 ->
             match { // '<'
                 second_byte == 60 ->
                     match {
-                        third_byte == 37 -> ok_step(start + 3, FK_SHL_PCT),
-                        third_byte == 124 -> ok_step(start + 3, FK_SHL_PIPE),
-                        third_byte == 33 -> ok_step(start + 3, FK_SHL_BANG),
-                        _ -> ok_step(start + 2, FK_SHL)
+                        third_byte == 37 -> FK_SHL_PCT,
+                        third_byte == 124 -> FK_SHL_PIPE,
+                        third_byte == 33 -> FK_SHL_BANG,
+                        _ -> FK_SHL
                     },
-                second_byte == 61 -> ok_step(start + 2, FK_LE),
-                _ -> ok_step(start + 1, FK_LT)
+                second_byte == 61 -> FK_LE,
+                _ -> FK_LT
             },
         58 ->
             match second_byte == 58 {
-                true -> ok_step(start + 2, FK_COLON2),
-                _ -> ok_step(start + 1, FK_COLON)
+                true -> FK_COLON2,
+                _ -> FK_COLON
             },
         46 ->
             match { // '.'
                 second_byte == 46 ->
                     match third_byte == 61 {
-                        true -> ok_step(start + 3, FK_DOT2_EQ),
-                        _ -> ok_step(start + 2, FK_DOT2)
+                        true -> FK_DOT2_EQ,
+                        _ -> FK_DOT2
                     },
-                _ -> ok_step(start + 1, FK_DOT)
+                _ -> FK_DOT
             },
         61 ->
             match second_byte == 61 {
-                true -> ok_step(start + 2, FK_EQ2),
-                _ -> ok_step(start + 1, FK_EQ)
+                true -> FK_EQ2,
+                _ -> FK_EQ
             },
         33 ->
             match second_byte == 61 {
-                true -> ok_step(start + 2, FK_NEQ),
-                _ -> ok_step(start + 1, FK_BANG)
+                true -> FK_NEQ,
+                _ -> FK_BANG
             },
         62 ->
             match second_byte == 61 {
-                true -> ok_step(start + 2, FK_GE),
-                _ -> ok_step(start + 1, FK_GT)
+                true -> FK_GE,
+                _ -> FK_GT
             },
-        92 -> ok_step(start + 1, FK_BACKSLASH),
-        36 -> ok_step(start + 1, FK_DOLLAR),
-        64 -> ok_step(start + 1, FK_AT),
         38 ->
             match second_byte == 38 {
-                true -> ok_step(start + 2, FK_AMP2),
-                _ -> ok_step(start + 1, FK_AMP)
+                true -> FK_AMP2,
+                _ -> FK_AMP
             },
         124 ->
             match second_byte == 124 {
-                true -> ok_step(start + 2, FK_PIPE2),
-                _ -> ok_step(start + 1, FK_PIPE)
+                true -> FK_PIPE2,
+                _ -> FK_PIPE
             },
-        39 -> ok_step(start + 1, FK_APOSTROPHE),
-        94 -> ok_step(start + 1, FK_CARET),
-        44 -> ok_step(start + 1, FK_COMMA),
-        35 -> ok_step(start + 1, FK_HASH),
-        123 -> ok_step(start + 1, FK_LBRACE),
-        125 -> ok_step(start + 1, FK_RBRACE),
-        91 -> ok_step(start + 1, FK_LBRACKET),
-        93 -> ok_step(start + 1, FK_RBRACKET),
-        40 -> ok_step(start + 1, FK_LPAREN),
-        41 -> ok_step(start + 1, FK_RPAREN),
-        59 -> ok_step(start + 1, FK_SEMI),
-        63 -> ok_step(start + 1, FK_QUESTION),
-        126 -> ok_step(start + 1, FK_TILDE),
-        _ -> fail_step(start)
+        92 -> FK_BACKSLASH,
+        36 -> FK_DOLLAR,
+        64 -> FK_AT,
+        39 -> FK_APOSTROPHE,
+        94 -> FK_CARET,
+        44 -> FK_COMMA,
+        35 -> FK_HASH,
+        123 -> FK_LBRACE,
+        125 -> FK_RBRACE,
+        91 -> FK_LBRACKET,
+        93 -> FK_RBRACKET,
+        40 -> FK_LPAREN,
+        41 -> FK_RPAREN,
+        59 -> FK_SEMI,
+        63 -> FK_QUESTION,
+        126 -> FK_TILDE,
+        _ -> FK_NONE
     }
 
     machine peek_next_byte(
@@ -542,20 +549,19 @@ machine add_newline_capped(
     }
 }
 
+// Count line breaks while skipping each run of spaces a word at a time.
 machine scan_whitespace(
     source_bytes: @[u8],
-    byte_position: u64,
+    run_start: u64,
     newline_count: u64
 ) -> WsScan
-    requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position {
-    transition {
-        source_bytes.length - byte_position >= 8u64 && |byte_obs|::load_u64_le(source_bytes, byte_position) == 0x2020202020202020u64 ->
-            scan_whitespace(source_bytes, byte_position + 8u64, newline_count),
-        byte_position < source_bytes.length -> {
+    requires run_start <= source_bytes.length
+    terminates by source_bytes.length - run_start {
+    let byte_position: u64 = |windows|::spaces_end(source_bytes, run_start);
+    transition byte_position < source_bytes.length {
+        true -> {
             let current_byte: u8 = source_bytes[byte_position];
             transition {
-                current_byte == 32u8 -> scan_whitespace(source_bytes, byte_position + 1, newline_count),
                 current_byte == 10u8 -> scan_whitespace(source_bytes, byte_position + 1, add_newline_capped(newline_count, 1)),
                 current_byte == 9u8 || current_byte == 13u8 -> scan_whitespace(source_bytes, byte_position + 1, newline_count),
                 _ -> WsScan { next_pos: byte_position, nl_count: newline_count }
@@ -657,15 +663,23 @@ public machine build_token_model(
     ) -> TokenModelMeta
         requires byte_position <= source_bytes.length
         terminates by source_bytes.length - byte_position {
-        transition byte_position < source_bytes.length {
+        // Most tokens follow a single space, which only marks trivia. Take it
+        // here instead of spending a dispatch on it.
+        let after_space: bool8 = byte_position < source_bytes.length && source_bytes[byte_position] == 32;
+        let start: u64 = match after_space {
+            true -> byte_position + 1,
+            false -> byte_position
+        };
+        model_state.saw_trivia = model_state.saw_trivia || after_space;
+        transition start < source_bytes.length {
             true -> {
-                dispatch(source_bytes, tokens, comments, byte_position, model_state);
+                dispatch(source_bytes, tokens, comments, start, model_state);
                 let next_pos: u64 = model_state.pos;
                 transition model_state.ok {
                     true -> {
-                        transition next_pos <= source_bytes.length && source_bytes.length - next_pos < source_bytes.length - byte_position {
+                        transition next_pos <= source_bytes.length && next_pos > start {
                             true -> loop_scan(source_bytes, tokens, comments, next_pos, model_state),
-                            _ -> metadata_error_result(STREAM_ERR_LEX, byte_position)
+                            _ -> metadata_error_result(STREAM_ERR_LEX, start)
                         }
                     },
                     _ -> metadata_error_result(model_state.err_code, model_state.err_pos)
@@ -697,9 +711,7 @@ public machine build_token_model(
                 transition first_byte == 114 && is_raw_quote_start(source_bytes, byte_position + 1) {
                     true -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position),
                     _ -> {
-                        let i_end: u64 = |identifiers|::identifier_end(source_bytes, byte_position + 1);
-                        let kw: u8 = |keywords_mod|::classify_keyword(source_bytes, byte_position, i_end - byte_position);
-                        on_code_token(tokens, byte_position, i_end, kw, model_state);
+                        on_word(source_bytes, tokens, byte_position, model_state);
                     }
                 }
             },
@@ -722,11 +734,7 @@ public machine build_token_model(
                         }
                     },
                     _ -> {
-                        let scan_step: ScanStep = scan_punctuation(source_bytes, byte_position, first_byte);
-                        transition scan_step.ok {
-                            true -> on_code_token(tokens, byte_position, scan_step.next_pos, scan_step.kind, model_state),
-                            _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
-                        }
+                        on_punctuation(source_bytes, tokens, byte_position, first_byte, model_state);
                     }
                 }
             },
@@ -770,21 +778,57 @@ public machine build_token_model(
                         }
                     },
                     _ -> {
-                        let scan_step: ScanStep = scan_punctuation(source_bytes, byte_position, first_byte);
-                        transition scan_step.ok {
-                            true -> on_code_token(tokens, byte_position, scan_step.next_pos, scan_step.kind, model_state),
-                            _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
-                        }
+                        on_punctuation(source_bytes, tokens, byte_position, first_byte, model_state);
                     }
                 }
             },
             _ -> {
-                let scan_step: ScanStep = scan_punctuation(source_bytes, byte_position, first_byte);
-                transition scan_step.ok {
-                    true -> on_code_token(tokens, byte_position, scan_step.next_pos, scan_step.kind, model_state),
-                    _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
-                }
+                on_punctuation(source_bytes, tokens, byte_position, first_byte, model_state);
             }
+        }
+    }
+
+    // One load finds the end of a word of up to seven bytes and holds the
+    // spelling that the keyword table compares.
+    machine on_word(
+        source_bytes: @[u8],
+        tokens: @mutable [CodeToken],
+        byte_position: u64,
+        model_state: @mutable ModelState
+    )
+        requires byte_position < source_bytes.length {
+        let word: u64 = match source_bytes.length - byte_position >= 8 {
+            true -> |byte_obs|::load_u64_le(source_bytes, byte_position),
+            false -> |words|::ALL_BITS >> 1
+        };
+        let stops: u64 = |words|::identifier_stops(word);
+        transition source_bytes.length - byte_position >= 8 && stops != 0 {
+            true -> {
+                let word_end: u64 = |words|::first_offset(byte_position, source_bytes.length, stops);
+                let kind: u8 = |keywords_mod|::short_word_kind(|words|::keep_lanes(word, |words|::first_lane(stops)));
+                on_code_token(tokens, byte_position, word_end, kind, model_state);
+            },
+            false -> {
+                let word_end: u64 = |identifiers|::identifier_end(source_bytes, byte_position + 1);
+                let kind: u8 = |keywords_mod|::classify_keyword(source_bytes, byte_position, word_end - byte_position);
+                on_code_token(tokens, byte_position, word_end, kind, model_state);
+            }
+        }
+    }
+
+    machine on_punctuation(
+        source_bytes: @[u8],
+        tokens: @mutable [CodeToken],
+        byte_position: u64,
+        first_byte: u8,
+        model_state: @mutable ModelState
+    )
+        requires byte_position < source_bytes.length {
+        let kind: u8 = punctuation_kind(source_bytes, byte_position, first_byte);
+        let width: u64 = PUNCTUATION_WIDTH[(kind as u64) % 128] as u64;
+        transition width != 0 && width <= source_bytes.length - byte_position {
+            true -> on_code_token(tokens, byte_position, byte_position + width, kind, model_state),
+            false -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position)
         }
     }
 
@@ -966,17 +1010,18 @@ public machine build_token_model(
             true -> f0 | FLAG_BLANK_BEFORE,
             _ -> f0
         };
-        tokens[token_count] = CodeToken {
-            kind: token_kind,
-            flags: f1,
-            leading_len: model_state.pend_lead_len as u16,
-            inline_len: model_state.pend_inl_len as u16,
-            start: token_start as u32,
-            len: (token_end - token_start) as u32,
-            leading_start: model_state.pend_lead_start,
-            inline_start: model_state.pend_inl_start,
-            trailing_idx: 0
-        };
+        // Write each field on its own. Copying a whole record makes the
+        // processor wait to combine the narrow fields.
+        let row: @mutable CodeToken = @mutable tokens[token_count];
+        row.kind = token_kind;
+        row.flags = f1;
+        row.leading_len = model_state.pend_lead_len as u16;
+        row.inline_len = model_state.pend_inl_len as u16;
+        row.start = token_start as u32;
+        row.len = (token_end - token_start) as u32;
+        row.leading_start = model_state.pend_lead_start;
+        row.inline_start = model_state.pend_inl_start;
+        row.trailing_idx = 0;
         // Fused `|alias|::` module-alias tagging (mirrors Rust `stream.rs` 1:1).
         match token_kind == FK_COLON2 && token_count >= 3 {
             true ->

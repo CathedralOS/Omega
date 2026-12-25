@@ -1,121 +1,59 @@
-// Portable 8-byte SWAR token window scans using only `{omega}/language/core/`.
+// Portable 8-byte SWAR scans over runs of whitespace, comments, and string text.
 // Zero `{hardware}` dependency so `source/subsystems/source` stays target-neutral.
-use identifiers.omg;
+use byte_words.omg as words;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/numeric/integer.omg as int_ops;
 
-const LO_BITS: u64 = 0x0101010101010101u64;
-const LO7_BITS: u64 = 0x7f7f7f7f7f7f7f7fu64;
-const HI_BITS: u64 = 0x8080808080808080u64;
-const CASE_BITS: u64 = 0x2020202020202020u64;
+const SPACES: u64 = 0x2020202020202020u64;
 
-// Zero-borrow exact per-lane byte equality: bit 7 of lane `k` is 1 iff byte `k` == `target`.
-machine eq_byte_mask(
-    word: u64,
-    target: u8
-) -> u64
-    reaches none {
-    let splat: u64 = (target as u64) *% LO_BITS;
-    let diff: u64 = word ^ splat;
-    let non_zero: u64 = (((diff & LO7_BITS) +% LO7_BITS) | diff) & HI_BITS;
-    non_zero ^ HI_BITS
-}
-
-// Zero-borrow exact per-lane ASCII range test for `0 <= lo_bound <= hi_bound <= 127`.
-// Bit 7 of lane `k` is 1 iff `lo_bound <= byte_k <= hi_bound`. Non-ASCII bytes yield 0.
-machine in_ascii_range_mask(
-    word: u64,
-    lo_bound: u8,
-    hi_bound: u8
-) -> u64
-    requires lo_bound <= hi_bound && hi_bound <= 127u8
-    reaches none {
-    let ascii: u64 = word & LO7_BITS;
-    let ge_lo: u64 = ascii +% (((128u8 - lo_bound) as u64) *% LO_BITS);
-    let gt_hi: u64 = ascii +% (((127u8 - hi_bound) as u64) *% LO_BITS);
-    (ge_lo & (gt_hi ^ HI_BITS) & (word ^ HI_BITS)) & HI_BITS
-}
-
-// Each lane `k` in `0..8` sets bit `8*k + 7` on match.
-machine first_matching_position(
-    cursor: u64,
-    window_end: u64,
-    mask: u64
-) -> u64
-    requires cursor <= window_end, window_end - cursor >= 8u64, mask != 0u64
-    ensures result >= cursor && result <= window_end
-    reaches none {
-    let lane: u64 = (|int_ops|::trailing_zeros_u64(mask) as u64) >> 3u64;
-    let position: u64 = cursor +| lane;
-    transition lane < 8u64 && position >= cursor && position < window_end {
-        true -> position,
-        false -> cursor
-    }
-}
-
-machine identifier_stops(
-    word: u64
-) -> u64
-    reaches none {
-    let lower: u64 = word | CASE_BITS;
-    let letters: u64 = in_ascii_range_mask(lower, 97u8, 122u8);
-    let digits: u64 = in_ascii_range_mask(word, 48u8, 57u8);
-    let underscore: u64 = eq_byte_mask(word, 95u8);
-    (letters | digits | underscore) ^ HI_BITS
-}
-
-public machine identifier_end(
-    source: @[u8],
-    byte_index: u64
-) -> u64
-    requires byte_index <= source.length
-    ensures result >= byte_index && result <= source.length
-    reaches none
-    terminates by source.length - byte_index {
-    transition source.length - byte_index >= 8u64 {
-        true -> {
-            let word: u64 = |byte_obs|::load_u64_le(source, byte_index);
-            let stops: u64 = identifier_stops(word);
-            transition stops != 0u64 {
-                true -> first_matching_position(byte_index, source.length, stops),
-                false -> identifier_end(source, byte_index + 8u64)
-            }
-        },
-        false -> |identifiers|::identifier_end(source, byte_index)
-    }
-}
-
-// Both whitespace and quoted strings check CR and LF plus two caller-selected bytes.
-machine line_break_or_pair_mask(
-    word: u64,
-    first: u8,
-    second: u8
-) -> u64
-    reaches none {
-    eq_byte_mask(word, 10u8) | eq_byte_mask(word, 13u8) | eq_byte_mask(word, first) | eq_byte_mask(word, second)
-}
-
+// Indentation is a line break followed by spaces, so take the run of spaces a
+// word at a time and look at single bytes only between runs.
 public machine whitespace_end(
     source: @[u8],
     byte_index: u64
 ) -> u64
     requires byte_index <= source.length
-    ensures result >= byte_index && result <= source.length
+    ensures result >= byte_index, result <= source.length
+    reaches none {
+    scan(source, byte_index, byte_index)
+
+    machine scan(
+        source: @[u8],
+        start: u64,
+        byte_index: u64
+    ) -> u64
+        requires start <= byte_index, byte_index <= source.length
+        ensures result >= start, result <= source.length
+        reaches none
+        terminates by source.length - byte_index {
+        let position: u64 = spaces_end(source, byte_index);
+        transition position < source.length && is_whitespace(source[position]) {
+            true -> scan(source, start, position + 1u64),
+            false -> position
+        }
+    }
+}
+
+// The first byte that differs from a space needs no lane mask: any set bit in
+// the difference lies in its lane.
+public machine spaces_end(
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length
+    ensures result >= byte_index, result <= source.length
     reaches none
     terminates by source.length - byte_index {
     transition {
         source.length - byte_index >= 8u64 -> {
-            let word: u64 = |byte_obs|::load_u64_le(source, byte_index);
-            let stops: u64 = line_break_or_pair_mask(word, 32u8, 9u8) ^ HI_BITS;
-            transition stops != 0u64 {
-                true -> first_matching_position(byte_index, source.length, stops),
-                false -> whitespace_end(source, byte_index + 8u64)
+            let difference: u64 = |byte_obs|::load_u64_le(source, byte_index) ^ SPACES;
+            transition difference == 0u64 {
+                true -> spaces_end(source, byte_index + 8u64),
+                false -> |words|::first_offset(byte_index, source.length, difference)
             }
         },
         byte_index < source.length -> {
-            let byte: u8 = source[byte_index];
-            transition byte == 32u8 || byte == 10u8 || byte == 13u8 || byte == 9u8 {
-                true -> whitespace_end(source, byte_index + 1u64),
+            transition source[byte_index] == 32u8 {
+                true -> spaces_end(source, byte_index + 1u64),
                 false -> byte_index
             }
         },
@@ -123,22 +61,64 @@ public machine whitespace_end(
     }
 }
 
+machine is_whitespace(
+    byte: u8
+) -> bool8
+    reaches none {
+    byte == 32u8 || byte == 10u8 || byte == 13u8 || byte == 9u8
+}
+
+// First quote, backslash, or line break. With fewer than eight bytes left it
+// returns the cursor, and the caller finishes byte by byte.
 public machine skip_quoted_chunks(
     source: @[u8],
     cursor: u64
 ) -> u64
     requires cursor <= source.length
-    ensures result >= cursor && result <= source.length
+    ensures result >= cursor, result <= source.length
+    reaches none
+    terminates by source.length - cursor {
+    transition source.length - cursor < 8u64 {
+        true -> cursor,
+        false -> {
+            let stops: u64 = quoted_stops(|byte_obs|::load_u64_le(source, cursor));
+            transition stops == 0u64 {
+                true -> skip_quoted_chunks(source, cursor + 8u64),
+                false -> |words|::first_offset(cursor, source.length, stops)
+            }
+        }
+    }
+}
+
+// Only the first mark is exact; see first_equal_lanes.
+public machine quoted_stops(
+    word: u64
+) -> u64
+    reaches none {
+    |words|::first_equal_lanes(word, 34u8) | |words|::first_equal_lanes(word, 92u8) | |words|::first_equal_lanes(word, 10u8) | |words|::first_equal_lanes(
+        word,
+        13u8
+    )
+}
+
+// First '/' or '*', the only bytes that can change block comment depth. With
+// fewer than eight bytes left it returns the cursor.
+public machine skip_block_comment_text(
+    source: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= source.length
+    ensures result >= cursor, result <= source.length
     reaches none
     terminates by source.length - cursor {
     transition source.length - cursor < 8u64 {
         true -> cursor,
         false -> {
             let word: u64 = |byte_obs|::load_u64_le(source, cursor);
-            let stops: u64 = line_break_or_pair_mask(word, 34u8, 92u8);
+            let stops: u64 = |words|::first_equal_lanes(word, 47u8) | |words|::first_equal_lanes(word, 42u8);
             transition stops == 0u64 {
-                true -> skip_quoted_chunks(source, cursor + 8u64),
-                false -> first_matching_position(cursor, source.length, stops)
+                true -> skip_block_comment_text(source, cursor + 8u64),
+                false -> |words|::first_offset(cursor, source.length, stops)
             }
         }
     }
@@ -149,16 +129,15 @@ public machine skip_line_comment_before_newline(
     byte_index: u64
 ) -> u64
     requires byte_index <= source.length
-    ensures result >= byte_index && result <= source.length
+    ensures result >= byte_index, result <= source.length
     reaches none
     terminates by source.length - byte_index {
     transition {
         source.length - byte_index >= 8u64 -> {
-            let word: u64 = |byte_obs|::load_u64_le(source, byte_index);
-            let stops: u64 = eq_byte_mask(word, 10u8);
-            transition stops != 0u64 {
-                true -> first_matching_position(byte_index, source.length, stops),
-                false -> skip_line_comment_before_newline(source, byte_index + 8u64)
+            let stops: u64 = |words|::first_equal_lanes(|byte_obs|::load_u64_le(source, byte_index), 10u8);
+            transition stops == 0u64 {
+                true -> skip_line_comment_before_newline(source, byte_index + 8u64),
+                false -> |words|::first_offset(byte_index, source.length, stops)
             }
         },
         byte_index < source.length -> {
@@ -176,7 +155,7 @@ public machine skip_line_comment(
     byte_index: u64
 ) -> u64
     requires byte_index <= source.length
-    ensures result >= byte_index && result <= source.length
+    ensures result >= byte_index, result <= source.length
     reaches none {
     let newline_pos: u64 = skip_line_comment_before_newline(source, byte_index);
     transition newline_pos < source.length {
