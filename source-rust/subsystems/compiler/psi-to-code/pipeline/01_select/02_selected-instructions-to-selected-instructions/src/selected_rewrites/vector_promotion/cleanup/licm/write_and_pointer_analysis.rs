@@ -19,12 +19,20 @@ pub(in crate::selected_rewrites::vector_promotion) enum LicmPtrRoot {
         operation: OperationId,
         place: PlaceId,
     },
+    /// Canonical content identity for published `ByteLiteral`/`InlinedByteLiteral`
+    /// references whose exact octets match across distinct source occurrences.
+    ReadOnlyStaticContent {
+        content_id: u32,
+    },
     External(VirtualRegisterId),
 }
 
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion) struct PtrOriginInfo {
     pub(in crate::selected_rewrites::vector_promotion) origins: VregStampMap<(LicmPtrRoot, u32)>,
+    /// Retained byte alignment for single-def `ImageAddress` literal registers when
+    /// canonicalized by content bytes (`0` when keyed by exact `(owner, operation, place)`).
+    pub(in crate::selected_rewrites::vector_promotion) literal_alignments: StampMap<u8>,
     pub(in crate::selected_rewrites::vector_promotion) escaped_locals: SmallSet<LocalStorageSlotId>,
     pub(in crate::selected_rewrites::vector_promotion) escaped_incoming: SmallSet<(u32, u32)>,
     pub(in crate::selected_rewrites::vector_promotion) escaped_owned_params: Vec<PlaceId>,
@@ -39,6 +47,7 @@ pub(in crate::selected_rewrites::vector_promotion) struct PtrOriginInfo {
 impl PtrOriginInfo {
     pub(in crate::selected_rewrites::vector_promotion) fn clear(&mut self) {
         self.origins.clear();
+        self.literal_alignments.clear();
         self.escaped_locals.clear();
         self.escaped_incoming.clear();
         self.escaped_owned_params.clear();
@@ -84,6 +93,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins(
 
 pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into(
     function: &SelectedFunction,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    out: &mut PtrOriginInfo,
+    scratch: &mut PtrOriginScratch,
+) {
+    build_pointer_origins_with_publication_into(function, None, is_multi_def, out, scratch);
+}
+
+pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with_publication_into(
+    function: &SelectedFunction,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     out: &mut PtrOriginInfo,
     scratch: &mut PtrOriginScratch,
@@ -155,6 +174,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
             }
             LicmPtrRoot::StructuralParam { .. }
             | LicmPtrRoot::ReadOnlyStatic { .. }
+            | LicmPtrRoot::ReadOnlyStaticContent { .. }
             | LicmPtrRoot::External(_) => {}
         }
     };
@@ -208,6 +228,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
         }
     }
 
+    let literal_alignments = &mut out.literal_alignments;
+    let mut literal_interner = cleanup::LiteralContentInterner::default();
     let incoming_addr_vregs = &mut scratch.incoming_addr_vregs;
     let mut any_incoming_addr = false;
     let prop_edges = &mut scratch.prop_edges;
@@ -217,44 +239,53 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
             // Single pass collects pointer roots and CopyI64/AddressOffset propagation edges.
             match inst.kind {
                 SelectedInstructionKind::ImageAddress {
-                    reference: SelectedImageAddressReference::ByteLiteral { operation, place },
-                } if !inst.operands.is_empty() => {
-                    let destination = inst.operands[0].virtual_register;
-                    if !is_multi_def(destination) {
-                        origins.insert(
-                            destination,
-                            (
-                                LicmPtrRoot::ReadOnlyStatic {
-                                    owner: None,
-                                    operation,
-                                    place,
-                                },
-                                0,
-                            ),
-                        );
-                    }
-                }
-                SelectedInstructionKind::ImageAddress {
                     reference:
-                        SelectedImageAddressReference::InlinedByteLiteral {
-                            owner,
-                            operation,
-                            place,
-                        },
+                        reference @ (SelectedImageAddressReference::ByteLiteral { .. }
+                        | SelectedImageAddressReference::InlinedByteLiteral { .. }),
                 } if !inst.operands.is_empty() => {
                     let destination = inst.operands[0].virtual_register;
                     if !is_multi_def(destination) {
-                        origins.insert(
-                            destination,
-                            (
-                                LicmPtrRoot::ReadOnlyStatic {
-                                    owner: Some(owner),
+                        if let Some(facts) = publication
+                            && let Some(published_literal) =
+                                cleanup::published_byte_literal(facts, function.machine, reference)
+                        {
+                            let content_id =
+                                literal_interner.intern(published_literal.bytes.as_ref());
+                            origins.insert(
+                                destination,
+                                (LicmPtrRoot::ReadOnlyStaticContent { content_id }, 0),
+                            );
+                            literal_alignments.insert(destination.0, published_literal.alignment);
+                        } else {
+                            let (owner, operation, place) = match reference {
+                                SelectedImageAddressReference::ByteLiteral { operation, place } => {
+                                    (None, operation, place)
+                                }
+                                SelectedImageAddressReference::InlinedByteLiteral {
+                                    owner,
                                     operation,
                                     place,
-                                },
-                                0,
-                            ),
-                        );
+                                } => (Some(owner), operation, place),
+                                SelectedImageAddressReference::PrivateFunction { .. }
+                                | SelectedImageAddressReference::NativeCodeLayout { .. }
+                                | SelectedImageAddressReference::RetainedEntryStorageStart
+                                | SelectedImageAddressReference::MachineDescriptor { .. } => {
+                                    unreachable!("matched only byte-literal references above")
+                                }
+                            };
+                            origins.insert(
+                                destination,
+                                (
+                                    LicmPtrRoot::ReadOnlyStatic {
+                                        owner,
+                                        operation,
+                                        place,
+                                    },
+                                    0,
+                                ),
+                            );
+                            literal_alignments.insert(destination.0, 0);
+                        }
                     }
                 }
                 SelectedInstructionKind::FrameAddress { slot, byte_offset } => {
@@ -635,7 +666,10 @@ pub(super) fn analyze_loop_writes_with_scratch(
                 push_unique_place(&mut summary.written_places, place);
                 push_unique_place(&mut summary.written_descriptor_places, place);
             }
-            Some((LicmPtrRoot::ReadOnlyStatic { .. }, _)) => {}
+            Some((
+                LicmPtrRoot::ReadOnlyStatic { .. } | LicmPtrRoot::ReadOnlyStaticContent { .. },
+                _,
+            )) => {}
             Some((LicmPtrRoot::External(_), _)) | None => {
                 if !rostered_write_insts.contains(inst_id.0) {
                     summary.has_unknown_ptr_write = true;

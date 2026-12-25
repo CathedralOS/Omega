@@ -1209,6 +1209,7 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                                         && ptr_info.escaped_mutable_params.contains(&place))
                             }
                             LicmPtrRoot::ReadOnlyStatic { .. }
+                            | LicmPtrRoot::ReadOnlyStaticContent { .. }
                             | LicmPtrRoot::Incoming { .. }
                             | LicmPtrRoot::External(_) => false,
                         };
@@ -1305,6 +1306,7 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                         .structural_place()
                         .is_some_and(|place| disqualified_places.contains(&place)),
                     LicmPtrRoot::ReadOnlyStatic { .. }
+                    | LicmPtrRoot::ReadOnlyStaticContent { .. }
                     | LicmPtrRoot::Incoming { .. }
                     | LicmPtrRoot::External(_) => false,
                 };

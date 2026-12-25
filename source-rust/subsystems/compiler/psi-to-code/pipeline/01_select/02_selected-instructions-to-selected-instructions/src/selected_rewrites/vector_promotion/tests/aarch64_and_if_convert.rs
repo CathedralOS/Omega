@@ -13766,3 +13766,509 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
     );
     assert_eq!(large.blocks.len(), 4);
 }
+
+#[test]
+fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_alignment_and_owner() {
+    use operation_evidence::provenance::PsiProvenance;
+    use selected_instructions::SelectedImageAddressReference;
+    use semantic_vocabulary::{MachineId, OperationId, PlaceId};
+    use target_vocabulary::{NativeByteLiteral, NativeFunctionPublication, NativePublicationFacts};
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let image_address_key = keys.byte_literal_image_address.unwrap();
+    let add_key = keys.add_i64;
+    let return_key = keys.return_i64;
+
+    let image_address_row = environment.constraint(image_address_key).unwrap();
+    let add_row = environment.constraint(add_key).unwrap();
+    let return_row = environment.constraint(return_key).unwrap();
+    let gpr_class = image_address_row.operands[0].class;
+
+    let make_operand = |row: &register_model::RegisterInstructionConstraint,
+                        operand_index: usize,
+                        register: VirtualRegisterId| SelectedOperand {
+        operand: row.operands[operand_index].operand,
+        virtual_register: register,
+        access: row.operands[operand_index].access,
+        class: row.operands[operand_index].class,
+        fixed_view: row.operands[operand_index].fixed_view,
+        tied_to: row.operands[operand_index].tied_to,
+        early_clobber: row.operands[operand_index].early_clobber,
+    };
+
+    let machine_id = MachineId::new(1).unwrap();
+    let op_first = OperationId::new(20).unwrap();
+    let op_second = OperationId::new(21).unwrap();
+    let place_first = PlaceId::new(10).unwrap();
+    let place_second = PlaceId::new(11).unwrap();
+
+    let build_function = || {
+        let addr_first = VirtualRegisterId(0);
+        let addr_second = VirtualRegisterId(1);
+        let sum_reg = VirtualRegisterId(2);
+        let mut prov_first = SelectedInstructionProvenance::default();
+        prov_first.operations.push(op_first);
+        let mut prov_second = SelectedInstructionProvenance::default();
+        prov_second.operations.push(op_second);
+
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: machine_id,
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: addr_first,
+                        class: gpr_class,
+                        scalar_type: i64_ty(),
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: addr_second,
+                        class: gpr_class,
+                        scalar_type: i64_ty(),
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: sum_reg,
+                        class: gpr_class,
+                        scalar_type: i64_ty(),
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 2,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::ImageAddress {
+                            reference: SelectedImageAddressReference::ByteLiteral {
+                                operation: op_first,
+                                place: place_first,
+                            },
+                        },
+                        constraint: image_address_key,
+                        operands: vec![make_operand(image_address_row, 0, addr_first)].into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: prov_first,
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::ImageAddress {
+                            reference: SelectedImageAddressReference::ByteLiteral {
+                                operation: op_second,
+                                place: place_second,
+                            },
+                        },
+                        constraint: image_address_key,
+                        operands: vec![make_operand(image_address_row, 0, addr_second)].into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: prov_second,
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::WrappingAddI64,
+                        constraint: add_key,
+                        operands: vec![
+                            make_operand(add_row, 0, addr_first),
+                            make_operand(add_row, 1, addr_second),
+                            make_operand(add_row, 2, sum_reg),
+                        ]
+                        .into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: return_key,
+                        operands: vec![make_operand(return_row, 0, sum_reg)].into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        }
+    };
+
+    let build_publication = |second_bytes: [u8; 16], first_align: u8, second_align: u8| {
+        NativePublicationFacts::seal(
+            vec![NativeFunctionPublication {
+                machine: machine_id,
+                operation_count: 2,
+                sites: vec![
+                    (PsiProvenance::Operation(op_first), 0),
+                    (PsiProvenance::Operation(op_second), 1),
+                ],
+                byte_literals: vec![
+                    NativeByteLiteral {
+                        operation: op_first,
+                        place: place_first,
+                        alignment: first_align,
+                        bytes: Arc::from(vec![29u8; 16]),
+                    },
+                    NativeByteLiteral {
+                        operation: op_second,
+                        place: place_second,
+                        alignment: second_align,
+                        bytes: Arc::from(second_bytes.to_vec()),
+                    },
+                ],
+                call_targets: Vec::new(),
+            }],
+            Default::default(),
+        )
+        .unwrap()
+    };
+
+    // Positive: identical bytes and equal alignment CSE cleanly, keeping owner `op_first` last.
+    let same_publication = build_publication([29u8; 16], 2, 2);
+    let mut same_function = build_function();
+    assert!(
+        super::address_cse::cse_same_block_address_offsets_and_immediates_with_publication(
+            &mut same_function,
+            Some(&same_publication),
+        ),
+        "identical byte literals with matching alignment must CSE"
+    );
+    let remaining_image_addresses: Vec<&SelectedInstruction> = same_function.blocks[0]
+        .instructions
+        .iter()
+        .filter(|instruction| {
+            matches!(
+                instruction.kind,
+                SelectedInstructionKind::ImageAddress { .. }
+            )
+        })
+        .collect();
+    assert_eq!(remaining_image_addresses.len(), 1);
+    assert_eq!(
+        remaining_image_addresses[0]
+            .provenance
+            .operations
+            .last()
+            .copied(),
+        Some(op_first),
+        "surviving ImageAddress must preserve its own owner operation at the tail"
+    );
+
+    // Negative 1: different alignments fail closed (do not weaken alignment).
+    let misaligned_publication = build_publication([29u8; 16], 1, 4);
+    let mut misaligned_function = build_function();
+    assert!(
+        !super::address_cse::cse_same_block_address_offsets_and_immediates_with_publication(
+            &mut misaligned_function,
+            Some(&misaligned_publication),
+        ),
+        "byte literals with differing alignments must fail closed"
+    );
+
+    // Negative 2: different byte contents fail closed.
+    let different_publication = build_publication([43u8; 16], 2, 2);
+    let mut different_function = build_function();
+    assert!(
+        !super::address_cse::cse_same_block_address_offsets_and_immediates_with_publication(
+            &mut different_function,
+            Some(&different_publication),
+        ),
+        "byte literals with distinct contents must not CSE"
+    );
+}
+
+#[test]
+fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def_shared_splat() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let packed_keys = PackedRegKeys::from_keys(&keys, &environment).unwrap();
+    let mul16_key = keys.packed_mul_i16x8_reg.unwrap();
+    let add16_key = packed_keys.add_reg;
+    let sub16_key = packed_keys.sub_reg;
+    let copy128_key = packed_keys.copy_128_reg.unwrap();
+    let return_key = keys.return_unit;
+
+    let mul16_row = environment.constraint(mul16_key).unwrap();
+    let add16_row = environment.constraint(add16_key).unwrap();
+    let sub16_row = environment.constraint(sub16_key).unwrap();
+    let copy128_row = environment.constraint(copy128_key).unwrap();
+    let vec_class = mul16_row.operands[0].class;
+
+    let make_operand = |row: &register_model::RegisterInstructionConstraint,
+                        operand_index: usize,
+                        register: VirtualRegisterId| SelectedOperand {
+        operand: row.operands[operand_index].operand,
+        virtual_register: register,
+        access: row.operands[operand_index].access,
+        class: row.operands[operand_index].class,
+        fixed_view: row.operands[operand_index].fixed_view,
+        tied_to: row.operands[operand_index].tied_to,
+        early_clobber: row.operands[operand_index].early_clobber,
+    };
+
+    let build_mla_mls_function = |redefine_splat_midway: bool, pin_q28_view: bool| {
+        let input_reg = VirtualRegisterId(0);
+        let shared_splat = VirtualRegisterId(1);
+        let acc_reg = VirtualRegisterId(2);
+        let prod_add = VirtualRegisterId(3);
+        let mla_out = VirtualRegisterId(4);
+        let prod_sub = VirtualRegisterId(5);
+        let mls_out = VirtualRegisterId(6);
+        let pinned_reg = VirtualRegisterId(7);
+
+        let mut instructions = vec![SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::PackedMulI16x8Reg,
+            constraint: mul16_key,
+            operands: vec![
+                make_operand(mul16_row, 0, input_reg),
+                make_operand(mul16_row, 1, shared_splat),
+                make_operand(mul16_row, 2, prod_add),
+            ]
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: (mul16_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        }];
+        if redefine_splat_midway {
+            instructions.push(SelectedInstruction {
+                id: SelectedInstructionId(10),
+                kind: SelectedInstructionKind::PackedCopy128Reg,
+                constraint: copy128_key,
+                operands: vec![
+                    make_operand(copy128_row, 0, input_reg),
+                    make_operand(copy128_row, 1, shared_splat),
+                ]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        }
+        instructions.push(SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::PackedAddI16x8Reg,
+            constraint: add16_key,
+            operands: vec![
+                make_operand(add16_row, 0, acc_reg),
+                make_operand(add16_row, 1, prod_add),
+                make_operand(add16_row, 2, mla_out),
+            ]
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: (add16_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        });
+        instructions.push(SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::PackedMulI16x8Reg,
+            constraint: mul16_key,
+            operands: vec![
+                make_operand(mul16_row, 0, input_reg),
+                make_operand(mul16_row, 1, shared_splat),
+                make_operand(mul16_row, 2, prod_sub),
+            ]
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: (mul16_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        });
+        if redefine_splat_midway {
+            instructions.push(SelectedInstruction {
+                id: SelectedInstructionId(11),
+                kind: SelectedInstructionKind::PackedCopy128Reg,
+                constraint: copy128_key,
+                operands: vec![
+                    make_operand(copy128_row, 0, acc_reg),
+                    make_operand(copy128_row, 1, shared_splat),
+                ]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        }
+        instructions.push(SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::PackedSubI16x8Reg,
+            constraint: sub16_key,
+            operands: vec![
+                make_operand(sub16_row, 0, mla_out),
+                make_operand(sub16_row, 1, prod_sub),
+                make_operand(sub16_row, 2, mls_out),
+            ]
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: (sub16_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        });
+
+        let mut virtual_registers: Vec<VirtualRegister> = (0u32..7)
+            .map(|reg_index| VirtualRegister {
+                id: VirtualRegisterId(reg_index),
+                class: vec_class,
+                scalar_type: ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        128,
+                    )
+                    .unwrap(),
+                ),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: reg_index as usize,
+                    source_value: ValueId::new(u64::from(reg_index) + 1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            })
+            .collect();
+        if pin_q28_view {
+            let q28_view = environment.physical().model().view_named("q28").unwrap().id;
+            virtual_registers.push(VirtualRegister {
+                id: pinned_reg,
+                class: vec_class,
+                scalar_type: ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        128,
+                    )
+                    .unwrap(),
+                ),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 7,
+                    source_value: ValueId::new(8).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: Some(q28_view),
+            });
+        }
+
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: return_key,
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        }
+    };
+
+    // Positive: fuses both mla.8h and mls.8h even with multi-def shared_splat and q28..q31 scratch clobbers.
+    let mut fused_function = build_mla_mls_function(false, false);
+    assert!(super::cleanup::fuse_packed_reg_ops(
+        &mut fused_function,
+        &environment,
+        &packed_keys,
+        |register| register == VirtualRegisterId(1),
+    ));
+    let kinds: Vec<SelectedInstructionKind> = fused_function.blocks[0]
+        .instructions
+        .iter()
+        .map(|instruction| instruction.kind)
+        .collect();
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedMulAddI16x8Reg),
+        "expected PackedMulAddI16x8Reg (mla.8h), got {kinds:?}"
+    );
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedMulSubI16x8Reg),
+        "expected PackedMulSubI16x8Reg (mls.8h), got {kinds:?}"
+    );
+
+    // Negative 1: intervening redefinition of shared_splat must fail closed.
+    let mut redefined_function = build_mla_mls_function(true, false);
+    assert!(
+        !super::cleanup::fuse_packed_reg_ops(
+            &mut redefined_function,
+            &environment,
+            &packed_keys,
+            |register| register == VirtualRegisterId(1),
+        ),
+        "redefining multi-def source between mul and add/sub must refuse fusion"
+    );
+
+    // Negative 2: entry_fixed_view pinned to q28 must fail closed on q28..q31 scratch clobber.
+    let mut pinned_function = build_mla_mls_function(false, true);
+    assert!(
+        !super::cleanup::fuse_packed_reg_ops(
+            &mut pinned_function,
+            &environment,
+            &packed_keys,
+            |_| false,
+        ),
+        "fixed view pinned to clobbered scratch register q28 must refuse fusion"
+    );
+}

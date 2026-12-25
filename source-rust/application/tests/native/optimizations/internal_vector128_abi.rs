@@ -1366,3 +1366,372 @@ machine build(builder: @mutable BuildPlan) {
         );
     }
 }
+
+#[test]
+fn aarch64_shared_let_splats_preserve_mla_mls_and_hoist_loop_local_lanes_literals() {
+    let source = r#"
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/process/process_exit.omg as exit;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/f32x4.omg as f32x4;
+
+data WorkBuffers {
+    src: [u8; 256];
+    dst: [u8; 256];
+    fsrc: [f32; 16];
+    fdst: [f32; 16];
+}
+
+// Shared `let` splats in both wrapping_mul+wrapping_add/sub AND explicit mul_add/mul_sub chains
+// must stay fused to mla.8h / mls.8h without decomposing into separate mul.8h + add.8h / sub.8h.
+machine shared_let_mla_chain(
+    src: @[u8; 256],
+    dst: @mutable [u8; 256],
+    index: u64,
+    count: u64
+) -> u64
+requires index <= count && count <= 16u64
+terminates? {
+    let coeff_r: |simd|::Lanes<i16, 8> = |i16x8|::splat(76i16);
+    let coeff_g: |simd|::Lanes<i16, 8> = |i16x8|::splat(150i16);
+    let coeff_b: |simd|::Lanes<i16, 8> = |i16x8|::splat(29i16);
+    let coeff_cb_r: |simd|::Lanes<i16, 8> = |i16x8|::splat(43i16);
+    let coeff_cb_g: |simd|::Lanes<i16, 8> = |i16x8|::splat(84i16);
+    let bias: |simd|::Lanes<i16, 8> = |i16x8|::splat(128i16);
+    transition index < count {
+        true -> step(src, dst, index, count, coeff_r, coeff_g, coeff_b, coeff_cb_r, coeff_cb_g, bias),
+        false -> count,
+    }
+    machine step(
+        src: @[u8; 256],
+        dst: @mutable [u8; 256],
+        index: u64,
+        count: u64,
+        coeff_r: |simd|::Lanes<i16, 8>,
+        coeff_g: |simd|::Lanes<i16, 8>,
+        coeff_b: |simd|::Lanes<i16, 8>,
+        coeff_cb_r: |simd|::Lanes<i16, 8>,
+        coeff_cb_g: |simd|::Lanes<i16, 8>,
+        bias: |simd|::Lanes<i16, 8>
+    ) -> u64
+    requires index < count && count <= 16u64
+    terminates? {
+        let offset: u64 = index * 16u64;
+        let red: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@src[..], offset);
+        let green: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@red, @bias);
+        let blue: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_sub(@red, @bias);
+        let luma: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(
+            @|i16x8|::wrapping_add(
+                @|i16x8|::wrapping_add(@bias, @|i16x8|::wrapping_mul(@red, @coeff_r)),
+                @|i16x8|::wrapping_mul(@green, @coeff_g)
+            ),
+            @|i16x8|::wrapping_mul(@blue, @coeff_b)
+        );
+        let chroma: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_sub(
+            @|i16x8|::wrapping_sub(
+                @|i16x8|::mul_add(@bias, @blue, @bias),
+                @|i16x8|::wrapping_mul(@red, @coeff_cb_r)
+            ),
+            @|i16x8|::wrapping_mul(@green, @coeff_cb_g)
+        );
+        let combined: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@luma, @chroma);
+        let bytes: |simd|::Lanes<u8, 16> = |i16x8|::to_le_bytes(@combined);
+        |u8x16|::store(@mutable dst[offset..(offset + 16u64)] as @mutable [u8; 16], @bytes);
+        transition { _ -> shared_let_mla_chain(src, dst, index + 1u64, count) }
+    }
+}
+
+// Loop-local repeated literal `Lanes` and `splat` constants before slice-obligation barriers
+// must be deduplicated by content and hoisted out of the loop body (zero in-loop `adrp`).
+machine loop_local_lanes_licm(
+    src: @[u8],
+    dst: @mutable [u8; 256],
+    index: u64,
+    count: u64
+) -> u64
+requires src.length <= 65536u64 && index <= count && count <= 8u64
+terminates? {
+    transition index < count {
+        true -> check(src, dst, index, count),
+        false -> count,
+    }
+    machine check(
+        src: @[u8],
+        dst: @mutable [u8; 256],
+        index: u64,
+        count: u64
+    ) -> u64
+    requires src.length <= 65536u64 && index < count && count <= 8u64
+    terminates? {
+        let offset: u64 = index * 32u64;
+        transition offset <= src.length && 32u64 <= src.length - offset {
+            true -> body(src, dst, index, count, offset),
+            false -> 0u64,
+        }
+    }
+    machine body(
+        src: @[u8],
+        dst: @mutable [u8; 256],
+        index: u64,
+        count: u64,
+        offset: u64
+    ) -> u64
+    requires src.length <= 65536u64 && index < count && count <= 8u64
+        && offset <= src.length && 32u64 <= src.length - offset
+    terminates? {
+        let mask_a: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8] };
+        let mask_b: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: [16u8, 15u8, 14u8, 13u8, 12u8, 11u8, 10u8, 9u8, 8u8, 7u8, 6u8, 5u8, 4u8, 3u8, 2u8, 1u8] };
+        let chunk0: |simd|::Lanes<u8, 16> = |u8x16|::load(@src[offset..(offset + 16u64)] as @[u8; 16]);
+        let mixed0: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@chunk0, @mask_a);
+        let words0: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@mixed0.values[..], 0u64);
+        let acc0: |simd|::Lanes<i16, 8> = |i16x8|::mul_add(
+            @|i16x8|::mul_add(@|i16x8|::splat(128i16), @words0, @|i16x8|::splat(76i16)),
+            @words0,
+            @|i16x8|::splat(150i16)
+        );
+        let chunk1: |simd|::Lanes<u8, 16> = |u8x16|::load(@src[(offset + 16u64)..(offset + 32u64)] as @[u8; 16]);
+        let mixed1: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(
+            @|u8x16|::wrapping_add(@chunk1, @mask_b),
+            @|simd|::Lanes { values: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8] }
+        );
+        let words1: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@mixed1.values[..], 0u64);
+        let acc1: |simd|::Lanes<i16, 8> = |i16x8|::mul_sub(
+            @|i16x8|::mul_add(@|i16x8|::splat(128i16), @words1, @|i16x8|::splat(76i16)),
+            @words1,
+            @|i16x8|::splat(150i16)
+        );
+        let out_bytes: |simd|::Lanes<u8, 16> = |i16x8|::to_le_bytes(@|i16x8|::wrapping_add(@acc0, @acc1));
+        let dst_offset: u64 = index * 16u64;
+        |u8x16|::store(@mutable dst[dst_offset..(dst_offset + 16u64)] as @mutable [u8; 16], @out_bytes);
+        transition { _ -> loop_local_lanes_licm(src, dst, index + 1u64, count) }
+    }
+}
+
+machine shared_let_fmla_chain(
+    src: @[f32; 16],
+    dst: @mutable [f32; 16],
+    index: u64,
+    count: u64
+) -> u64
+requires index <= count && count <= 4u64
+terminates? {
+    let scale_a: |simd|::Lanes<f32, 4> = |f32x4|::splat(0.25f32);
+    let scale_b: |simd|::Lanes<f32, 4> = |f32x4|::splat(0.5f32);
+    let bias: |simd|::Lanes<f32, 4> = |f32x4|::splat(1.0f32);
+    transition index < count {
+        true -> step(src, dst, index, count, scale_a, scale_b, bias),
+        false -> count,
+    }
+    machine step(
+        src: @[f32; 16],
+        dst: @mutable [f32; 16],
+        index: u64,
+        count: u64,
+        scale_a: |simd|::Lanes<f32, 4>,
+        scale_b: |simd|::Lanes<f32, 4>,
+        bias: |simd|::Lanes<f32, 4>
+    ) -> u64
+    requires index < count && count <= 4u64
+    terminates? {
+        let base: u64 = index * 4u64;
+        let input: |simd|::Lanes<f32, 4> = |f32x4|::load(@src[base..(base + 4u64)] as @[f32; 4]);
+        transition !|x86|::cpu_supports(|x86|::Feature::Sse2)
+            || |x86|::cpu_supports(|x86|::Feature::Fma) {
+            true -> {
+                let step0: |simd|::Lanes<f32, 4> = |f32x4|::fma(@input, @scale_a, @bias);
+                let step1: |simd|::Lanes<f32, 4> = |f32x4|::fma(@input, @scale_b, @step0);
+                |f32x4|::store(@mutable dst[base..(base + 4u64)] as @mutable [f32; 4], @step1);
+                shared_let_fmla_chain(src, dst, index + 1u64, count)
+            },
+            false -> {
+                let step0: |simd|::Lanes<f32, 4> =
+                    |f32x4|::add(@|f32x4|::mul(@input, @scale_a), @bias);
+                let step1: |simd|::Lanes<f32, 4> =
+                    |f32x4|::add(@|f32x4|::mul(@input, @scale_b), @step0);
+                |f32x4|::store(@mutable dst[base..(base + 4u64)] as @mutable [f32; 4], @step1);
+                shared_let_fmla_chain(src, dst, index + 1u64, count)
+            }
+        }
+    }
+}
+
+machine fill_src(buf: @mutable [u8; 256], index: u64) -> u64
+requires index <= 256u64
+terminates? {
+    transition index < 256u64 {
+        true -> {
+            buf[index] = (index & 255u64) as u8;
+            fill_src(buf, index + 1u64)
+        },
+        false -> index
+    }
+}
+
+machine fill_fsrc(buf: @mutable [f32; 16], index: u64) -> u64
+requires index <= 16u64
+terminates? {
+    transition index < 16u64 {
+        true -> {
+            buf[index] = 4.0f32;
+            fill_fsrc(buf, index + 1u64)
+        },
+        false -> index
+    }
+}
+
+public machine main()
+terminates? reaches |exit|::ProcessExit {
+    mutable buffers: WorkBuffers;
+    let filled_src: u64 = fill_src(@mutable buffers.src, 0u64);
+    let filled_fsrc: u64 = fill_fsrc(@mutable buffers.fsrc, 0u64);
+    let count_a: u64 = shared_let_mla_chain(@buffers.src, @mutable buffers.dst, 0u64, 16u64);
+    let check_a: u8 = buffers.dst[0u64];
+    let count_b: u64 = loop_local_lanes_licm(@buffers.src[..], @mutable buffers.dst, 0u64, 8u64);
+    let check_b: u8 = buffers.dst[0u64];
+    let count_c: u64 = shared_let_fmla_chain(@buffers.fsrc, @mutable buffers.fdst, 0u64, 4u64);
+    // 1.0 + 4.0 * 0.25 + 4.0 * 0.5 == 4.0
+    let ok: bool8 = buffers.fdst[0u64] == 4.0f32
+        && check_a != 0u8
+        && check_b != 0u8
+        && filled_src == 256u64
+        && filled_fsrc == 16u64
+        && count_a == 16u64
+        && count_b == 8u64
+        && count_c == 4u64;
+    transition ok {
+        true -> |exit|::ProcessExit::exit_process(0),
+        false -> |exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+    let build = r#"
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "shared_let_mla_const_licm" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = project::stage(
+        "shared-let-mla-const-licm",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (psi_ok, psi_report) = project::status(&psi);
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+
+    for (target, out_dir) in [
+        ("macos_arm64", "out-macos-arm64"),
+        ("linux_arm64", "out-linux-arm64"),
+        ("linux_x86_64", "out-linux-x86_64"),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "build for {target} failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut found_shared_let_mla = false;
+        let mut found_hoisted_lanes_loop = false;
+        let mut found_shared_let_fmla = false;
+        for section in text.split("_omega_terminal_machine_").skip(1) {
+            let mla_count = section.matches("mla.8h").count();
+            let mls_count = section.matches("mls.8h").count();
+            let mul_count = section.matches("mul.8h").count();
+            if mla_count >= 4 && mls_count >= 2 && mul_count == 0 {
+                found_shared_let_mla = true;
+            }
+            if mla_count >= 3 && mls_count >= 1 && section.contains("add.16b") {
+                // Verify all `adrp` instructions sit strictly before the loop header compare (`cmp`),
+                // with zero `adrp` inside the loop body and deduplicated distinct literals (<= 5).
+                let total_adrp = section.matches("adrp").count();
+                if let Some((before_loop, in_loop)) = section.split_once("\tcmp\t") {
+                    let in_loop_adrp = in_loop.matches("adrp").count();
+                    if total_adrp <= 5
+                        && before_loop.matches("adrp").count() == total_adrp
+                        && in_loop_adrp == 0
+                    {
+                        found_hoisted_lanes_loop = true;
+                    }
+                }
+            }
+            if section.matches("fmla.4s").count() >= 2 && !section.contains("fmul.4s") {
+                found_shared_let_fmla = true;
+            }
+        }
+        assert!(
+            found_shared_let_mla,
+            "expected shared_let_mla_chain to emit >=4 mla.8h + >=2 mls.8h with 0 mul.8h:\n{text}"
+        );
+        assert!(
+            found_hoisted_lanes_loop,
+            "expected loop_local_lanes_licm to hoist & deduplicate all <=5 distinct literals before the loop with 0 in-loop adrp:\n{text}"
+        );
+        assert!(
+            found_shared_let_fmla,
+            "expected shared_let_fmla_chain to preserve >=2 fmla.4s with 0 fmul.4s:\n{text}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+    }
+}

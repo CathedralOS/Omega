@@ -886,6 +886,7 @@ pub(super) fn promote_function(
         machine,
         function,
         environment,
+        publication,
         vec128_class,
         |slot| slot_sizes.get(&slot).copied().unwrap_or(0),
         |vreg| multi_def_vregs.contains(&vreg),
@@ -1398,6 +1399,7 @@ pub(super) fn promote_function(
             machine,
             function,
             environment,
+            publication,
             vec128_class,
             |slot| slot_sizes.get(&slot).copied().unwrap_or(0),
             |vreg| multi_def_vregs.contains(&vreg),
@@ -1494,6 +1496,7 @@ pub(super) fn promote_function(
         | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
     let cse_addr = address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
         function,
+        publication,
         address_cse_scratch,
     );
     let mut post_fold = folded_addr | folded_mem_alu | strength_reduced | cse_addr;

@@ -296,20 +296,11 @@ mod tests {
                 #[cfg(feature = "dag-bytes")]
                 None,
             );
-            if available {
-                let (selected, _) = candidate.unwrap();
-                assert_eq!(
-                    selected.iter().map(|row| row.kind).collect::<Vec<_>>(),
-                    [
-                        SelectedInstructionKind::PackedMulI32x4Reg,
-                        SelectedInstructionKind::PackedMulI32x4Reg,
-                        SelectedInstructionKind::PackedAddU32x4Reg
-                    ]
-                );
-            } else {
-                assert!(candidate.is_none());
-                assert_eq!((next_instruction, next_register), (2, 6));
-            }
+            // Pre-fused integer MLA rows stay fused instead of splitting into
+            // separate multiply and add instructions that double vector pipe
+            // pressure across accumulation chains.
+            assert!(candidate.is_none());
+            assert_eq!((next_instruction, next_register), (2, 6));
         }
     }
 

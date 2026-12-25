@@ -21,7 +21,8 @@ pub(super) use super::cleanup_passes::forward_split_store32_to_load64;
 pub(super) use super::cleanup_passes::{
     SplitStoreScratch, elide_x86_mul_high_round_scale_clamp, eliminate_redundant_extensions,
     forward_split_store32_to_load64_with_scratch, fuse_compare_zero_branches, fuse_packed_reg_ops,
-    fuse_rotate_right_in_place, pair_aarch64_packed_128_frame_transfers, split_x86_tbl_u8x16,
+    fuse_rotate_right_in_place, pair_aarch64_packed_128_frame_transfers, published_byte_literal,
+    split_x86_tbl_u8x16,
 };
 #[cfg(test)]
 pub(super) use super::scalar_immediates::fold_scalar_immediates;
@@ -392,5 +393,33 @@ pub(super) fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
             .ok()
             .map(|narrow_value| narrow_value as u64),
         IntegerValue::Unsigned(unsigned_value) => u64::try_from(unsigned_value).ok(),
+    }
+}
+
+/// Flat FNV-1a interner mapping identical published read-only byte-literal slices
+/// to dense function-local `u32` content IDs without `HashMap` or `BTreeMap`.
+#[derive(Default)]
+pub(in crate::selected_rewrites::vector_promotion) struct LiteralContentInterner<'publication> {
+    entries: Vec<(u64, &'publication [u8])>,
+}
+
+impl<'publication> LiteralContentInterner<'publication> {
+    pub(in crate::selected_rewrites::vector_promotion) fn intern(
+        &mut self,
+        bytes: &'publication [u8],
+    ) -> u32 {
+        let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+        for &octet in bytes {
+            digest ^= u64::from(octet);
+            digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for (content_index, &(existing_digest, existing_bytes)) in self.entries.iter().enumerate() {
+            if existing_digest == digest && existing_bytes == bytes {
+                return content_index as u32;
+            }
+        }
+        let content_id = self.entries.len() as u32;
+        self.entries.push((digest, bytes));
+        content_id
     }
 }

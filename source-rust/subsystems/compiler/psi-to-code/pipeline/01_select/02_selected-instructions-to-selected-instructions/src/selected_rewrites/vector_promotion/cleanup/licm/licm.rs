@@ -17,7 +17,8 @@ use dominators_and_pressure::{
 #[cfg(test)]
 use write_and_pointer_analysis::analyze_loop_writes;
 pub(super) use write_and_pointer_analysis::{
-    LicmPtrRoot, PtrOriginInfo, PtrOriginScratch, build_pointer_origins, build_pointer_origins_into,
+    LicmPtrRoot, PtrOriginInfo, PtrOriginScratch, build_pointer_origins,
+    build_pointer_origins_into, build_pointer_origins_with_publication_into,
 };
 use write_and_pointer_analysis::{
     LoopWriteScratch, analyze_loop_writes_with_scratch, push_unique_place,
@@ -135,6 +136,13 @@ impl<K: Eq, V> SmallMap<K, V> {
     }
 
     #[inline]
+    fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.entries
+            .iter_mut()
+            .find_map(|(k, v)| (k == key).then_some(v))
+    }
+
+    #[inline]
     fn contains_key(&self, key: &K) -> bool {
         self.entries.iter().any(|(k, _)| k == key)
     }
@@ -185,6 +193,50 @@ fn inst_blocks_provenance_transfer_to_terminator(inst: &SelectedInstruction) -> 
     inst.kind.is_call_or_barrier()
         || inst.kind.effect().may_trap
         || (inst.provenance.has_any_obligations() && !is_licm_hoistable_kind(&inst.kind))
+}
+
+fn is_guaranteed_local_provenance_host(
+    instruction: &SelectedInstruction,
+    features: X86FeatureSet,
+) -> bool {
+    !inst_blocks_provenance_transfer_to_terminator(instruction)
+        && !instruction.provenance.has_any_obligations()
+        && !matches!(
+            instruction.kind,
+            SelectedInstructionKind::ImageAddress { .. }
+        )
+        && instruction.provenance.work_settles_only_claimed_sites()
+        && !is_licm_hoistable_kind(&instruction.kind)
+        && !can_hoist_zmm_broadcast(&instruction.kind, features)
+        && packed_vec_load_info(&instruction.kind, features).is_none()
+        && scalar_load_info(&instruction.kind).is_none()
+}
+
+/// Computes, for each instruction in `block` before `last_barrier_idx`, whether a
+/// guaranteed surviving non-barrier, non-obligation, non-hoistable host instruction
+/// exists strictly before the next barrier so pure work provenance can stay local
+/// without ever crossing or attaching to a barrier or obligation instruction.
+fn compute_pre_barrier_local_host_slots(
+    block: &SelectedBlock,
+    features: X86FeatureSet,
+    slots: &mut Vec<bool>,
+) {
+    let instruction_count = block.instructions.len();
+    slots.clear();
+    slots.resize(instruction_count, false);
+    let mut has_local_host_before_barrier = false;
+    for instruction_index in (0..instruction_count).rev() {
+        let instruction = &block.instructions[instruction_index];
+        if inst_blocks_provenance_transfer_to_terminator(instruction) {
+            slots[instruction_index] = false;
+            has_local_host_before_barrier = false;
+        } else if is_guaranteed_local_provenance_host(instruction, features) {
+            slots[instruction_index] = has_local_host_before_barrier;
+            has_local_host_before_barrier = true;
+        } else {
+            slots[instruction_index] = has_local_host_before_barrier;
+        }
+    }
 }
 
 fn can_transfer_block_provenance_to_terminator(terminator: &SelectedTerminator) -> bool {
@@ -463,6 +515,7 @@ pub(super) struct LicmScratch {
     hoisted_mem_insts: StampSet,
     deleted_mem_insts: StampSet,
     non_ephemeral_gprs: StampSet,
+    local_transfer_slots: Vec<bool>,
     num_gpr_vregs: usize,
 }
 
@@ -480,6 +533,30 @@ pub(super) fn hoist_with_machine(
         machine,
         function,
         environment,
+        None,
+        vec128_class,
+        slot_size_of,
+        is_multi_def,
+        &mut scratch,
+    ) == HoistOutcome::Changed
+}
+
+#[cfg(test)]
+pub(super) fn hoist_with_machine_and_publication(
+    machine: &FunctionMachineContext,
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
+    vec128_class: RegisterClassId,
+    slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+) -> bool {
+    let mut scratch = LicmScratch::default();
+    hoist_with_machine_and_scratch(
+        machine,
+        function,
+        environment,
+        publication,
         vec128_class,
         slot_size_of,
         is_multi_def,
@@ -496,10 +573,12 @@ pub(in crate::selected_rewrites::vector_promotion::licm) struct InitialLoopCfg {
         dominators_and_pressure::Dominators,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn hoist_with_machine_and_scratch(
     machine: &FunctionMachineContext,
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
     vec128_class: RegisterClassId,
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
@@ -508,6 +587,7 @@ pub(super) fn hoist_with_machine_and_scratch(
     let (outcome, initial_cfg) = hoist_invariants_outcome(
         function,
         environment,
+        publication,
         vec128_class,
         &slot_size_of,
         &is_multi_def,
@@ -605,6 +685,7 @@ fn hoist_invariants(
     hoist_invariants_outcome(
         function,
         environment,
+        None,
         vec128_class,
         slot_size_of,
         is_multi_def,
@@ -615,9 +696,11 @@ fn hoist_invariants(
     .0 == HoistOutcome::Changed
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hoist_invariants_outcome(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
     vec128_class: RegisterClassId,
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
@@ -966,8 +1049,9 @@ fn hoist_invariants_outcome(
     let view_places = &mut scratch.view_places;
     collect_borrowed_view_places_into(function, view_places, &mut scratch.borrowed_types);
     let ptr_info = &mut scratch.ptr_info;
-    build_pointer_origins_into(
+    build_pointer_origins_with_publication_into(
         function,
+        publication,
         &is_multi_def,
         ptr_info,
         &mut scratch.ptr_origin_scratch,
@@ -1054,6 +1138,7 @@ fn hoist_invariants_outcome(
     let hoisted_mem_insts = &mut scratch.hoisted_mem_insts;
     let deleted_mem_insts = &mut scratch.deleted_mem_insts;
     let non_ephemeral_gprs = &mut scratch.non_ephemeral_gprs;
+    let local_transfer_slots = &mut scratch.local_transfer_slots;
     let pressure_scratch = &mut scratch.pressure_scratch;
     let mut ephemeral_vec_consumers: StampMap<Vec<EphemeralVecConsumer>> = StampMap::new();
 
@@ -1327,9 +1412,16 @@ fn hoist_invariants_outcome(
         let mut hoisted_gpr_count = 0usize;
         let mut hoisted_vec_load_count = 0usize;
         let mut hoisted_scalar_load_count = 0usize;
+        struct HoistedImageAddressEntry {
+            register: VirtualRegisterId,
+            alignment: u8,
+            live_in_loop: bool,
+        }
         let mut hoisted_address_offsets: SmallMap<(VirtualRegisterId, u32), VirtualRegisterId> =
             SmallMap::new();
         let mut hoisted_constants: SmallMap<u64, VirtualRegisterId> = SmallMap::new();
+        let mut hoisted_image_addresses: SmallMap<LicmPtrRoot, HoistedImageAddressEntry> =
+            SmallMap::new();
         let mut hoisted_vec_loads: SmallMap<PackedLoadKey, VirtualRegisterId> = SmallMap::new();
         let mut hoisted_scalar_loads: SmallMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
             SmallMap::new();
@@ -1366,10 +1458,17 @@ fn hoist_invariants_outcome(
                     && terminator_instruction(&block.terminator)
                         .provenance
                         .work_settles_only_claimed_sites();
-                let last_barrier_idx = block
-                    .instructions
-                    .iter()
-                    .rposition(inst_blocks_provenance_transfer_to_terminator);
+                let last_barrier_idx = block_in_loop
+                    .then(|| {
+                        block
+                            .instructions
+                            .iter()
+                            .rposition(inst_blocks_provenance_transfer_to_terminator)
+                    })
+                    .flatten();
+                if block_in_loop {
+                    compute_pre_barrier_local_host_slots(block, features, local_transfer_slots);
+                }
                 for (inst_idx, inst) in block.instructions.iter().enumerate() {
                     if !block_in_loop {
                         for op in &inst.operands {
@@ -1381,12 +1480,14 @@ fn hoist_invariants_outcome(
                         }
                         continue;
                     }
+                    let can_transfer_work = (can_transfer_to_term
+                        && last_barrier_idx.is_none_or(|barrier| barrier <= inst_idx))
+                        || local_transfer_slots[inst_idx];
                     let prov_ok = is_pure_provenance(&inst.provenance)
-                        || (can_transfer_to_term
-                            && inst.provenance.edges.is_empty()
+                        || (inst.provenance.edges.is_empty()
                             && !inst.provenance.has_any_obligations()
                             && inst.provenance.work_settles_only_claimed_sites()
-                            && last_barrier_idx.is_none_or(|barrier| barrier <= inst_idx));
+                            && can_transfer_work);
                     let consumer_meta_ok = prov_ok
                         && inst.implicit_uses.is_empty()
                         && inst.implicit_defs.is_empty()
@@ -1417,9 +1518,11 @@ fn hoist_invariants_outcome(
                     {
                         let ptr_vreg = inst.operands[0].virtual_register;
                         let safe_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
-                            Some((root @ LicmPtrRoot::ReadOnlyStatic { .. }, base_off)) => {
-                                base_off.checked_add(byte_offset).map(|t| (root, t))
-                            }
+                            Some((
+                                root @ (LicmPtrRoot::ReadOnlyStatic { .. }
+                                | LicmPtrRoot::ReadOnlyStaticContent { .. }),
+                                base_off,
+                            )) => base_off.checked_add(byte_offset).map(|t| (root, t)),
                             _ if write_summary.has_unknown_write => None,
                             Some((
                                 root @ LicmPtrRoot::StructuralParam {
@@ -1532,8 +1635,14 @@ fn hoist_invariants_outcome(
                     .instructions
                     .iter()
                     .rposition(inst_blocks_provenance_transfer_to_terminator);
+                compute_pre_barrier_local_host_slots(
+                    &function.blocks[b],
+                    features,
+                    local_transfer_slots,
+                );
                 let mut keep = Vec::with_capacity(function.blocks[b].instructions.len());
                 let mut to_hoist = Vec::new();
+                let mut pending_local_provs: Vec<SelectedInstructionProvenance> = Vec::new();
                 let mut left_provs = Vec::new();
                 let mut header_prefix_non_trapping = b == header;
                 let movable_shift = if b == header {
@@ -1549,6 +1658,8 @@ fn hoist_invariants_outcome(
                     .into_iter()
                     .enumerate()
                 {
+                    let transfer_to_terminator = can_transfer_to_term
+                        && last_barrier_idx.is_none_or(|barrier| barrier <= inst_idx);
                     if motion == Motion::ScalarBits
                         && (b != header
                             || !(if_convert::is_unconditionally_total_imm_shift(&inst.kind)
@@ -1562,6 +1673,14 @@ fn hoist_invariants_outcome(
                                         | SelectedInstructionKind::SignExtendI32
                                 )))
                     {
+                        if !pending_local_provs.is_empty()
+                            && is_guaranteed_local_provenance_host(&inst, features)
+                        {
+                            cleanup::merge_transfers(
+                                &mut inst.provenance,
+                                pending_local_provs.drain(..),
+                            );
+                        }
                         keep.push(inst);
                         continue;
                     }
@@ -1569,15 +1688,17 @@ fn hoist_invariants_outcome(
                         || can_hoist_zmm_broadcast(&inst.kind, features);
                     // Non-trapping pure register-only ops (including Exact* ALU ops whose
                     // discharged obligations remain accounted for on the source block's
-                    // terminator) can transfer obligations along with work only when no
-                    // later barrier/obligation/crash intervenes before the terminator;
+                    // terminator) can transfer work/obligations to the terminator after
+                    // the last barrier, or transfer obligation-free work to a guaranteed
+                    // surviving non-barrier host strictly before the next barrier;
                     // memory loads must still have empty obligations so bounds-guarded
                     // loads never hoist.
                     let prov_ok_for_pure = is_pure_provenance(&inst.provenance)
-                        || (can_transfer_to_term
-                            && inst.provenance.edges.is_empty()
+                        || (inst.provenance.edges.is_empty()
                             && inst.provenance.work_settles_only_claimed_sites()
-                            && last_barrier_idx.is_none_or(|barrier| barrier <= inst_idx));
+                            && (transfer_to_terminator
+                                || (!inst.provenance.has_any_obligations()
+                                    && local_transfer_slots[inst_idx])));
                     let prov_ok = prov_ok_for_pure && !inst.provenance.has_any_obligations();
                     let implicit_uses_ok = inst.implicit_uses.is_empty()
                         || matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. });
@@ -1702,7 +1823,12 @@ fn hoist_invariants_outcome(
                         {
                             loop_defs.remove(dst_vreg.0);
                             if !is_pure_provenance(&inst.provenance) {
-                                left_provs.push(std::mem::take(&mut inst.provenance));
+                                let transferred = std::mem::take(&mut inst.provenance);
+                                if transfer_to_terminator {
+                                    left_provs.push(transferred);
+                                } else {
+                                    pending_local_provs.push(transferred);
+                                }
                             }
                             cse_remap.insert(dst_vreg.0, existing);
                             any_cse_remap = true;
@@ -1726,12 +1852,105 @@ fn hoist_invariants_outcome(
                         {
                             loop_defs.remove(dst_vreg.0);
                             if !is_pure_provenance(&inst.provenance) {
-                                left_provs.push(std::mem::take(&mut inst.provenance));
+                                let transferred = std::mem::take(&mut inst.provenance);
+                                if transfer_to_terminator {
+                                    left_provs.push(transferred);
+                                } else {
+                                    pending_local_provs.push(transferred);
+                                }
                             }
                             cse_remap.insert(dst_vreg.0, existing);
                             any_cse_remap = true;
                             hoisted_any = true;
                             total_changed = true;
+                            continue;
+                        }
+                    }
+
+                    if common_ok
+                        && matches!(
+                            inst.kind,
+                            SelectedInstructionKind::ImageAddress {
+                                reference: SelectedImageAddressReference::ByteLiteral { .. }
+                                    | SelectedImageAddressReference::InlinedByteLiteral { .. },
+                            }
+                        )
+                        && inst.operands.len() == 1
+                        && inst.operands[0].access == RegisterOperandAccess::Def
+                    {
+                        let dst_vreg = inst.operands[0].virtual_register;
+                        let all_consumers_are_cse_hits = defines_gpr
+                            && !non_ephemeral_gprs.contains(dst_vreg.0)
+                            && ephemeral_vec_consumers
+                                .get(dst_vreg.0)
+                                .is_some_and(|consumers| {
+                                    !consumers.is_empty()
+                                        && consumers.iter().all(|consumer| match consumer {
+                                            EphemeralVecConsumer::VecLoad { cse_key } => {
+                                                hoisted_vec_loads.contains_key(cse_key)
+                                            }
+                                            EphemeralVecConsumer::VecTransfer { .. } => false,
+                                        })
+                                });
+                        if let Some(&(
+                            literal_root @ (LicmPtrRoot::ReadOnlyStatic { .. }
+                            | LicmPtrRoot::ReadOnlyStaticContent { .. }),
+                            0,
+                        )) = loop_ptr_origins.get(&dst_vreg)
+                        {
+                            let candidate_alignment = ptr_info
+                                .literal_alignments
+                                .get(dst_vreg.0)
+                                .copied()
+                                .unwrap_or(0);
+                            if let Some(existing_entry) =
+                                hoisted_image_addresses.get_mut(&literal_root)
+                                && existing_entry.alignment >= candidate_alignment
+                                && !term_used_vregs.contains(dst_vreg.0)
+                                && !origin_index.has_other(inst.id, dst_vreg)
+                                && reg_class_map.get(existing_entry.register.0)
+                                    == reg_class_map.get(dst_vreg.0)
+                                && (existing_entry.live_in_loop
+                                    || is_ephemeral_vec_gpr
+                                    || all_consumers_are_cse_hits
+                                    || hoisted_gpr_count < expensive_gpr_pressure_budget)
+                            {
+                                if !existing_entry.live_in_loop
+                                    && !is_ephemeral_vec_gpr
+                                    && !all_consumers_are_cse_hits
+                                {
+                                    existing_entry.live_in_loop = true;
+                                    hoisted_gpr_count += 1;
+                                }
+                                let reused_register = existing_entry.register;
+                                loop_defs.remove(dst_vreg.0);
+                                if !is_pure_provenance(&inst.provenance) {
+                                    let transferred = std::mem::take(&mut inst.provenance);
+                                    if transfer_to_terminator {
+                                        left_provs.push(transferred);
+                                    } else {
+                                        pending_local_provs.push(transferred);
+                                    }
+                                }
+                                cse_remap.insert(dst_vreg.0, reused_register);
+                                any_cse_remap = true;
+                                hoisted_any = true;
+                                total_changed = true;
+                                continue;
+                            }
+                        }
+                        // When every consumer is a vector load already CSE-hoisted into the
+                        // preheader, do not hoist this soon-dead ImageAddress or charge GPR budget.
+                        if all_consumers_are_cse_hits {
+                            if !pending_local_provs.is_empty()
+                                && is_guaranteed_local_provenance_host(&inst, features)
+                            {
+                                cleanup::merge_transfers(
+                                    &mut inst.provenance,
+                                    pending_local_provs.drain(..),
+                                );
+                            }
+                            keep.push(inst);
                             continue;
                         }
                     }
@@ -1767,6 +1986,41 @@ fn hoist_invariants_outcome(
                         {
                             hoisted_constants
                                 .insert_if_absent(imm, inst.operands[0].virtual_register);
+                        } else if matches!(
+                            inst.kind,
+                            SelectedInstructionKind::ImageAddress {
+                                reference: SelectedImageAddressReference::ByteLiteral { .. }
+                                    | SelectedImageAddressReference::InlinedByteLiteral { .. },
+                            }
+                        ) && inst.operands.len() == 1
+                            && inst.operands[0].access == RegisterOperandAccess::Def
+                        {
+                            let dst_vreg = inst.operands[0].virtual_register;
+                            if let Some(&(
+                                literal_root @ (LicmPtrRoot::ReadOnlyStatic { .. }
+                                | LicmPtrRoot::ReadOnlyStaticContent { .. }),
+                                0,
+                            )) = loop_ptr_origins.get(&dst_vreg)
+                            {
+                                let hoisted_alignment = ptr_info
+                                    .literal_alignments
+                                    .get(dst_vreg.0)
+                                    .copied()
+                                    .unwrap_or(0);
+                                let should_record = hoisted_image_addresses
+                                    .get(&literal_root)
+                                    .is_none_or(|existing| existing.alignment < hoisted_alignment);
+                                if should_record {
+                                    hoisted_image_addresses.insert(
+                                        literal_root,
+                                        HoistedImageAddressEntry {
+                                            register: dst_vreg,
+                                            alignment: hoisted_alignment,
+                                            live_in_loop: !is_ephemeral_vec_gpr,
+                                        },
+                                    );
+                                }
+                            }
                         }
                         let inlined_literal_op = matches!(
                             inst.kind,
@@ -1777,7 +2031,12 @@ fn hoist_invariants_outcome(
                         .then(|| inst.provenance.operations.last().copied())
                         .flatten();
                         if !is_pure_provenance(&inst.provenance) {
-                            left_provs.push(std::mem::take(&mut inst.provenance));
+                            let transferred = std::mem::take(&mut inst.provenance);
+                            if transfer_to_terminator {
+                                left_provs.push(transferred);
+                            } else {
+                                pending_local_provs.push(transferred);
+                            }
                         }
                         if let SelectedInstructionKind::ImageAddress {
                             reference: SelectedImageAddressReference::ByteLiteral { operation, .. },
@@ -1831,9 +2090,11 @@ fn hoist_invariants_outcome(
                         };
 
                         let safe_load_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
-                            Some((root @ LicmPtrRoot::ReadOnlyStatic { .. }, base_off)) => {
-                                base_off.checked_add(byte_offset).map(|t| (root, t))
-                            }
+                            Some((
+                                root @ (LicmPtrRoot::ReadOnlyStatic { .. }
+                                | LicmPtrRoot::ReadOnlyStaticContent { .. }),
+                                base_off,
+                            )) => base_off.checked_add(byte_offset).map(|t| (root, t)),
                             _ if write_summary.has_unknown_write => None,
                             Some((
                                 root @ LicmPtrRoot::StructuralParam {
@@ -1914,7 +2175,12 @@ fn hoist_invariants_outcome(
                             {
                                 loop_defs.remove(dst_vreg.0);
                                 if !is_pure_provenance(&inst.provenance) {
-                                    left_provs.push(std::mem::take(&mut inst.provenance));
+                                    let transferred = std::mem::take(&mut inst.provenance);
+                                    if transfer_to_terminator {
+                                        left_provs.push(transferred);
+                                    } else {
+                                        pending_local_provs.push(transferred);
+                                    }
                                 }
                                 deleted_mem_insts.insert(inst.id.0);
                                 any_deleted_mem = true;
@@ -1930,7 +2196,12 @@ fn hoist_invariants_outcome(
                                 inst.operands[0].virtual_register = effective_ptr;
                                 loop_defs.remove(dst_vreg.0);
                                 if !is_pure_provenance(&inst.provenance) {
-                                    left_provs.push(std::mem::take(&mut inst.provenance));
+                                    let transferred = std::mem::take(&mut inst.provenance);
+                                    if transfer_to_terminator {
+                                        left_provs.push(transferred);
+                                    } else {
+                                        pending_local_provs.push(transferred);
+                                    }
                                 }
                                 hoisted_vec_loads.insert(cse_key, dst_vreg);
                                 hoisted_mem_insts.insert(inst.id.0);
@@ -1972,9 +2243,11 @@ fn hoist_invariants_outcome(
                         };
                         if let Some(effective_ptr) = resolved_ptr {
                             let safe_load_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
-                                Some((root @ LicmPtrRoot::ReadOnlyStatic { .. }, base_off)) => {
-                                    base_off.checked_add(byte_offset).map(|t| (root, t))
-                                }
+                                Some((
+                                    root @ (LicmPtrRoot::ReadOnlyStatic { .. }
+                                    | LicmPtrRoot::ReadOnlyStaticContent { .. }),
+                                    base_off,
+                                )) => base_off.checked_add(byte_offset).map(|t| (root, t)),
                                 _ if write_summary.has_unknown_write => None,
                                 Some((
                                     root @ LicmPtrRoot::StructuralParam { place, access },
@@ -2063,7 +2336,12 @@ fn hoist_invariants_outcome(
                                 {
                                     loop_defs.remove(dst_vreg.0);
                                     if !is_pure_provenance(&inst.provenance) {
-                                        left_provs.push(std::mem::take(&mut inst.provenance));
+                                        let transferred = std::mem::take(&mut inst.provenance);
+                                        if transfer_to_terminator {
+                                            left_provs.push(transferred);
+                                        } else {
+                                            pending_local_provs.push(transferred);
+                                        }
                                     }
                                     deleted_mem_insts.insert(inst.id.0);
                                     any_deleted_mem = true;
@@ -2079,7 +2357,12 @@ fn hoist_invariants_outcome(
                                     inst.operands[0].virtual_register = effective_ptr;
                                     loop_defs.remove(dst_vreg.0);
                                     if !is_pure_provenance(&inst.provenance) {
-                                        left_provs.push(std::mem::take(&mut inst.provenance));
+                                        let transferred = std::mem::take(&mut inst.provenance);
+                                        if transfer_to_terminator {
+                                            left_provs.push(transferred);
+                                        } else {
+                                            pending_local_provs.push(transferred);
+                                        }
                                     }
                                     hoisted_scalar_loads.insert(cse_key, dst_vreg);
                                     hoisted_mem_insts.insert(inst.id.0);
@@ -2102,8 +2385,20 @@ fn hoist_invariants_outcome(
                     {
                         header_prefix_non_trapping = false;
                     }
+                    if !pending_local_provs.is_empty()
+                        && is_guaranteed_local_provenance_host(&inst, features)
+                    {
+                        cleanup::merge_transfers(
+                            &mut inst.provenance,
+                            pending_local_provs.drain(..),
+                        );
+                    }
                     keep.push(inst);
                 }
+                debug_assert!(
+                    pending_local_provs.is_empty(),
+                    "pre-barrier local provenance must drain onto a surviving local host"
+                );
                 function.blocks[b].instructions = keep;
                 if !left_provs.is_empty() {
                     let tp = cleanup::term_prov_mut(&mut function.blocks[b].terminator);
