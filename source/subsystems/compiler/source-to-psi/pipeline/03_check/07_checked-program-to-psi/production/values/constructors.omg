@@ -30,7 +30,7 @@ public machine case_identity(
             transition {
                 !|projection|::nominal(@typed.pool, ty) || key >= map.ids.length -> 0,
                 _ -> {
-                    let id: u64 = map.ids[key];
+                    let id: u64 = |storage|::id_at(map, key);
                     let at: u64 = id -| 1;
                     transition {
                         id == 0 || at >= input.structural_type_count || at >= input.structural_types.length -> 0,
@@ -142,7 +142,7 @@ machine matches_domain(
     value: |ir|::LoweredInst
 ) -> bool8 {
     transition {
-        symbol == 0 || symbol > |types|::MAX_SYMBOLS -> false,
+        symbol == 0 -> false,
         _ -> {
             let domain: u32 = |types|::byte_field_domain_at(typed, symbol - 1);
             domain == 0 || (value.op == |ir|::OP_CAST && value.imm_u64 == (domain as u64))

@@ -17,7 +17,7 @@ machine original_parameter(
     let slot: u64 = (local.sym_id as u64) -| 1;
     transition {
         !local.is_param || local.type_id != borrow || local.sym_id == 0 || local.sym_id > resolved.symbol_count -> false,
-        slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
+        slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length -> false,
         _ ->
             |symbols|::symbol_kind_at(resolved, slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_at(resolved, slot) == machine_symbol
                 && |types|::sym_type_at(typed, slot) == borrow
@@ -38,8 +38,8 @@ public machine receiver_type(
     transition {
         !|ir|::is_ok(program) -> |types|::TYPE_NONE,
         machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length -> |types|::TYPE_NONE,
-        symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
-        plan == 0 || plan != resolved.build_plan || plan > resolved.symbol_count || (plan as u64) > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
+        symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length -> |types|::TYPE_NONE,
+        plan == 0 || plan != resolved.build_plan || plan > resolved.symbol_count || (plan as u64) > resolved.symbol_kind.length -> |types|::TYPE_NONE,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_MACHINE || |symbols|::machine_attached_data_at(resolved, slot) != 0 -> |types|::TYPE_NONE,
         |symbols|::symbol_kind_at(resolved, (plan - 1) as u64) != |symbols|::KIND_DATA -> |types|::TYPE_NONE,
         _ -> {
@@ -95,7 +95,10 @@ public machine matches_parameter(
                 first >= input.structural_param_count || first >= input.structural_params.length -> false,
                 _ -> {
                     let parameter: |codec|::PublishedStructuralParam = input.structural_params[first];
-                    parameter.position == 0 && parameter.access == |declaration|::ACCESS_MUTABLE_BORROW && parameter.structural_type != 0 && parameter.structural_type == map.ids[ty - 1]
+                    parameter.position == 0 && parameter.access == |declaration|::ACCESS_MUTABLE_BORROW && parameter.structural_type != 0 && parameter.structural_type == |storage|::id_at(
+                        map,
+                        ty - 1
+                    )
                 }
             }
         }

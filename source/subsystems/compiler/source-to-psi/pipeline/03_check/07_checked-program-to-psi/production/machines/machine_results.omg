@@ -50,7 +50,7 @@ public machine describe(
     transition {
         erased -> plain,
         reference && |views|::shared_bytes(@typed.pool, ty) -> {
-            let id: u64 = |views|::declare(@typed.pool, ty, @mutable map.ids[..], input);
+            let id: u64 = |views|::declare(@typed.pool, ty, |storage|::ids_mut_slice(map), input);
             transition id == 0 {
                 true -> plain,
                 false ->
@@ -74,19 +74,22 @@ public machine describe(
             transition referent == 0 {
                 true -> plain,
                 false -> {
-                    match map.ids[key] == 0 {
+                    let existing_id: u64 = |storage|::id_at(map, key);
+                    let resolved_id: u64 = match existing_id == 0 {
                         true -> {
-                            map.ids[key] = |codec|::reference_type(input, referent, wire_access);
+                            let created_id: u64 = |codec|::reference_type(input, referent, wire_access);
+                            |storage|::set_id(map, key, created_id);
+                            created_id
                         },
-                        false -> {}
+                        false -> existing_id
                     };
-                    transition map.ids[key] == 0 {
+                    transition resolved_id == 0 {
                         true -> plain,
                         false ->
                             Shape {
                                 source: ty,
                                 carrier: |scalar|::unit_result_type(),
-                                storage: map.ids[key],
+                                storage: resolved_id,
                                 referent: referent,
                                 kind: |contracts|::MACHINE_RESULT_STRUCTURAL,
                                 multiplicity: |tags|::MULTIPLICITY_AFFINE,

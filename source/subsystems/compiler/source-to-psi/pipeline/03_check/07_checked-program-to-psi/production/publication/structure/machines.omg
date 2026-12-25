@@ -1,4 +1,5 @@
 use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
@@ -24,6 +25,7 @@ use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 machine translate_program(
     resolved: @|resolved_table|::Publication,
@@ -33,41 +35,35 @@ machine translate_program(
     custody: @|publisher|::CanonicalPublicationCustody,
     entry: u64,
     numbering: |machine_order|::Numbering,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> u8 {
     let count: u64 = program.machine_count as u64;
     let base: u64 = workspace.input.machine_count;
-    |callbacks|::reset(@mutable workspace.callbacks, entry);
+    |callbacks|::reset(@mutable arenas.callbacks, entry);
     transition {
         count == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
-        count > |lowered_ir|::MAX_LOWERED_MACHINES || count > |canonical_publish|::CANONICAL_MAX_MACHINES -> |publisher|::CANONICAL_PUB_CAPACITY,
+        count > program.machines.length || count > arenas.callers.length || count > |canonical_publish|::CANONICAL_MAX_MACHINES ->
+            |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
-            let prev_dirty_locals: u64 = clamp_limit(workspace.dirty_local_count, |lowered_ir|::MAX_LOWERED_LOCALS);
-            reset_translation_scratch(workspace);
-            let inst_limit: u64 = clamp_limit(program.inst_count as u64, |lowered_ir|::MAX_LOWERED_INSTS);
-            let local_limit: u64 = clamp_limit(program.local_count as u64, |lowered_ir|::MAX_LOWERED_LOCALS);
-            let type_limit: u64 = clamp_limit(typed.pool.count as u64, |typed_table|::MAX_TYPES);
-            workspace.dirty_inst_count = inst_limit;
-            workspace.dirty_local_count = match local_limit > prev_dirty_locals {
-                true -> local_limit,
-                false -> prev_dirty_locals
-            };
-            workspace.dirty_type_count = type_limit;
-            workspace.dirty_machine_count = count;
+            reset_changed_homes(workspace);
+            workspace.value_places_dirty = false;
+            let inst_limit: u64 = clamp_limit(program.inst_count as u64, arenas.needs_value.length);
+            let local_limit: u64 = clamp_limit(program.local_count as u64, arenas.last_storage_use.length);
             let selected: bool8 = |place_uses|::mark_value_uses(
                 resolved,
                 typed,
                 program,
-                @mutable workspace.needs_value[..inst_limit],
-                @mutable workspace.last_storage_use[..local_limit],
+                @mutable |dyn|::as_mut_slice::<bool8>(@mutable arenas.needs_value)[..inst_limit],
+                @mutable |dyn|::as_mut_slice::<u32>(@mutable arenas.last_storage_use)[..local_limit],
                 0,
                 false
             );
-            let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable workspace.callbacks, 0) {
+            let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable arenas.callbacks, 0) {
                 true -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, prev_dirty_locals, workspace)
+                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, 0u64, workspace, arenas)
             };
             let used_places: u64 = clamp_limit(workspace.input.structural_place_count, |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
             match used_places > workspace.dirty_place_count {
@@ -80,7 +76,8 @@ machine translate_program(
             transition status != |publisher|::CANONICAL_PUB_OK {
                 true -> status,
                 false -> {
-                    transition bcount > workspace.boundaries.applications.length {
+                    let callers_view: @[|call_arguments|::Caller] = |arenas_mod|::callers_slice(arenas);
+                    transition bcount > workspace.boundaries.applications.length || count > callers_view.length {
                         true -> |publisher|::CANONICAL_PUB_CAPACITY,
                         false ->
                             match |call_arguments|::bind_requirements_with_boundaries(
@@ -89,7 +86,7 @@ machine translate_program(
                                     numbering,
                                     @workspace.boundaries.applications[..bcount],
                                     @mutable workspace.input,
-                                    @workspace.callers[..count]
+                                    @callers_view[..count]
                                 ) {
                                 true -> |publisher|::CANONICAL_PUB_OK,
                                 false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
@@ -111,116 +108,15 @@ machine translate_program(
         }
     }
 
-    machine reset_translation_scratch(
+    machine reset_changed_homes(
         workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
     ) {
-        match workspace.dirty_type_count > 0u64 {
-            true -> |storage|::reset_ids(@mutable workspace.storage_types, workspace.dirty_type_count),
-            false -> {}
-        };
-        let prev_insts: u64 = clamp_limit(workspace.dirty_inst_count, |lowered_ir|::MAX_LOWERED_INSTS);
-        match prev_insts > 0u64 {
-            true -> {
-                match workspace.value_places_dirty {
-                    true -> {
-                        clear_inst_scratch_with_places(
-                            @mutable workspace.value_places[..prev_insts],
-                            @mutable workspace.val_remap[..prev_insts],
-                            @mutable workspace.val_types[..prev_insts],
-                            @mutable workspace.needs_value[..prev_insts],
-                            0u64
-                        );
-                        workspace.value_places_dirty = false;
-                    },
-                    false ->
-                        clear_inst_scratch_scalar(
-                            @mutable workspace.val_remap[..prev_insts],
-                            @mutable workspace.val_types[..prev_insts],
-                            @mutable workspace.needs_value[..prev_insts],
-                            0u64
-                        )
-                }
-            },
-            false -> {}
-        };
         let prev_places: u64 = clamp_limit(workspace.dirty_place_count, |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
         match prev_places > 0u64 {
             true -> clear_bools(@mutable workspace.changed_homes[..prev_places], 0),
             false -> {}
         };
-        let prev_locals: u64 = clamp_limit(workspace.dirty_local_count, |lowered_ir|::MAX_LOWERED_LOCALS);
-        match prev_locals > 0u64 {
-            true -> clear_u32s(@mutable workspace.last_storage_use[..prev_locals], 0),
-            false -> {}
-        };
-        let prev_machines: u64 = clamp_limit(workspace.dirty_machine_count, |canonical_publish|::CANONICAL_MAX_MACHINES);
-        match prev_machines > 0u64 {
-            true -> clear_callers(@mutable workspace.callers[..prev_machines], 0),
-            false -> {}
-        };
         workspace.dirty_place_count = 0;
-
-        machine clear_inst_scratch_with_places(
-            places: @mutable [|projection|::Place],
-            remap: @mutable [u64],
-            value_types: @mutable [u16],
-            needed: @mutable [bool8],
-            index: u64
-        )
-            requires places.length == remap.length && places.length == value_types.length && places.length == needed.length && index <= places.length
-            terminates by places.length - index {
-            transition index < places.length {
-                true -> {
-                    places[index] = |projection|::Place { .. };
-                    remap[index] = 0u64;
-                    value_types[index] = 0u16;
-                    needed[index] = false;
-                    clear_inst_scratch_with_places(places, remap, value_types, needed, index + 1u64)
-                },
-                false -> {}
-            }
-        }
-
-        machine clear_inst_scratch_scalar(
-            remap: @mutable [u64],
-            value_types: @mutable [u16],
-            needed: @mutable [bool8],
-            index: u64
-        )
-            requires remap.length == value_types.length
-                && remap.length == needed.length
-                && remap.length <= |lowered_ir|::MAX_LOWERED_INSTS
-                && index <= remap.length
-            terminates by remap.length - index {
-            transition index + 3u64 < remap.length && index + 3u64 < value_types.length && index + 3u64 < needed.length {
-                true -> {
-                    remap[index] = 0u64;
-                    remap[index + 1u64] = 0u64;
-                    remap[index + 2u64] = 0u64;
-                    remap[index + 3u64] = 0u64;
-                    value_types[index] = 0u16;
-                    value_types[index + 1u64] = 0u16;
-                    value_types[index + 2u64] = 0u16;
-                    value_types[index + 3u64] = 0u16;
-                    needed[index] = false;
-                    needed[index + 1u64] = false;
-                    needed[index + 2u64] = false;
-                    needed[index + 3u64] = false;
-                    clear_inst_scratch_scalar(remap, value_types, needed, index + 4u64)
-                },
-                false -> {
-                    transition index < remap.length {
-                        true -> {
-                            remap[index] = 0u64;
-                            value_types[index] = 0u16;
-                            needed[index] = false;
-                            clear_inst_scratch_scalar(remap, value_types, needed, index + 1u64)
-                        },
-                        false -> {}
-                    }
-                }
-            }
-        }
 
         machine clear_bools(
             slots: @mutable [bool8],
@@ -236,64 +132,35 @@ machine translate_program(
                 false -> {}
             }
         }
-
-        machine clear_u32s(
-            slots: @mutable [u32],
-            index: u64
-        )
-            requires index <= slots.length
-            terminates by slots.length - index {
-            transition index < slots.length {
-                true -> {
-                    slots[index] = 0;
-                    clear_u32s(slots, index + 1)
-                },
-                false -> {}
-            }
-        }
-
-        machine clear_callers(
-            slots: @mutable [|call_arguments|::Caller],
-            index: u64
-        )
-            requires index <= slots.length
-            terminates by slots.length - index {
-            transition index < slots.length {
-                true -> {
-                    slots[index] = |call_arguments|::Caller { .. };
-                    clear_callers(slots, index + 1)
-                },
-                false -> {}
-            }
-        }
     }
 }
 
 public machine begin_local_bindings(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     first: u64,
     count: u64
-)
-    requires first <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - first {
-    let end: u64 = first + count;
+) {
+    let places_slice: @mutable [|projection|::Place] = |dyn|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places);
+    let val_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable arenas.local_val);
+    let types_slice: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable arenas.local_types);
+    let end: u64 = first +| count;
     workspace.local_start = first;
     workspace.local_end = end;
-    |value_bindings|::reset_bindings(
-        @mutable workspace.local_places[first..end],
-        @mutable workspace.local_val[first..end],
-        @mutable workspace.local_types[first..end],
-        0
-    )
+    match first <= end && end <= places_slice.length && end <= val_slice.length && end <= types_slice.length {
+        true -> |value_bindings|::reset_bindings(@mutable places_slice[first..end], @mutable val_slice[first..end], @mutable types_slice[first..end], 0),
+        false -> {}
+    };
 }
 
 machine begin_local_bindings_bounded(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     first: u64,
     count: u64,
     dirty_high_water: u64
-) -> u64
-    requires first <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - first {
-    let end: u64 = first + count;
+) -> u64 {
+    let end: u64 = first +| count;
     workspace.local_start = first;
     workspace.local_end = end;
     match first < dirty_high_water && count > 0u64 {
@@ -302,12 +169,19 @@ machine begin_local_bindings_bounded(
                 true -> end,
                 false -> dirty_high_water
             };
-            |value_bindings|::reset_bindings(
-                @mutable workspace.local_places[first..clear_end],
-                @mutable workspace.local_val[first..clear_end],
-                @mutable workspace.local_types[first..clear_end],
-                0
-            );
+            let places_slice: @mutable [|projection|::Place] = |dyn|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places);
+            let val_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable arenas.local_val);
+            let types_slice: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable arenas.local_types);
+            match first <= clear_end && clear_end <= places_slice.length && clear_end <= val_slice.length && clear_end <= types_slice.length {
+                true ->
+                    |value_bindings|::reset_bindings(
+                        @mutable places_slice[first..clear_end],
+                        @mutable val_slice[first..clear_end],
+                        @mutable types_slice[first..clear_end],
+                        0
+                    ),
+                false -> {}
+            };
         },
         false -> {}
     };
@@ -327,16 +201,16 @@ machine translate_machines(
     ordinal: u64,
     limit: u64,
     local_high_water: u64,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> u8
-    requires ordinal <= limit && limit <= |lowered_ir|::MAX_LOWERED_MACHINES && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
+    requires ordinal <= limit && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
     terminates by limit - ordinal {
     let destination: u64 = workspace.input.machine_count;
     let machine_slot: u64 = |machine_order|::original(numbering, destination +| 1) -| 1;
     transition {
         ordinal >= limit -> |publisher|::CANONICAL_PUB_OK,
-        machine_slot >= |lowered_ir|::MAX_LOWERED_MACHINES -> |publisher|::CANONICAL_PUB_CAPACITY,
-        machine_slot >= limit || ordinal >= workspace.callers.length || destination >= workspace.input.machines.length || destination != numbering.base +| ordinal ->
+        machine_slot >= program.machines.length || machine_slot >= limit || ordinal >= arenas.callers.length || destination >= workspace.input.machines.length || destination != numbering.base +| ordinal ->
             |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != 0 && (|lowered_ir|::service_row_count(@program.reach, machine_slot) != 0 || |lowered_ir|::service_row_count(@program.entries, machine_slot) != 0) ->
             |publisher|::CANONICAL_PUB_CUSTODY_REFUSED,
@@ -352,7 +226,7 @@ machine translate_machines(
                 typed,
                 program,
                 lowered_machine.return_type,
-                @mutable workspace.storage_types,
+                @mutable arenas.storage_types,
                 @mutable workspace.input
             );
             let return_scalar_type: |scalar_body|::ScalarType = shape.carrier;
@@ -386,15 +260,30 @@ machine translate_machines(
                             let param_count: u64 = lowered_machine.param_count as u64;
                             let local_start: u64 = lowered_machine.local_start as u64;
                             let local_count: u64 = lowered_machine.local_count as u64;
-                            let locals_valid: bool8 = local_start <= |lowered_ir|::MAX_LOWERED_LOCALS && local_count <= |lowered_ir|::MAX_LOWERED_LOCALS - local_start
-                                && param_start <= |lowered_ir|::MAX_LOWERED_LOCALS && param_count <= |lowered_ir|::MAX_LOWERED_LOCALS - param_start
+                            let local_cap: u64 = arenas.local_places.length;
+                            let locals_valid: bool8 = local_start <= local_cap && local_count <= local_cap - local_start && local_start <= 2147483647u64
+                                && local_count <= 2147483647u64 - local_start && local_start <= program.locals.length && local_count <= program.locals.length - local_start
+                                && param_start <= local_cap && param_count <= local_cap - param_start && param_start <= 2147483647u64 && param_count <= 2147483647u64 - param_start
                                 && (param_count == 0u64 || (param_start >= local_start && (param_start - local_start) <= local_count && param_count <= local_count - (param_start - local_start)));
                             let next_local_hw: u64 = match locals_valid {
-                                true -> begin_local_bindings_bounded(workspace, local_start, local_count, local_high_water),
+                                true -> begin_local_bindings_bounded(workspace, arenas, local_start, local_count, local_high_water),
                                 false -> local_high_water
                             };
                             let params_error: u8 = match locals_valid {
-                                true -> emit_params(resolved, typed, program, machine_slot, param_start, 0, param_count, first_param, first_storage, workspace),
+                                true ->
+                                    emit_params(
+                                        resolved,
+                                        typed,
+                                        program,
+                                        machine_slot,
+                                        param_start,
+                                        0,
+                                        param_count,
+                                        first_param,
+                                        first_storage,
+                                        workspace,
+                                        arenas
+                                    ),
                                 false -> |publisher|::CANONICAL_PUB_CAPACITY
                             };
                             let result_place: u64 = match shape.storage != 0 && params_error == |publisher|::CANONICAL_PUB_OK {
@@ -419,14 +308,14 @@ machine translate_machines(
                                         lowered_machine.entry_block
                                     );
                                     let blocks_in_range: bool8 = block_count > 0u64 && block_count <= |scalar_body|::MAX_BLOCKS && block_start <= program_blocks
-                                        && block_count <= program_blocks - block_start && block_start <= |lowered_ir|::MAX_LOWERED_BLOCKS && block_count <= |lowered_ir|::MAX_LOWERED_BLOCKS - block_start
+                                        && block_count <= program_blocks - block_start && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start
                                         && local_entry_block != 0u64;
                                     transition !blocks_in_range {
                                         true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
                                         false -> {
-                                            |cleanup|::reset(@mutable workspace.ownership, block_count);
+                                            |cleanup|::reset(@mutable arenas.ownership, block_count);
                                             let first_output_block: u64 = workspace.input.blocks.count;
-                                            let emitted_blocks: u64 = |boolean_edges|::plan(program, block_start, block_count, @mutable workspace.layout);
+                                            let emitted_blocks: u64 = |boolean_edges|::plan(program, block_start, block_count, @mutable arenas.layout);
                                             transition emitted_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block {
                                                 true -> |publisher|::CANONICAL_PUB_CAPACITY,
                                                 false -> {
@@ -437,8 +326,10 @@ machine translate_machines(
                                                         false -> scalars +| 1
                                                     };
                                                     let machine_sym_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
-                                                    let machine_may_block: bool8 = lowered_machine.sym_id != 0u32 && machine_sym_slot < |typed_table|::MAX_SYMBOLS
-                                                        && |semantics|::modality_is_possible(|typed_table|::waiting_at(typed, machine_sym_slot).block_modality);
+                                                    let machine_may_block: bool8 = lowered_machine.sym_id != 0u32 && |semantics|::modality_is_possible(|typed_table|::waiting_at(
+                                                        typed,
+                                                        machine_sym_slot
+                                                    ).block_modality);
                                                     let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
                                                         numbering: numbering,
                                                         direct_calls: 0,
@@ -482,7 +373,8 @@ machine translate_machines(
                                                         local_count,
                                                         shape,
                                                         initial_state,
-                                                        workspace
+                                                        workspace,
+                                                        arenas
                                                     );
                                                     let emitted_contract: |scalar_contracts|::EmittedContract = match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
                                                         false -> |scalar_contracts|::EmittedContract { .. },
@@ -494,8 +386,8 @@ machine translate_machines(
                                                                 machine_slot,
                                                                 param_start,
                                                                 param_count,
-                                                                @workspace.local_val[..],
-                                                                @workspace.local_types[..],
+                                                                |dyn|::as_slice::<u64>(@arenas.local_val),
+                                                                |dyn|::as_slice::<u16>(@arenas.local_types),
                                                                 declared_result_id,
                                                                 return_scalar_type,
                                                                 declared_mask,
@@ -552,7 +444,7 @@ machine translate_machines(
                                                                 structural_place_count: (workspace.input.structural_place_count -| first_place) as u32,
                                                                 first_block: first_output_block,
                                                                 block_count: emitted_blocks,
-                                                                entry_block: |boolean_edges|::block_id(@workspace.layout, local_entry_block),
+                                                                entry_block: |boolean_edges|::block_id(@arenas.layout, local_entry_block),
                                                                 result: |scalar_body|::ScalarValue { id: declared_result_id, scalar_type: return_scalar_type },
                                                                 first_contract_require: emitted_contract.first_require,
                                                                 contract_require_count: emitted_contract.require_count,
@@ -560,12 +452,16 @@ machine translate_machines(
                                                                 contract_ensure_count: emitted_contract.ensure_count,
                                                                 ..
                                                             };
-                                                            workspace.callers[ordinal] = |call_arguments|::Caller {
-                                                                first: initial_state.first_op,
-                                                                end: workspace.input.op_count,
-                                                                next_obligation: final_state.next_obligation_id,
-                                                                has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
-                                                            };
+                                                            |arenas_mod|::set_caller(
+                                                                arenas,
+                                                                ordinal,
+                                                                |call_arguments|::Caller {
+                                                                    first: initial_state.first_op,
+                                                                    end: workspace.input.op_count,
+                                                                    next_obligation: final_state.next_obligation_id,
+                                                                    has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
+                                                                }
+                                                            );
                                                             workspace.input.machine_count = machine_id;
                                                             translate_machines(
                                                                 resolved,
@@ -577,7 +473,8 @@ machine translate_machines(
                                                                 ordinal + 1u64,
                                                                 limit,
                                                                 next_local_hw,
-                                                                workspace
+                                                                workspace,
+                                                                arenas
                                                             )
                                                         }
                                                     }
@@ -605,26 +502,27 @@ machine emit_params(
     count: u64,
     first_scalar: u64,
     first_storage: u64,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> u8
-    requires offset <= count && base <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - base
+    requires offset <= count && base <= 2147483647u64 && count <= 2147483647u64 - base
     terminates by count - offset {
     let slot: u64 = base + offset;
     let at: u64 = workspace.input.param_count;
     transition {
         offset == count && workspace.input.structural_param_count == first_storage -> |publisher|::CANONICAL_PUB_OK,
-        offset == count -> emit_order(typed, program, base, 0, count, workspace),
+        offset == count -> emit_order(typed, program, base, 0, count, workspace, arenas),
         _ -> {
             let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, slot);
             let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, local.type_id as u32);
             let error: u8 = match {
                 |typed_table|::is_erased_data_type(typed, local.type_id as u32) -> |publisher|::CANONICAL_PUB_OK,
                 |callbacks|::signature(typed, local.type_id as u32) != 0 ->
-                    match workspace.callbacks.target [slot] != 0 && |callbacks|::private_owner(resolved, program, @workspace.callbacks, machine_slot) {
+                    match |callbacks|::target_at(@arenas.callbacks, slot) != 0 && |callbacks|::private_owner(resolved, program, @arenas.callbacks, machine_slot) {
                         true -> |publisher|::CANONICAL_PUB_OK,
                         false -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE
                     },
-                !|storage|::value_scalar(scalar) -> storage_parameter(resolved, typed, program, local, slot, first_storage, workspace),
+                !|storage|::value_scalar(scalar) -> storage_parameter(resolved, typed, program, local, slot, first_storage, workspace, arenas),
                 at < first_scalar || at >= workspace.input.params.length -> |publisher|::CANONICAL_PUB_CAPACITY,
                 _ -> {
                     let value: u64 = at - first_scalar + 1;
@@ -633,13 +531,13 @@ machine emit_params(
                         is_mutable: local.is_mutable
                     };
                     workspace.input.param_count = at + 1;
-                    workspace.local_val[slot] = value;
-                    workspace.local_types[slot] = |value_bindings|::pack_scalar_type(scalar);
+                    |arenas_mod|::set_local_val(arenas, slot, value);
+                    |arenas_mod|::set_local_types(arenas, slot, |value_bindings|::pack_scalar_type(scalar));
                     |publisher|::CANONICAL_PUB_OK
                 }
             };
             transition error == |publisher|::CANONICAL_PUB_OK {
-                true -> emit_params(resolved, typed, program, machine_slot, base, offset + 1, count, first_scalar, first_storage, workspace),
+                true -> emit_params(resolved, typed, program, machine_slot, base, offset + 1, count, first_scalar, first_storage, workspace, arenas),
                 false -> error
             }
         }
@@ -652,18 +550,22 @@ machine emit_order(
     base: u64,
     offset: u64,
     count: u64,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> u8
-    requires offset <= count && base <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - base
+    requires offset <= count && base <= 2147483647u64 && count <= 2147483647u64 - base
     terminates by count - offset {
     transition {
         offset == count -> |publisher|::CANONICAL_PUB_OK,
         _ -> {
             let slot: u64 = base + offset;
             let erased_data: bool8 = |typed_table|::is_erased_data_type(typed, |lowered_ir|::locals_at(program, slot).type_id as u32);
-            let storage: bool8 = workspace.local_places[slot].id != 0;
-            transition erased_data || workspace.callbacks.target [slot] != 0 || |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
-                true -> emit_order(typed, program, base, offset + 1, count, workspace),
+            let storage: bool8 = |arenas_mod|::local_places_at(arenas, slot).id != 0;
+            transition erased_data || |callbacks|::target_at(@arenas.callbacks, slot) != 0 || |canonical_publish|::push_parameter_order(
+                    @mutable workspace.input,
+                    storage
+                ) {
+                true -> emit_order(typed, program, base, offset + 1, count, workspace, arenas),
                 false -> |publisher|::CANONICAL_PUB_CAPACITY
             }
         }
@@ -677,9 +579,9 @@ machine storage_parameter(
     local: |lowered_ir|::LoweredLocal,
     slot: u64,
     first: u64,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> u8
-    requires slot < |lowered_ir|::MAX_LOWERED_LOCALS {
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> u8 {
     let reference: bool8 = |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE;
     let ty: u32 = match reference {
         true -> |typed_table|::type_data_a(@typed.pool, local.type_id as u32),
@@ -694,17 +596,10 @@ machine storage_parameter(
         false -> {
             let selected: |storage|::Declaration = match {
                 |views|::shared_bytes(@typed.pool, local.type_id as u32) || |views|::shared_byte_list(@typed.pool, local.type_id as u32) -> {
-                    let id: u64 = |views|::declare(@typed.pool, local.type_id as u32, @mutable workspace.storage_types.ids[..], @mutable workspace.input);
-                    match id == 0 {
-                        true -> |storage|::Declaration::Full,
-                        false -> |storage|::Declaration::Ready { id: id }
-                    }
-                },
-                |collection_views|::scalar_slice(@typed.pool, local.type_id as u32) -> {
-                    let id: u64 = |collection_views|::declare_scalar_slice(
-                        typed,
+                    let id: u64 = |views|::declare(
+                        @typed.pool,
                         local.type_id as u32,
-                        @mutable workspace.storage_types,
+                        |storage|::ids_mut_slice(@mutable arenas.storage_types),
                         @mutable workspace.input
                     );
                     match id == 0 {
@@ -712,14 +607,21 @@ machine storage_parameter(
                         false -> |storage|::Declaration::Ready { id: id }
                     }
                 },
-                _ -> |storage|::declare(resolved, typed, program, ty, reference, @mutable workspace.storage_types, @mutable workspace.input)
+                |collection_views|::scalar_slice(@typed.pool, local.type_id as u32) -> {
+                    let id: u64 = |collection_views|::declare_scalar_slice(typed, local.type_id as u32, @mutable arenas.storage_types, @mutable workspace.input);
+                    match id == 0 {
+                        true -> |storage|::Declaration::Full,
+                        false -> |storage|::Declaration::Ready { id: id }
+                    }
+                },
+                _ -> |storage|::declare(resolved, typed, program, ty, reference, @mutable arenas.storage_types, @mutable workspace.input)
             };
             transition selected {
                 |storage|::Declaration::Unsupported -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
                 |storage|::Declaration::Full -> |publisher|::CANONICAL_PUB_CAPACITY,
                 |storage|::Declaration::Ready { id } -> {
                     let place: u64 = |canonical_publish|::push_parameter_place(@mutable workspace.input, first, id, access, local.is_mutable);
-                    workspace.local_places[slot] = |projection|::Place { id: place, storage: id, access: access, .. };
+                    |arenas_mod|::set_local_places(arenas, slot, |projection|::Place { id: place, storage: id, access: access,.. });
                     match place == 0 {
                         true -> |publisher|::CANONICAL_PUB_CAPACITY,
                         false -> |publisher|::CANONICAL_PUB_OK

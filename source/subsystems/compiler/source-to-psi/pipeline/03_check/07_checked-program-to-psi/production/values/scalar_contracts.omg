@@ -234,7 +234,7 @@ machine emit_param_embedded_sums(
                         local_types,
                         first_require,
                         |ir|::first_guard_for_machine(program, target_id),
-                        |ir|::MAX_ENTRY_GUARDS,
+                        program.guard_count,
                         input
                     ),
                 false ->
@@ -413,7 +413,7 @@ machine emit_param_comparisons(
                 local_types,
                 first_require,
                 |ir|::first_comparison_for_owner(program, machine_slot),
-                |ir|::MAX_PARAMETER_COMPARISONS,
+                limit,
                 input
             ),
         false -> scan_linear(program, machine_slot, param_start, param_count, local_val, local_types, first_require, index, limit, input)
@@ -806,7 +806,7 @@ machine return_sources(
             |ir|::blocks_at(program, slot).terminator_kind != |ir|::TERM_BRANCH -> true,
             _ -> {
                 let id: u64 = |ir|::blocks_at(program, slot).term_val_a as u64;
-                transition id > 0 && id <= |checked|::MAX_CHECKED_VALUES {
+                transition id > 0 && id <= verdict.value_rows.length {
                     false -> false,
                     true ->
                         !|checked|::range_known_at(verdict, id - 1) || |checked|::value_range_at(verdict, id - 1).minimum != |checked|::value_range_at(

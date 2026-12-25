@@ -345,7 +345,7 @@ machine method(
     let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
     let result: u32 = |types|::type_data_c(@typed.pool, signature);
     transition {
-        signature == |types|::TYPE_NONE || slot >= |types|::MAX_SYMBOLS || slot >= |types|::MAX_SYMBOLS -> false,
+        signature == |types|::TYPE_NONE || slot >= typed.sym_types.length -> false,
         offset > typed.pool.args.length || count > typed.pool.args.length - offset || offset + count >(typed.pool.args_count as u64) -> false,
         _ -> {
             let waiting: |types|::WaitingContract = |types|::waiting_at(typed, slot);
@@ -471,8 +471,8 @@ machine has_called_selection(
         index >= boundaries.length -> false,
         _ -> {
             let member: u64 = (rows[index].requirement_member as u64) -| 1u64;
-            let matches_group: bool8 = rows[index].requirement_member != 0u32 && member < |types|::MAX_SYMBOLS && |types|::boundary_owner_at(typed, member) == owner
-                && rows[index].receiver == receiver && boundaries[index] != 0u32;
+            let matches_group: bool8 = rows[index].requirement_member != 0u32 && |types|::boundary_owner_at(typed, member) == owner && rows[index].receiver == receiver
+                && boundaries[index] != 0u32;
             transition matches_group {
                 true -> true,
                 false -> has_called_selection(rows, typed, boundaries, owner, receiver, index + 1u64)
@@ -556,7 +556,7 @@ machine members(
                         false -> |types|::applied_boundary_signature(typed, app_id)
                     };
                     transition {
-                        slot >= |types|::MAX_SYMBOLS || |types|::boundary_owner_at(typed, slot) != owner || sel_idx >= rows.length -> false,
+                        |types|::boundary_owner_at(typed, slot) != owner || sel_idx >= rows.length -> false,
                         provider_of(program, resolved, typed, member, receiver, rows[sel_idx].provider_machine, app_sig) != provider || !method(resolved, typed, member, service_name, app_sig, boundary_id, work, decl_text, decl_methods, decl_params) ->
                             false,
                         _ ->
@@ -798,8 +798,7 @@ machine seen_before(
         index == limit -> false,
         _ -> {
             let member: u64 = (rows[index].requirement_member as u64) -| 1u64;
-            let same: bool8 = rows[index].requirement_member != 0u32 && member < |types|::MAX_SYMBOLS && |types|::boundary_owner_at(typed, member) == owner
-                && rows[index].receiver == receiver;
+            let same: bool8 = rows[index].requirement_member != 0u32 && |types|::boundary_owner_at(typed, member) == owner && rows[index].receiver == receiver;
             transition same {
                 true -> true,
                 false -> seen_before(rows, typed, owner, receiver, limit, index + 1u64)
@@ -852,7 +851,7 @@ public machine publish(
                 let row: |ir|::BoundaryProviderSelection = rows[index];
                 let member: u64 = (row.requirement_member as u64) -| 1;
                 transition {
-                    row.requirement_member == 0 || member >= |types|::MAX_SYMBOLS -> false,
+                    row.requirement_member == 0 -> false,
                     _ -> {
                         let owner: u32 = |types|::boundary_owner_at(typed, member);
                         let slot: u64 = (owner as u64) -| 1;

@@ -120,7 +120,7 @@ public machine argument(
                 value.id == 0 || value.storage == 0 -> false,
                 exclusive && (instruction.op != |ir|::OP_BORROW || instruction.arg_b != |types|::REF_ACCESS_MUTABLE || value.access != |tags|::ACCESS_MUTABLE_BORROW) ->
                     false,
-                !exclusive && (key >= map.ids.length || map.ids[key] != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
+                !exclusive && (key >= map.ids.length || |storage|::id_at(map, key) != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
                     false,
                 _ -> {
                     input.struct_args[arg] = |codec|::PublishedStructArg {

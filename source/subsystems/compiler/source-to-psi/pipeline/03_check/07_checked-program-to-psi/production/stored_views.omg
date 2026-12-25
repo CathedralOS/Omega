@@ -70,8 +70,7 @@ public machine qualified_literal(
             let id: u64 = inst.arg_a as u64;
             transition {
                 inst.op != |ir|::OP_CAST || id == 0 || id > slot || inst.arg_b != 0 -> false,
-                domain == 0 || domain >(resolved.symbol_count as u64) || domain > resolved.symbol_kind.length || domain > |types|::MAX_SYMBOLS || domain > typed.sym_types.length ->
-                    false,
+                domain == 0 || domain >(resolved.symbol_count as u64) || domain > resolved.symbol_kind.length || domain > typed.sym_types.length -> false,
                 |types|::sym_type_at(typed, domain - 1) != |types|::reference_carrier(@typed.pool, inst.type_id as u32) -> false,
                 |symbols|::symbol_kind_at(resolved, domain - 1) != |symbols|::KIND_DOMAIN || !literal_owner(resolved, |symbols|::symbol_parent_at(resolved, domain - 1), @typed.pool, inst.type_id as u32) ->
                     false,
@@ -167,7 +166,7 @@ public machine qualified_literal(
                                 let rec_kind: u8 = |types|::type_kind(@typed.pool, rec_ty);
                                 let owner: u64 = |types|::type_data_a(@typed.pool, rec_ty) as u64;
                                 transition !recv_is_shared || (rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE)
-                                        || owner == 0u64 || owner > |ir|::MAX_RECORD_SYMBOLS {
+                                        || owner == 0u64 {
                                     true -> false,
                                     false ->
                                         match |ir|::record_at(program, owner - 1u64) {
@@ -179,11 +178,11 @@ public machine qualified_literal(
                                                     true -> false,
                                                     false -> {
                                                         let field_sym: u64 = |ir|::fields_at(program, field_idx).symbol as u64;
-                                                        let src_dom: u64 = match field_sym > 0u64 && field_sym <= |types|::MAX_SYMBOLS {
+                                                        let src_dom: u64 = match field_sym > 0u64 {
                                                             true -> |types|::byte_field_domain_at(typed, field_sym - 1u64) as u64,
                                                             false -> 0u64
                                                         };
-                                                        transition src_dom == 0u64 || src_dom > |types|::MAX_SYMBOLS {
+                                                        transition src_dom == 0u64 {
                                                             true -> false,
                                                             false -> {
                                                                 let src_mask: u8 = |types|::domain_predicate_mask_at(typed, src_dom - 1u64);

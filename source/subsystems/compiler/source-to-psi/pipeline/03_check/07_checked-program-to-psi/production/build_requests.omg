@@ -91,7 +91,7 @@ machine has_build_role(
     transition {
         kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
         kind == |types|::TY_KIND_GENERIC_INSTANCE && (!|types|::valid_data_application(typed, ty) || |types|::type_data_c(@typed.pool, ty) != 0) -> false,
-        symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length -> false,
         _ ->
             |symbols|::build_prelude_data_at(resolved, slot) && |symbols|::symbol_kind_at(resolved, slot) == |symbols|::KIND_DATA && |symbols|::symbol_parent_at(
                 resolved,
@@ -158,7 +158,7 @@ public machine selected_requirement(
                 owner == 0 && row.route.operation == |ops|::BUILD_OP_SERVICE_EXCLUSION && row.protocol == |ops|::SEL_PROTO_EXCLUDE ->
                     Requirement::ServiceExclusion,
                 owner == 0 && representation -> Requirement::RepresentationSelection,
-                owner == 0 || owner > resolved.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Requirement::Invalid,
+                owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length -> Requirement::Invalid,
                 |symbols|::symbol_kind_at(resolved, index) != |symbols|::KIND_TRAIT || !|symbols|::symbol_flag_at(resolved, index, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
                     Requirement::Invalid,
                 |symbols|::parameter_count_at(resolved, index) != 0 || |symbols|::lifetime_count_at(resolved, index) != 0 -> Requirement::Invalid,
@@ -507,7 +507,7 @@ machine applied_operand(
             let slot: u64 = member -| 1;
             let argument: u32 = |lowered|::pool_arg_at(@typed.pool, argument_at);
             transition {
-                member == 0 || member >(resolved.symbol_count as u64) || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> 0,
+                member == 0 || member >(resolved.symbol_count as u64) || slot >= resolved.symbol_kind.length -> 0,
                 |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE || |symbols|::symbol_parent_at(resolved, slot) != resolved.selection_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.selection_protocol ->
                     0,
                 !|symbols|::matches_protocol(resolved, slot, row.protocol) -> 0,
@@ -573,7 +573,7 @@ machine selection_member(
             let slot: u64 = (member as u64) -| 1;
             let argument: u32 = |lowered|::pool_arg_at(@typed.pool, first);
             transition {
-                member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> false,
+                member == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length -> false,
                 |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE || |symbols|::symbol_parent_at(resolved, slot) != resolved.selection_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.selection_protocol ->
                     false,
                 !|symbols|::matches_protocol(resolved, slot, protocol) -> false,
@@ -612,7 +612,7 @@ public machine classify(
     let result: u32 = |types|::type_data_c(@typed.pool, signature);
     let limit: u64 = typed.pool.args_count as u64;
     transition {
-        member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> Request::Unsupported,
+        member == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length -> Request::Unsupported,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE -> Request::Unsupported,
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> Request::Unsupported,
         filesystem_owner != 0 && |symbols|::symbol_parent_at(resolved, slot) == filesystem_owner && |lowered|::boundary_owner_at(typed, slot) == filesystem_owner -> {

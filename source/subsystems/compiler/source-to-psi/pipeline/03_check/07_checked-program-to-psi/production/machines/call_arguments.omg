@@ -92,7 +92,7 @@ public machine append(
                 declare && (!|codec|::has_room(input, order, input.boundary_param_order.length) || order >= input.boundary_param_order.length) -> false,
                 primitive && (!|scalar|::same_type(carrier, |value_bindings|::unpack_scalar_type(carriers[slot])) || !scalar_argument(carrier, values[slot], declare, input)) ->
                     false,
-                !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < |checked_verdict|::MAX_CHECKED_VALUES && (|checked_verdict|::moved_into_argument_in(moves, slot) as u64) == source +| 1, input) ->
+                !primitive && !structural_argument(typed, ty, places[slot], rows, declare, (|checked_verdict|::moved_into_argument_in(moves, slot) as u64) == source +| 1, input) ->
                     false,
                 _ -> {
                     match declare && order < input.boundary_param_order.length {

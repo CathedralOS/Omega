@@ -5,26 +5,10 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-const SMALL_MACHINES: u64 = 64u64;
-const SMALL_BLOCKS: u64 = 256u64;
-const SMALL_INSTS: u64 = 512u64;
-
 data GraphCounts [copy] {
     call_count: u32;
     successor_count: u32;
     discovered: u64;
-}
-
-data SmallGraph {
-    bodies: [|solver|::DirectBodySpan; SMALL_MACHINES];
-    blocks: [|solver|::DirectBlockSpan; SMALL_BLOCKS];
-    calls: [u32; SMALL_INSTS];
-    successors: [u32; SMALL_BLOCKS * 2u64];
-    pending: [u32; SMALL_MACHINES];
-    occupied: [bool8; SMALL_BLOCKS];
-    transparent_calls: [|solver|::BeforeInvocation; SMALL_MACHINES];
-    visited: [bool8; SMALL_BLOCKS];
-    stack: [u32; SMALL_BLOCKS];
 }
 
 data DynamicGraphA [linear] {
@@ -77,96 +61,9 @@ public machine required(
     transition {
         !|ir|::is_ok(program) || machine_count == 0u64 || block_count == 0u64 -> false,
         machine_count > program.machines.length || block_count > program.blocks.length || inst_count > program.insts.length -> false,
-        machine_count > |ir|::MAX_LOWERED_MACHINES || block_count > |ir|::MAX_LOWERED_BLOCKS || inst_count > |ir|::MAX_LOWERED_INSTS -> false,
+        machine_count > 2147483647u64 || block_count > 1073741823u64 || inst_count > 2147483647u64 -> false,
         adapter_id == test_id -> false,
-        machine_count <= SMALL_MACHINES && block_count <= SMALL_BLOCKS && inst_count <= SMALL_INSTS ->
-            required_small(program, adapter_id, test_id, machine_count),
         _ -> required_dynamic(program, adapter_id, test_id, machine_count, block_count, inst_count)
-    }
-}
-
-machine required_small(
-    program: @|ir|::LoweredProgram,
-    adapter_id: u32,
-    test_id: u32,
-    machine_count: u64
-) -> bool8
-    requires machine_count <= SMALL_MACHINES && machine_count <= program.machines.length {
-    mutable graph: SmallGraph;
-    mutable counts: GraphCounts;
-    let built: bool8 = build_graph(
-        program,
-        adapter_id,
-        test_id,
-        @mutable counts,
-        @mutable graph.bodies[..],
-        @mutable graph.blocks[..],
-        @mutable graph.calls[..],
-        @mutable graph.successors[..],
-        @mutable graph.pending[..],
-        @mutable graph.occupied[..],
-        @mutable graph.transparent_calls[..],
-        @mutable graph.visited[..],
-        @mutable graph.stack[..]
-    );
-    transition built {
-        false -> false,
-        true ->
-            solve_small(
-                @graph.bodies[..],
-                @graph.blocks[..],
-                @graph.calls[..],
-                @graph.successors[..],
-                counts.call_count as u64,
-                machine_count,
-                (adapter_id as u64) -| 1u64,
-                (test_id as u64) -| 1u64,
-                @mutable graph.visited[..],
-                @mutable graph.stack[..]
-            )
-    }
-}
-
-machine solve_small(
-    bodies: @[|solver|::DirectBodySpan],
-    blocks: @[|solver|::DirectBlockSpan],
-    calls: @[u32],
-    successors: @[u32],
-    call_count: u64,
-    machine_count: u64,
-    adapter: u64,
-    test: u64,
-    visited: @mutable [bool8],
-    block_pending: @mutable [u32]
-) -> bool8 {
-    mutable head: [u32; SMALL_MACHINES];
-    mutable callers: [u32; SMALL_INSTS];
-    mutable links: [u32; SMALL_INSTS];
-    mutable summaries: [|solver|::BeforeInvocation; SMALL_MACHINES];
-    mutable queued: [bool8; SMALL_MACHINES];
-    mutable machines: [u32; SMALL_MACHINES];
-    transition machine_count <= bodies.length && machine_count <= SMALL_MACHINES && call_count <= calls.length && call_count <= SMALL_INSTS {
-        false -> false,
-        true -> {
-            let result: |solver|::Invocation = |solver|::invocation_on_return(
-                bodies,
-                blocks,
-                @calls[0..call_count],
-                successors,
-                machine_count,
-                adapter,
-                test,
-                @mutable head[..],
-                @mutable callers[..],
-                @mutable links[..],
-                @mutable summaries[..],
-                @mutable queued[..],
-                @mutable machines[..],
-                visited,
-                block_pending
-            );
-            result in |solver|::Invocation::Required
-        }
     }
 }
 
@@ -490,7 +387,7 @@ machine required_dynamic(
     inst_count: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires machine_count >= 1u64 && block_count >= 1u64 && block_count <= |ir|::MAX_LOWERED_BLOCKS {
+    requires machine_count >= 1u64 && block_count >= 1u64 && block_count <= 1073741823u64 {
     let call_alloc: u64 = match inst_count == 0u64 {
         true -> 1u64,
         false -> inst_count
