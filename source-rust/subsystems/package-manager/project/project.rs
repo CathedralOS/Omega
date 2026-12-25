@@ -955,7 +955,7 @@ impl SourceHost<'_, '_> {
             &[],
         )?;
         for index in 0..self.settled.len() {
-            self.ensure_live_settled(index)?;
+            self.ensure_live_settled_with_graph(index)?;
         }
         let mut root = root;
         let inputs = root.catalog_inputs(&self.settled)?;
