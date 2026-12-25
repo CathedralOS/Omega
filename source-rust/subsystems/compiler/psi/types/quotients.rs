@@ -1,19 +1,21 @@
 // Quotient representation, operation, and adaptation catalog records for Terminal Psi.
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct QuotientRelationIdentity {
-    pub quotient_declaration: String,
-    pub quotient_type: String,
-    pub carrier_type: String,
-    pub relation: String,
+    pub quotient_declaration: Arc<str>,
+    pub quotient_type: Arc<str>,
+    pub carrier_type: Arc<str>,
+    pub relation: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum QuotientPositionalRelation {
     Quotient(QuotientRelationIdentity),
     ExactEquality {
-        public_type: String,
-        representative_type: String,
+        public_type: Arc<str>,
+        representative_type: Arc<str>,
     },
 }
 

@@ -72,7 +72,6 @@
 1 source-rust/subsystems/compiler/psi/layouts/geometry/layout.rs
 6 source-rust/subsystems/compiler/psi/layouts/geometry/layout_reports.rs
 6 source-rust/subsystems/compiler/psi/layouts/geometry/materialization_records.rs
-9 source-rust/subsystems/compiler/psi/proofs/evidence/declarations.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/mismatch.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/dataflow.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs
@@ -80,7 +79,6 @@
 3 source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_qualifications.rs
 5 source-rust/subsystems/compiler/psi/semantics/src/supply/logical_providers/logical_providers.rs
 1 source-rust/subsystems/compiler/psi/semantics/work/src/lib.rs
-6 source-rust/subsystems/compiler/psi/types/quotients.rs
 24 source-rust/subsystems/compiler/psi/types/reflection/nodes.rs
 1 source-rust/subsystems/compiler/runtime_consent.rs
 4 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/side_table.rs

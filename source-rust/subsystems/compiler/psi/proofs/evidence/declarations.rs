@@ -75,18 +75,20 @@ impl ScalarPredicateDefinition {
     }
 }
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PropositionDeclaration {
     pub id: semantic_vocabulary::PropositionId,
-    pub name: String,
+    pub name: Arc<str>,
     pub binders: Vec<PropositionBinderDeclaration>,
-    pub parameter_types: Vec<String>,
+    pub parameter_types: Vec<Arc<str>>,
     pub evidence: PropositionEvidence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PropositionBinderDeclaration {
-    pub name: String,
+    pub name: Arc<str>,
     pub kind: PropositionBinderKind,
 }
 
@@ -102,7 +104,7 @@ pub enum PropositionBinderKind {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PropositionEvidence {
     FactOnly,
-    Witness { evidence_type: String },
+    Witness { evidence_type: Arc<str> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,7 +112,7 @@ pub struct PropositionApplicationIdentity {
     pub id: semantic_vocabulary::PropositionId,
     pub declaration: semantic_vocabulary::PropositionId,
     pub binder_arguments: Vec<PropositionBinderArgumentIdentity>,
-    pub arguments: Vec<String>,
+    pub arguments: Vec<Arc<str>>,
     pub evidence_interface: Option<EvidenceInterfaceIdentity>,
 }
 
@@ -125,7 +127,7 @@ pub struct PropositionBinderArgumentIdentity {
 pub struct EvidenceProjectionIdentity {
     pub term: EvidenceTermId,
     pub declaring_trait_identity: TerminalIdentityIndex,
-    pub declaring_trait_arguments: Vec<String>,
+    pub declaring_trait_arguments: Vec<Arc<str>>,
     pub requirement_identity: TerminalIdentityIndex,
 }
 
@@ -139,14 +141,14 @@ pub struct EvidenceTermDeclaration {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EvidenceInterfaceIdentity {
     pub trait_identity: TerminalIdentityIndex,
-    pub arguments: Vec<String>,
+    pub arguments: Vec<Arc<str>>,
     pub requirements: Vec<EvidenceRequirementIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EvidenceRequirementIdentity {
     pub declaring_trait_identity: TerminalIdentityIndex,
-    pub declaring_trait_arguments: Vec<String>,
+    pub declaring_trait_arguments: Vec<Arc<str>>,
     pub requirement_identity: TerminalIdentityIndex,
 }
 
@@ -187,7 +189,7 @@ pub struct EvidenceContractLane {
     pub kind: EvidenceContractLaneKind,
     pub position: u32,
     pub term: EvidenceTermId,
-    pub output_field: Option<String>,
+    pub output_field: Option<Arc<str>>,
     pub argument_subjects: Vec<EvidenceArgumentSubject>,
 }
 

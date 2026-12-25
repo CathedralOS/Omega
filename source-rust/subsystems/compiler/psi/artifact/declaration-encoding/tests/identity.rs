@@ -44,7 +44,7 @@ fn structural_domain_identity_keeps_its_predicate_and_membership() {
 fn quotient_identity_keeps_its_representation_and_relation() {
     let bytes = include_bytes!("fixtures/identity/quotients.bin");
     let catalog = decode_quotient_catalog(bytes).unwrap();
-    assert_eq!(catalog.representations[0].formation.relation, "=");
+    assert_eq!(catalog.representations[0].formation.relation.as_ref(), "=");
     assert_eq!(encode_quotient_catalog(&catalog).unwrap(), bytes);
 }
 

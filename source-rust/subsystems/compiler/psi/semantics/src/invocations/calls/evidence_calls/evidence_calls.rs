@@ -530,7 +530,7 @@ fn observe_arguments(
     actual: Option<(&RuntimeEvidenceOperation, RuntimeEvidenceCallParts<'_>)>,
     cut: DescriptorPosition,
     subjects: &[EvidenceArgumentSubject],
-    public_arguments: &[String],
+    public_arguments: &[std::sync::Arc<str>],
     graph: &[DescriptorMachine],
     history: &mut PayloadMembershipHistory<'_>,
 ) -> Result<Vec<ArgumentValue>, &'static str> {
@@ -541,8 +541,8 @@ fn observe_arguments(
         if subject.argument_position() as usize != index { return Err("evidence argument subjects are not complete and positional"); }
         match subject {
             EvidenceArgumentSubject::Closed { .. } => {
-                Ok(ArgumentValue::Closed(std::sync::Arc::from(
-                    public_arguments[index].as_str(),
+                Ok(ArgumentValue::Closed(std::sync::Arc::clone(
+                    &public_arguments[index],
                 )))
             }
             EvidenceArgumentSubject::Unknown { .. } => Err("evidence argument has no retained typed subject"),
