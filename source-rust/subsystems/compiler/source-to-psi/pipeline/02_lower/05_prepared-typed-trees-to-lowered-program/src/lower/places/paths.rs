@@ -316,10 +316,21 @@ impl<'a> Lowering<'a> {
                     return self.initial_content(place, scalar_type);
                 }
                 let data = self.record_type(record)?;
-                let subject = terminal_check_tables::program::self_place()
-                    .ok_or_else(|| self.internal("data subject identity"))?;
-                for clause in &data.requires {
-                    self.name_clause_contents(clause, &[(subject, place)], None)?;
+                if !data.requires.is_empty() {
+                    let subject = terminal_check_tables::program::self_place()
+                        .ok_or_else(|| self.internal("data subject identity"))?;
+                    if let Some(observations) = self
+                        .default_observations
+                        .and_then(|table| table.type_observations(record))
+                    {
+                        if !observations.is_empty() {
+                            self.name_observations(observations, &[(subject, place)], None, &[])?;
+                        }
+                    } else {
+                        for clause in &data.requires {
+                            self.name_clause_contents(clause, &[(subject, place)], None)?;
+                        }
+                    }
                 }
                 if matches!(data.shape, StorageShape::FixedArray { .. }) {
                     return Ok(());
@@ -386,8 +397,19 @@ impl<'a> Lowering<'a> {
                 Step::Index { fixed: None, .. } | Step::Payload { .. } => break,
             };
             let data = self.record_type(owner)?;
-            for clause in &data.requires {
-                self.name_clause_contents(clause, &[(subject, place)], None)?;
+            if !data.requires.is_empty() {
+                if let Some(observations) = self
+                    .default_observations
+                    .and_then(|table| table.type_observations(owner))
+                {
+                    if !observations.is_empty() {
+                        self.name_observations(observations, &[(subject, place)], None, &[])?;
+                    }
+                } else {
+                    for clause in &data.requires {
+                        self.name_clause_contents(clause, &[(subject, place)], None)?;
+                    }
+                }
             }
             place = self.step(place, *step)?;
         }

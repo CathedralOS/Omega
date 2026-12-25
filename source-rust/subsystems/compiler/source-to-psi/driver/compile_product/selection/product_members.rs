@@ -9,7 +9,9 @@ use crate::declaration_selection::product_operands::{
     ProductStaticEnvironment, ProductStaticOperand, ProductStaticOperandGraph,
 };
 use crate::declaration_selection::{BuildOperation, ProductDeclarationRequest};
-use crate::driver::compile_build::resolve_and_type_declarations;
+use crate::driver::compile_build::{
+    resolve_and_type_declarations, resolve_and_type_declarations_with_base,
+};
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::SourceScopedTopLevelBinding;
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -32,7 +34,170 @@ pub enum CheckedProductMember {
     Case(CaseInfoDescription),       // Closed sum variant case.
 }
 
+/// Pre-indexed Product query mount retained across repeated member queries
+/// within a single Build activation so syntax materialization and Stage 02
+/// declaration indexing run once per distinct query frontier.
+pub struct RetainedProductMemberMount {
+    base: syntax_trees_to_symbol_resolved_trees::MemberQueryBase,
+    sources: std::sync::Arc<SourceMap>,
+    top_level_bindings: std::sync::Arc<[SourceScopedTopLevelBinding]>,
+}
+
+impl RetainedProductMemberMount {
+    pub fn sources(&self) -> &SourceMap {
+        &self.sources
+    }
+
+    pub fn checked_product_member(
+        &mut self,
+        request: &ProductDeclarationRequest,
+        selecting_machine: SourceSpan,
+        static_environment: Option<&ProductStaticEnvironment>,
+        dependency_aliases: &[(String, PackageKeyIdentity)],
+    ) -> Result<CheckedProductMember, Vec<Diagnostic>> {
+        let invalid = |reason| {
+            refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                reason,
+            )
+        };
+        request.validate_shape().map_err(invalid)?;
+        let files = std::sync::Arc::clone(&self.sources);
+        let [operand] = request.operands.as_ref() else {
+            return Err(invalid(
+                "Product description requires one operand".to_owned(),
+            ));
+        };
+        let occurrence = request.source_span;
+        let author = files
+            .file_at(occurrence)
+            .filter(|file| {
+                files.source_is_selected(file.source_id)
+                    && file.dependency_scope == DependencyScope::Build
+                    && !file.text_at(occurrence.span).is_empty()
+            })
+            .ok_or_else(|| invalid("Product description lost its Build author".to_owned()))?;
+        if selecting_machine.source_id != author.source_id
+            || operand.source_span.source_id != author.source_id
+            || operand.source_span.span.start < occurrence.span.start
+            || operand.source_span.span.end > occurrence.span.end
+            || author.text_at(operand.source_span.span).is_empty()
+        {
+            return Err(invalid(
+                "Product description needs a direct authored operand".to_owned(),
+            ));
+        }
+        let Some(path) = semantic_vocabulary::SourceLocator::parse(&operand.path) else {
+            return Err(invalid("invalid Product member path".to_owned()));
+        };
+
+        let bindings = &self.top_level_bindings;
+        let (target_scope, declaration_path) = if let Some(alias) = path.alias {
+            let target_source =
+                resolve_file_alias(bindings, &files, author.source_id, alias).map_err(invalid)?;
+            (
+                TargetScope::File(target_source),
+                path.declaration.to_owned(),
+            )
+        } else {
+            let Some((dep_alias, rest)) = path.declaration.split_once("::") else {
+                return Err(invalid(
+                    "Product description requires a file-qualified name".to_owned(),
+                ));
+            };
+            let Some((_, package)) = dependency_aliases
+                .iter()
+                .find(|(alias, _)| alias == dep_alias)
+            else {
+                return Err(invalid(
+                    "Product description requires a file-qualified name".to_owned(),
+                ));
+            };
+            (TargetScope::Package(*package), rest.to_owned())
+        };
+
+        let frontier = MemberFrontier {
+            files: &files,
+            bindings,
+            occurrence,
+            author_source: author.source_id,
+            selecting_machine,
+            target_scope,
+            dependency_aliases,
+        };
+        let member = frontier
+            .select(
+                self.base.syntax(),
+                request.operation,
+                &operand.path,
+                &declaration_path,
+                operand.application.as_deref(),
+                static_environment,
+            )
+            .map_err(invalid)?;
+        let typed = resolve_and_type_declarations_with_base(&mut self.base, &member.types)?;
+        let result = {
+            let program = typed.declarations();
+            let mut authors = program
+                .ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter(|&handle| {
+                    matches!(program.ast.root_item(handle), Item::Machine(machine)
+                    if machine.name.source_span() == selecting_machine)
+                });
+            let author_check = match (authors.next(), authors.next()) {
+                (None, _) => Err(invalid(
+                    "Product declaration has no selecting machine".to_owned(),
+                )),
+                (Some(_), Some(_)) => Err(invalid(
+                    "Product declaration lost its selecting machine identity".to_owned(),
+                )),
+                (Some(author_item), None) => {
+                    if program
+                        .resolved
+                        .item_symbol(&program.dense_index, author_item)
+                        .is_none()
+                    {
+                        Err(invalid(
+                            "Product declaration lost its selecting machine identity".to_owned(),
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                }
+            };
+            author_check
+                .and_then(|()| describe_selected_member(&files, program, member).map_err(invalid))
+        };
+        let program = typed.into_declarations();
+        self.base.restore(program.ast, program.dense_index);
+        result
+    }
+}
+
 impl SideTablePipelineRequest {
+    /// Index declarations once so repeated member queries over the same mount
+    /// reuse the assembled syntax forest and Stage 02 declaration table.
+    pub fn into_retained_member_mount(self) -> Result<RetainedProductMemberMount, Vec<Diagnostic>> {
+        let sources = self.resolution.sources.clone().ok_or_else(|| {
+            vec![Diagnostic::error(
+                "Product query assembled without a source map",
+            )]
+        })?;
+        let top_level_bindings =
+            std::sync::Arc::from(self.resolution.top_level_bindings.as_slice());
+        let base =
+            syntax_trees_to_symbol_resolved_trees::prepare_member_query_base(self.resolution);
+        Ok(RetainedProductMemberMount {
+            base,
+            sources,
+            top_level_bindings,
+        })
+    }
+
     /// The companion supplies the Build declaration's original name span.
     /// All three source coordinates have been rejoined to this mount.
     pub fn checked_product_member(

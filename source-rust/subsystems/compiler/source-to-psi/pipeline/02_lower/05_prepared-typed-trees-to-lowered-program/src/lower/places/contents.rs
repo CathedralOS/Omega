@@ -24,7 +24,7 @@ use terminal_psi::{
 use super::Lowering;
 use crate::lower::index_slots::{IndexSlots, Probe};
 
-struct Observation {
+pub(in crate::lower) struct Observation {
     root: PlaceId,
     path: Vec<CanonicalStructuralPathSegment>,
     extent: bool, // True when the term observes a collection's extent rather than an element leaf.
@@ -37,12 +37,12 @@ struct Observation {
 /// cloning, hashing, and AST walks inside `name_default_contents`.
 pub(crate) struct DefaultObservationTable {
     dense_types: bool,
-    type_obs_offsets: Vec<u32>,
-    type_obs: Vec<Observation>,
+    type_obs_offsets: std::sync::Arc<[u32]>,
+    type_obs: std::sync::Arc<[Observation]>,
     dense_domains: bool,
-    domain_obs_offsets: Vec<u32>,
-    domain_obs_valid: Vec<bool>,
-    domain_obs: Vec<Observation>,
+    domain_obs_offsets: std::sync::Arc<[u32]>,
+    domain_obs_valid: std::sync::Arc<[bool]>,
+    domain_obs: std::sync::Arc<[Observation]>,
 }
 
 impl DefaultObservationTable {
@@ -56,12 +56,22 @@ impl DefaultObservationTable {
             .enumerate()
             .all(|(slot, decl)| decl.id.get() as usize == slot + 1);
         let mut type_obs_offsets = Vec::with_capacity(types.len() + 1);
-        let mut type_obs = Vec::new();
+        let mut type_obs: Vec<Observation> = Vec::new();
         if dense_types {
             type_obs_offsets.push(0);
             for decl in types {
+                let start = type_obs.len();
                 for clause in &decl.requires {
-                    type_obs.extend(Observation::in_clause(clause));
+                    for obs in Observation::in_clause(clause) {
+                        if !type_obs[start..].iter().any(|existing| {
+                            existing.root == obs.root
+                                && existing.extent == obs.extent
+                                && existing.scalar_type == obs.scalar_type
+                                && existing.path == obs.path
+                        }) {
+                            type_obs.push(obs);
+                        }
+                    }
                 }
                 type_obs_offsets
                     .push(u32::try_from(type_obs.len()).expect("default type obs offset overflow"));
@@ -73,16 +83,26 @@ impl DefaultObservationTable {
             .all(|(slot, decl)| decl.id.get() as usize == slot + 1);
         let mut domain_obs_offsets = Vec::with_capacity(domains.len() + 1);
         let mut domain_obs_valid = Vec::with_capacity(domains.len());
-        let mut domain_obs = Vec::new();
+        let mut domain_obs: Vec<Observation> = Vec::new();
         if dense_domains {
             domain_obs_offsets.push(0);
             for domain in domains {
+                let start = domain_obs.len();
                 let valid = if domain.predicate.is_some() || domain.byte_predicate.is_some() {
                     match terminal_semantics::structural_qualifications::default_domain_clause_with_index(
                         types, type_index, domain,
                     ) {
                         Ok(clause) => {
-                            domain_obs.extend(Observation::in_clause(&clause));
+                            for obs in Observation::in_clause(&clause) {
+                                if !domain_obs[start..].iter().any(|existing| {
+                                    existing.root == obs.root
+                                        && existing.extent == obs.extent
+                                        && existing.scalar_type == obs.scalar_type
+                                        && existing.path == obs.path
+                                }) {
+                                    domain_obs.push(obs);
+                                }
+                            }
                             true
                         }
                         Err(_) => false,
@@ -98,17 +118,20 @@ impl DefaultObservationTable {
         }
         Self {
             dense_types,
-            type_obs_offsets,
-            type_obs,
+            type_obs_offsets: type_obs_offsets.into(),
+            type_obs: type_obs.into(),
             dense_domains,
-            domain_obs_offsets,
-            domain_obs_valid,
-            domain_obs,
+            domain_obs_offsets: domain_obs_offsets.into(),
+            domain_obs_valid: domain_obs_valid.into(),
+            domain_obs: domain_obs.into(),
         }
     }
 
     #[inline]
-    fn type_observations(&self, carrier: StructuralTypeId) -> Option<&[Observation]> {
+    pub(in crate::lower) fn type_observations(
+        &self,
+        carrier: StructuralTypeId,
+    ) -> Option<&[Observation]> {
         if !self.dense_types {
             return None;
         }
@@ -736,7 +759,7 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    fn name_observations(
+    pub(super) fn name_observations(
         &mut self,
         observations: &[Observation],
         bindings: &[(PlaceId, ExactPlaceId)],
@@ -1001,12 +1024,9 @@ impl Lowering<'_> {
         let mut clauses = ClauseObservations::default();
         let mut by_clause = ClauseIndex::default();
         let mut seed_clauses = Vec::new();
-        let mut seed_obs_fast: Vec<(
-            ExactPlaceId,
-            StructuralTypeId,
-            Vec<semantic_vocabulary::StructuralDomainId>,
-        )> = Vec::new();
         let mut seed_done = Vec::new();
+        let mut prev_segments: Vec<CanonicalStructuralPathSegment> = Vec::new();
+        let mut prev_leaves: Vec<ExactPlaceId> = Vec::new();
         for (root, path, carrier) in seeds {
             let Some((_, root_type)) = self.roots.get(root) else {
                 continue;
@@ -1045,7 +1065,20 @@ impl Lowering<'_> {
                     }
                     exact
                 };
-                seed_obs_fast.push((exact, carrier, Vec::new()));
+                let slot = (exact.get() - 1) as usize;
+                if slot >= seed_done.len() {
+                    seed_done.resize(slot + 1, false);
+                }
+                if !seed_done[slot] {
+                    seed_done[slot] = true;
+                    self.name_default_observations(
+                        subject,
+                        exact,
+                        obs,
+                        &mut prev_segments,
+                        &mut prev_leaves,
+                    )?;
+                }
                 continue;
             }
             let mut indices = Vec::new();
@@ -1122,45 +1155,40 @@ impl Lowering<'_> {
                 exact
             };
             if all_fast {
-                seed_obs_fast.push((exact, carrier, domain_ids));
+                let slot = (exact.get() - 1) as usize;
+                if slot >= seed_done.len() {
+                    seed_done.resize(slot + 1, false);
+                }
+                if !seed_done[slot] {
+                    seed_done[slot] = true;
+                    if let Some(obs) = default_observations.type_observations(carrier)
+                        && !obs.is_empty()
+                    {
+                        self.name_default_observations(
+                            subject,
+                            exact,
+                            obs,
+                            &mut prev_segments,
+                            &mut prev_leaves,
+                        )?;
+                    }
+                }
+                for id in domain_ids {
+                    if let Some(obs) = default_observations.domain_observations(id)
+                        && !obs.is_empty()
+                    {
+                        self.name_default_observations(
+                            subject,
+                            exact,
+                            obs,
+                            &mut prev_segments,
+                            &mut prev_leaves,
+                        )?;
+                    }
+                }
             } else {
                 for index in indices {
                     seed_clauses.push((exact, index));
-                }
-            }
-        }
-        let mut prev_segments: Vec<CanonicalStructuralPathSegment> = Vec::new();
-        let mut prev_leaves: Vec<ExactPlaceId> = Vec::new();
-        for (exact, carrier, domain_ids) in seed_obs_fast {
-            let slot = (exact.get() - 1) as usize;
-            if slot >= seed_done.len() {
-                seed_done.resize(slot + 1, false);
-            }
-            if !seed_done[slot] {
-                seed_done[slot] = true;
-                if let Some(obs) = default_observations.type_observations(carrier)
-                    && !obs.is_empty()
-                {
-                    self.name_default_observations(
-                        subject,
-                        exact,
-                        obs,
-                        &mut prev_segments,
-                        &mut prev_leaves,
-                    )?;
-                }
-            }
-            for id in domain_ids {
-                if let Some(obs) = default_observations.domain_observations(id)
-                    && !obs.is_empty()
-                {
-                    self.name_default_observations(
-                        subject,
-                        exact,
-                        obs,
-                        &mut prev_segments,
-                        &mut prev_leaves,
-                    )?;
                 }
             }
         }
@@ -1187,9 +1215,21 @@ impl Lowering<'_> {
         let mut place_carriers: Vec<CarrierStep> = Vec::new();
         let mut segments_buf: Vec<Segment> = Vec::new();
         let mut structural_path_buf: Vec<StructuralPathSegment> = Vec::new();
+        // Lazy per-edge base `project_chain(exact_root(edge.target_root), &edge.target_prefix)`
+        // and flat per-place mapped-target table so descendant projections step in O(1)
+        // (`self.project(parent_mapped, segment)`) instead of re-walking `lineage_into` + prefix.
+        let mut edge_bases: Vec<Option<ExactPlaceId>> = vec![None; aliases.edges.len()];
+        let mut place_alias_offsets: Vec<u32> = Vec::new();
+        let mut place_alias_targets: Vec<Option<ExactPlaceId>> = Vec::new();
+        let has_any_aliases = !aliases.is_empty();
+        let type_subtree_needs_walk = |ty: StructuralTypeId, root: PlaceId| -> bool {
+            type_tree_has_requires.get((ty.get() - 1) as usize).copied() != Some(false)
+                || requirements.root_has_wildcard_memberships(root)
+        };
         let mut next_place = 1usize;
         let mut saw_fixed_index_segment = false;
         let mut propagated_demands: Vec<Option<ScalarType>> = Vec::new();
+        let mut pending_demand_slots: Vec<usize> = Vec::new();
         loop {
             let mut progressed = false;
             while next_place <= self.tables.places.len() {
@@ -1200,6 +1240,9 @@ impl Lowering<'_> {
                 if place_roots.len() <= place_slot {
                     place_roots.resize(place_slot + 1, None);
                     place_carriers.resize(place_slot + 1, CarrierStep::None);
+                    if has_any_aliases {
+                        place_alias_offsets.resize(place_slot + 1, u32::MAX);
+                    }
                 }
                 let origin = self
                     .tables
@@ -1210,8 +1253,10 @@ impl Lowering<'_> {
                 let (root, carrier_step) = match origin {
                     PlaceOrigin::Root(root) => {
                         let step = match self.roots.get(root) {
-                            Some(&(_, ty)) => CarrierStep::Structural(ty),
-                            None => CarrierStep::None,
+                            Some(&(_, ty)) if type_subtree_needs_walk(ty, root) => {
+                                CarrierStep::Structural(ty)
+                            }
+                            Some(_) | None => CarrierStep::None,
                         };
                         (root, step)
                     }
@@ -1245,6 +1290,7 @@ impl Lowering<'_> {
                                                     })
                                                     && let StructuralFieldType::Structural(nested) =
                                                         field.field_type
+                                                    && type_subtree_needs_walk(nested, root)
                                                 {
                                                     CarrierStep::Structural(nested)
                                                 } else {
@@ -1276,6 +1322,7 @@ impl Lowering<'_> {
                                                         ..
                                                     },
                                                 ) = shape
+                                                    && type_subtree_needs_walk(*element, root)
                                                 {
                                                     CarrierStep::Structural(*element)
                                                 } else {
@@ -1303,6 +1350,7 @@ impl Lowering<'_> {
                                             })
                                             && let StructuralFieldType::Structural(nested) =
                                                 field.field_type
+                                            && type_subtree_needs_walk(nested, root)
                                         {
                                             CarrierStep::Structural(nested)
                                         } else {
@@ -1338,42 +1386,141 @@ impl Lowering<'_> {
                 if Some(root) == result_root {
                     continue;
                 }
-                let root_edges = aliases.edges_for(root);
+                let root_edge_range = aliases.edge_range(root);
+                let has_root_edges = !root_edge_range.is_empty();
                 let may_default =
                     root_may_have_defaults.get((root.get() - 1) as usize) != Some(&false);
-                if root_edges.is_empty() && !may_default {
+                if !has_root_edges && !may_default {
                     continue;
                 }
                 let root_has_wildcard = may_default
                     && matches!(carrier_step, CarrierStep::Structural(_))
                     && requirements.root_has_wildcard_memberships(root);
-                let need_lineage = !root_edges.is_empty() || root_has_wildcard;
-                if need_lineage {
+                if root_has_wildcard {
                     let _ = self.lineage_into(exact, &mut segments_buf)?;
                 }
-                if !root_edges.is_empty() {
+                if has_root_edges {
                     let demanded = self
                         .demanded_contents
                         .get((exact.get() - 1) as usize)
                         .copied()
                         .flatten();
-                    for edge in root_edges {
-                        let tail = if edge.strip_referent {
-                            match segments_buf.first() {
-                                Some(Segment::Referent) => &segments_buf[1..],
-                                _ => continue,
+                    let target_start = place_alias_targets.len();
+                    let edge_count = root_edge_range.len();
+                    let incremental_parent = match origin {
+                        PlaceOrigin::Root(_) => Some(None),
+                        PlaceOrigin::Projection { parent, segment } => {
+                            let parent_slot = (parent.get() - 1) as usize;
+                            let parent_offset = place_alias_offsets
+                                .get(parent_slot)
+                                .copied()
+                                .unwrap_or(u32::MAX);
+                            if parent_slot < place_slot && parent_offset != u32::MAX {
+                                let parent_is_root = matches!(
+                                    self.tables.places.get(parent).map(|row| row.origin),
+                                    Some(PlaceOrigin::Root(_))
+                                );
+                                Some(Some((parent_offset as usize, parent_is_root, segment)))
+                            } else {
+                                None
                             }
-                        } else {
-                            &segments_buf[..]
-                        };
+                        }
+                    };
+                    if incremental_parent.is_none() && !root_has_wildcard {
+                        let _ = self.lineage_into(exact, &mut segments_buf)?;
+                    }
+                    if let Ok(offset_u32) = u32::try_from(target_start)
+                        && offset_u32 != u32::MAX
+                    {
+                        place_alias_offsets[place_slot] = offset_u32;
+                    }
+                    place_alias_targets.reserve(edge_count);
+                    for (local_index, edge_index) in root_edge_range.enumerate() {
+                        let edge = &aliases.edges[edge_index];
                         if self.roots.get(edge.target_root).is_none() {
+                            place_alias_targets.push(None);
                             continue;
                         }
-                        let mut mapped = self.exact_root(edge.target_root)?;
-                        for &segment in edge.target_prefix.iter().chain(tail) {
-                            mapped = self.project(mapped, segment)?;
-                        }
-                        if let Some(scalar_type) = demanded {
+                        let mapped = match incremental_parent {
+                            Some(None) => {
+                                // `exact` is `PlaceOrigin::Root(root)`: empty segment path.
+                                if edge.strip_referent {
+                                    None
+                                } else {
+                                    let base = match edge_bases[edge_index] {
+                                        Some(existing_base) => existing_base,
+                                        None => {
+                                            let mut place = self.exact_root(edge.target_root)?;
+                                            for &segment in &edge.target_prefix {
+                                                place = self.project(place, segment)?;
+                                            }
+                                            edge_bases[edge_index] = Some(place);
+                                            place
+                                        }
+                                    };
+                                    Some(base)
+                                }
+                            }
+                            Some(Some((parent_offset, parent_is_root, segment))) => {
+                                if edge.strip_referent && parent_is_root {
+                                    if segment == Segment::Referent {
+                                        let base = match edge_bases[edge_index] {
+                                            Some(existing_base) => existing_base,
+                                            None => {
+                                                let mut place =
+                                                    self.exact_root(edge.target_root)?;
+                                                for &prefix_segment in &edge.target_prefix {
+                                                    place = self.project(place, prefix_segment)?;
+                                                }
+                                                edge_bases[edge_index] = Some(place);
+                                                place
+                                            }
+                                        };
+                                        Some(base)
+                                    } else {
+                                        None
+                                    }
+                                } else if let Some(parent_mapped) =
+                                    place_alias_targets[parent_offset + local_index]
+                                {
+                                    Some(self.project(parent_mapped, segment)?)
+                                } else {
+                                    None
+                                }
+                            }
+                            None => {
+                                let tail = if edge.strip_referent {
+                                    segments_buf.split_first().and_then(|(first, rest)| {
+                                        (*first == Segment::Referent).then_some(rest)
+                                    })
+                                } else {
+                                    Some(&segments_buf[..])
+                                };
+                                match tail {
+                                    Some(tail) => {
+                                        let mut mapped = match edge_bases[edge_index] {
+                                            Some(existing_base) => existing_base,
+                                            None => {
+                                                let mut place =
+                                                    self.exact_root(edge.target_root)?;
+                                                for &prefix_segment in &edge.target_prefix {
+                                                    place = self.project(place, prefix_segment)?;
+                                                }
+                                                edge_bases[edge_index] = Some(place);
+                                                place
+                                            }
+                                        };
+                                        for &segment in tail {
+                                            mapped = self.project(mapped, segment)?;
+                                        }
+                                        Some(mapped)
+                                    }
+                                    None => None,
+                                }
+                            }
+                        };
+                        place_alias_targets.push(mapped);
+                        if let (Some(mapped), Some(scalar_type)) = (mapped, demanded) {
                             self.initial_content(mapped, scalar_type)?;
                         }
                     }
@@ -1483,46 +1630,95 @@ impl Lowering<'_> {
             }
             // A place interned before its scalar leaf was demanded may later gain
             // an `initial_content` from an ancestor clause; forward newly demanded
-            // scalar leaves across aliases too.
+            // scalar leaves across aliases too using the precomputed mapped targets.
             if !aliases.is_empty() {
                 if propagated_demands.len() < self.demanded_contents.len() {
                     propagated_demands.resize(self.demanded_contents.len(), None);
                 }
-                for slot in 0..self.demanded_contents.len() {
-                    let Some(scalar_type) = self.demanded_contents[slot] else {
+                // Check newly appended demand slots plus any earlier slots that
+                // gained a demand since the last round.
+                let scan_end = self.demanded_contents.len();
+                for slot in 0..scan_end {
+                    if let Some(scalar_type) = self.demanded_contents[slot]
+                        && propagated_demands[slot] != Some(scalar_type)
+                    {
+                        pending_demand_slots.push(slot);
+                    }
+                }
+                while let Some(slot) = pending_demand_slots.pop() {
+                    let Some(scalar_type) = self.demanded_contents.get(slot).copied().flatten()
+                    else {
                         continue;
                     };
+                    if propagated_demands.len() <= slot {
+                        propagated_demands.resize(slot + 1, None);
+                    }
                     if propagated_demands[slot] == Some(scalar_type) {
                         continue;
                     }
                     propagated_demands[slot] = Some(scalar_type);
-                    let exact = ExactPlaceId::new(slot as u64 + 1)
-                        .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
-                    let (root, segments) = self.lineage(exact)?;
-                    let root_edges = aliases.edges_for(root);
-                    if !root_edges.is_empty() {
-                        for edge in root_edges {
-                            let tail = if edge.strip_referent {
-                                match segments.first() {
-                                    Some(Segment::Referent) => &segments[1..],
-                                    _ => continue,
-                                }
-                            } else {
-                                &segments[..]
-                            };
-                            if self.roots.get(edge.target_root).is_none() {
+                    let alias_offset = place_alias_offsets.get(slot).copied().unwrap_or(u32::MAX);
+                    if alias_offset != u32::MAX
+                        && let Some(root) = place_roots.get(slot).copied().flatten()
+                    {
+                        let edge_count = aliases.edge_range(root).len();
+                        let start = alias_offset as usize;
+                        for target in &place_alias_targets[start..start + edge_count] {
+                            let Some(mapped) = *target else {
                                 continue;
-                            }
-                            let mut mapped = self.exact_root(edge.target_root)?;
-                            for &segment in edge.target_prefix.iter().chain(tail) {
-                                mapped = self.project(mapped, segment)?;
-                            }
+                            };
                             let mapped_slot = (mapped.get() - 1) as usize;
                             if self.demanded_contents.get(mapped_slot).copied().flatten()
                                 != Some(scalar_type)
                             {
                                 self.initial_content(mapped, scalar_type)?;
+                                if propagated_demands.len() <= mapped_slot {
+                                    propagated_demands.resize(mapped_slot + 1, None);
+                                }
+                                if propagated_demands[mapped_slot] != Some(scalar_type) {
+                                    pending_demand_slots.push(mapped_slot);
+                                }
                                 progressed = true;
+                            }
+                        }
+                    } else if let Some(root) = place_roots.get(slot).copied().flatten() {
+                        let root_edges = aliases.edges_for(root);
+                        if !root_edges.is_empty() {
+                            let exact = ExactPlaceId::new(slot as u64 + 1).ok_or_else(|| {
+                                self.internal("a storage observation identity overflow")
+                            })?;
+                            let _ = self.lineage_into(exact, &mut segments_buf)?;
+                            for edge in root_edges {
+                                let tail = if edge.strip_referent {
+                                    let Some((Segment::Referent, rest)) =
+                                        segments_buf.split_first()
+                                    else {
+                                        continue;
+                                    };
+                                    rest
+                                } else {
+                                    &segments_buf[..]
+                                };
+                                if self.roots.get(edge.target_root).is_none() {
+                                    continue;
+                                }
+                                let mut mapped = self.exact_root(edge.target_root)?;
+                                for &segment in edge.target_prefix.iter().chain(tail) {
+                                    mapped = self.project(mapped, segment)?;
+                                }
+                                let mapped_slot = (mapped.get() - 1) as usize;
+                                if self.demanded_contents.get(mapped_slot).copied().flatten()
+                                    != Some(scalar_type)
+                                {
+                                    self.initial_content(mapped, scalar_type)?;
+                                    if propagated_demands.len() <= mapped_slot {
+                                        propagated_demands.resize(mapped_slot + 1, None);
+                                    }
+                                    if propagated_demands[mapped_slot] != Some(scalar_type) {
+                                        pending_demand_slots.push(mapped_slot);
+                                    }
+                                    progressed = true;
+                                }
                             }
                         }
                     }
@@ -1669,6 +1865,151 @@ impl Lowering<'_> {
                 overwrites
             }
         };
+        // Precompute top-down `(place_root, entry_state, overwrite_range, has_overwrite_above)`
+        // in O(places + overwrites) so each demanded leaf resolves its entry status and
+        // call overwrites in O(1) without per-leaf parent walks or binary searches.
+        let place_count = self.tables.places.len();
+        let mut overwrite_ranges: Vec<(u32, u32)> = if overwrites.is_empty() {
+            Vec::new()
+        } else {
+            let mut ranges = vec![(0u32, 0u32); place_count];
+            let mut cursor = 0usize;
+            while cursor < overwrites.len() {
+                let place_id = overwrites[cursor].0;
+                let start = cursor;
+                while cursor < overwrites.len() && overwrites[cursor].0 == place_id {
+                    cursor += 1;
+                }
+                let slot = (place_id.get() - 1) as usize;
+                if slot < place_count {
+                    ranges[slot] = (start as u32, cursor as u32);
+                }
+            }
+            ranges
+        };
+        let mut place_roots_fast: Vec<Option<PlaceId>> = Vec::with_capacity(place_count);
+        let mut root_kind_fast: Vec<Option<StructuralPlaceKind>> = Vec::with_capacity(place_count);
+        // 0 = invalid for entry snapshot, 1 = valid (no dynamic segment crossed), 2 = valid (dynamic crossed).
+        let mut entry_state_fast: Vec<u8> = Vec::with_capacity(place_count);
+        let mut has_overwrite_above: Vec<bool> = if overwrites.is_empty() {
+            Vec::new()
+        } else {
+            Vec::with_capacity(place_count)
+        };
+        let mut topological = true;
+        for slot in 0..place_count {
+            let exact = ExactPlaceId::new(slot as u64 + 1)
+                .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
+            let row = self
+                .tables
+                .places
+                .get(exact)
+                .ok_or_else(|| self.internal("a demanded storage leaf has no place row"))?;
+            match row.origin {
+                PlaceOrigin::Root(root) => {
+                    let kind = self.roots.get(root).map(|(kind, _)| *kind);
+                    let root_valid = match kind {
+                        Some(StructuralPlaceKind::Parameter { .. }) => true,
+                        Some(StructuralPlaceKind::BlockParameter { block, position }) => {
+                            let formal = machine
+                                .blocks
+                                .get(block.get() as usize - 1)
+                                .filter(|body| body.id == block)
+                                .and_then(|body| body.structural_parameters.get(position as usize))
+                                .filter(|formal| formal.place == root)
+                                .ok_or_else(|| {
+                                    self.internal("a block content has no structural formal")
+                                })?;
+                            terminal_psi::structural_access_covers(
+                                formal.access,
+                                StructuralAccess::SharedBorrow,
+                            )
+                        }
+                        Some(
+                            StructuralPlaceKind::Result
+                            | StructuralPlaceKind::OperationResult { .. }
+                            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                            | StructuralPlaceKind::ProviderAttachment { .. }
+                            | StructuralPlaceKind::TrivialAffineLocal { .. },
+                        )
+                        | None => false,
+                    };
+                    place_roots_fast.push(Some(root));
+                    root_kind_fast.push(kind);
+                    entry_state_fast.push(u8::from(root_valid));
+                    if let Some(&(start, end)) = overwrite_ranges.get(slot) {
+                        has_overwrite_above.push(start < end);
+                    }
+                }
+                PlaceOrigin::Projection { parent, segment } => {
+                    let parent_slot = (parent.get() - 1) as usize;
+                    if parent_slot >= slot {
+                        topological = false;
+                        break;
+                    }
+                    let root = place_roots_fast[parent_slot];
+                    let kind = root_kind_fast[parent_slot];
+                    let parent_state = entry_state_fast[parent_slot];
+                    let next_state = if parent_state == 0 {
+                        0
+                    } else if let Some(kind) = kind {
+                        if (parent_state == 2 && segment == Segment::Referent)
+                            || !terminal_check_tables::bindings::entry_snapshot_segment(
+                                segment,
+                                kind,
+                                &self.tables.values,
+                            )
+                        {
+                            0
+                        } else if matches!(segment, Segment::RuntimeIndex { .. } | Segment::Extent)
+                        {
+                            2
+                        } else {
+                            parent_state
+                        }
+                    } else {
+                        0
+                    };
+                    place_roots_fast.push(root);
+                    root_kind_fast.push(kind);
+                    entry_state_fast.push(next_state);
+                    if let Some(&(start, end)) = overwrite_ranges.get(slot) {
+                        has_overwrite_above.push(start < end || has_overwrite_above[parent_slot]);
+                    }
+                }
+            }
+        }
+        let mut calls_scratch: Vec<OperationId> = Vec::new();
+        let collect_calls_fast = |places: &CheckingRows<ExactPlaceId, PlaceRow>,
+                                  overwrite_ranges: &[(u32, u32)],
+                                  has_overwrite_above: &[bool],
+                                  overwrites: &[(ExactPlaceId, OperationId)],
+                                  leaf: ExactPlaceId,
+                                  out: &mut Vec<OperationId>| {
+            out.clear();
+            if overwrites.is_empty() {
+                return;
+            }
+            let mut at = leaf;
+            loop {
+                let slot = (at.get() - 1) as usize;
+                if !has_overwrite_above[slot] {
+                    break;
+                }
+                let (start, end) = overwrite_ranges[slot];
+                if start < end {
+                    for &(_, call) in &overwrites[start as usize..end as usize] {
+                        out.push(call);
+                    }
+                }
+                match places.get(at).map(|row| row.origin) {
+                    Some(PlaceOrigin::Projection { parent, .. }) => at = parent,
+                    Some(PlaceOrigin::Root(_)) | None => break,
+                }
+            }
+            retain_unique_snapshot_calls(out);
+        };
+        let _ = &mut overwrite_ranges;
         if has_contents {
             for slot in 0..self.demanded_contents.len() {
                 let Some(scalar_type) = self.demanded_contents[slot] else {
@@ -1676,15 +2017,29 @@ impl Lowering<'_> {
                 };
                 let leaf = ExactPlaceId::new(slot as u64 + 1)
                     .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
-                let (named_entry, calls) = snapshot_boundaries_in(
-                    machine,
-                    &self.tables.places,
-                    &self.tables.values,
-                    |root| self.roots.get(root).map(|(kind, _)| *kind),
-                    leaf,
-                    &overwrites,
-                    |detail| self.internal(detail),
-                )?;
+                let named_entry = if topological && slot < place_count {
+                    collect_calls_fast(
+                        &self.tables.places,
+                        &overwrite_ranges,
+                        &has_overwrite_above,
+                        &overwrites,
+                        leaf,
+                        &mut calls_scratch,
+                    );
+                    entry_state_fast[slot] != 0
+                } else {
+                    let (entry, calls) = snapshot_boundaries_in(
+                        machine,
+                        &self.tables.places,
+                        &self.tables.values,
+                        |root| self.roots.get(root).map(|(kind, _)| *kind),
+                        leaf,
+                        &overwrites,
+                        |detail| self.internal(detail),
+                    )?;
+                    calls_scratch = calls;
+                    entry
+                };
                 if named_entry {
                     self.value(
                         scalar_type,
@@ -1694,7 +2049,7 @@ impl Lowering<'_> {
                         },
                     );
                 }
-                for call in calls {
+                for &call in &calls_scratch {
                     self.value(
                         scalar_type,
                         ValueOrigin::StorageContent {
@@ -1714,15 +2069,29 @@ impl Lowering<'_> {
                 };
                 let sum = ExactPlaceId::new(slot as u64 + 1)
                     .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
-                let (named_entry, calls) = snapshot_boundaries_in(
-                    machine,
-                    &self.tables.places,
-                    &self.tables.values,
-                    |root| self.roots.get(root).map(|(kind, _)| *kind),
-                    sum,
-                    &overwrites,
-                    |detail| self.internal(detail),
-                )?;
+                let named_entry = if topological && slot < place_count {
+                    collect_calls_fast(
+                        &self.tables.places,
+                        &overwrite_ranges,
+                        &has_overwrite_above,
+                        &overwrites,
+                        sum,
+                        &mut calls_scratch,
+                    );
+                    entry_state_fast[slot] != 0
+                } else {
+                    let (entry, calls) = snapshot_boundaries_in(
+                        machine,
+                        &self.tables.places,
+                        &self.tables.values,
+                        |root| self.roots.get(root).map(|(kind, _)| *kind),
+                        sum,
+                        &overwrites,
+                        |detail| self.internal(detail),
+                    )?;
+                    calls_scratch = calls;
+                    entry
+                };
                 let mut cases: Vec<_> = self
                     .record_type(sum_type)?
                     .cases()
@@ -1734,20 +2103,38 @@ impl Lowering<'_> {
                 }
                 // A block formal is bound anew on each arrival, and the checker
                 // names no case of it yet: only an invocation formal's entry.
-                let root = self.root_of(sum)?;
-                let invocation_formal = matches!(
-                    self.roots.get(root),
-                    Some((StructuralPlaceKind::Parameter { .. }, _))
-                );
-                let entry = (named_entry && invocation_formal).then_some(None);
-                for after in entry.into_iter().chain(calls.into_iter().map(Some)) {
+                let invocation_formal = if topological && slot < place_count {
+                    matches!(
+                        root_kind_fast[slot],
+                        Some(StructuralPlaceKind::Parameter { .. })
+                    )
+                } else {
+                    let root = self.root_of(sum)?;
+                    matches!(
+                        self.roots.get(root),
+                        Some((StructuralPlaceKind::Parameter { .. }, _))
+                    )
+                };
+                if named_entry && invocation_formal {
                     for &case in &cases {
                         self.value(
                             ScalarType::Boolean,
                             ValueOrigin::StorageCase {
                                 place: sum,
                                 case,
-                                after,
+                                after: None,
+                            },
+                        );
+                    }
+                }
+                for &call in &calls_scratch {
+                    for &case in &cases {
+                        self.value(
+                            ScalarType::Boolean,
+                            ValueOrigin::StorageCase {
+                                place: sum,
+                                case,
+                                after: Some(call),
                             },
                         );
                     }
@@ -2212,12 +2599,17 @@ impl AliasEdgeTable {
         self.edges.is_empty()
     }
 
-    fn edges_for(&self, root: PlaceId) -> &[AliasEdge] {
+    fn edge_range(&self, root: PlaceId) -> std::ops::Range<usize> {
         let slot = (root.get() - 1) as usize;
         if slot + 1 >= self.edge_offsets.len() {
-            return &[];
+            return 0..0;
         }
-        &self.edges[self.edge_offsets[slot]..self.edge_offsets[slot + 1]]
+        self.edge_offsets[slot]..self.edge_offsets[slot + 1]
+    }
+
+    fn edges_for(&self, root: PlaceId) -> &[AliasEdge] {
+        let range = self.edge_range(root);
+        &self.edges[range]
     }
 }
 

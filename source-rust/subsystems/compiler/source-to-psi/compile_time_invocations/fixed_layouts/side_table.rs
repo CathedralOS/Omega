@@ -1661,12 +1661,9 @@ pub fn settle_demanded_layout_storage_plans_from_side_tables(
     if candidates.is_empty() {
         return Ok(());
     }
-    let mut compiled_plans: Vec<(
-        prepared_source::side_table::SpecId,
-        crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
-    )> = Vec::new();
+    let mut compiled_plans = CompiledLayoutPlans::default();
     for target in targets {
-        settle_demanded_layout_storage_plans_for_target_with_cache(
+        settle_demanded_layout_storage_plans_for_target_with_plans(
             syntax,
             dense_index,
             resolved,
@@ -1680,6 +1677,19 @@ pub fn settle_demanded_layout_storage_plans_from_side_tables(
     Ok(())
 }
 
+/// Reusable compiled `FixedLayout::plan` invocations retained across target
+/// scopes within one compilation invocation so identical layout policy machines
+/// are lowered and checked once per process run instead of once per target.
+#[derive(Default)]
+pub struct CompiledLayoutPlans {
+    compiled_plans: arena::Arena<
+        Option<(
+            prepared_source::side_table::SpecId,
+            crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
+        )>,
+    >,
+}
+
 /// Evaluates demanded `LayoutStorage<Value, Policy>` plans (including const-generic
 /// overrides from specialized provider calls) for one specific target profile.
 pub fn settle_demanded_layout_storage_plans_for_target_from_side_tables(
@@ -1691,10 +1701,35 @@ pub fn settle_demanded_layout_storage_plans_for_target_from_side_tables(
     target: &LayoutTargetFacts,
     demanded: &[DemandedLayoutStorage],
 ) -> Result<(), Vec<Diagnostic>> {
+    let mut plans = CompiledLayoutPlans::default();
+    settle_demanded_layout_storage_plans_for_target_with_plans(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        prepared,
+        target,
+        demanded,
+        &mut plans,
+    )
+}
+
+/// Like [`settle_demanded_layout_storage_plans_for_target_from_side_tables`],
+/// reusing already-compiled policy invocations in `plans` across target scopes.
+#[allow(clippy::too_many_arguments)]
+pub fn settle_demanded_layout_storage_plans_for_target_with_plans(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    target: &LayoutTargetFacts,
+    demanded: &[DemandedLayoutStorage],
+    plans: &mut CompiledLayoutPlans,
+) -> Result<(), Vec<Diagnostic>> {
     if resolved.layout_storage_symbols.is_empty() || demanded.is_empty() {
         return Ok(());
     }
-    let mut compiled_plans = Vec::new();
     settle_demanded_layout_storage_plans_for_target_with_cache(
         syntax,
         dense_index,
@@ -1703,7 +1738,7 @@ pub fn settle_demanded_layout_storage_plans_for_target_from_side_tables(
         prepared,
         target,
         demanded,
-        &mut compiled_plans,
+        plans,
     )
 }
 
@@ -1716,10 +1751,7 @@ fn settle_demanded_layout_storage_plans_for_target_with_cache(
     prepared: &mut PreparedSideTable,
     target: &LayoutTargetFacts,
     candidates: &[DemandedLayoutStorage],
-    compiled_plans: &mut Vec<(
-        prepared_source::side_table::SpecId,
-        crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
-    )>,
+    compiled_plans: &mut CompiledLayoutPlans,
 ) -> Result<(), Vec<Diagnostic>> {
     let mut root_items_by_symbol: Vec<(u32, syntax_trees::item::ItemHandle)> =
         Vec::with_capacity(syntax.roots.items.len());
@@ -1767,10 +1799,7 @@ fn settle_one_layout_storage_type(
     layout_type_id: TypeId,
     policy_const_overrides: &[(usize, u64)],
     visiting: &mut Vec<u32>,
-    compiled_plans: &mut Vec<(
-        prepared_source::side_table::SpecId,
-        crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
-    )>,
+    compiled_plans: &mut CompiledLayoutPlans,
     root_items_by_symbol: &[(u32, syntax_trees::item::ItemHandle)],
     layout_storage_symbols_sorted: &[u32],
 ) -> Result<(), Vec<Diagnostic>> {
@@ -2045,10 +2074,16 @@ fn settle_one_layout_storage_type(
             Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
         ]
     })?;
-    let plan_index = if let Some(existing) = compiled_plans
-        .iter()
-        .position(|(cached_spec, _)| *cached_spec == plan_spec_id)
-    {
+    let plan_handle = if let Some(existing) =
+        compiled_plans
+            .compiled_plans
+            .iter()
+            .find_map(|(handle, entry)| {
+                entry
+                    .as_ref()
+                    .is_some_and(|(recorded_spec, _)| *recorded_spec == plan_spec_id)
+                    .then_some(handle)
+            }) {
         existing
     } else {
         let compiled =
@@ -2056,10 +2091,15 @@ fn settle_one_layout_storage_type(
                 &context,
                 plan_spec_id,
             )?;
-        compiled_plans.push((plan_spec_id, compiled));
-        compiled_plans.len() - 1
+        compiled_plans
+            .compiled_plans
+            .insert(Some((plan_spec_id, compiled)))
     };
-    let returned = compiled_plans[plan_index]
+    let returned = compiled_plans
+        .compiled_plans
+        .get_mut(plan_handle)
+        .as_mut()
+        .expect("inserted compiled layout plan exists")
         .1
         .execute(&[], &[schema_argument])?;
     let data_name = match syntax.items.item(data_item) {

@@ -417,14 +417,14 @@ pub(crate) fn publish(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    mut dirty: Vec<usize>,
+    mut dirty: crate::lower::machine_order::DirtySlots,
     finished_slots: &[bool],
     prepublished_headers: Option<Option<Vec<bool>>>,
     mut saved_claims: Vec<Option<terminal_semantics::plain_affine::ClaimsPlan>>,
     parallel: bool,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
-    Vec<usize>,
+    crate::lower::machine_order::DirtySlots,
 )> {
     let _ = parallel;
     let type_flags = match prepublished_headers {
@@ -463,11 +463,12 @@ pub(crate) fn publish(
                 Vec<_>,
                 Option<terminal_semantics::ReusableModuleAnalyses>,
             ) = {
-                let walks = crate::lower::machine_order::ModuleWalks::from_reusable(
+                let walks = crate::lower::machine_order::ModuleWalks::from_reusable_split(
                     module,
                     nominal_calls,
                     carried_out.take(),
-                    &dirty,
+                    &dirty.local_only,
+                    &dirty.summary_changed,
                 );
                 let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
                 let out: Vec<_> = missing_slots.iter().map(plan).collect();
@@ -487,6 +488,7 @@ pub(crate) fn publish(
                 });
             }
         }
+        let mut extra_local_dirty: Vec<usize> = Vec::new();
         for (slot, planned) in active.into_iter().zip(plans) {
             let machine = &mut module.machines[slot];
             let machine_id = machine.id;
@@ -501,8 +503,13 @@ pub(crate) fn publish(
                 ));
             }
             if plan.install(machine).map_err(refused)? {
-                dirty.push(slot);
+                extra_local_dirty.push(slot);
             }
+        }
+        if !extra_local_dirty.is_empty() {
+            let mut merged = dirty.local_only.to_vec();
+            merged.extend(extra_local_dirty);
+            dirty.local_only = merged.into();
         }
     }
     if !terminal_semantics::content_transformations::boundary_calls::has_declared_conservation(
@@ -709,7 +716,7 @@ mod tests {
                 module,
                 &[],
                 None,
-                Vec::new(),
+                crate::lower::machine_order::DirtySlots::default(),
                 &[],
                 None,
                 Vec::new(),

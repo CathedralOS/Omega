@@ -222,9 +222,40 @@ impl TerminalBuildBindingHost {
     }
 
     pub(crate) fn native_formations(&self) -> Vec<NativeBindingFormation> {
-        let mut formations = Vec::with_capacity(self.native_formations.len());
+        let len = self.native_formations.len();
+        let mut formations = Vec::with_capacity(len);
+        if len <= 16 {
+            for formation in self.native_formations.iter() {
+                if !formations.contains(formation) {
+                    formations.push(formation.clone());
+                }
+            }
+            return formations;
+        }
+        let mut heads: arena::FlatFnvMap<(u64, u64), u32> = arena::FlatFnvMap::with_capacity(len);
+        let mut next_in_bucket: Vec<u32> = Vec::with_capacity(len);
         for formation in self.native_formations.iter() {
-            if !formations.contains(formation) {
+            let key = (
+                ((formation.author.source_id.0 as u64) << 32)
+                    ^ (formation.author.span.start as u64),
+                ((formation.request.source_span.source_id.0 as u64) << 32)
+                    ^ (formation.request.source_span.span.start as u64),
+            );
+            let mut cursor = heads.get(key).copied();
+            let mut duplicate = false;
+            while let Some(existing) = cursor {
+                if &formations[existing as usize] == formation {
+                    duplicate = true;
+                    break;
+                }
+                let next = next_in_bucket[existing as usize];
+                cursor = (next != u32::MAX).then_some(next);
+            }
+            if !duplicate {
+                let index = formations.len() as u32;
+                let prev_head = heads.get(key).copied().unwrap_or(u32::MAX);
+                next_in_bucket.push(prev_head);
+                heads.insert(key, index);
                 formations.push(formation.clone());
             }
         }
@@ -232,9 +263,39 @@ impl TerminalBuildBindingHost {
     }
 
     pub(crate) fn declared(&self) -> Vec<Arc<ProductDeclarationRequest>> {
-        let mut declarations = Vec::with_capacity(self.declarations.len());
+        let len = self.declarations.len();
+        let mut declarations = Vec::with_capacity(len);
+        if len <= 16 {
+            for declaration in self.declarations.iter() {
+                if !declarations.contains(declaration) {
+                    declarations.push(Arc::clone(declaration));
+                }
+            }
+            return declarations;
+        }
+        let mut heads: arena::FlatFnvMap<(u64, u64), u32> = arena::FlatFnvMap::with_capacity(len);
+        let mut next_in_bucket: Vec<u32> = Vec::with_capacity(len);
         for declaration in self.declarations.iter() {
-            if !declarations.contains(declaration) {
+            let key = (
+                ((declaration.source_span.source_id.0 as u64) << 32)
+                    ^ (declaration.source_span.span.start as u64),
+                ((declaration.source_span.span.end as u64) << 8) | (declaration.operation as u64),
+            );
+            let mut cursor = heads.get(key).copied();
+            let mut duplicate = false;
+            while let Some(existing) = cursor {
+                if declarations[existing as usize] == *declaration {
+                    duplicate = true;
+                    break;
+                }
+                let next = next_in_bucket[existing as usize];
+                cursor = (next != u32::MAX).then_some(next);
+            }
+            if !duplicate {
+                let index = declarations.len() as u32;
+                let prev_head = heads.get(key).copied().unwrap_or(u32::MAX);
+                next_in_bucket.push(prev_head);
+                heads.insert(key, index);
                 declarations.push(Arc::clone(declaration));
             }
         }
