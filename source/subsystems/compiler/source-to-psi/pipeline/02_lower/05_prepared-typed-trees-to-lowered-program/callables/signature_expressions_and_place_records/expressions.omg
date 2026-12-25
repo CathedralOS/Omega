@@ -75,6 +75,7 @@ public data LawRecord [copy] {
 
 public data ObligationResult [copy] {
     reused: bool8;
+    capacity_error: bool8;
     entry_id: u64;
     total_laws: u64;
 }
@@ -130,20 +131,8 @@ public machine step_prefix_statement(
                     // Only clone citations when `cites` is true (`cite_within` mutates script).
                     match cites {
                         true -> {
-                            let cur_clones: u64 = $citation_clones;
-                            match cur_clones < 1000000u64 {
-                                true -> {
-                                    $citation_clones = cur_clones + 1u64;
-                                },
-                                false -> {}
-                            };
-                            let cur_cites: u64 = $citations_recorded;
-                            match cur_cites < 1000000u64 {
-                                true -> {
-                                    $citations_recorded = cur_cites + 1u64;
-                                },
-                                false -> {}
-                            };
+                            $citation_clones = $citation_clones +| 1u64;
+                            $citations_recorded = $citations_recorded +| 1u64;
                         },
                         false -> {}
                     };
@@ -152,13 +141,7 @@ public machine step_prefix_statement(
                             match (stmt.slot < slot_count) && (stmt.slot < slots.length) {
                                 true -> {
                                     slots[stmt.slot] = stmt.expr_term;
-                                    let cur_w: u64 = $bound_written;
-                                    match cur_w < 1000000u64 {
-                                        true -> {
-                                            $bound_written = cur_w + 1u64;
-                                        },
-                                        false -> {}
-                                    };
+                                    $bound_written = $bound_written +| 1u64;
                                     0u64
                                 },
                                 false -> 2u64
@@ -295,19 +278,15 @@ public machine record_obligation_dedup(
     match found < laws.length {
         true -> ObligationResult {
                 reused: true,
+                capacity_error: false,
                 entry_id: laws[found].entry_id,
                 total_laws: current
             },
-        false ->
-            match current < laws.length {
+        false -> {
+            let id: u64 = $next_entry_id;
+            match current < laws.length && id < 18446744073709551615u64 {
                 true -> {
-                    let id: u64 = $next_entry_id;
-                    match id < 1000000u64 {
-                        true -> {
-                            $next_entry_id = id + 1u64;
-                        },
-                        false -> {}
-                    };
+                    $next_entry_id = id + 1u64;
                     laws[current] = LawRecord {
                         is_internal_helper: true,
                         owner: owner,
@@ -315,10 +294,21 @@ public machine record_obligation_dedup(
                         entry_id: id
                     };
                     $law_count = current + 1u64;
-                    ObligationResult { reused: false, entry_id: id, total_laws: current + 1u64 }
+                    ObligationResult {
+                        reused: false,
+                        capacity_error: false,
+                        entry_id: id,
+                        total_laws: current + 1u64
+                    }
                 },
-                false -> ObligationResult { reused: false, entry_id: 0u64, total_laws: current }
+                false -> ObligationResult {
+                        reused: false,
+                        capacity_error: true,
+                        entry_id: 0u64,
+                        total_laws: current
+                    }
             }
+        }
     }
 }
 
@@ -362,24 +352,12 @@ public machine check_owed_premises_loop(
         false -> {
             let goal: u64 = goals[index];
             let is_held: bool8 = u64_in_slice_loop(held_premises, held_count, 0u64, goal);
-            let _step: bool8 = match is_held {
+            let step_ok: bool8 = match is_held {
                 true -> {
-                    let cur_h: u64 = $reused_held;
-                    match cur_h < 1000000u64 {
-                        true -> {
-                            $reused_held = cur_h + 1u64;
-                        },
-                        false -> {}
-                    };
+                    $reused_held = $reused_held +| 1u64;
                     match retained {
                         true -> {
-                            let cur_p: u64 = $proofs;
-                            match cur_p < 1000000u64 {
-                                true -> {
-                                    $proofs = cur_p + 1u64;
-                                },
-                                false -> {}
-                            };
+                            $proofs = $proofs +| 1u64;
                         },
                         false -> {}
                     };
@@ -387,48 +365,45 @@ public machine check_owed_premises_loop(
                 },
                 false -> {
                     let ob: ObligationResult = record_obligation_dedup(laws, law_count, next_entry_id, owner, goal);
-                    match !ob.reused {
-                        true -> {
-                            let cur_n: u64 = $new_obligations;
-                            match cur_n < 1000000u64 {
+                    match ob.capacity_error {
+                        true -> false,
+                        false -> {
+                            match !ob.reused {
                                 true -> {
-                                    $new_obligations = cur_n + 1u64;
+                                    $new_obligations = $new_obligations +| 1u64;
                                 },
                                 false -> {}
                             };
-                        },
-                        false -> {}
-                    };
-                    match retained {
-                        true -> {
-                            let cur_p: u64 = $proofs;
-                            match cur_p < 1000000u64 {
+                            match retained {
                                 true -> {
-                                    $proofs = cur_p + 1u64;
+                                    $proofs = $proofs +| 1u64;
                                 },
                                 false -> {}
                             };
-                        },
-                        false -> {}
-                    };
-                    true
+                            true
+                        }
+                    }
                 }
             };
-            check_owed_premises_loop(
-                goals,
-                goal_count,
-                index + 1u64,
-                held_premises,
-                held_count,
-                retained,
-                owner,
-                laws,
-                law_count,
-                next_entry_id,
-                reused_held,
-                new_obligations,
-                proofs
-            )
+            match step_ok {
+                false -> false,
+                true ->
+                    check_owed_premises_loop(
+                        goals,
+                        goal_count,
+                        index + 1u64,
+                        held_premises,
+                        held_count,
+                        retained,
+                        owner,
+                        laws,
+                        law_count,
+                        next_entry_id,
+                        reused_held,
+                        new_obligations,
+                        proofs
+                    )
+            }
         }
     }
 }
@@ -484,7 +459,7 @@ public machine evaluate_owed_premises(
                             mutable reused_held: u64 = 0u64;
                             mutable new_obs: u64 = 0u64;
                             mutable proofs: u64 = 0u64;
-                            let _ok: bool8 = check_owed_premises_loop(
+                            let ok: bool8 = check_owed_premises_loop(
                                 goals,
                                 goal_count,
                                 0u64,
@@ -500,7 +475,10 @@ public machine evaluate_owed_premises(
                                 @mutable proofs
                             );
                             PremiseCheckResult {
-                                status: sig_ok(),
+                                status: match ok {
+                                    true -> sig_ok(),
+                                    false -> sig_foreign()
+                                },
                                 reused_held_count: reused_held,
                                 new_obligation_count: new_obs,
                                 proof_witness_count: proofs
