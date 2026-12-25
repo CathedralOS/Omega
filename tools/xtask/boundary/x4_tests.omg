@@ -112,7 +112,19 @@ machine test_static_tables(
         "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/build.omg",
         "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
     ) == true;
-    package_matched && stage_matched && path_matched && composition_matched && contracts_matched && rule_matched && source_pipeline_matched && source_edge_matched
+    let stage_directories: bool8 = |source_pipeline|::aligned_bucket_allows(11, "constants") && |source_pipeline|::aligned_bucket_allows(11, "lookup")
+        && |source_pipeline|::aligned_bucket_allows(11, "prelude") && |source_pipeline|::aligned_bucket_allows(11, "resolve") && |source_pipeline|::aligned_bucket_allows(
+        11,
+        "selections"
+    ) && !|source_pipeline|::aligned_bucket_allows(11, "resolv") && !|source_pipeline|::aligned_bucket_allows(11, "resolver") && !|source_pipeline|::aligned_bucket_allows(
+        11,
+        "names, prelude"
+    ) && !|source_pipeline|::aligned_bucket_allows(11, "") && !|source_pipeline|::aligned_bucket_allows(10, "prelude") && !|source_pipeline|::aligned_bucket_allows(
+        25,
+        ""
+    );
+    stage_directories && package_matched && stage_matched && path_matched && composition_matched && contracts_matched && rule_matched && source_pipeline_matched
+        && source_edge_matched
 }
 
 public machine run_tables_smoke()

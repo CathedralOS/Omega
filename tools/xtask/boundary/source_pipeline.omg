@@ -1822,7 +1822,7 @@ machine aligned_bucket_allowlist_text(
         8u64 -> "declarations, lookup_and_source_queries, source_inputs, symbol-table",
         9u64 -> "callables, definitions, expressions, proofs, selection, services, storage, type_records",
         10u64 -> "assembly, contracts, declarations, errors, expressions, literals, parameters, patterns, statements, token_input, transitions, types",
-        11u64 -> "constants, declarations, deferred_bodies, lowering, names, selections",
+        11u64 -> "constants, declarations, deferred_bodies, lookup, lowering, names, prelude, resolve, selections",
         12u64 -> "declarations, expressions, lowerer, patterns, statements, types",
         13u64 -> "passes",
         14u64 -> "body, callables, compilation, components, core, declare, elaboration, lower, publication, read, references",
@@ -1843,221 +1843,31 @@ machine aligned_bucket_allowlist_text(
     }
 }
 
-machine aligned_bucket_allows_first_part(
-    bucket_index: u64,
-    name: @[u8]
+// Check exactly the names printed in the diagnostic. The list is static,
+// with comma-space separators. A prefix or substring is never a directory.
+machine contains_directory(
+    list: @[u8],
+    name: @[u8],
+    start: u64,
+    end: u64
 ) -> bool8
+    requires start <= end && end <= list.length
+    terminates by list.length - end
     reaches none {
-    transition bucket_index {
-        0u64 ->
-            |byte_buffers|::slice_equal(name, "arguments") || |byte_buffers|::slice_equal(name, "project_build") || |byte_buffers|::slice_equal(
-                name,
-                "commands"
-            ) || |byte_buffers|::slice_equal(name, "execution") || |byte_buffers|::slice_equal(name, "inspection") || |byte_buffers|::slice_equal(
-                name,
-                "saved_program"
-            ),
-        1u64 ->
-            |byte_buffers|::slice_equal(name, "dependencies") || |byte_buffers|::slice_equal(name, "driver") || |byte_buffers|::slice_equal(name, "facade")
-                || |byte_buffers|::slice_equal(name, "lockfile") || |byte_buffers|::slice_equal(name, "project") || |byte_buffers|::slice_equal(name, "review")
-                || |byte_buffers|::slice_equal(name, "source-acquisition") || |byte_buffers|::slice_equal(name, "transaction"),
-        2u64 ->
-            |byte_buffers|::slice_equal(name, "embedding") || |byte_buffers|::slice_equal(name, "engine") || |byte_buffers|::slice_equal(name, "facade")
-                || |byte_buffers|::slice_equal(name, "host") || |byte_buffers|::slice_equal(name, "instructions") || |byte_buffers|::slice_equal(name, "memory")
-                || |byte_buffers|::slice_equal(name, "numeric-imports"),
-        3u64 ->
-            |byte_buffers|::slice_equal(name, "build_execution") || |byte_buffers|::slice_equal(name, "declarations") || |byte_buffers|::slice_equal(
-                name,
-                "package"
-            ) || |byte_buffers|::slice_equal(name, "source") || |byte_buffers|::slice_equal(name, "trees"),
-        4u64 ->
-            |byte_buffers|::slice_equal(name, "codecs") || |byte_buffers|::slice_equal(name, "contract_forms") || |byte_buffers|::slice_equal(
-                name,
-                "foundation_validation"
-            ) || |byte_buffers|::slice_equal(name, "semantic_module") || |byte_buffers|::slice_equal(name, "verification"),
-        5u64 ->
-            |byte_buffers|::slice_equal(name, "access") || |byte_buffers|::slice_equal(name, "closed-predicates") || |byte_buffers|::slice_equal(
-                name,
-                "default-integer-layouts"
-            ) || |byte_buffers|::slice_equal(name, "descriptors") || |byte_buffers|::slice_equal(name, "execution") || |byte_buffers|::slice_equal(
-                name,
-                "invocations"
-            ) || |byte_buffers|::slice_equal(name, "proofs") || |byte_buffers|::slice_equal(name, "references") || |byte_buffers|::slice_equal(name, "scalars")
-                || |byte_buffers|::slice_equal(name, "storage") || |byte_buffers|::slice_equal(name, "storage-bounds") || |byte_buffers|::slice_equal(
-                name,
-                "structural"
-            ) || |byte_buffers|::slice_equal(name, "supply") || |byte_buffers|::slice_equal(name, "verifiers") || |byte_buffers|::slice_equal(name, "work"),
-        6u64 ->
-            |byte_buffers|::slice_equal(name, "calls") || |byte_buffers|::slice_equal(name, "candidates_and_scopes") || |byte_buffers|::slice_equal(
-                name,
-                "constants"
-            ) || |byte_buffers|::slice_equal(name, "demand_order") || |byte_buffers|::slice_equal(name, "demanded_values") || |byte_buffers|::slice_equal(
-                name,
-                "demands_and_frontier"
-            ) || |byte_buffers|::slice_equal(name, "domain_access_plans") || |byte_buffers|::slice_equal(name, "fixed_layouts") || |byte_buffers|::slice_equal(
-                name,
-                "orchestration"
-            ),
-        7u64 ->
-            |byte_buffers|::slice_equal(name, "advisories") || |byte_buffers|::slice_equal(name, "compile_build") || |byte_buffers|::slice_equal(
-                name,
-                "compile_product"
-            ) || |byte_buffers|::slice_equal(name, "core_store") || |byte_buffers|::slice_equal(name, "declaration_usage_and_native_exports")
-                || |byte_buffers|::slice_equal(name, "judge_lowered_source") || |byte_buffers|::slice_equal(name, "parse_source_batch") || |byte_buffers|::slice_equal(
-                name,
-                "registered_tests_and_package_handoff"
-            ) || |byte_buffers|::slice_equal(name, "resolve_and_type") || |byte_buffers|::slice_equal(name, "rewrite_analysis") || |byte_buffers|::slice_equal(
-                name,
-                "source_batch"
-            ),
-        8u64 ->
-            |byte_buffers|::slice_equal(name, "declarations") || |byte_buffers|::slice_equal(name, "lookup_and_source_queries") || |byte_buffers|::slice_equal(
-                name,
-                "source_inputs"
-            ) || |byte_buffers|::slice_equal(name, "symbol-table"),
-        9u64 ->
-            |byte_buffers|::slice_equal(name, "callables") || |byte_buffers|::slice_equal(name, "definitions") || |byte_buffers|::slice_equal(
-                name,
-                "expressions"
-            ) || |byte_buffers|::slice_equal(name, "proofs") || |byte_buffers|::slice_equal(name, "selection") || |byte_buffers|::slice_equal(name, "services")
-                || |byte_buffers|::slice_equal(name, "storage") || |byte_buffers|::slice_equal(name, "type_records"),
-        10u64 ->
-            |byte_buffers|::slice_equal(name, "assembly") || |byte_buffers|::slice_equal(name, "contracts") || |byte_buffers|::slice_equal(name, "declarations")
-                || |byte_buffers|::slice_equal(name, "errors") || |byte_buffers|::slice_equal(name, "expressions") || |byte_buffers|::slice_equal(
-                name,
-                "literals"
-            ) || |byte_buffers|::slice_equal(name, "parameters") || |byte_buffers|::slice_equal(name, "patterns") || |byte_buffers|::slice_equal(
-                name,
-                "statements"
-            ) || |byte_buffers|::slice_equal(name, "token_input") || |byte_buffers|::slice_equal(name, "transitions") || |byte_buffers|::slice_equal(
-                name,
-                "types"
-            ),
-        11u64 ->
-            |byte_buffers|::slice_equal(name, "constants") || |byte_buffers|::slice_equal(name, "declarations") || |byte_buffers|::slice_equal(
-                name,
-                "deferred_bodies"
-            ) || |byte_buffers|::slice_equal(name, "lowering") || |byte_buffers|::slice_equal(name, "names") || |byte_buffers|::slice_equal(name, "selections"),
-        12u64 ->
-            |byte_buffers|::slice_equal(name, "declarations") || |byte_buffers|::slice_equal(name, "expressions") || |byte_buffers|::slice_equal(
-                name,
-                "lowerer"
-            ) || |byte_buffers|::slice_equal(name, "patterns") || |byte_buffers|::slice_equal(name, "statements") || |byte_buffers|::slice_equal(name, "types"),
-        _ -> false
+    transition {
+        end < list.length && list[end] != 44u8 -> contains_directory(list, name, start, end + 1),
+        start < end && |byte_buffers|::slice_equal(@list[start..end], name) -> true,
+        end >= list.length || end + 1 >= list.length || list[end + 1] != 32u8 -> false,
+        _ -> contains_directory(list, name, end + 2, end + 2)
     }
 }
 
-machine aligned_bucket_allows_second_part(
+public machine aligned_bucket_allows(
     bucket_index: u64,
     name: @[u8]
 ) -> bool8
     reaches none {
-    transition bucket_index {
-        13u64 -> |byte_buffers|::slice_equal(name, "passes"),
-        14u64 ->
-            |byte_buffers|::slice_equal(name, "body") || |byte_buffers|::slice_equal(name, "callables") || |byte_buffers|::slice_equal(name, "compilation")
-                || |byte_buffers|::slice_equal(name, "components") || |byte_buffers|::slice_equal(name, "core") || |byte_buffers|::slice_equal(name, "declare")
-                || |byte_buffers|::slice_equal(name, "elaboration") || |byte_buffers|::slice_equal(name, "lower") || |byte_buffers|::slice_equal(
-                name,
-                "publication"
-            ) || |byte_buffers|::slice_equal(name, "read") || |byte_buffers|::slice_equal(name, "references"),
-        15u64 ->
-            |byte_buffers|::slice_equal(name, "borrows") || |byte_buffers|::slice_equal(name, "bounds") || |byte_buffers|::slice_equal(name, "calls")
-                || |byte_buffers|::slice_equal(name, "dataflow") || |byte_buffers|::slice_equal(name, "engine") || |byte_buffers|::slice_equal(
-                name,
-                "invocations"
-            ) || |byte_buffers|::slice_equal(name, "results") || |byte_buffers|::slice_equal(name, "control_flow") || |byte_buffers|::slice_equal(
-                name,
-                "discharge"
-            ) || |byte_buffers|::slice_equal(name, "effects") || |byte_buffers|::slice_equal(name, "obligations") || |byte_buffers|::slice_equal(name, "proofs")
-                || |byte_buffers|::slice_equal(name, "publication") || |byte_buffers|::slice_equal(name, "reports") || |byte_buffers|::slice_equal(
-                name,
-                "storage"
-            ) || |byte_buffers|::slice_equal(name, "verdict"),
-        16u64 ->
-            |byte_buffers|::slice_equal(name, "build") || |byte_buffers|::slice_equal(name, "production") || |byte_buffers|::slice_equal(
-                name,
-                "provider_supply"
-            ) || |byte_buffers|::slice_equal(name, "source"),
-        17u64 ->
-            |byte_buffers|::slice_equal(name, "alpha_native_pipeline") || |byte_buffers|::slice_equal(name, "canonical_native_pipeline") || |byte_buffers|::slice_equal(
-                name,
-                "compile_body_and_observations"
-            ) || |byte_buffers|::slice_equal(name, "front_half_pipeline") || |byte_buffers|::slice_equal(name, "image") || |byte_buffers|::slice_equal(
-                name,
-                "inputs"
-            ) || |byte_buffers|::slice_equal(name, "psiart_to_admitted_input") || |byte_buffers|::slice_equal(name, "runtime") || |byte_buffers|::slice_equal(
-                name,
-                "saved_psi_to_native"
-            ),
-        18u64 ->
-            |byte_buffers|::slice_equal(name, "abstract_lowering") || |byte_buffers|::slice_equal(name, "admit_pipeline") || |byte_buffers|::slice_equal(
-                name,
-                "calling_policy_plans"
-            ) || |byte_buffers|::slice_equal(name, "execution-scope") || |byte_buffers|::slice_equal(name, "native_bindings") || |byte_buffers|::slice_equal(
-                name,
-                "native_execution"
-            ) || |byte_buffers|::slice_equal(name, "program_entry") || |byte_buffers|::slice_equal(name, "providers") || |byte_buffers|::slice_equal(
-                name,
-                "published_application"
-            ) || |byte_buffers|::slice_equal(name, "scalar-applications") || |byte_buffers|::slice_equal(name, "target_supply"),
-        19u64 ->
-            |byte_buffers|::slice_equal(name, "bytes") || |byte_buffers|::slice_equal(name, "call_abi") || |byte_buffers|::slice_equal(name, "construction")
-                || |byte_buffers|::slice_equal(name, "edge_transfers") || |byte_buffers|::slice_equal(name, "inputs") || |byte_buffers|::slice_equal(
-                name,
-                "passes"
-            ) || |byte_buffers|::slice_equal(name, "scalar_graph") || |byte_buffers|::slice_equal(name, "structural") || |byte_buffers|::slice_equal(
-                name,
-                "transport"
-            ),
-        20u64 ->
-            |byte_buffers|::slice_equal(name, "aegraph") || |byte_buffers|::slice_equal(name, "pressure_order") || |byte_buffers|::slice_equal(
-                name,
-                "rewrite_pipeline"
-            ) || |byte_buffers|::slice_equal(name, "selected_rewrites"),
-        21u64 ->
-            |byte_buffers|::slice_equal(name, "allocate_pipeline") || |byte_buffers|::slice_equal(name, "allocation") || |byte_buffers|::slice_equal(
-                name,
-                "entry-planning"
-            ) || |byte_buffers|::slice_equal(name, "frame_planning") || |byte_buffers|::slice_equal(name, "post_allocation") || |byte_buffers|::slice_equal(
-                name,
-                "traffic"
-            ),
-        22u64 ->
-            |byte_buffers|::slice_equal(name, "emit_pipeline") || |byte_buffers|::slice_equal(name, "encoding-and-layout") || |byte_buffers|::slice_equal(
-                name,
-                "image"
-            ) || |byte_buffers|::slice_equal(name, "image-elf") || |byte_buffers|::slice_equal(name, "image-emission") || |byte_buffers|::slice_equal(
-                name,
-                "image-macho"
-            ) || |byte_buffers|::slice_equal(name, "image-pe") || |byte_buffers|::slice_equal(name, "native-artifact"),
-        23u64 ->
-            |byte_buffers|::slice_equal(name, "entries") || |byte_buffers|::slice_equal(name, "function_fragments") || |byte_buffers|::slice_equal(
-                name,
-                "image"
-            ) || |byte_buffers|::slice_equal(name, "object") || |byte_buffers|::slice_equal(name, "object_artifact") || |byte_buffers|::slice_equal(
-                name,
-                "published_entry_bytes"
-            ),
-        24u64 ->
-            |byte_buffers|::slice_equal(name, "authority") || |byte_buffers|::slice_equal(name, "bindings") || |byte_buffers|::slice_equal(name, "cohorts")
-                || |byte_buffers|::slice_equal(name, "entries") || |byte_buffers|::slice_equal(name, "installation") || |byte_buffers|::slice_equal(
-                name,
-                "same-stack"
-            ),
-        _ -> false
-    }
-}
-
-machine aligned_bucket_allows(
-    bucket_index: u64,
-    name: @[u8]
-) -> bool8
-    reaches none {
-    transition bucket_index < 13u64 {
-        true -> aligned_bucket_allows_first_part(bucket_index, name),
-        false -> aligned_bucket_allows_second_part(bucket_index, name)
-    }
+    contains_directory(aligned_bucket_allowlist_text(bucket_index), name, 0, 0)
 }
 
 machine join_root_relative(
