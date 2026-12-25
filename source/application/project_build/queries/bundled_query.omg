@@ -31,7 +31,7 @@ public machine answer_in_workspace(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     library: @|bundle|::Workspace,
     library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
@@ -41,7 +41,7 @@ public machine answer_in_workspace(
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable |core|::Workspace,
-    work_slabs: @mutable |page_slabs|::PageSlabs,
+    work_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
@@ -86,7 +86,7 @@ public machine answer(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     library: @|bundle|::Workspace,
     library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
@@ -96,7 +96,7 @@ public machine answer(
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable |core|::Workspace,
-    work_slabs: @mutable |page_slabs|::PageSlabs
+    work_slabs: @mutable |page_slabs|::PageStorage
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     terminates?
@@ -139,7 +139,7 @@ machine answer_with_product(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     library: @|bundle|::Workspace,
     library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
@@ -149,7 +149,7 @@ machine answer_with_product(
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable |core|::Workspace,
-    work_slabs: @mutable |page_slabs|::PageSlabs,
+    work_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
@@ -543,13 +543,13 @@ machine hosted<'bytes, 'members>(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     directory: |hosted_pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable |core|::Workspace,
-    work_slabs: @mutable |page_slabs|::PageSlabs,
+    work_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
@@ -563,9 +563,9 @@ machine hosted<'bytes, 'members>(
             publication,
             roots,
             inputs,
-            input_slabs.additional,
-            @input_slabs.typed_pages[..],
-            @input_slabs.product_pool[..],
+            @input_slabs.additional,
+            |page_slabs|::slice_typed(@input_slabs.typed_pages),
+            |page_slabs|::slice_bytes(@input_slabs.product_pool),
             directory.binding,
             directory.bytes,
             directory.files,
@@ -573,11 +573,11 @@ machine hosted<'bytes, 'members>(
             interp_vm,
             session_buffers,
             work,
-            work_slabs.additional,
-            @mutable work_slabs.additional_bindings[..],
-            @mutable work_slabs.typed_pages[..],
-            work_slabs.scratch,
-            @mutable work_slabs.product_pool[..],
+            @mutable work_slabs.additional,
+            |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
+            |page_slabs|::borrow_typed(@mutable work_slabs.typed_pages),
+            @mutable work_slabs.scratch,
+            |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
             product
         ) {
         |core|::Progress::Finished { result } -> result,
@@ -595,7 +595,7 @@ machine hosted<'bytes, 'members>(
                 interp_vm,
                 session_buffers,
                 work,
-                |page_slabs|::next_product_capacity(work_slabs.additional_bindings.length),
+                |page_slabs|::next_product_capacity(work_slabs.additional_bindings.count),
                 product
             )
     }
@@ -611,7 +611,7 @@ machine expanded_reply<'bytes, 'members>(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     directory: |hosted_pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
     interp_vm: @mutable |storage|::InterpreterState,
@@ -631,18 +631,6 @@ machine expanded_reply<'bytes, 'members>(
                 |page_slabs|::Allocation::Failed -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
                 |page_slabs|::Allocation::Ready { slabs as owned } -> {
                     mutable storage: |page_slabs|::PageStorage = move owned;
-                    mutable scaled: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-                        additional: @mutable storage.additional,
-                        additional_bindings: |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                        typed_pages: |page_slabs|::borrow_typed(@mutable storage.typed_pages),
-                        prepared_pages: |page_slabs|::borrow_prepared(@mutable storage.prepared_pages),
-                        scratch: @mutable storage.scratch,
-                        product_pool: |page_slabs|::borrow_bytes(@mutable storage.product_pool),
-                        successor_pool: |page_slabs|::borrow_bytes(@mutable storage.successor_pool),
-                        original_pool: |page_slabs|::borrow_bytes(@mutable storage.original_pool),
-                        bound_pool: |page_slabs|::borrow_bytes(@mutable storage.bound_pool),
-                        dec_scratch: |page_slabs|::borrow_bytes(@mutable storage.dec_scratch)
-                    };
                     let outcome: |core|::Progress = |core|::drive(
                         pending,
                         entry,
@@ -650,9 +638,9 @@ machine expanded_reply<'bytes, 'members>(
                         publication,
                         roots,
                         inputs,
-                        input_slabs.additional,
-                        @input_slabs.typed_pages[..],
-                        @input_slabs.product_pool[..],
+                        @input_slabs.additional,
+                        |page_slabs|::slice_typed(@input_slabs.typed_pages),
+                        |page_slabs|::slice_bytes(@input_slabs.product_pool),
                         directory.binding,
                         directory.bytes,
                         directory.files,
@@ -660,11 +648,11 @@ machine expanded_reply<'bytes, 'members>(
                         interp_vm,
                         session_buffers,
                         work,
-                        scaled.additional,
-                        @mutable scaled.additional_bindings[..],
-                        @mutable scaled.typed_pages[..],
-                        scaled.scratch,
-                        @mutable scaled.product_pool[..],
+                        @mutable storage.additional,
+                        |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
+                        |page_slabs|::borrow_typed(@mutable storage.typed_pages),
+                        @mutable storage.scratch,
+                        |page_slabs|::borrow_bytes(@mutable storage.product_pool),
                         product
                     );
                     |page_slabs|::release(move storage);
@@ -715,7 +703,7 @@ public machine check_batch(
     target_count: u64,
     execution: @|activation|::InterpreterWorkspace,
     work: @mutable |core|::Workspace,
-    work_slabs: @mutable |page_slabs|::PageSlabs,
+    work_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> CheckedPages
     reaches |vm|::OsPageMemory
@@ -738,11 +726,11 @@ public machine check_batch(
                                     target_members,
                                     target_count,
                                     work,
-                                    work_slabs.additional,
-                                    @mutable work_slabs.additional_bindings[..],
-                                    @mutable work_slabs.typed_pages[..],
-                                    work_slabs.scratch,
-                                    @mutable work_slabs.product_pool[..],
+                                    @mutable work_slabs.additional,
+                                    |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
+                                    |page_slabs|::borrow_typed(@mutable work_slabs.typed_pages),
+                                    @mutable work_slabs.scratch,
+                                    |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
                                     product
                                 ) {
                                 |core|::Attempt::Complete -> CheckedPages::Ready,
@@ -754,7 +742,7 @@ public machine check_batch(
                                         target_count,
                                         work,
                                         product,
-                                        |page_slabs|::next_product_capacity(work_slabs.additional_bindings.length)
+                                        |page_slabs|::next_product_capacity(work_slabs.additional_bindings.count)
                                     )
                             }
                     }
@@ -782,18 +770,6 @@ machine expand_batch<'bytes, 'members>(
                 |page_slabs|::Allocation::Failed -> CheckedPages::Capacity,
                 |page_slabs|::Allocation::Ready { slabs as owned } -> {
                     mutable storage: |page_slabs|::PageStorage = move owned;
-                    mutable scaled: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-                        additional: @mutable storage.additional,
-                        additional_bindings: |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                        typed_pages: |page_slabs|::borrow_typed(@mutable storage.typed_pages),
-                        prepared_pages: |page_slabs|::borrow_prepared(@mutable storage.prepared_pages),
-                        scratch: @mutable storage.scratch,
-                        product_pool: |page_slabs|::borrow_bytes(@mutable storage.product_pool),
-                        successor_pool: |page_slabs|::borrow_bytes(@mutable storage.successor_pool),
-                        original_pool: |page_slabs|::borrow_bytes(@mutable storage.original_pool),
-                        bound_pool: |page_slabs|::borrow_bytes(@mutable storage.bound_pool),
-                        dec_scratch: |page_slabs|::borrow_bytes(@mutable storage.dec_scratch)
-                    };
                     let outcome: |core|::Attempt = |core|::check_batch(
                         directory.binding,
                         directory.bytes,
@@ -801,11 +777,11 @@ machine expand_batch<'bytes, 'members>(
                         target_members,
                         target_count,
                         work,
-                        scaled.additional,
-                        @mutable scaled.additional_bindings[..],
-                        @mutable scaled.typed_pages[..],
-                        scaled.scratch,
-                        @mutable scaled.product_pool[..],
+                        @mutable storage.additional,
+                        |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
+                        |page_slabs|::borrow_typed(@mutable storage.typed_pages),
+                        @mutable storage.scratch,
+                        |page_slabs|::borrow_bytes(@mutable storage.product_pool),
                         product
                     );
                     match outcome {
@@ -838,7 +814,7 @@ public machine check_entry(
     name: @[u8],
     execution: @|activation|::InterpreterWorkspace,
     work: @mutable |core|::Workspace,
-    work_slabs: @mutable |page_slabs|::PageSlabs,
+    work_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> CheckedPages
     reaches |vm|::OsPageMemory
@@ -862,11 +838,11 @@ public machine check_entry(
                                     used,
                                     name,
                                     work,
-                                    work_slabs.additional,
-                                    @mutable work_slabs.additional_bindings[..],
-                                    @mutable work_slabs.typed_pages[..],
-                                    work_slabs.scratch,
-                                    @mutable work_slabs.product_pool[..],
+                                    @mutable work_slabs.additional,
+                                    |page_slabs|::borrow_resolved(@mutable work_slabs.additional_bindings),
+                                    |page_slabs|::borrow_typed(@mutable work_slabs.typed_pages),
+                                    @mutable work_slabs.scratch,
+                                    |page_slabs|::borrow_bytes(@mutable work_slabs.product_pool),
                                     product
                                 ) {
                                 |core|::Attempt::Complete -> CheckedPages::Ready,
@@ -879,7 +855,7 @@ public machine check_entry(
                                         name,
                                         work,
                                         product,
-                                        |page_slabs|::next_product_capacity(work_slabs.additional_bindings.length)
+                                        |page_slabs|::next_product_capacity(work_slabs.additional_bindings.count)
                                     )
                             }
                     }
@@ -910,18 +886,6 @@ machine expand<'bytes, 'members>(
                 |page_slabs|::Allocation::Failed -> CheckedPages::Capacity,
                 |page_slabs|::Allocation::Ready { slabs as owned } -> {
                     mutable storage: |page_slabs|::PageStorage = move owned;
-                    mutable scaled: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-                        additional: @mutable storage.additional,
-                        additional_bindings: |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                        typed_pages: |page_slabs|::borrow_typed(@mutable storage.typed_pages),
-                        prepared_pages: |page_slabs|::borrow_prepared(@mutable storage.prepared_pages),
-                        scratch: @mutable storage.scratch,
-                        product_pool: |page_slabs|::borrow_bytes(@mutable storage.product_pool),
-                        successor_pool: |page_slabs|::borrow_bytes(@mutable storage.successor_pool),
-                        original_pool: |page_slabs|::borrow_bytes(@mutable storage.original_pool),
-                        bound_pool: |page_slabs|::borrow_bytes(@mutable storage.bound_pool),
-                        dec_scratch: |page_slabs|::borrow_bytes(@mutable storage.dec_scratch)
-                    };
                     let outcome: |core|::Attempt = |core|::check_once(
                         directory.binding,
                         directory.bytes,
@@ -930,11 +894,11 @@ machine expand<'bytes, 'members>(
                         used,
                         name,
                         work,
-                        scaled.additional,
-                        @mutable scaled.additional_bindings[..],
-                        @mutable scaled.typed_pages[..],
-                        scaled.scratch,
-                        @mutable scaled.product_pool[..],
+                        @mutable storage.additional,
+                        |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
+                        |page_slabs|::borrow_typed(@mutable storage.typed_pages),
+                        @mutable storage.scratch,
+                        |page_slabs|::borrow_bytes(@mutable storage.product_pool),
                         product
                     );
                     match outcome {

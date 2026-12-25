@@ -25,10 +25,15 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/driver/compile_product/policy/product_declarations" })
     );
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" }), @memory_services[..]);
-    _ = Build::dependency(
+    _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/lowered-program" })
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" }),
+        @memory_services[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/lowered-program" }),
+        @memory_services[..]
     );
     _ = Build::dependency(
         builder,
@@ -36,7 +41,11 @@ machine build(
             location: "../../../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
         })
     );
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/syntax-trees" }), @memory_services[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/syntax-trees" }),
+        @memory_services[..]
+    );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
@@ -50,7 +59,11 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/test-groups" })
     );
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/result" }), @memory_services[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/result" }),
+        @memory_services[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));

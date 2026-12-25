@@ -190,9 +190,9 @@ public machine capture_in_workspace(
     result: |receiver|::Invocation,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     session_buffers: @|installed|::SessionBuffers
@@ -277,9 +277,9 @@ machine capture_in_workspace_with_slices<'q>(
     result: |receiver|::Invocation,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
@@ -377,9 +377,9 @@ public machine capture(
     result: |receiver|::Invocation,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     queue: @mutable Queue,
     session_buffers: @|installed|::SessionBuffers
 ) -> bool8
@@ -462,9 +462,9 @@ machine capture_with_slices<'q>(
     result: |receiver|::Invocation,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
     session_buffers: @|installed|::SessionBuffers
@@ -563,7 +563,7 @@ machine visit<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     restored: @mutable |syntax|::ParsedText,
     scratch: @mutable |standalone_query|::Workspace,
     queue: @mutable Queue,
@@ -572,14 +572,14 @@ machine visit<'q>(
     count: u64
 ) -> bool8
     requires cursor <= count {
-    let typed_pages: @[|typing|::TypedPage] = @input_slabs.typed_pages[..];
-    let additional: |packed|::View = |packed|::view(input_slabs.additional);
+    let typed_pages: @[|typing|::TypedPage] = |page_slabs|::slice_typed(@input_slabs.typed_pages);
+    let additional: |packed|::View = |packed|::view(@input_slabs.additional);
     mutable loaded_source_id: u64 = 0u64;
     visit_loop(
         execution,
         build,
         inputs,
-        @input_slabs.product_pool[..],
+        |page_slabs|::slice_bytes(@input_slabs.product_pool),
         typed_pages,
         additional,
         restored,
@@ -825,9 +825,9 @@ machine check_pages_with_product<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
@@ -868,9 +868,9 @@ machine check_pages_batched<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
@@ -931,9 +931,9 @@ machine check_pages_with_targets<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
@@ -992,9 +992,9 @@ machine check_pages_with_buffers<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
@@ -1054,9 +1054,9 @@ machine run_batched_native_verification<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
@@ -1133,21 +1133,9 @@ machine run_batched_native_verification<'q>(
                                         contract_bytes,
                                         0u64,
                                         limit
-                                    ) && absorb(scratch, @scratch_slabs.product_pool[..]),
+                                    ) && absorb(scratch, |page_slabs|::slice_bytes(@scratch_slabs.product_pool)),
                                 |query|::CheckedPages::Expanded { storage as owned } -> {
                                     mutable storage: |page_slabs|::PageStorage = move owned;
-                                    mutable scaled: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-                                        additional: @mutable storage.additional,
-                                        additional_bindings: |page_slabs|::borrow_resolved(@mutable storage.additional_bindings),
-                                        typed_pages: |page_slabs|::borrow_typed(@mutable storage.typed_pages),
-                                        prepared_pages: |page_slabs|::borrow_prepared(@mutable storage.prepared_pages),
-                                        scratch: @mutable storage.scratch,
-                                        product_pool: |page_slabs|::borrow_bytes(@mutable storage.product_pool),
-                                        successor_pool: |page_slabs|::borrow_bytes(@mutable storage.successor_pool),
-                                        original_pool: |page_slabs|::borrow_bytes(@mutable storage.original_pool),
-                                        bound_pool: |page_slabs|::borrow_bytes(@mutable storage.bound_pool),
-                                        dec_scratch: |page_slabs|::borrow_bytes(@mutable storage.dec_scratch)
-                                    };
                                     let verified: bool8 = verify_all_batched(
                                         sources_view[0].package_key,
                                         execution,
@@ -1155,7 +1143,7 @@ machine run_batched_native_verification<'q>(
                                         inputs,
                                         input_slabs,
                                         scratch,
-                                        @mutable scaled,
+                                        @mutable storage,
                                         product,
                                         queue,
                                         qslices,
@@ -1163,7 +1151,7 @@ machine run_batched_native_verification<'q>(
                                         contract_bytes,
                                         0u64,
                                         limit
-                                    ) && absorb(scratch, @scaled.product_pool[..]);
+                                    ) && absorb(scratch, |page_slabs|::slice_bytes(@storage.product_pool));
                                     |page_slabs|::release(move storage);
                                     verified
                                 }
@@ -1255,9 +1243,9 @@ machine collect_batch_targets<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     loaded_source_id: @mutable u64,
     qslices: @mutable QueueSlices<'q>,
     unique_targets: @mutable [|member|::Entry],
@@ -1276,7 +1264,7 @@ machine collect_batch_targets<'q>(
             let cursor: u64 = page.first;
             let used: u64 = inputs.prepared.byte_count;
             transition {
-                id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= execution.dependencies.native.formations.length -> false,
+                id >= inputs.files.length || used > input_slabs.product_pool.count || cursor >= execution.dependencies.native.formations.length -> false,
                 cursor >= qslices.formations.length || qslices.formations[cursor].page != index -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
@@ -1284,8 +1272,8 @@ machine collect_batch_targets<'q>(
                             build,
                             execution,
                             inputs,
-                            @input_slabs.product_pool[..],
-                            |packed|::view(input_slabs.additional),
+                            |page_slabs|::slice_bytes(@input_slabs.product_pool),
+                            |packed|::view(@input_slabs.additional),
                             @mutable scratch_slabs.scratch.parsed,
                             loaded_source_id,
                             row,
@@ -1298,7 +1286,7 @@ machine collect_batch_targets<'q>(
                             let author_path: |custody|::TextSpan = author_file.path;
                             let author_text: |custody|::TextSpan = author_file.source;
                             let target_span: |custody|::TextSpan = scratch.selected.local_paths[0];
-                            let pool: @[u8] = @input_slabs.product_pool[..];
+                            let pool: @[u8] = |page_slabs|::slice_bytes(@input_slabs.product_pool);
                             let path_start: u64 = author_path.start;
                             let path_len: u64 = author_path.len;
                             let text_start: u64 = author_text.start;
@@ -1350,9 +1338,9 @@ machine verify_all_batched<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    input_slabs: @|page_slabs|::PageStorage,
     scratch: @mutable |standalone_query|::Workspace,
-    active_slabs: @mutable |page_slabs|::PageSlabs,
+    active_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
@@ -1374,7 +1362,7 @@ machine verify_all_batched<'q>(
             let used: u64 = inputs.prepared.byte_count;
             let target_source_id: u64 = page_source_ids[index];
             transition {
-                id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= execution.dependencies.native.formations.length -> false,
+                id >= inputs.files.length || used > input_slabs.product_pool.count || cursor >= execution.dependencies.native.formations.length -> false,
                 cursor >= qslices.formations.length || qslices.formations[cursor].page != index -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
@@ -1383,8 +1371,8 @@ machine verify_all_batched<'q>(
                             build,
                             execution,
                             inputs,
-                            @input_slabs.product_pool[..],
-                            |packed|::view(input_slabs.additional),
+                            |page_slabs|::slice_bytes(@input_slabs.product_pool),
+                            |packed|::view(@input_slabs.additional),
                             @mutable active_slabs.scratch.parsed,
                             @mutable unused_loaded_id,
                             row,
@@ -1402,14 +1390,14 @@ machine verify_all_batched<'q>(
                                         cursor,
                                         target_source_id,
                                         inputs.files[id],
-                                        @input_slabs.product_pool[..used],
+                                        |page_slabs|::slice_bytes_prefix(@input_slabs.product_pool, used),
                                         execution,
                                         scratch,
-                                        @active_slabs.product_pool[..],
-                                        |packed|::view(active_slabs.additional),
-                                        @active_slabs.additional_bindings[..],
-                                        @active_slabs.typed_pages[..],
-                                        active_slabs.scratch,
+                                        |page_slabs|::slice_bytes(@active_slabs.product_pool),
+                                        |packed|::view(@active_slabs.additional),
+                                        |page_slabs|::slice_resolved(@active_slabs.additional_bindings),
+                                        |page_slabs|::slice_typed(@active_slabs.typed_pages),
+                                        @mutable active_slabs.scratch,
                                         product,
                                         queue,
                                         qslices,

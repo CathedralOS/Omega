@@ -362,14 +362,14 @@ public machine resolve(
     row: |sites|::Selection,
     names: @|retained_inputs|::CompanionNames,
     scratch: @mutable |query|::Workspace,
-    scratch_slabs: @|hosted_pages|::PageSlabs,
+    scratch_slabs: @|hosted_pages|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace,
     work: @mutable |contracts|::Storage,
     contract_bytes: @mutable [u8]
 ) -> Anchor
     crashes? Trap {
-    let typed_pages: @[|typing|::TypedPage] = @scratch_slabs.typed_pages[..];
-    resolve_with_typed_pages(package, row, names, scratch, @scratch_slabs.product_pool[..], typed_pages, product, work, contract_bytes)
+    let typed_pages: @[|typing|::TypedPage] = |hosted_pages|::slice_typed(@scratch_slabs.typed_pages);
+    resolve_with_typed_pages(package, row, names, scratch, |hosted_pages|::slice_bytes(@scratch_slabs.product_pool), typed_pages, product, work, contract_bytes)
 }
 
 machine resolve_with_typed_pages(
