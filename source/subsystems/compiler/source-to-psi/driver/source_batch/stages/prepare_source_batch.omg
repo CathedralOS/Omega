@@ -18,6 +18,7 @@ use source-syntax/scalar_syntax.omg as syntax;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve;
 use driver/source_batch/stages/type_source_batch.omg as typing;
 use {psi_tokens}/compact.omg as tokens;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 data Pass [copy] {
@@ -1220,12 +1221,32 @@ public machine prepare_with_adapters(
     reaches |vm|::OsPageMemory {
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_restored } -> {
-            mutable restored: |syntax|::ParsedText = move created_restored;
-            mutable prior: |typing|::TypedPage;
-            mutable scratch_types: |typing|::TypedPage;
-            mutable scratch_page: PreparedPage;
-            let result: ModuleResult = prepare_with_scratch(
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_restored } ->
+            prepare_with_alloc_prior(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, requests, move created_restored)
+    }
+}
+
+machine prepare_with_alloc_prior(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolve|::ResolvedPage,
+    additional: |packed|::View,
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    output: @mutable [PreparedPage],
+    requests: @[|adapter_requests|::Request],
+    created_restored: |syntax|::ParsedText
+) -> ModuleResult
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |syntax|::parsed_text_release(move created_restored);
+            ModuleResult::Capacity
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned_prior } ->
+            prepare_with_alloc_scratch_types(
                 roots,
                 entry,
                 additional,
@@ -1236,11 +1257,106 @@ public machine prepare_with_adapters(
                 prepared,
                 output,
                 requests,
-                @mutable prior,
-                @mutable restored,
-                @mutable scratch_types,
-                @mutable scratch_page
-            );
+                move created_restored,
+                move owned_prior
+            )
+    }
+}
+
+machine prepare_with_alloc_scratch_types(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolve|::ResolvedPage,
+    additional: |packed|::View,
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    output: @mutable [PreparedPage],
+    requests: @[|adapter_requests|::Request],
+    created_restored: |syntax|::ParsedText,
+    owned_prior: |vm_pages|::PageBuffer<|typing|::TypedPage>
+) -> ModuleResult
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |vm_pages|::release_plain::<|typing|::TypedPage>(move owned_prior);
+            |syntax|::parsed_text_release(move created_restored);
+            ModuleResult::Capacity
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned_scratch } ->
+            prepare_with_alloc_facts(
+                roots,
+                entry,
+                additional,
+                bindings,
+                pages,
+                resolved,
+                typed,
+                prepared,
+                output,
+                requests,
+                move created_restored,
+                move owned_prior,
+                move owned_scratch
+            )
+    }
+}
+
+machine prepare_with_alloc_facts(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolve|::ResolvedPage,
+    additional: |packed|::View,
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    output: @mutable [PreparedPage],
+    requests: @[|adapter_requests|::Request],
+    created_restored: |syntax|::ParsedText,
+    owned_prior: |vm_pages|::PageBuffer<|typing|::TypedPage>,
+    owned_scratch: |vm_pages|::PageBuffer<|typing|::TypedPage>
+) -> ModuleResult
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<PreparedPage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |vm_pages|::release_plain::<|typing|::TypedPage>(move owned_scratch);
+            |vm_pages|::release_plain::<|typing|::TypedPage>(move owned_prior);
+            |syntax|::parsed_text_release(move created_restored);
+            ModuleResult::Capacity
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned_page } -> {
+            mutable restored: |syntax|::ParsedText = move created_restored;
+            mutable prior_buf: |vm_pages|::PageBuffer<|typing|::TypedPage> = move owned_prior;
+            mutable scratch_buf: |vm_pages|::PageBuffer<|typing|::TypedPage> = move owned_scratch;
+            mutable page_buf: |vm_pages|::PageBuffer<PreparedPage> = move owned_page;
+            let prior_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable prior_buf);
+            let scratch_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable scratch_buf);
+            let page_slice: @mutable [PreparedPage] = |vm_pages|::as_mut_slice::<PreparedPage>(@mutable page_buf);
+            let result: ModuleResult = match prior_slice.length > 0u64 && scratch_slice.length > 0u64 && page_slice.length > 0u64 {
+                true ->
+                    prepare_with_scratch(
+                        roots,
+                        entry,
+                        additional,
+                        bindings,
+                        pages,
+                        resolved,
+                        typed,
+                        prepared,
+                        output,
+                        requests,
+                        @mutable prior_slice[0u64],
+                        @mutable restored,
+                        @mutable scratch_slice[0u64],
+                        @mutable page_slice[0u64]
+                    ),
+                false -> ModuleResult::Capacity
+            };
+            |vm_pages|::release_plain::<PreparedPage>(move page_buf);
+            |vm_pages|::release_plain::<|typing|::TypedPage>(move scratch_buf);
+            |vm_pages|::release_plain::<|typing|::TypedPage>(move prior_buf);
             |syntax|::parsed_text_release(move restored);
             result
         }

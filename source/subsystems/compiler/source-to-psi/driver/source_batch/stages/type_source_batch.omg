@@ -27,6 +27,7 @@ use {symbol_resolved_trees_to_typed_trees}/declarations/policy_operators.omg;
 use {symbol_resolved_trees_to_typed_trees}/expressions/projection_embeddings.omg as projections;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Single-pass summary of top-level root kinds so Stage 03 and Stage 04 skip
@@ -2912,6 +2913,58 @@ machine visit(
 // Use the entry already retained by the command and the other resolved
 // pages of its module. Output starts with the entry, followed by those
 // pages in capture order. Only Complete publishes the typed module.
+machine type_with_page_scratch(
+    entry: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    entry_binding: @|resolve_batch|::ResolvedPage,
+    bytes: @[u8],
+    additional: |packed|::View,
+    bindings: @[|resolve_batch|::ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    output: @mutable [TypedPage],
+    headers_only: bool8
+) -> ModuleResult
+    reaches |vm|::OsPageMemory {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            transition |vm_pages|::allocate_zeroed::<TypedPage>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> {
+                    |syntax|::parsed_text_release(move created_scratch);
+                    ModuleResult::Capacity
+                },
+                |vm_pages|::ZeroedAllocation::Ready { storage as owned_page } -> {
+                    mutable scratch: |syntax|::ParsedText = move created_scratch;
+                    mutable scratch_buf: |vm_pages|::PageBuffer<TypedPage> = move owned_page;
+                    let scratch_slice: @mutable [TypedPage] = |vm_pages|::as_mut_slice::<TypedPage>(@mutable scratch_buf);
+                    let result: ModuleResult = match scratch_slice.length > 0u64 {
+                        true ->
+                            type_imports(
+                                entry,
+                                roots,
+                                entry_binding,
+                                bytes,
+                                additional,
+                                bindings,
+                                resolved,
+                                typed,
+                                output,
+                                headers_only,
+                                @mutable scratch,
+                                @mutable scratch_slice[0u64]
+                            ),
+                        false -> ModuleResult::Capacity
+                    };
+                    |vm_pages|::release_plain::<TypedPage>(move scratch_buf);
+                    |syntax|::parsed_text_release(move scratch);
+                    result
+                }
+            }
+        }
+    }
+}
+
 public machine type_with_entry(
     entry: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -2924,29 +2977,7 @@ public machine type_with_entry(
     output: @mutable [TypedPage]
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
-    transition |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
-            mutable scratch: |syntax|::ParsedText = move created_scratch;
-            mutable scratch_page: TypedPage;
-            let result: ModuleResult = type_imports(
-                entry,
-                roots,
-                entry_binding,
-                bytes,
-                additional,
-                bindings,
-                resolved,
-                typed,
-                output,
-                false,
-                @mutable scratch,
-                @mutable scratch_page
-            );
-            |syntax|::parsed_text_release(move scratch);
-            result
-        }
-    }
+    type_with_page_scratch(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, false)
 }
 
 // A query still checks aliases, signatures, constants and domain
@@ -2963,29 +2994,7 @@ public machine type_imported_headers(
     output: @mutable [TypedPage]
 ) -> ModuleResult
     reaches |vm|::OsPageMemory {
-    transition |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
-            mutable scratch: |syntax|::ParsedText = move created_scratch;
-            mutable scratch_page: TypedPage;
-            let result: ModuleResult = type_imports(
-                entry,
-                roots,
-                entry_binding,
-                bytes,
-                additional,
-                bindings,
-                resolved,
-                typed,
-                output,
-                true,
-                @mutable scratch,
-                @mutable scratch_page
-            );
-            |syntax|::parsed_text_release(move scratch);
-            result
-        }
-    }
+    type_with_page_scratch(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, true)
 }
 
 // Callers that keep these pages between batches enter here. The scratch page
