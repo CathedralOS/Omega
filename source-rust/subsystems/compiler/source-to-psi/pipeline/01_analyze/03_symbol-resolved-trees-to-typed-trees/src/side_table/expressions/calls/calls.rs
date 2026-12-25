@@ -1255,6 +1255,9 @@ impl<'input> SideTableTyper<'input> {
                     Some(IntrinsicDeclaration::Embed) => Some(TypeId::UNTYPED_INT),
                     Some(IntrinsicDeclaration::Extent) => Some(TypeId::U64),
                     Some(IntrinsicDeclaration::Address) => Some(TypeId::ADDRESS),
+                    _ if !call.receiver.is_valid() && call.target.as_str(self.ast) == "no_wrap" => {
+                        Some(TypeId::BOOL)
+                    }
                     _ if let Some(&(_, math_handle)) = self
                         .resolved
                         .mathematical_definitions
