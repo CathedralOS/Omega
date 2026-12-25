@@ -11451,3 +11451,227 @@ public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
     );
     require_ok(bad_a_aux.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
 }
+
+public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
+    let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let empty_layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout { .. };
+    let init_cur: |text|::EncodeCursor = |text|::EncodeCursor {
+        status: |emitter|::EMIT_OK,
+        site: 0u64,
+        text_len: 0u64,
+        encoded_count: 0u64
+    };
+
+    // 1. OP_ZEXT_U32 rax -> rax (same register!) MUST emit 2-byte `movl %eax, %eax` = [0x89, 0xC0] (zeros bits 32..63).
+    let z32_same: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZEXT_U32,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        ..
+    };
+    let c1: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @z32_same,
+        1u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c1.status == |emitter|::EMIT_OK && c1.text_len == 2u64);
+    require_ok(code[0u64] == 137u8 && code[1u64] == 192u8);
+
+    // 2. OP_ZEXT_U32 rdi (7) -> rax (0): 2-byte `movl %edi, %eax` = [0x89, 0xF8].
+    let z32_diff: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZEXT_U32,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        ..
+    };
+    let c2: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @z32_diff,
+        2u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c2.status == |emitter|::EMIT_OK && c2.text_len == 2u64);
+    require_ok(code[0u64] == 137u8 && code[1u64] == 248u8);
+
+    // 3. OP_ZEXT_U32 r9 (9) -> r8 (8): 3-byte `movl %r9d, %r8d` = [0x45, 0x89, 0xC8].
+    let z32_hi: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZEXT_U32,
+        destination_preg: 8u8,
+        source_left_preg: 9u8,
+        ..
+    };
+    let c3: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @z32_hi,
+        3u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c3.status == |emitter|::EMIT_OK && c3.text_len == 3u64);
+    require_ok(code[0u64] == 69u8 && code[1u64] == 137u8 && code[2u64] == 200u8);
+
+    // 4. OP_SEXT_I32 rcx (1) -> rax (0): 3-byte `movslq %ecx, %rax` = [0x48, 0x63, 0xC1].
+    let s32_inst: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SEXT_I32,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        ..
+    };
+    let c4: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @s32_inst,
+        4u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c4.status == |emitter|::EMIT_OK && c4.text_len == 3u64);
+    require_ok(code[0u64] == 72u8 && code[1u64] == 99u8 && code[2u64] == 193u8);
+
+    // 5. Negative twin: invalid width (0 bits) on OP_EXTEND_INTEGER_WORD fails closed.
+    let bad_ext: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_EXTEND_INTEGER_WORD,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        ..
+    };
+    let c_bad: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @bad_ext,
+        5u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c_bad.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+
+    // 6. Direct-to-mapped-slice emission: positive ELF64 x86-64 image + fail-closed negative empty slice.
+    seed_bound_add_constants(
+        |bound_ir|::BOUND_ARCH_X86_64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    let mapped_ok: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.functions[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
+        @mutable bufs.workspace.block_ids[..],
+        @mutable bufs.workspace.block_offsets[..],
+        @mutable bufs.workspace.patch_text_offsets[..],
+        @mutable bufs.workspace.patch_target_blocks[..],
+        @mutable bufs.workspace.patch_kinds[..],
+        @mutable bufs.workspace.patch_cond_codes[..],
+        @mutable bufs.workspace.flags_dead_after_cache[..],
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
+        @mutable bufs.image_output[..]
+    );
+    require_ok(mapped_ok.admitted && mapped_ok.status == |emitter|::EMIT_OK && mapped_ok.image_byte_length > 0u64);
+    require_ok(bufs.image_output[0u64] == 127u8 && bufs.image_output[1u64] == 69u8 && bufs.image_output[2u64] == 76u8 && bufs.image_output[3u64] == 70u8);
+
+    let mapped_empty: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        @mutable bufs.workspace.text_bytes[..],
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        @mutable bufs.workspace.state,
+        @mutable bufs.workspace.functions[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
+        @mutable bufs.workspace.block_ids[..],
+        @mutable bufs.workspace.block_offsets[..],
+        @mutable bufs.workspace.patch_text_offsets[..],
+        @mutable bufs.workspace.patch_target_blocks[..],
+        @mutable bufs.workspace.patch_kinds[..],
+        @mutable bufs.workspace.patch_cond_codes[..],
+        @mutable bufs.workspace.flags_dead_after_cache[..],
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
+        @mutable bufs.image_output[..0u64]
+    );
+    require_ok(!mapped_empty.admitted && mapped_empty.status == |emitter|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+}

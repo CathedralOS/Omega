@@ -783,14 +783,7 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(operation, inst.word_extension);
-                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_extend_integer_word(
-                        lhs,
-                        destination,
-                        form.bits,
-                        form.signed,
-                        @mutable workspace.instruction_scratch[..]
-                    );
-                    transition !enc.ok || enc.next_len > 64u64 {
+                    transition form.bits == 0u8 || form.bits >= 64u8 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -799,7 +792,15 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let next_len: u64 = |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, cursor.text_len, text_store);
+                            let next_len: u64 = |x86_integer|::append_x86_integer_input(
+                                text_store,
+                                lhs,
+                                destination,
+                                form.bits as u16,
+                                form.signed,
+                                cursor.text_len,
+                                workspace
+                            );
                             match next_len > |text|::REL32_SPAN {
                                 true ->
                                     |text|::EncodeCursor {

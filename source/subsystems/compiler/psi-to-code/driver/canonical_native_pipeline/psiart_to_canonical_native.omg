@@ -284,6 +284,31 @@ public machine compile_saved_psi(
     }
 }
 
+// Compiles a saved PSIART v4 artifact directly into a caller-mapped output slice
+// with zero intermediate full-image byte-buffer copy; fails closed on an empty slice.
+public machine compile_saved_psi_into_mapped_slice(
+    artifact_bytes: @[u8],
+    request: SavedPsiRequest,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    mapped_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |driver|::CanonicalNativeResult
+    reaches |vm|::OsPageMemory {
+    transition mapped_output.length == 0u64 {
+        true ->
+            |driver|::CanonicalNativeResult {
+                admitted: false,
+                failed_stage: |driver|::STAGE_EMIT,
+                status_code: 403u32,
+                refusal_site: 0u64,
+                target_profile: request.selected_profile,
+                ..
+            },
+        false -> compile_saved_psi(artifact_bytes, request, workspace, mapped_output, ids, scratch)
+    }
+}
+
 public machine compile_program_with_optimizations(
     selected_profile: u8,
     optimizations: SavedOptimizationSelections,
