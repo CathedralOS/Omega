@@ -56,6 +56,16 @@ public machine admit_entry_nominations(
 
 // source_operators.omg
 
+public machine collect_vacuous_or_nodes_checked(
+    nodes: @[|sop|::DisjExprNode],
+    root: u64,
+    work: @mutable [u64],
+    out_ors: @mutable [u64]
+) -> |sop|::OrCollectResult
+    ensures result.count <= out_ors.length {
+    |sop|::collect_vacuous_or_nodes_checked(nodes, root, work, out_ors)
+}
+
 public machine collect_vacuous_or_nodes(
     nodes: @[|sop|::DisjExprNode],
     root: u64,
