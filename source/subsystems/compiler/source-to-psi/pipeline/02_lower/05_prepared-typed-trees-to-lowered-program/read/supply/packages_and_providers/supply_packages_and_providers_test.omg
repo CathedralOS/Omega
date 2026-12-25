@@ -1090,3 +1090,70 @@ public machine test_prepare_external_providers_indexed_and_fail_closed_capacity(
         }
     }
 }
+
+public machine test_large_package_field_and_witness_ids()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap {
+    let k0: |pkg|::SymbolKey = |pkg|::sym_key(1u32, 1u32);
+    let k1: |pkg|::SymbolKey = |pkg|::sym_key(2u32, 1u32);
+    let rows: [|pkg|::PackageFieldEntry; 2] = [
+        |pkg|::PackageFieldEntry { symbol: k0, type_ref: 2500000u64 },
+        |pkg|::PackageFieldEntry { symbol: k1, type_ref: 18446744073709551615u64 }
+    ];
+    // Positive: type_ref >= 1_000_000 returns type_ref + 1 instead of silently failing as 0.
+    assert_true(|pkg|::package_fields_get(@rows[..], 2u64, k0) == 2500001u64);
+    // Negative twin: true u64::MAX overflow fails closed to 0.
+    assert_true(|pkg|::package_fields_get(@rows[..], 2u64, k1) == 0u64);
+
+    // Witness row counter advances cleanly past 1_000_000 without aliasing.
+    let w0: |pkg|::SymbolKey = |pkg|::sym_key(10u32, 1u32);
+    let w1: |pkg|::SymbolKey = |pkg|::sym_key(11u32, 1u32);
+    let owner_params: [|pkg|::SymbolKey; 2] = [w0, w1];
+    let opened: [|pkg|::SymbolKey; 0] = [];
+    let info0: |pkg|::WitnessSymbolInfo = |pkg|::WitnessSymbolInfo {
+        symbol: w0,
+        valid: true,
+        is_type_parameter: true,
+        parent: |pkg|::sym_key(99u32, 1u32),
+        parent_valid: true,
+        identity_non_empty: true,
+        named_type_ref: 1u64,
+        has_named_type_ref: true
+    };
+    let info1: |pkg|::WitnessSymbolInfo = |pkg|::WitnessSymbolInfo {
+        symbol: w1,
+        valid: true,
+        is_type_parameter: true,
+        parent: |pkg|::sym_key(99u32, 1u32),
+        parent_valid: true,
+        identity_non_empty: true,
+        named_type_ref: 2u64,
+        has_named_type_ref: true
+    };
+    mutable interned: [|pkg|::WitnessRow; 4];
+    mutable interned_count: u64 = 0u64;
+    mutable next_row: u64 = 1000000u64;
+    let r0: |pkg|::WitnessInternResult = |pkg|::intern_package_witness(
+        @info0,
+        @owner_params[..],
+        2u64,
+        @opened[..],
+        0u64,
+        @mutable interned[..],
+        @mutable interned_count,
+        @mutable next_row
+    );
+    let r1: |pkg|::WitnessInternResult = |pkg|::intern_package_witness(
+        @info1,
+        @owner_params[..],
+        2u64,
+        @opened[..],
+        0u64,
+        @mutable interned[..],
+        @mutable interned_count,
+        @mutable next_row
+    );
+    assert_true(r0.status == |pkg|::status_ok() && r0.found && r0.record_row == 1000000u64);
+    assert_true(r1.status == |pkg|::status_ok() && r1.found && r1.record_row == 1000001u64);
+    assert_true(next_row == 1000002u64);
+}

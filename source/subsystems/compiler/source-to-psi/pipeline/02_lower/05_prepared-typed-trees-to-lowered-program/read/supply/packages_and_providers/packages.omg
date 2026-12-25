@@ -446,7 +446,7 @@ machine package_fields_bsearch(
                     let entry: PackageFieldEntry = rows[mid_index];
                     match sym_key_eq(entry.symbol, symbol) {
                         true ->
-                            match entry.type_ref < 1000000u64 {
+                            match entry.type_ref < 18446744073709551615u64 {
                                 true -> entry.type_ref + 1u64,
                                 false -> 0u64
                             },
@@ -995,12 +995,7 @@ public machine intern_package_witness(
                             match cur_count < interned.length {
                                 true -> {
                                     let row: u64 = $next_record_row;
-                                    match row < 1000000u64 {
-                                        true -> {
-                                            $next_record_row = row + 1u64;
-                                        },
-                                        false -> {}
-                                    };
+                                    $next_record_row = row +| 1u64;
                                     let slot: u64 = witness_insert_slot(@interned[..], 0u64, cur_count, info.symbol);
                                     _ = shift_witness_right_loop(interned, cur_count, slot);
                                     match slot < interned.length {
@@ -1411,6 +1406,69 @@ machine req_slice_rebuild_slots(
     }
 }
 
+machine req_slice_insert_hashed(
+    state: @mutable RequirementTableSliceState,
+    entries: @mutable [RequirementTableEntry],
+    slots: @mutable [u32],
+    entry_index: u64,
+    next_count: u64,
+    requirement_key: SymbolKey,
+    owner_trait_id: u64,
+    signature_id: u64
+) -> u8
+    requires entry_index < entries.length && entry_index < 4294967294u64 && next_count == entry_index + 1u64 {
+    let need_rehash: bool8 = !state.use_slots || state.active_slots == 0u64 || state.active_slots > slots.length || !sym_slice_is_pow2_ge_32(state.active_slots)
+        || next_count > state.active_slots / 2u64;
+    match need_rehash {
+        false -> {
+            let active: u64 = state.active_slots;
+            match active > 0u64 && active <= slots.length && (active & (active - 1u64)) == 0u64 {
+                false -> REQ_SLICE_OVERFLOW,
+                true -> {
+                    let slot_pos: u64 = symbol_key_hash_slot_mask(requirement_key, active);
+                    match req_slice_place_slot(slots, active, entry_index, slot_pos, 0u64) {
+                        false -> REQ_SLICE_OVERFLOW,
+                        true -> {
+                            entries[entry_index] = RequirementTableEntry {
+                                requirement_key: requirement_key,
+                                owner_trait_id: owner_trait_id,
+                                signature_id: signature_id,
+                                present: true
+                            };
+                            state.entry_count = next_count;
+                            REQ_SLICE_OK
+                        }
+                    }
+                }
+            }
+        },
+        true -> {
+            let target: u64 = sym_slice_target_slots(next_count, slots.length);
+            match target > 0u64 && target <= slots.length && (target & (target -1u64)) == 0u64 {
+                false -> REQ_SLICE_OVERFLOW,
+                true -> {
+                    entries[entry_index] = RequirementTableEntry {
+                        requirement_key: requirement_key,
+                        owner_trait_id: owner_trait_id,
+                        signature_id: signature_id,
+                        present: true
+                    };
+                    zero_u32_slots(slots, target, 0u64);
+                    match req_slice_rebuild_slots(@entries[..], next_count, slots, target, 0u64) {
+                        false -> REQ_SLICE_OVERFLOW,
+                        true -> {
+                            state.entry_count = next_count;
+                            state.use_slots = true;
+                            state.active_slots = target;
+                            REQ_SLICE_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine requirement_table_insert_unique_slices(
     state: @mutable RequirementTableSliceState,
     entries: @mutable [RequirementTableEntry],
@@ -1442,58 +1500,7 @@ public machine requirement_table_insert_unique_slices(
                                     state.entry_count = next_count;
                                     REQ_SLICE_OK
                                 },
-                                false -> {
-                                    let need_rehash: bool8 = !state.use_slots || state.active_slots == 0u64 || state.active_slots > slots.length
-                                        || !sym_slice_is_pow2_ge_32(state.active_slots) || next_count > state.active_slots / 2u64;
-                                    match need_rehash {
-                                        false -> {
-                                            let active: u64 = state.active_slots;
-                                            match active > 0u64 && active <= slots.length && (active & (active - 1u64)) == 0u64 {
-                                                false -> REQ_SLICE_OVERFLOW,
-                                                true -> {
-                                                    let slot_pos: u64 = symbol_key_hash_slot_mask(requirement_key, active);
-                                                    match req_slice_place_slot(slots, active, entry_index, slot_pos, 0u64) {
-                                                        false -> REQ_SLICE_OVERFLOW,
-                                                        true -> {
-                                                            entries[entry_index] = RequirementTableEntry {
-                                                                requirement_key: requirement_key,
-                                                                owner_trait_id: owner_trait_id,
-                                                                signature_id: signature_id,
-                                                                present: true
-                                                            };
-                                                            state.entry_count = next_count;
-                                                            REQ_SLICE_OK
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        true -> {
-                                            let target: u64 = sym_slice_target_slots(next_count, slots.length);
-                                            match target > 0u64 && target <= slots.length && (target & (target -1u64)) == 0u64 {
-                                                false -> REQ_SLICE_OVERFLOW,
-                                                true -> {
-                                                    entries[entry_index] = RequirementTableEntry {
-                                                        requirement_key: requirement_key,
-                                                        owner_trait_id: owner_trait_id,
-                                                        signature_id: signature_id,
-                                                        present: true
-                                                    };
-                                                    zero_u32_slots(slots, target, 0u64);
-                                                    match req_slice_rebuild_slots(@entries[..], next_count, slots, target, 0u64) {
-                                                        false -> REQ_SLICE_OVERFLOW,
-                                                        true -> {
-                                                            state.entry_count = next_count;
-                                                            state.use_slots = true;
-                                                            state.active_slots = target;
-                                                            REQ_SLICE_OK
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                false -> req_slice_insert_hashed(state, entries, slots, entry_index, next_count, requirement_key, owner_trait_id, signature_id)
                             }
                         }
                     }
@@ -1636,6 +1643,57 @@ machine visited_slice_rebuild_slots(
     }
 }
 
+machine visited_slice_insert_hashed(
+    state: @mutable VisitedHandleSliceState,
+    entries: @mutable [SymbolKey],
+    slots: @mutable [u32],
+    entry_index: u64,
+    next_count: u64,
+    handle_key: SymbolKey
+) -> u8
+    requires entry_index < entries.length && entry_index < 4294967294u64 && next_count == entry_index + 1u64 {
+    let need_rehash: bool8 = !state.use_slots || state.active_slots == 0u64 || state.active_slots > slots.length || !sym_slice_is_pow2_ge_32(state.active_slots)
+        || next_count > state.active_slots / 2u64;
+    match need_rehash {
+        false -> {
+            let active: u64 = state.active_slots;
+            match active > 0u64 && active <= slots.length && (active & (active - 1u64)) == 0u64 {
+                false -> REQ_SLICE_OVERFLOW,
+                true -> {
+                    let slot_pos: u64 = symbol_key_hash_slot_mask(handle_key, active);
+                    match req_slice_place_slot(slots, active, entry_index, slot_pos, 0u64) {
+                        false -> REQ_SLICE_OVERFLOW,
+                        true -> {
+                            entries[entry_index] = handle_key;
+                            state.entry_count = next_count;
+                            REQ_SLICE_OK
+                        }
+                    }
+                }
+            }
+        },
+        true -> {
+            let target: u64 = sym_slice_target_slots(next_count, slots.length);
+            match target > 0u64 && target <= slots.length && (target & (target -1u64)) == 0u64 {
+                false -> REQ_SLICE_OVERFLOW,
+                true -> {
+                    entries[entry_index] = handle_key;
+                    zero_u32_slots(slots, target, 0u64);
+                    match visited_slice_rebuild_slots(@entries[..], next_count, slots, target, 0u64) {
+                        false -> REQ_SLICE_OVERFLOW,
+                        true -> {
+                            state.entry_count = next_count;
+                            state.use_slots = true;
+                            state.active_slots = target;
+                            REQ_SLICE_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine visited_handle_set_insert_slices(
     state: @mutable VisitedHandleSliceState,
     entries: @mutable [SymbolKey],
@@ -1659,48 +1717,7 @@ public machine visited_handle_set_insert_slices(
                                     state.entry_count = next_count;
                                     REQ_SLICE_OK
                                 },
-                                false -> {
-                                    let need_rehash: bool8 = !state.use_slots || state.active_slots == 0u64 || state.active_slots > slots.length
-                                        || !sym_slice_is_pow2_ge_32(state.active_slots) || next_count > state.active_slots / 2u64;
-                                    match need_rehash {
-                                        false -> {
-                                            let active: u64 = state.active_slots;
-                                            match active > 0u64 && active <= slots.length && (active & (active - 1u64)) == 0u64 {
-                                                false -> REQ_SLICE_OVERFLOW,
-                                                true -> {
-                                                    let slot_pos: u64 = symbol_key_hash_slot_mask(handle_key, active);
-                                                    match req_slice_place_slot(slots, active, entry_index, slot_pos, 0u64) {
-                                                        false -> REQ_SLICE_OVERFLOW,
-                                                        true -> {
-                                                            entries[entry_index] = handle_key;
-                                                            state.entry_count = next_count;
-                                                            REQ_SLICE_OK
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        true -> {
-                                            let target: u64 = sym_slice_target_slots(next_count, slots.length);
-                                            match target > 0u64 && target <= slots.length && (target & (target -1u64)) == 0u64 {
-                                                false -> REQ_SLICE_OVERFLOW,
-                                                true -> {
-                                                    entries[entry_index] = handle_key;
-                                                    zero_u32_slots(slots, target, 0u64);
-                                                    match visited_slice_rebuild_slots(@entries[..], next_count, slots, target, 0u64) {
-                                                        false -> REQ_SLICE_OVERFLOW,
-                                                        true -> {
-                                                            state.entry_count = next_count;
-                                                            state.use_slots = true;
-                                                            state.active_slots = target;
-                                                            REQ_SLICE_OK
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                false -> visited_slice_insert_hashed(state, entries, slots, entry_index, next_count, handle_key)
                             }
                         }
                     }

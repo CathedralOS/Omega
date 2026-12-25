@@ -184,6 +184,32 @@ public machine zero_sym(
     |pkg|::sym_key(0u32, 0u32)
 }
 
+machine check_provider_closed_req_bindings(
+    receipt: @SpecializationReceipt,
+    required_template: |pkg|::SymbolKey
+) -> u64 {
+    match !receipt.binding_decl_valid {
+        true -> err_wrong_req_or_impl(),
+        false ->
+            match !|pkg|::sym_key_eq(receipt.closed_template, required_template) || !|pkg|::sym_key_eq(receipt.binding_declaration, receipt.template) {
+                true -> err_wrong_req_or_impl(),
+                false ->
+                    match !receipt.closed_call_app_valid {
+                        true -> err_wrong_req_or_impl(),
+                        false ->
+                            match receipt.binding_count != receipt.argument_count {
+                                true -> err_arg_count_mismatch(),
+                                false ->
+                                    match receipt.all_bindings_match {
+                                        true -> pm_ok(),
+                                        false -> err_binding_value_mismatch()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 public machine check_provider_method_requirement(
     receipt: @SpecializationReceipt,
     required_template: |pkg|::SymbolKey
@@ -193,30 +219,7 @@ public machine check_provider_method_requirement(
         false ->
             match !receipt.has_closed_req {
                 true -> pm_ok(),
-                false ->
-                    match !receipt.binding_decl_valid {
-                        true -> err_wrong_req_or_impl(),
-                        false ->
-                            match !|pkg|::sym_key_eq(receipt.closed_template, required_template) || !|pkg|::sym_key_eq(
-                                    receipt.binding_declaration,
-                                    receipt.template
-                                ) {
-                                true -> err_wrong_req_or_impl(),
-                                false ->
-                                    match !receipt.closed_call_app_valid {
-                                        true -> err_wrong_req_or_impl(),
-                                        false ->
-                                            match receipt.binding_count != receipt.argument_count {
-                                                true -> err_arg_count_mismatch(),
-                                                false ->
-                                                    match receipt.all_bindings_match {
-                                                        true -> pm_ok(),
-                                                        false -> err_binding_value_mismatch()
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+                false -> check_provider_closed_req_bindings(receipt, required_template)
             }
     }
 }
@@ -351,6 +354,62 @@ machine has_dup_headers_loop(
     }
 }
 
+machine collect_one_method_body(
+    range_value: SpecializationReceipt,
+    required_symbol: |pkg|::SymbolKey,
+    headers: @mutable [|pkg|::SymbolKey],
+    bodies: @mutable [|pkg|::SymbolKey],
+    out_count: u64
+) -> MethodBodiesSliceResult
+    requires out_count <= headers.length && out_count <= bodies.length
+    ensures result.count <= headers.length && result.count <= bodies.length {
+    let req_st: u64 = check_provider_method_requirement(@range_value, required_symbol);
+    match req_st != pm_ok() {
+        true -> MethodBodiesSliceResult { status: req_st, count: 0u64, recorded_generic_template: true },
+        false ->
+            match !range_value.has_closed_req {
+                true -> MethodBodiesSliceResult {
+                        status: pm_ok(),
+                        count: out_count,
+                        recorded_generic_template: true
+                    },
+                false ->
+                    match !range_value.matches_contract_scope {
+                        true -> MethodBodiesSliceResult {
+                                status: err_wrong_trait_application(),
+                                count: 0u64,
+                                recorded_generic_template: true
+                            },
+                        false ->
+                            match !range_value.instance_machine_exists {
+                                true -> MethodBodiesSliceResult {
+                                        status: err_lost_instance_machine(),
+                                        count: 0u64,
+                                        recorded_generic_template: true
+                                    },
+                                false ->
+                                    match out_count < headers.length && out_count < bodies.length {
+                                        false -> MethodBodiesSliceResult {
+                                                status: err_method_bodies_capacity(),
+                                                count: 0u64,
+                                                recorded_generic_template: true
+                                            },
+                                        true -> {
+                                            headers[out_count] = range_value.closed_req_symbol;
+                                            bodies[out_count] = range_value.instance;
+                                            MethodBodiesSliceResult {
+                                                status: pm_ok(),
+                                                count: out_count + 1u64,
+                                                recorded_generic_template: true
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine collect_method_bodies_loop(
     receipts: @[SpecializationReceipt],
     receipt_count: u64,
@@ -366,77 +425,25 @@ machine collect_method_bodies_loop(
     ensures result.count <= headers.length && result.count <= bodies.length
     terminates by receipts.length - index {
     match index < receipt_count && index < receipts.length {
+        false -> MethodBodiesSliceResult {
+                status: pm_ok(),
+                count: out_count,
+                recorded_generic_template: true
+            },
         true -> {
             let range_value: SpecializationReceipt = receipts[index];
             match !|pkg|::sym_key_eq(range_value.template, supplied_symbol) {
                 true -> collect_method_bodies_loop(receipts, receipt_count, index + 1u64, supplied_symbol, required_symbol, headers, bodies, out_count),
                 false -> {
-                    let req_st: u64 = check_provider_method_requirement(@range_value, required_symbol);
-                    match req_st != pm_ok() {
-                        true -> MethodBodiesSliceResult { status: req_st, count: 0u64, recorded_generic_template: true },
+                    let step: MethodBodiesSliceResult = collect_one_method_body(range_value, required_symbol, headers, bodies, out_count);
+                    match step.status != pm_ok() {
+                        true -> step,
                         false ->
-                            match !range_value.has_closed_req {
-                                true ->
-                                    collect_method_bodies_loop(
-                                        receipts,
-                                        receipt_count,
-                                        index + 1u64,
-                                        supplied_symbol,
-                                        required_symbol,
-                                        headers,
-                                        bodies,
-                                        out_count
-                                    ),
-                                false ->
-                                    match !range_value.matches_contract_scope {
-                                        true -> MethodBodiesSliceResult {
-                                                status: err_wrong_trait_application(),
-                                                count: 0u64,
-                                                recorded_generic_template: true
-                                            },
-                                        false ->
-                                            match !range_value.instance_machine_exists {
-                                                true ->
-                                                    MethodBodiesSliceResult {
-                                                        status: err_lost_instance_machine(),
-                                                        count: 0u64,
-                                                        recorded_generic_template: true
-                                                    },
-                                                false ->
-                                                    match out_count < headers.length && out_count < bodies.length {
-                                                        false ->
-                                                            MethodBodiesSliceResult {
-                                                                status: err_method_bodies_capacity(),
-                                                                count: 0u64,
-                                                                recorded_generic_template: true
-                                                            },
-                                                        true -> {
-                                                            headers[out_count] = range_value.closed_req_symbol;
-                                                            bodies[out_count] = range_value.instance;
-                                                            collect_method_bodies_loop(
-                                                                receipts,
-                                                                receipt_count,
-                                                                index + 1u64,
-                                                                supplied_symbol,
-                                                                required_symbol,
-                                                                headers,
-                                                                bodies,
-                                                                out_count + 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
+                            collect_method_bodies_loop(receipts, receipt_count, index + 1u64, supplied_symbol, required_symbol, headers, bodies, step.count)
                     }
                 }
             }
-        },
-        false -> MethodBodiesSliceResult {
-                status: pm_ok(),
-                count: out_count,
-                recorded_generic_template: true
-            }
+        }
     }
 }
 
@@ -551,6 +558,48 @@ machine has_relevant_param_loop(
     }
 }
 
+machine bind_one_type_param(
+    pu: StaticParam,
+    pr: StaticParam,
+    tmpl_params: @[StaticParam],
+    has_tmpl: bool8,
+    index: u64,
+    type_bindings: @mutable u64,
+    source_bindings: @mutable u64
+) -> u64 {
+    match pr.kind != param_type() || pr.strength_rank > pu.strength_rank {
+        true -> err_stronger_type_contract(),
+        false -> {
+            $type_bindings = $type_bindings +| 1u64;
+            match pr.has_named_ref {
+                true -> {
+                    $source_bindings = $source_bindings +| 1u64;
+                },
+                false -> {}
+            };
+            match has_tmpl && index < tmpl_params.length {
+                true -> {
+                    let tp: StaticParam = tmpl_params[index];
+                    match tp.kind == param_type() && !|pkg|::sym_key_eq(tp.symbol, pu.symbol) {
+                        true -> {
+                            $type_bindings = $type_bindings +| 1u64;
+                            match pr.has_named_ref {
+                                true -> {
+                                    $source_bindings = $source_bindings +| 1u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            pm_ok()
+        }
+    }
+}
+
 machine bind_type_and_value_params_loop(
     pub_params: @[StaticParam],
     priv_params: @[StaticParam],
@@ -564,6 +613,7 @@ machine bind_type_and_value_params_loop(
     requires index <= pub_params.length
     terminates by pub_params.length - index {
     match index < count && index < pub_params.length && index < priv_params.length {
+        false -> pm_ok(),
         true -> {
             let pu: StaticParam = pub_params[index];
             let pr: StaticParam = priv_params[index];
@@ -581,35 +631,11 @@ machine bind_type_and_value_params_loop(
                     match pu.kind != param_type() {
                         true ->
                             bind_type_and_value_params_loop(pub_params, priv_params, tmpl_params, has_tmpl, count, index + 1u64, type_bindings, source_bindings),
-                        false ->
-                            match pr.kind != param_type() || pr.strength_rank > pu.strength_rank {
-                                true -> err_stronger_type_contract(),
-                                false -> {
-                                    $type_bindings = $type_bindings +| 1u64;
-                                    match pr.has_named_ref {
-                                        true -> {
-                                            $source_bindings = $source_bindings +| 1u64;
-                                        },
-                                        false -> {}
-                                    };
-                                    match has_tmpl && index < tmpl_params.length {
-                                        true -> {
-                                            let tp: StaticParam = tmpl_params[index];
-                                            match tp.kind == param_type() && !|pkg|::sym_key_eq(tp.symbol, pu.symbol) {
-                                                true -> {
-                                                    $type_bindings = $type_bindings +| 1u64;
-                                                    match pr.has_named_ref {
-                                                        true -> {
-                                                            $source_bindings = $source_bindings +| 1u64;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
-                                        },
-                                        false -> {}
-                                    };
+                        false -> {
+                            let st: u64 = bind_one_type_param(pu, pr, tmpl_params, has_tmpl, index, type_bindings, source_bindings);
+                            match st != pm_ok() {
+                                true -> st,
+                                false ->
                                     bind_type_and_value_params_loop(
                                         pub_params,
                                         priv_params,
@@ -620,12 +646,11 @@ machine bind_type_and_value_params_loop(
                                         type_bindings,
                                         source_bindings
                                     )
-                                }
                             }
+                        }
                     }
             }
-        },
-        false -> pm_ok()
+        }
     }
 }
 
