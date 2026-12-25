@@ -41,15 +41,15 @@ lists its refusal cases.
 
 `tools/bootstrap/epsilon/evaluator_env.sh` pins
 `epsilon_compiler.delta.sources` and the packed evaluator bundle against
-`bootstrap/epsilon/interpreter/README.md`. Both helpers abort before writing if
+`bootstrap/epsilon/language/README.md`. Both helpers abort before writing if
 any byte, manifest, or member differs. The Epsilon helper also pins the
 interpreted Omega executable test's private `execution_driver.delta` adapter
-and the profile 1 receipt described in [EVALUATOR_PROFILE.md](../../bootstrap/epsilon/interpreter/EVALUATOR_PROFILE.md).
+and the profile 1 receipt described in [EVALUATOR_PROFILE.md](../../bootstrap/epsilon/language/EVALUATOR_PROFILE.md).
 Use `require_epsilon_evaluator_receipt_identity FILE` for that reconstruction.
 The executable gate checks its larger profile 2 receipt in
 [`gate_lib/`](../../tests/bootstrap/interpreted/gate_lib/) before execution,
 including on cache hits. [`epsilon/portable/`](../../tests/bootstrap/interpreted/epsilon/portable/)
-checks the separate [canonical entry and receipt](../../bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md). The archived
+checks the separate [canonical entry and receipt](../../bootstrap/epsilon/language/EVALUATOR_ENTRY.md). The archived
 [Epsilon identity test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/epsilon-identity.sh)
 records those driver and output refusals and every consuming test's record.
 

@@ -1071,7 +1071,7 @@ machine main()
         match use_evaluator {
             false -> blocks? run_all_three_deployments(repo_root, out_dir, runner_path, false, "", "", timeout_seconds, selected, other_case, changed_buffer),
             true -> {
-                match blocks? |runner|::pack_sources_manifest(repo_root, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources") {
+                match blocks? |runner|::pack_sources_manifest(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources") {
                     |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false

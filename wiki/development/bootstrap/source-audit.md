@@ -65,7 +65,7 @@ input bytes minus one. Both ways of running Delta produced the same 4,415
 bytes of Gamma. Its Alpha tape returned 0, 1, 1 and 0 for −1, 0, 255 and
 256. Passing the byte buffer directly to that integer parameter produced
 the same 40-byte Delta type rejection on both routes (code 15 at byte 157).
-[View writer](../../../bootstrap/epsilon/interpreter/execution/console/output.delta) · [Delta rejection format](../../../bootstrap/delta/LANGUAGE.md#compiler-boundary-family)
+[View writer](../../../bootstrap/epsilon/language/execution/console/output.delta) · [Delta rejection format](../../../bootstrap/delta/LANGUAGE.md#compiler-boundary-family)
 
 <details>
 <summary>Replay the Epsilon compiler construction on both Gamma hosts</summary>

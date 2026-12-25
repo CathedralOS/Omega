@@ -1558,7 +1558,7 @@ machine main()
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as omega_lib_text_buffer } -> {
                 let eval_init: |buffer_lib|::ByteBuffer = open_text("");
-                match blocks? |framing_lib|::pack_source_closure(root_slice, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", move eval_init) {
+                match blocks? |framing_lib|::pack_source_closure(root_slice, "bootstrap/epsilon/language/epsilon_compiler.delta.sources", move eval_init) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         |buffer_lib|::buffer_close(move omega_lib_text_buffer);

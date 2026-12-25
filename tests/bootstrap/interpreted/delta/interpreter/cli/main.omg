@@ -2445,7 +2445,7 @@ machine run_epsilon_suite(
         crashes? Abort {
         let packed_closure: |byte_buffer|::BufferGrowOutcome = blocks? |proc_lib|::pack_source_closure_in_dir(
             repo_root,
-            "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
+            "bootstrap/epsilon/language/epsilon_compiler.delta.sources",
             work_dir,
             "tmp_epsilon.delta",
             "",
@@ -2728,7 +2728,7 @@ machine run_deployment_suite(
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as eval_init } ->
                     match blocks? |proc_lib|::pack_source_closure_in_dir(
                             repo_root,
-                            "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
+                            "bootstrap/epsilon/language/epsilon_compiler.delta.sources",
                             work_dir,
                             "tmp_deploy_epsilon.delta",
                             "",

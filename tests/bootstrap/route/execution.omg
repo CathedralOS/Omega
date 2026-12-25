@@ -5701,7 +5701,7 @@ machine execute_simple_step_kind(
                 ok: blocks? |compiled_requests|::reconstruct_evaluators(repo_root, work_dir, options.seconds)
             },
         step_kind == |route_plan|::STEP_ASSEMBLE_EPSILON_CLOSURE ->
-            blocks? assemble_closure(repo_root, work_dir, artifact_name, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", ""),
+            blocks? assemble_closure(repo_root, work_dir, artifact_name, "bootstrap/epsilon/language/epsilon_compiler.delta.sources", ""),
         step_kind == |route_plan|::STEP_ASSEMBLE_DELTA_COMPILER ->
             blocks? assemble_closure(
                 repo_root,

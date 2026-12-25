@@ -68,7 +68,7 @@ this file to `build/independent-successors/epsilon-request.bin`, or a source
 archive can provide it alongside the checkout. The command reads those bytes
 directly offline. Because the native `successor` already embeds the Gamma
 program, its stdin starts at the sealed `EEREQ` header.
-[Epsilon evaluation request](../../../bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md)
+[Epsilon evaluation request](../../../bootstrap/epsilon/language/EVALUATOR_ENTRY.md)
 
 ### Run the compiled Alpha tape route
 

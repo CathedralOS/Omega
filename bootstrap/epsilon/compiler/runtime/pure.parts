@@ -1,8 +1,8 @@
-../interpreter/representations/syntax/binary_operators.delta
-../interpreter/representations/execution/scalar_outcomes.delta
+../language/representations/syntax/binary_operators.delta
+../language/representations/execution/scalar_outcomes.delta
 runtime/values.delta
 @module
-../interpreter/execution/scalars/operators.delta
+../language/execution/scalars/operators.delta
 runtime/scalars.delta
 
 @entry

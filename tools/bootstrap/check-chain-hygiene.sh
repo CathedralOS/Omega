@@ -213,7 +213,7 @@ tracked_compiler_sources=$(find \
   grep -E '/[^/]*compiler\.(beta|gamma|delta|epsilon|omg)$' | sort || true)
 expected_compiler_sources='bootstrap/beta/beta_compiler.beta
 bootstrap/delta/compiler/delta_compiler.gamma
-bootstrap/epsilon/interpreter/epsilon_compiler.delta'
+bootstrap/epsilon/language/interpreter/epsilon_compiler.delta'
 [ "$tracked_compiler_sources" = "$expected_compiler_sources" ] ||
   fail "compiler source exists outside selected edges"
 

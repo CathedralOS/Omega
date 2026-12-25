@@ -235,7 +235,7 @@ Both routes share these inputs; the compiled VM route stamps Alpha tapes by
 default.
 
 This is a steppingstone: Epsilon still runs via the existing evaluator and its
-[implementation profile](../../../bootstrap/epsilon/interpreter/README.md), and
+[implementation profile](../../../bootstrap/epsilon/language/README.md), and
 the bootstrap compiler still runs inside that evaluator. These results do not
 prove a compiled bootstrap compiler, full Epsilon support, or an Omega
 self-rebuild.
@@ -381,7 +381,7 @@ dispatcher. By default it runs a cold build; `--reuse-constructed` verifies and
 reuses the saved predecessors.
 
 The compiler runs the full Epsilon body checker first, including its
-[legacy arm-return rules](../../../bootstrap/epsilon/interpreter/README.md),
+[legacy arm-return rules](../../../bootstrap/epsilon/language/README.md),
 then lowers every machine and state body (including unreachable ones). Pure
 mode handles scalar and payload-free enum parameters, literals, checked scalar
 ops, free calls, scalar returns, and scalar or exhaustive enum transitions,

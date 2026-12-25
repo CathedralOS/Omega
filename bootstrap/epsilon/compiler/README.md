@@ -1,12 +1,12 @@
 # Epsilon compiler
 
-[Epsilon](../README.md) · [Interpreter](../interpreter/README.md) · [Next language — Omega](../../omega/)
+[Epsilon](../README.md) · [Interpreter](../language/README.md) · [Next language — Omega](../../omega/)
 
 Start at [entry.delta](entry.delta) and follow [compilation.delta](compilation.delta). The [assembly list](compiler.parts) gives the exact order of shared and compiler sources.
 
 | Question | Where to look |
 | --- | --- |
-| Which names and types are valid? | [Shared checker](../interpreter/checking/) and [records](../interpreter/representations/) |
+| Which names and types are valid? | [Shared checker](../language/checking/) and [records](../language/representations/) |
 | How is an expression lowered? | [Pure functions](pure/) or [storage and effects](storage/) |
 | How are case values and transitions represented? | [Enums](enums/) |
 | How is the Delta text produced? | [Emission](emission/) |
@@ -23,7 +23,7 @@ After checking, the compiler builds the same source-coordinate index that
 the interpreter uses for resolved references. Lowering retrieves local, field,
 callable and control facts from the bucket for each source start. The lookup
 still checks the expression kind and both span endpoints. A field and its
-receiver can start at the same byte. [Reference lookup](../interpreter/execution/references/lookup.delta)
+receiver can start at the same byte. [Reference lookup](../language/execution/references/lookup.delta)
 
 Generated Delta repeats local names at every use. The bootstrap compiler
 keeps those names short so a construction request can carry both compiler
@@ -101,7 +101,7 @@ operation checks bounds and reads live storage after any index effects.
 
 `compiler.parts` lists the complete compiler source in order. Paths are relative
 to this directory. Each line contributes the named file's exact bytes. An empty
-line contributes one LF. The checker files under `../interpreter/` are checked
+line contributes one LF. The checker files under `../language/` are checked
 against the interpreter's source manifest. [Compiler source list](compiler.parts)
 
 The two program lists specify the declarations, implementation and entry for
@@ -181,7 +181,7 @@ Epsilon exit and trap observations. [Stored entry generation](entry.delta) ·
 Compiled `Console.write_line` evaluates its argument, then reads the view
 from the resulting store. It uses the interpreter's byte loop for literal
 and borrowed views and appends one LF, including for an empty view.
-[Shared Console output](../interpreter/execution/console/output.delta) ·
+[Shared Console output](../language/execution/console/output.delta) ·
 [Literal and borrowed-view test](../../../tests/bootstrap/independent/epsilon/programs/console_lines.epsilon)
 
 Large deployment literals used to allocate a fresh leaf per byte and form

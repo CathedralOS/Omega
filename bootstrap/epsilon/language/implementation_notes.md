@@ -122,7 +122,7 @@ indexes, assignments, returns, and transition subjects. Only the outer entry
 wrapper turns normal completion into process exit; recursive `self.main()` keeps
 its receiver.
 
-Sum constructors run through `execution/sums/construction.delta` using checked
+Sum constructors run through `interpreter/execution/sums/construction.delta` using checked
 owner/case IDs (never receiver lookup), evaluating arguments left to right and
 capturing immutable payload snapshots. `sums/defaults.delta` builds lazy
 first-case zero sums when the checked owner is known. Concrete sums store exact

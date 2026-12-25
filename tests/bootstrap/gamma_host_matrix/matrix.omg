@@ -1846,7 +1846,7 @@ public machine run_matrix(
                                                         let closure_read: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::pack_source_closure(
                                                             repo_root,
                                                             blocks? |compiled_requests|::detect_native_target(),
-                                                            "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
+                                                            "bootstrap/epsilon/language/epsilon_compiler.delta.sources",
                                                             @epsilon_path_slice[0..epsilon_path_buffer.length],
                                                             false,
                                                             "",

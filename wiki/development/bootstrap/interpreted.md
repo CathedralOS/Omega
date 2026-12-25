@@ -9,7 +9,7 @@ alpha/                 audited VM
 beta/                  self-reproducing compiler tape
 gamma/interpreter/     Beta-written Gamma interpreter
 delta/compiler/        Gamma-written Delta compiler
-epsilon/interpreter/   Delta-written Epsilon evaluator
+epsilon/language/   Delta-written Epsilon evaluator
 omega/compiler/        Epsilon-written bootstrap compiler
 ```
 
