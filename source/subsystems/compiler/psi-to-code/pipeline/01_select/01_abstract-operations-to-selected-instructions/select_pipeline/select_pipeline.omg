@@ -35,6 +35,8 @@ use {selected_instruction_program}/selected_functions.omg as sel_funcs;
 use {selected_slp_vectorize}/slp_vectorize.omg as slp_vec;
 use {shifted_alu_fusion}/shifted_alu_fusion.omg as shifted_alu;
 use {target_lowering_control_flow_and_calls}/lowering/terminator.omg as tl_term;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const MAX_TRACKED_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
 const X86_IMM32_MAX: u64 = 2147483647u64;
@@ -9993,7 +9995,8 @@ machine select_slices_with_workspace(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     mutable use_owner_storage: [u32; MAX_TRACKED_VREGS];
     mutable defined_storage: [bool8; MAX_TRACKED_VREGS];
     mutable count_block_storage: [u32; MAX_TRACKED_VREGS];
@@ -10006,58 +10009,65 @@ machine select_slices_with_workspace(
     mutable edge_last_read_storage: [u64; MAX_TRACKED_VREGS];
     mutable edge_saved_slots_storage: [u64; MAX_TRACKED_VREGS];
     mutable function_pages_storage: [|sel_funcs|::FunctionPageMeta; SELECT_FUNCTION_PAGE_COUNT];
-    mutable function_entries_storage: [|sel_funcs|::FunctionSlotRef; |selected_ir|::MAX_SELECTED_FUNCTIONS];
-    select_slices(
-        admitted,
-        target_arch,
-        entry_machine_id,
-        entry,
-        external_imports,
-        literals,
-        functions,
-        function_count,
-        scalar_types,
-        scalar_type_bytes,
-        callee_functions,
-        callee_types,
-        callee_type_bytes,
-        blocks,
-        terminators,
-        block_count,
-        operations,
-        operation_count,
-        binding_rows,
-        binding_count,
-        arg_values,
-        arg_count,
-        fact_rows,
-        fact_count,
-        selections,
-        out_selected,
-        si_functions,
-        si_blocks,
-        si_instructions,
-        si_terminators,
-        si_trapping,
-        si_arg_vregs,
-        si_arg_param_bits,
-        first,
-        limit,
-        workspace,
-        @mutable use_owner_storage[..],
-        @mutable defined_storage[..],
-        @mutable count_block_storage[..],
-        @mutable use_counts_storage[..],
-        @mutable shift_defs_storage[..],
-        @mutable shift_uses_storage[..],
-        @mutable shift_pinned_storage[..],
-        @mutable shift_eligible_pos_storage[..],
-        @mutable shift_last_write_storage[..],
-        @mutable edge_last_read_storage[..],
-        @mutable edge_saved_slots_storage[..],
-        @mutable function_pages_storage[..],
-        @mutable function_entries_storage[..]
-    )
+    match |dyn|::allocate_zeroed::<|sel_funcs|::FunctionSlotRef>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
+        |dyn|::CreateOutcome::Failed -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+        |dyn|::CreateOutcome::Ok { buffer as raw_entries } -> {
+            mutable function_entries_buf: |dyn|::DynamicBuffer<|sel_funcs|::FunctionSlotRef> = move raw_entries;
+            let status: u32 = select_slices(
+                admitted,
+                target_arch,
+                entry_machine_id,
+                entry,
+                external_imports,
+                literals,
+                functions,
+                function_count,
+                scalar_types,
+                scalar_type_bytes,
+                callee_functions,
+                callee_types,
+                callee_type_bytes,
+                blocks,
+                terminators,
+                block_count,
+                operations,
+                operation_count,
+                binding_rows,
+                binding_count,
+                arg_values,
+                arg_count,
+                fact_rows,
+                fact_count,
+                selections,
+                out_selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                first,
+                limit,
+                workspace,
+                @mutable use_owner_storage[..],
+                @mutable defined_storage[..],
+                @mutable count_block_storage[..],
+                @mutable use_counts_storage[..],
+                @mutable shift_defs_storage[..],
+                @mutable shift_uses_storage[..],
+                @mutable shift_pinned_storage[..],
+                @mutable shift_eligible_pos_storage[..],
+                @mutable shift_last_write_storage[..],
+                @mutable edge_last_read_storage[..],
+                @mutable edge_saved_slots_storage[..],
+                @mutable function_pages_storage[..],
+                |dyn|::as_mut_slice::<|sel_funcs|::FunctionSlotRef>(@mutable function_entries_buf)
+            );
+            |dyn|::release::<|sel_funcs|::FunctionSlotRef>(move function_entries_buf);
+            status
+        }
+    }
 }
 
 public machine select_batch_with_workspace(
@@ -10090,7 +10100,8 @@ public machine select_batch_with_workspace(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     select_slices_with_workspace(
         batch.admitted,
         batch.target_arch,
@@ -10160,7 +10171,8 @@ public machine select_range(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     mutable workspace: SelectionWorkspace;
     select_range_with_workspace(
         abstract_program,
@@ -10216,7 +10228,8 @@ public machine select_range_with_workspace(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     let empty_callees: [|abstract_ir|::AdmittedFunctionInput; 0] = [];
     select_slices_with_workspace(
         abstract_program.admitted,

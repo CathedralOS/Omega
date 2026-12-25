@@ -5648,7 +5648,8 @@ public machine rewrite_with_buffers(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     let _ws: @mutable RewriteWorkspace = workspace;
     let arch: u8 = program.target_arch;
     let alpha: bool8 = arch == |selected_ir|::SEL_ARCH_ALPHA;
