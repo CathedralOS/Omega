@@ -596,7 +596,7 @@ public machine pop<T>(
         true -> VecPopOutcome::Empty { vec: move vector },
         false -> {
             let popped: PoppedElement<T> = pop_last::<T>(move vector);
-            let { vector as remaining, value } = move popped;
+            let { vec as remaining, value } = move popped;
             VecPopOutcome::Popped { vec: move remaining, value: move value }
         }
     }
@@ -811,7 +811,7 @@ public machine try_grow_into<T>(
         true -> VecGrowOutcome::TooSmall { vec: move vector, rejected_backing: move new_backing },
         false -> {
             let grown: GrownVec<T> = grow_into::<T>(move vector, move new_backing);
-            let { vector as new_vec, old_backing } = move grown;
+            let { vec as new_vec, old_backing } = move grown;
             VecGrowOutcome::Grown { vec: move new_vec, old_backing: move old_backing }
         }
     }
