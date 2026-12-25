@@ -3182,7 +3182,7 @@ public machine read<'a>(
     |tokens|::stream_init(@mutable page.tokens, 0u32);
     page.roots.count = 0;
     page.roots.import_count = 0;
-    page.roots.tables.text.count = 0;
+    |owner|::owner_init(@mutable page.roots.tables.text);
     page.roots.tables.expressions.count = 0;
     let entries: @[DirectoryEntry] = |dyn|::as_slice::<DirectoryEntry>(@v.block.entries);
     transition index < v.len && v.start <= entries.length && index < entries.length - v.start {
@@ -3263,8 +3263,13 @@ machine restore(
         !load_group_8(block, page, entry) -> false,
         !load_group_9(block, page, entry) -> false,
         _ -> {
-            page.roots.tables.text.count = 1;
-            page.roots.tables.text.sources[0] = entry.source;
+            |owner|::owner_init(@mutable page.roots.tables.text);
+            let retained_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(
+                @mutable page.roots.tables.text,
+                entry.source.generation,
+                entry.source.text_offset,
+                entry.source.text_len
+            );
             page.tokens.decoded_byte_len = entry.tokens_decoded_bytes.len;
             // Only parsing interns tokens. Restored pages use the ordered occurrences for lookup.
             page.roots.tables.spellings.length = entry.spelling_length;
@@ -3344,7 +3349,7 @@ machine restore(
             page.roots.tables.type_references.constraint_count = entry.refs_constraints.len;
             page.roots.tables.type_references.argument_count = entry.refs_arguments.len;
             page.roots.tables.type_references.lifetime_count = entry.refs_lifetimes.len;
-            true
+            retained_handle.arena_index != 0u32
         }
     }
 }

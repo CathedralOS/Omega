@@ -76,10 +76,16 @@ public machine owner_entry_at(
     index: u64
 ) -> RetainedSourceEntry
     reaches none {
-    let entries: @[RetainedSourceEntry] = |dyn|::as_slice::<RetainedSourceEntry>(@owner.overflow);
-    transition index < owner.count && index < entries.length {
-        true -> entries[index],
-        false -> RetainedSourceEntry { .. }
+    transition {
+        index >= owner.count -> RetainedSourceEntry { .. },
+        index == 0u64 -> owner.sources[0u64],
+        _ -> {
+            let entries: @[RetainedSourceEntry] = |dyn|::as_slice::<RetainedSourceEntry>(@owner.overflow);
+            transition index < entries.length {
+                true -> entries[index],
+                false -> RetainedSourceEntry { .. }
+            }
+        }
     }
 }
 
@@ -169,16 +175,25 @@ public machine owner_lookup(
 ) -> RetainedSourceEntry
     reaches none {
     let count: u64 = owner.count;
-    let entries: @[RetainedSourceEntry] = |dyn|::as_slice::<RetainedSourceEntry>(@owner.overflow);
     transition {
-        handle.arena_index != RETAINED_SOURCE_ARENA_INDEX || handle.generation == 0u32 -> RetainedSourceEntry { .. },
-        count == 0u64 || count > entries.length -> RetainedSourceEntry { .. },
-        entries[count - 1u64].generation == handle.generation -> entries[count - 1u64],
-        _ -> {
-            let index: u64 = search_generation(@entries[..count], 0u64, count - 1u64, handle.generation);
-            transition index < count {
-                true -> entries[index],
+        handle.arena_index != RETAINED_SOURCE_ARENA_INDEX || handle.generation == 0u32 || count == 0u64 -> RetainedSourceEntry { .. },
+        count == 1u64 ->
+            match owner.sources[0u64].generation == handle.generation {
+                true -> owner.sources[0u64],
                 false -> RetainedSourceEntry { .. }
+            },
+        _ -> {
+            let entries: @[RetainedSourceEntry] = |dyn|::as_slice::<RetainedSourceEntry>(@owner.overflow);
+            transition {
+                count > entries.length -> RetainedSourceEntry { .. },
+                entries[count - 1u64].generation == handle.generation -> entries[count - 1u64],
+                _ -> {
+                    let index: u64 = search_generation(@entries[..count], 0u64, count - 1u64, handle.generation);
+                    transition index < count {
+                        true -> entries[index],
+                        false -> RetainedSourceEntry { .. }
+                    }
+                }
             }
         }
     }
