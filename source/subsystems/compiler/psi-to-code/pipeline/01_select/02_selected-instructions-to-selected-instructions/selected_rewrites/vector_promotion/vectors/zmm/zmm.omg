@@ -1,0 +1,992 @@
+// Combine independent 128/256-bit packed register operations into AVX-512F/BW
+// 512-bit operations and coalesce adjacent 256-bit stores into 512-bit stores
+// (`selected_rewrites/vector_promotion/vectors/zmm.rs`).
+// Only hoist a `PackedLoad256` across a `PackedStore256` when both resolve to
+// distinct local frame slots.
+
+public const ZMM_CAT_NONE: u8 = 0u8;
+public const ZMM_CAT_BINARY: u8 = 1u8;
+public const ZMM_CAT_UNARY: u8 = 2u8;
+public const ZMM_CAT_WIDEN: u8 = 3u8;
+public const ZMM_CAT_QUARTERS: u8 = 4u8;
+public const ZMM_CAT_BINARY_QUARTERS: u8 = 5u8;
+
+public const ZMM_KIND_OTHER: u8 = 0u8;
+public const ZMM_KIND_AVG_U8X16: u8 = 1u8;
+public const ZMM_KIND_INSERT_HI_128_OF_256: u8 = 2u8;
+public const ZMM_KIND_EXTRACT_LO_128_OF_256: u8 = 3u8;
+public const ZMM_KIND_EXTRACT_HI_128_OF_256: u8 = 4u8;
+public const ZMM_KIND_LOAD_256: u8 = 5u8;
+public const ZMM_KIND_STORE_256: u8 = 6u8;
+public const ZMM_KIND_FRAME_ADDR: u8 = 7u8;
+public const ZMM_KIND_CALL_LIKE: u8 = 8u8;
+public const ZMM_KIND_VZEROUPPER: u8 = 9u8;
+public const ZMM_KIND_EXTRACT_256_OF_512: u8 = 10u8;
+public const ZMM_KIND_AND_NOT_U8X32: u8 = 11u8;
+public const ZMM_KIND_AND_U8X32: u8 = 12u8;
+public const ZMM_KIND_OR_U8X32: u8 = 13u8;
+public const ZMM_KIND_XOR_U8X32: u8 = 14u8;
+public const ZMM_KIND_ADD_I16X16: u8 = 15u8;
+public const ZMM_KIND_SUB_I16X16: u8 = 16u8;
+public const ZMM_KIND_ADD_I32X8: u8 = 17u8;
+public const ZMM_KIND_SUB_I32X8: u8 = 18u8;
+public const ZMM_KIND_SAT_ADD_U16X16: u8 = 19u8;
+public const ZMM_KIND_SAT_SUB_U16X16: u8 = 20u8;
+public const ZMM_KIND_MIN_U16X16: u8 = 21u8;
+public const ZMM_KIND_MAX_U16X16: u8 = 22u8;
+public const ZMM_KIND_ADD_I64X4: u8 = 23u8;
+public const ZMM_KIND_SUB_I64X4: u8 = 24u8;
+public const ZMM_KIND_SAT_ADD_I8X32: u8 = 25u8;
+public const ZMM_KIND_SAT_SUB_I8X32: u8 = 26u8;
+public const ZMM_KIND_MIN_I8X32: u8 = 27u8;
+public const ZMM_KIND_MAX_I8X32: u8 = 28u8;
+public const ZMM_KIND_ABS_I8X32: u8 = 29u8;
+public const ZMM_KIND_MUL_I16X16: u8 = 30u8;
+public const ZMM_KIND_MIN_U8X32: u8 = 31u8;
+public const ZMM_KIND_MAX_U8X32: u8 = 32u8;
+public const ZMM_KIND_ADD_U8X32: u8 = 33u8;
+public const ZMM_KIND_SUB_U8X32: u8 = 34u8;
+public const ZMM_KIND_SAT_ADD_U8X32: u8 = 35u8;
+public const ZMM_KIND_SAT_SUB_U8X32: u8 = 36u8;
+public const ZMM_KIND_MIN_I16X16: u8 = 37u8;
+public const ZMM_KIND_MAX_I16X16: u8 = 38u8;
+public const ZMM_KIND_MIN_I32X8: u8 = 39u8;
+public const ZMM_KIND_MAX_I32X8: u8 = 40u8;
+public const ZMM_KIND_ABS_I16X16: u8 = 41u8;
+public const ZMM_KIND_ABS_I32X8: u8 = 42u8;
+public const ZMM_KIND_ABS_I8X16: u8 = 43u8;
+public const ZMM_KIND_ABS_I16X8: u8 = 44u8;
+public const ZMM_KIND_ABS_I32X4: u8 = 45u8;
+public const ZMM_KIND_SRL_I16X8: u8 = 46u8;
+public const ZMM_KIND_SLL_U32X4: u8 = 47u8;
+public const ZMM_KIND_SLL_I16X16: u8 = 48u8;
+public const ZMM_KIND_SRL_I16X16: u8 = 49u8;
+public const ZMM_KIND_SRA_I16X16: u8 = 50u8;
+public const ZMM_KIND_SLL_I32X8: u8 = 51u8;
+public const ZMM_KIND_SRA_I32X8: u8 = 52u8;
+public const ZMM_KIND_SRL_I32X8: u8 = 53u8;
+public const ZMM_KIND_MUL_HRS_I16X16: u8 = 54u8;
+public const ZMM_KIND_MUL_HRS_I16X16_RAW: u8 = 55u8;
+public const ZMM_KIND_MADD_I16X16_TO_I32X8: u8 = 56u8;
+public const ZMM_KIND_MADD_U8I8_SAT_TO_I16X16: u8 = 57u8;
+public const ZMM_KIND_NARROW_PAIR_IN_LANES_I16X16_TO_U8X32: u8 = 58u8;
+public const ZMM_KIND_NARROW_I16X16_TO_U8X32: u8 = 59u8;
+public const ZMM_KIND_PACK_IN_LANES_I32X8_TO_I16X16: u8 = 60u8;
+public const ZMM_KIND_PACK_I32X8_TO_I16X16: u8 = 61u8;
+public const ZMM_KIND_WIDEN_U8X16_TO_I16X16: u8 = 62u8;
+
+public data ZmmOpSpec [copy] {
+    category: u8;
+    op_code: u8;
+    avx512f_only: bool8;
+    needs_min_fixup: bool8;
+    linear_pack: bool8;
+    count: u8;
+}
+
+public data ZmmRow [copy] {
+    inst_id: u32;
+    kind: u8;
+    shift_count: u8;
+    byte_offset: u32;
+    is_local_slot: bool8;
+    slot_id: u32;
+    extract_high: bool8;
+    extract_linear_pack: bool8;
+    operand_count: u8;
+    use0_vreg: u32;
+    use1_vreg: u32;
+    has_def: bool8;
+    def_vreg: u32;
+    has_obligations: bool8;
+}
+
+public data ZmmAverageInputs [copy] {
+    found: bool8;
+    left_vreg: u32;
+    right_vreg: u32;
+}
+
+public data ZmmGroupResult [copy] {
+    found: bool8;
+    op: ZmmOpSpec;
+    pos0: u64;
+    pos1: u64;
+    pos2: u64;
+    pos3: u64;
+    has_late_load: bool8;
+    late_load_pos: u64;
+}
+
+public data ZmmAccessRecord [copy] {
+    inst_id: u32;
+    is_obligation_role: bool8;
+    role_id: u32;
+    place_id: u32;
+    byte_offset: u32;
+    byte_count: u32;
+}
+
+public data ZmmCoalesceResult [copy] {
+    matched: bool8;
+    reuse_parent_zmm: bool8;
+    parent_zmm_vreg: u32;
+    use_frame_store: bool8;
+    frame_slot_id: u32;
+    total_byte_offset: u32;
+    kept_inst_id: u32;
+    lo_val_vreg: u32;
+    hi_val_vreg: u32;
+}
+
+public machine zmm_classify_op(
+    kind: u8,
+    shift_count: u8
+) -> ZmmOpSpec {
+    let none: ZmmOpSpec = ZmmOpSpec {
+        category: ZMM_CAT_NONE,
+        op_code: 0u8,
+        avx512f_only: false,
+        needs_min_fixup: false,
+        linear_pack: false,
+        count: 0u8
+    };
+    let is_f_bin: bool8 = kind == ZMM_KIND_MIN_I32X8 || kind == ZMM_KIND_MAX_I32X8 || kind == ZMM_KIND_ADD_I64X4 || kind == ZMM_KIND_SUB_I64X4
+        || kind == ZMM_KIND_ADD_I32X8 || kind == ZMM_KIND_SUB_I32X8 || kind == ZMM_KIND_AND_U8X32 || kind == ZMM_KIND_AND_NOT_U8X32 || kind == ZMM_KIND_OR_U8X32
+        || kind == ZMM_KIND_XOR_U8X32;
+    let is_bw_bin: bool8 = kind == ZMM_KIND_ADD_I16X16 || kind == ZMM_KIND_SUB_I16X16 || kind == ZMM_KIND_SAT_ADD_U16X16 || kind == ZMM_KIND_SAT_SUB_U16X16
+        || kind == ZMM_KIND_MIN_U16X16 || kind == ZMM_KIND_MAX_U16X16 || kind == ZMM_KIND_SAT_ADD_I8X32 || kind == ZMM_KIND_SAT_SUB_I8X32 || kind == ZMM_KIND_MIN_I8X32
+        || kind == ZMM_KIND_MAX_I8X32 || kind == ZMM_KIND_MUL_I16X16 || kind == ZMM_KIND_MIN_U8X32 || kind == ZMM_KIND_MAX_U8X32 || kind == ZMM_KIND_ADD_U8X32
+        || kind == ZMM_KIND_SUB_U8X32 || kind == ZMM_KIND_SAT_ADD_U8X32 || kind == ZMM_KIND_SAT_SUB_U8X32 || kind == ZMM_KIND_MIN_I16X16 || kind == ZMM_KIND_MAX_I16X16
+        || kind == ZMM_KIND_MUL_HRS_I16X16 || kind == ZMM_KIND_MUL_HRS_I16X16_RAW || kind == ZMM_KIND_MADD_I16X16_TO_I32X8 || kind == ZMM_KIND_MADD_U8I8_SAT_TO_I16X16
+        || kind == ZMM_KIND_NARROW_PAIR_IN_LANES_I16X16_TO_U8X32 || kind == ZMM_KIND_NARROW_I16X16_TO_U8X32 || kind == ZMM_KIND_PACK_IN_LANES_I32X8_TO_I16X16
+        || kind == ZMM_KIND_PACK_I32X8_TO_I16X16;
+    match kind == ZMM_KIND_AVG_U8X16 {
+        true -> ZmmOpSpec {
+                category: ZMM_CAT_BINARY_QUARTERS,
+                op_code: kind,
+                avx512f_only: false,
+                needs_min_fixup: false,
+                linear_pack: false,
+                count: 4u8
+            },
+        false ->
+            match kind == ZMM_KIND_WIDEN_U8X16_TO_I16X16 {
+                true -> ZmmOpSpec {
+                        category: ZMM_CAT_WIDEN,
+                        op_code: kind,
+                        avx512f_only: false,
+                        needs_min_fixup: false,
+                        linear_pack: false,
+                        count: 2u8
+                    },
+                false ->
+                    match is_f_bin || is_bw_bin {
+                        true ->
+                            ZmmOpSpec {
+                                category: ZMM_CAT_BINARY,
+                                op_code: kind,
+                                avx512f_only: is_f_bin,
+                                needs_min_fixup: kind == ZMM_KIND_MUL_HRS_I16X16,
+                                linear_pack: kind == ZMM_KIND_PACK_I32X8_TO_I16X16 || kind == ZMM_KIND_NARROW_I16X16_TO_U8X32,
+                                count: 2u8
+                            },
+                        false -> classify_unary_or_quarter(kind, shift_count, none)
+                    }
+            }
+    }
+
+    machine classify_unary_or_quarter(
+        op: u8,
+        shift: u8,
+        fallback: ZmmOpSpec
+    ) -> ZmmOpSpec {
+        let q_f: bool8 = op == ZMM_KIND_ABS_I32X4 || (op == ZMM_KIND_SLL_U32X4 && shift < 32u8);
+        let q_bw: bool8 = op == ZMM_KIND_ABS_I8X16 || op == ZMM_KIND_ABS_I16X8 || (op == ZMM_KIND_SRL_I16X8 && shift < 16u8);
+        let u_f: bool8 = op == ZMM_KIND_ABS_I32X8 || ((op == ZMM_KIND_SLL_I32X8 || op == ZMM_KIND_SRA_I32X8 || op == ZMM_KIND_SRL_I32X8) && shift < 32u8);
+        let u_bw: bool8 = op == ZMM_KIND_ABS_I8X32 || op == ZMM_KIND_ABS_I16X16 || ((op == ZMM_KIND_SLL_I16X16 || op == ZMM_KIND_SRL_I16X16 || op == ZMM_KIND_SRA_I16X16)
+            && shift < 16u8);
+        transition q_f || q_bw {
+            true -> ZmmOpSpec {
+                    category: ZMM_CAT_QUARTERS,
+                    op_code: op,
+                    avx512f_only: q_f,
+                    needs_min_fixup: false,
+                    linear_pack: false,
+                    count: 4u8
+                },
+            false ->
+                match u_f || u_bw {
+                    true -> ZmmOpSpec {
+                            category: ZMM_CAT_UNARY,
+                            op_code: op,
+                            avx512f_only: u_f,
+                            needs_min_fixup: false,
+                            linear_pack: false,
+                            count: 2u8
+                        },
+                    false -> fallback
+                }
+        }
+    }
+}
+
+public machine zmm_average_inputs(
+    rows: @[ZmmRow],
+    end_pos: u64
+) -> ZmmAverageInputs {
+    let miss: ZmmAverageInputs = ZmmAverageInputs { found: false, left_vreg: 0u32, right_vreg: 0u32 };
+    transition end_pos < 6u64 || end_pos >= rows.length {
+        true -> miss,
+        false -> {
+            let base: u64 = end_pos - 6u64;
+            let left_lo: ZmmRow = rows[base];
+            let right_lo: ZmmRow = rows[base + 1u64];
+            let left_hi: ZmmRow = rows[base + 2u64];
+            let right_hi: ZmmRow = rows[base + 3u64];
+            let low: ZmmRow = rows[base + 4u64];
+            let high: ZmmRow = rows[base + 5u64];
+            let join: ZmmRow = rows[end_pos];
+            let hdr_ok: bool8 = join.kind == ZMM_KIND_INSERT_HI_128_OF_256 && low.kind == ZMM_KIND_AVG_U8X16 && high.kind == ZMM_KIND_AVG_U8X16
+                && low.has_def && high.has_def && join.operand_count >= 2u8 && join.use0_vreg == low.def_vreg && join.use1_vreg == high.def_vreg
+                && left_lo.has_def && right_lo.has_def && left_hi.has_def && right_hi.has_def;
+            transition !hdr_ok {
+                true -> miss,
+                false -> {
+                    let defs_distinct: bool8 = !pair_def_dup(rows, base, 0u64);
+                    let src_l: u32 = left_lo.use0_vreg;
+                    let src_r: u32 = right_lo.use0_vreg;
+                    let pair_ok: bool8 = left_lo.kind == ZMM_KIND_EXTRACT_LO_128_OF_256 && left_hi.kind == ZMM_KIND_EXTRACT_HI_128_OF_256 && right_lo.kind == ZMM_KIND_EXTRACT_LO_128_OF_256
+                        && right_hi.kind == ZMM_KIND_EXTRACT_HI_128_OF_256 && left_hi.use0_vreg == src_l && right_hi.use0_vreg == src_r && low.use0_vreg == left_lo.def_vreg
+                        && high.use0_vreg == left_hi.def_vreg && low.use1_vreg == right_lo.def_vreg && high.use1_vreg == right_hi.def_vreg && !def_matches_any(
+                        rows,
+                        base,
+                        src_l
+                    ) && !def_matches_any(rows, base, src_r);
+                    match defs_distinct && pair_ok {
+                        true -> ZmmAverageInputs { found: true, left_vreg: src_l, right_vreg: src_r },
+                        false -> miss
+                    }
+                }
+            }
+        }
+    }
+
+    machine def_matches_any(
+        items: @[ZmmRow],
+        start: u64,
+        vreg: u32
+    ) -> bool8
+        requires items.length >= 6u64 && start <= items.length - 6u64 {
+        items[start].def_vreg == vreg || items[start + 1u64].def_vreg == vreg || items[start + 2u64].def_vreg == vreg || items[start + 3u64].def_vreg == vreg
+            || items[start + 4u64].def_vreg == vreg || items[start + 5u64].def_vreg == vreg
+    }
+
+    machine pair_def_dup(
+        items: @[ZmmRow],
+        start: u64,
+        idx: u64
+    ) -> bool8
+        requires items.length >= 6u64 && start <= items.length - 6u64 && idx <= 6u64
+        terminates by 6u64 - idx {
+        transition idx >= 6u64 {
+            true -> false,
+            false -> {
+                let d_pos: u64 = start +| idx;
+                transition d_pos >= items.length {
+                    true -> false,
+                    false -> {
+                        let d: u32 = items[d_pos].def_vreg;
+                        let dup: bool8 = (idx > 0u64 && items[start].def_vreg == d) || (idx > 1u64 && items[start + 1u64].def_vreg == d) || (idx > 2u64
+                            && items[start + 2u64].def_vreg == d) || (idx > 3u64 && items[start + 3u64].def_vreg == d) || (idx > 4u64 && items[start + 4u64].def_vreg == d);
+                        match dup {
+                            true -> true,
+                            false -> pair_def_dup(items, start, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine zmm_candidate_at(
+    rows: @[ZmmRow],
+    pos: u64
+) -> ZmmOpSpec {
+    let none: ZmmOpSpec = ZmmOpSpec {
+        category: ZMM_CAT_NONE,
+        op_code: 0u8,
+        avx512f_only: false,
+        needs_min_fixup: false,
+        linear_pack: false,
+        count: 0u8
+    };
+    transition pos >= rows.length {
+        true -> none,
+        false -> {
+            let row: ZmmRow = rows[pos];
+            match row.kind == ZMM_KIND_INSERT_HI_128_OF_256 {
+                true ->
+                    match zmm_average_inputs(rows, pos).found {
+                        true ->
+                            ZmmOpSpec {
+                                category: ZMM_CAT_BINARY,
+                                op_code: ZMM_KIND_AVG_U8X16,
+                                avx512f_only: false,
+                                needs_min_fixup: false,
+                                linear_pack: false,
+                                count: 2u8
+                            },
+                        false -> none
+                    },
+                false -> zmm_classify_op(row.kind, row.shift_count)
+            }
+        }
+    }
+}
+
+machine zmm_find_frame_slot(
+    rows: @[ZmmRow],
+    pos: u64
+) -> ZmmRow {
+    let empty: ZmmRow = ZmmRow {
+        inst_id: 0u32,
+        kind: ZMM_KIND_OTHER,
+        shift_count: 0u8,
+        byte_offset: 0u32,
+        is_local_slot: false,
+        slot_id: 0u32,
+        extract_high: false,
+        extract_linear_pack: false,
+        operand_count: 0u8,
+        use0_vreg: 0u32,
+        use1_vreg: 0u32,
+        has_def: false,
+        def_vreg: 0u32,
+        has_obligations: false
+    };
+    transition pos >= rows.length || rows[pos].operand_count == 0u8 {
+        true -> empty,
+        false -> scan(rows, pos, rows[pos].use0_vreg, empty)
+    }
+
+    machine scan(
+        items: @[ZmmRow],
+        remaining: u64,
+        ptr: u32,
+        fallback: ZmmRow
+    ) -> ZmmRow
+        requires remaining <= items.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> fallback,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let row: ZmmRow = items[idx];
+                match row.has_def && row.def_vreg == ptr {
+                    true ->
+                        match row.kind == ZMM_KIND_FRAME_ADDR && row.is_local_slot {
+                            true -> row,
+                            false -> fallback
+                        },
+                    false -> scan(items, idx, ptr, fallback)
+                }
+            }
+        }
+    }
+}
+
+machine zmm_find_def_pos(
+    rows: @[ZmmRow],
+    end_pos: u64,
+    vreg: u32
+) -> u64 {
+    transition end_pos > rows.length {
+        true -> rows.length,
+        false -> scan(rows, end_pos, vreg)
+    }
+
+    machine scan(
+        items: @[ZmmRow],
+        remaining: u64,
+        target: u32
+    ) -> u64
+        requires remaining <= items.length
+        ensures result <= items.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> items.length,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                match items[idx].has_def && items[idx].def_vreg == target {
+                    true -> idx,
+                    false -> scan(items, idx, target)
+                }
+            }
+        }
+    }
+}
+
+public machine zmm_can_advance_load(
+    rows: @[ZmmRow],
+    start_pos: u64,
+    load_pos: u64
+) -> bool8 {
+    transition start_pos >= load_pos || load_pos >= rows.length {
+        true -> false,
+        false -> {
+            let load: ZmmRow = rows[load_pos];
+            let src_frame: ZmmRow = zmm_find_frame_slot(rows, load_pos);
+            let src_def_pos: u64 = match load.operand_count >= 1u8 {
+                true -> zmm_find_def_pos(rows, load_pos, load.use0_vreg),
+                false -> rows.length
+            };
+            transition load.kind != ZMM_KIND_LOAD_256 || !load.has_def || src_frame.kind != ZMM_KIND_FRAME_ADDR || src_def_pos >= start_pos {
+                true -> false,
+                false -> check_between(rows, start_pos, start_pos, load_pos, load.def_vreg, src_frame.slot_id)
+            }
+        }
+    }
+
+    machine check_between(
+        items: @[ZmmRow],
+        start: u64,
+        idx: u64,
+        end_pos: u64,
+        out_vreg: u32,
+        src_slot: u32
+    ) -> bool8
+        requires end_pos < items.length && idx <= end_pos
+        terminates by end_pos - idx {
+        transition idx >= end_pos {
+            true -> true,
+            false -> {
+                let row: ZmmRow = items[idx];
+                let uses_out: bool8 = (row.operand_count >= 1u8 && row.use0_vreg == out_vreg) || (row.operand_count >= 2u8 && row.use1_vreg == out_vreg)
+                    || (row.has_def && row.def_vreg == out_vreg);
+                let step_ok: bool8 = match uses_out {
+                    true -> false,
+                    false ->
+                        match idx == start || row.kind == ZMM_KIND_FRAME_ADDR {
+                            true -> true,
+                            false ->
+                                match row.kind == ZMM_KIND_STORE_256 {
+                                    true -> {
+                                        let dst_frame: ZmmRow = zmm_find_frame_slot(items, idx);
+                                        dst_frame.kind == ZMM_KIND_FRAME_ADDR && dst_frame.slot_id != src_slot
+                                    },
+                                    false -> false
+                                }
+                        }
+                };
+                match step_ok {
+                    true -> check_between(items, start, idx + 1u64, end_pos, out_vreg, src_slot),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+public machine zmm_find_group(
+    rows: @[ZmmRow],
+    start_pos: u64,
+    has_bw: bool8
+) -> ZmmGroupResult {
+    let miss: ZmmGroupResult = ZmmGroupResult {
+        found: false,
+        op: ZmmOpSpec {
+            category: ZMM_CAT_NONE,
+            op_code: 0u8,
+            avx512f_only: false,
+            needs_min_fixup: false,
+            linear_pack: false,
+            count: 0u8
+        },
+        pos0: 0u64,
+        pos1: 0u64,
+        pos2: 0u64,
+        pos3: 0u64,
+        has_late_load: false,
+        late_load_pos: 0u64
+    };
+    let op: ZmmOpSpec = zmm_candidate_at(rows, start_pos);
+    transition start_pos >= rows.length || op.category == ZMM_CAT_NONE || (!has_bw && !op.avx512f_only) {
+        true -> miss,
+        false -> {
+            let cap: u64 = match rows.length - start_pos > 65u64 {
+                true -> start_pos + 65u64,
+                false -> rows.length
+            };
+            let found_grp: ZmmGroupResult = collect_matches(rows, start_pos + 1u64, cap, rows[start_pos].kind, op, start_pos, 1u8, 0u64, 0u64, 0u64, miss);
+            transition !found_grp.found {
+                true -> miss,
+                false -> check_group_independence(rows, start_pos, found_grp, miss)
+            }
+        }
+    }
+
+    machine collect_matches(
+        items: @[ZmmRow],
+        idx: u64,
+        limit: u64,
+        target_kind: u8,
+        spec: ZmmOpSpec,
+        p0: u64,
+        found_cnt: u8,
+        p1: u64,
+        p2: u64,
+        p3: u64,
+        fallback: ZmmGroupResult
+    ) -> ZmmGroupResult
+        requires limit <= items.length && idx <= limit && found_cnt < 4u8
+        terminates by limit - idx {
+        transition idx >= limit {
+            true -> fallback,
+            false -> {
+                let row: ZmmRow = items[idx];
+                match row.kind == ZMM_KIND_CALL_LIKE || row.kind == ZMM_KIND_VZEROUPPER {
+                    true -> fallback,
+                    false -> {
+                        let is_hit: bool8 = row.kind == target_kind && zmm_candidate_at(items, idx).category != ZMM_CAT_NONE;
+                        match is_hit {
+                            false -> collect_matches(items, idx + 1u64, limit, target_kind, spec, p0, found_cnt, p1, p2, p3, fallback),
+                            true -> on_hit(items, idx, limit, target_kind, spec, p0, found_cnt, p1, p2, p3, fallback)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine on_hit(
+        items: @[ZmmRow],
+        idx: u64,
+        limit: u64,
+        target_kind: u8,
+        spec: ZmmOpSpec,
+        p0: u64,
+        found_cnt: u8,
+        p1: u64,
+        p2: u64,
+        p3: u64,
+        fallback: ZmmGroupResult
+    ) -> ZmmGroupResult
+        requires limit <= items.length && idx < limit && found_cnt < 4u8
+        terminates by limit - idx {
+        let n1: u64 = match found_cnt == 1u8 {
+            true -> idx,
+            false -> p1
+        };
+        let n2: u64 = match found_cnt == 2u8 {
+            true -> idx,
+            false -> p2
+        };
+        let n3: u64 = match found_cnt == 3u8 {
+            true -> idx,
+            false -> p3
+        };
+        let next_cnt: u8 = found_cnt + 1u8;
+        transition next_cnt == spec.count {
+            true -> ZmmGroupResult {
+                    found: true,
+                    op: spec,
+                    pos0: p0,
+                    pos1: n1,
+                    pos2: n2,
+                    pos3: n3,
+                    has_late_load: false,
+                    late_load_pos: 0u64
+                },
+            false -> {
+                transition next_cnt >= 4u8 {
+                    true -> fallback,
+                    false -> collect_matches(items, idx + 1u64, limit, target_kind, spec, p0, next_cnt, n1, n2, n3, fallback)
+                }
+            }
+        }
+    }
+
+    machine check_one_input(
+        items: @[ZmmRow],
+        start: u64,
+        pos: u64,
+        is_avg: bool8,
+        vreg: u32,
+        has_late: bool8,
+        late_pos: u64
+    ) -> ZmmGroupResult {
+        let def_pos: u64 = zmm_find_def_pos(items, pos, vreg);
+        transition def_pos < start || def_pos >= items.length {
+            true ->
+                ZmmGroupResult {
+                    found: true,
+                    op: ZmmOpSpec {
+                        category: ZMM_CAT_NONE,
+                        op_code: 0u8,
+                        avx512f_only: false,
+                        needs_min_fixup: false,
+                        linear_pack: false,
+                        count: 0u8
+                    },
+                    pos0: 0u64,
+                    pos1: 0u64,
+                    pos2: 0u64,
+                    pos3: 0u64,
+                    has_late_load: has_late,
+                    late_load_pos: late_pos
+                },
+            false ->
+                match is_avg || has_late || !zmm_can_advance_load(items, start, def_pos) {
+                    true ->
+                        ZmmGroupResult {
+                            found: false,
+                            op: ZmmOpSpec {
+                                category: ZMM_CAT_NONE,
+                                op_code: 0u8,
+                                avx512f_only: false,
+                                needs_min_fixup: false,
+                                linear_pack: false,
+                                count: 0u8
+                            },
+                            pos0: 0u64,
+                            pos1: 0u64,
+                            pos2: 0u64,
+                            pos3: 0u64,
+                            has_late_load: false,
+                            late_load_pos: 0u64
+                        },
+                    false ->
+                        ZmmGroupResult {
+                            found: true,
+                            op: ZmmOpSpec {
+                                category: ZMM_CAT_NONE,
+                                op_code: 0u8,
+                                avx512f_only: false,
+                                needs_min_fixup: false,
+                                linear_pack: false,
+                                count: 0u8
+                            },
+                            pos0: 0u64,
+                            pos1: 0u64,
+                            pos2: 0u64,
+                            pos3: 0u64,
+                            has_late_load: true,
+                            late_load_pos: def_pos
+                        }
+                }
+        }
+    }
+
+    machine check_member(
+        items: @[ZmmRow],
+        start: u64,
+        pos: u64,
+        has_late: bool8,
+        late_pos: u64
+    ) -> ZmmGroupResult {
+        transition pos >= items.length {
+            true ->
+                ZmmGroupResult {
+                    found: false,
+                    op: ZmmOpSpec {
+                        category: ZMM_CAT_NONE,
+                        op_code: 0u8,
+                        avx512f_only: false,
+                        needs_min_fixup: false,
+                        linear_pack: false,
+                        count: 0u8
+                    },
+                    pos0: 0u64,
+                    pos1: 0u64,
+                    pos2: 0u64,
+                    pos3: 0u64,
+                    has_late_load: false,
+                    late_load_pos: 0u64
+                },
+            false -> {
+                let avg: ZmmAverageInputs = zmm_average_inputs(items, pos);
+                let row: ZmmRow = items[pos];
+                let u0: u32 = match avg.found {
+                    true -> avg.left_vreg,
+                    false -> row.use0_vreg
+                };
+                let has_u1: bool8 = avg.found || row.operand_count >= 2u8;
+                let u1: u32 = match avg.found {
+                    true -> avg.right_vreg,
+                    false -> row.use1_vreg
+                };
+                let r0: ZmmGroupResult = match avg.found || row.operand_count >= 1u8 {
+                    true -> check_one_input(items, start, pos, avg.found, u0, has_late, late_pos),
+                    false ->
+                        ZmmGroupResult {
+                            found: true,
+                            op: ZmmOpSpec {
+                                category: ZMM_CAT_NONE,
+                                op_code: 0u8,
+                                avx512f_only: false,
+                                needs_min_fixup: false,
+                                linear_pack: false,
+                                count: 0u8
+                            },
+                            pos0: 0u64,
+                            pos1: 0u64,
+                            pos2: 0u64,
+                            pos3: 0u64,
+                            has_late_load: has_late,
+                            late_load_pos: late_pos
+                        }
+                };
+                match !r0.found || !has_u1 {
+                    true -> r0,
+                    false -> check_one_input(items, start, pos, avg.found, u1, r0.has_late_load, r0.late_load_pos)
+                }
+            }
+        }
+    }
+
+    machine check_group_independence(
+        items: @[ZmmRow],
+        start: u64,
+        grp: ZmmGroupResult,
+        fallback: ZmmGroupResult
+    ) -> ZmmGroupResult {
+        let r1: ZmmGroupResult = check_member(items, start, grp.pos1, false, 0u64);
+        match !r1.found {
+            true -> fallback,
+            false ->
+                match grp.op.count == 2u8 {
+                    true ->
+                        ZmmGroupResult {
+                            found: true,
+                            op: grp.op,
+                            pos0: grp.pos0,
+                            pos1: grp.pos1,
+                            pos2: grp.pos2,
+                            pos3: grp.pos3,
+                            has_late_load: r1.has_late_load,
+                            late_load_pos: r1.late_load_pos
+                        },
+                    false -> {
+                        let r2: ZmmGroupResult = check_member(items, start, grp.pos2, r1.has_late_load, r1.late_load_pos);
+                        match !r2.found {
+                            true -> fallback,
+                            false -> {
+                                let r3: ZmmGroupResult = check_member(items, start, grp.pos3, r2.has_late_load, r2.late_load_pos);
+                                match !r3.found {
+                                    true -> fallback,
+                                    false ->
+                                        ZmmGroupResult {
+                                            found: true,
+                                            op: grp.op,
+                                            pos0: grp.pos0,
+                                            pos1: grp.pos1,
+                                            pos2: grp.pos2,
+                                            pos3: grp.pos3,
+                                            has_late_load: r3.has_late_load,
+                                            late_load_pos: r3.late_load_pos
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine zmm_compatible_accesses(
+    accesses: @[ZmmAccessRecord],
+    lo_id: u32,
+    hi_id: u32
+) -> bool8 {
+    let dummy: ZmmAccessRecord = ZmmAccessRecord {
+        inst_id: 0u32,
+        is_obligation_role: false,
+        role_id: 0u32,
+        place_id: 0u32,
+        byte_offset: 0u32,
+        byte_count: 0u32
+    };
+    scan(accesses, lo_id, hi_id, 0u64, 0u8, 0u8, dummy, dummy)
+
+    machine scan(
+        items: @[ZmmAccessRecord],
+        lo: u32,
+        hi: u32,
+        idx: u64,
+        lo_cnt: u8,
+        hi_cnt: u8,
+        lo_rec: ZmmAccessRecord,
+        hi_rec: ZmmAccessRecord
+    ) -> bool8
+        requires idx <= items.length
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true ->
+                match lo_cnt == 0u8 && hi_cnt == 0u8 {
+                    true -> true,
+                    false ->
+                        match lo_cnt == 1u8 && hi_cnt == 1u8 {
+                            true ->
+                                !lo_rec.is_obligation_role && lo_rec.role_id == hi_rec.role_id && lo_rec.place_id == hi_rec.place_id && lo_rec.byte_count == 32u32
+                                    && hi_rec.byte_count == 32u32 && (lo_rec.byte_offset as u64) + 32u64 == (hi_rec.byte_offset as u64),
+                            false -> false
+                        }
+                },
+            false -> {
+                let row: ZmmAccessRecord = items[idx];
+                let n_lo_cnt: u8 = match row.inst_id == lo {
+                    true -> lo_cnt +| 1u8,
+                    false -> lo_cnt
+                };
+                let n_hi_cnt: u8 = match row.inst_id == hi {
+                    true -> hi_cnt +| 1u8,
+                    false -> hi_cnt
+                };
+                let n_lo_rec: ZmmAccessRecord = match row.inst_id == lo && lo_cnt == 0u8 {
+                    true -> row,
+                    false -> lo_rec
+                };
+                let n_hi_rec: ZmmAccessRecord = match row.inst_id == hi && hi_cnt == 0u8 {
+                    true -> row,
+                    false -> hi_rec
+                };
+                match n_lo_cnt > 1u8 || n_hi_cnt > 1u8 {
+                    true -> false,
+                    false -> scan(items, lo, hi, idx + 1u64, n_lo_cnt, n_hi_cnt, n_lo_rec, n_hi_rec)
+                }
+            }
+        }
+    }
+}
+
+machine zmm_parent_extract(
+    rows: @[ZmmRow],
+    before_pos: u64,
+    vreg: u32,
+    expect_high: bool8
+) -> ZmmAverageInputs {
+    let miss: ZmmAverageInputs = ZmmAverageInputs { found: false, left_vreg: 0u32, right_vreg: 0u32 };
+    let def_pos: u64 = zmm_find_def_pos(rows, before_pos, vreg);
+    transition before_pos > rows.length || def_pos >= before_pos || def_pos >= rows.length {
+        true -> miss,
+        false -> {
+            let def_row: ZmmRow = rows[def_pos];
+            match def_row.kind == ZMM_KIND_EXTRACT_256_OF_512 && !def_row.extract_linear_pack && def_row.extract_high == expect_high && def_row.operand_count >= 1u8 {
+                false -> miss,
+                true -> {
+                    let zmm: u32 = def_row.use0_vreg;
+                    match zmm_redefined_between(rows, def_pos + 1u64, before_pos, zmm) {
+                        true -> miss,
+                        false -> ZmmAverageInputs { found: true, left_vreg: zmm, right_vreg: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+
+    machine zmm_redefined_between(
+        items: @[ZmmRow],
+        idx: u64,
+        end_pos: u64,
+        target: u32
+    ) -> bool8
+        requires end_pos <= items.length && idx <= end_pos
+        terminates by end_pos - idx {
+        transition idx >= end_pos {
+            true -> false,
+            false ->
+                match items[idx].has_def && items[idx].def_vreg == target {
+                    true -> true,
+                    false -> zmm_redefined_between(items, idx + 1u64, end_pos, target)
+                }
+        }
+    }
+}
+
+public machine zmm_try_coalesce_adjacent_256_stores(
+    rows: @[ZmmRow],
+    accesses: @[ZmmAccessRecord],
+    pos: u64,
+    has_store_512_frame_key: bool8
+) -> ZmmCoalesceResult {
+    let miss: ZmmCoalesceResult = ZmmCoalesceResult {
+        matched: false,
+        reuse_parent_zmm: false,
+        parent_zmm_vreg: 0u32,
+        use_frame_store: false,
+        frame_slot_id: 0u32,
+        total_byte_offset: 0u32,
+        kept_inst_id: 0u32,
+        lo_val_vreg: 0u32,
+        hi_val_vreg: 0u32
+    };
+    transition pos >= rows.length {
+        true -> miss,
+        false -> {
+            let next_pos: u64 = pos +| 1u64;
+            transition pos >= 18446744073709551615u64 || next_pos >= rows.length {
+                true -> miss,
+                false -> {
+                    let lo: ZmmRow = rows[pos];
+                    let hi: ZmmRow = rows[next_pos];
+                    let pair_ok: bool8 = lo.kind == ZMM_KIND_STORE_256 && hi.kind == ZMM_KIND_STORE_256 && (lo.byte_offset as u64) + 32u64 == (hi.byte_offset as u64)
+                        && lo.operand_count == 2u8 && hi.operand_count == 2u8 && lo.use0_vreg == hi.use0_vreg && !lo.has_obligations && !hi.has_obligations
+                        && zmm_compatible_accesses(accesses, lo.inst_id, hi.inst_id);
+                    match !pair_ok {
+                        true -> miss,
+                        false -> {
+                            let lo_parent: ZmmAverageInputs = zmm_parent_extract(rows, pos, lo.use1_vreg, false);
+                            let hi_parent: ZmmAverageInputs = zmm_parent_extract(rows, pos, hi.use1_vreg, true);
+                            let reuse: bool8 = lo_parent.found && hi_parent.found && lo_parent.left_vreg == hi_parent.left_vreg;
+                            let frame: ZmmRow = match has_store_512_frame_key {
+                                true -> zmm_find_frame_slot(rows, pos),
+                                false ->
+                                    ZmmRow {
+                                        inst_id: 0u32,
+                                        kind: ZMM_KIND_OTHER,
+                                        shift_count: 0u8,
+                                        byte_offset: 0u32,
+                                        is_local_slot: false,
+                                        slot_id: 0u32,
+                                        extract_high: false,
+                                        extract_linear_pack: false,
+                                        operand_count: 0u8,
+                                        use0_vreg: 0u32,
+                                        use1_vreg: 0u32,
+                                        has_def: false,
+                                        def_vreg: 0u32,
+                                        has_obligations: false
+                                    }
+                            };
+                            let total_off: u64 = (frame.byte_offset as u64) + (lo.byte_offset as u64);
+                            let use_frame: bool8 = frame.kind == ZMM_KIND_FRAME_ADDR && total_off <= 4294967295u64;
+                            ZmmCoalesceResult {
+                                matched: true,
+                                reuse_parent_zmm: reuse,
+                                parent_zmm_vreg: match reuse {
+                                    true -> lo_parent.left_vreg,
+                                    false -> 0u32
+                                },
+                                use_frame_store: use_frame,
+                                frame_slot_id: match use_frame {
+                                    true -> frame.slot_id,
+                                    false -> 0u32
+                                },
+                                total_byte_offset: match use_frame {
+                                    true -> total_off as u32,
+                                    false -> lo.byte_offset
+                                },
+                                kept_inst_id: lo.inst_id,
+                                lo_val_vreg: lo.use1_vreg,
+                                hi_val_vreg: hi.use1_vreg
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

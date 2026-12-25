@@ -1,0 +1,1132 @@
+// Register forms for memory-staged AArch64 structure transposes and copy-out
+// coalescing (`selected_rewrites/vector_promotion/vectors/structure_transpose.rs`).
+// Splits staged `PackedDeinterleave{3,4}U8x16` and `PackedInterleave{3,4}U8x{8,16}`
+// at non-escaping local slots, forwards 8-byte local cells (vector / GPR pair / GPR),
+// and retargets interleave outputs directly into contiguous 16-byte copy-out destinations.
+
+public const ST_DIR_NONE: u8 = 0u8;
+public const ST_DIR_DEINTERLEAVE: u8 = 1u8;
+public const ST_DIR_INTERLEAVE: u8 = 2u8;
+
+public const ST_KIND_OTHER: u8 = 0u8;
+public const ST_KIND_DEINTERLEAVE3_U8X16: u8 = 1u8;
+public const ST_KIND_DEINTERLEAVE4_U8X16: u8 = 2u8;
+public const ST_KIND_INTERLEAVE3_U8X16: u8 = 3u8;
+public const ST_KIND_INTERLEAVE4_U8X16: u8 = 4u8;
+public const ST_KIND_INTERLEAVE4_U8X8: u8 = 5u8;
+public const ST_KIND_DEINTERLEAVE3_MEM_TO_REGS: u8 = 6u8;
+public const ST_KIND_DEINTERLEAVE4_MEM_TO_REGS: u8 = 7u8;
+public const ST_KIND_INTERLEAVE3_REGS_TO_MEM: u8 = 8u8;
+public const ST_KIND_INTERLEAVE4_REGS_TO_MEM: u8 = 9u8;
+public const ST_KIND_INTERLEAVE4_U8X8_REGS_TO_MEM: u8 = 10u8;
+public const ST_KIND_FRAME_ADDR: u8 = 11u8;
+public const ST_KIND_COPY_I64: u8 = 12u8;
+public const ST_KIND_ADDRESS_OFFSET: u8 = 13u8;
+public const ST_KIND_PACKED_STORE_128: u8 = 14u8;
+public const ST_KIND_PACKED_LOAD_128: u8 = 15u8;
+public const ST_KIND_STORE_8: u8 = 16u8;
+public const ST_KIND_PACKED_TO_GPR64: u8 = 17u8;
+public const ST_KIND_PACKED_HIGH_TO_GPR64: u8 = 18u8;
+public const ST_KIND_CALL_LIKE: u8 = 19u8;
+public const ST_KIND_DIRECT_FRAME_WRITE: u8 = 20u8;
+public const ST_KIND_DIRECT_FRAME_READ: u8 = 21u8;
+public const ST_KIND_PTR_WRITE: u8 = 22u8;
+public const ST_KIND_PTR_READ: u8 = 23u8;
+public const ST_KIND_MAY_WRITE_MEM: u8 = 24u8;
+public const ST_KIND_PURE_NO_MEM: u8 = 25u8;
+
+public const ST_CELL_NONE: u8 = 0u8;
+public const ST_CELL_VEC_LOW: u8 = 1u8;
+public const ST_CELL_VEC_HIGH: u8 = 2u8;
+public const ST_CELL_GPR: u8 = 3u8;
+
+public const ST_PLANE_RELOAD: u8 = 0u8;
+public const ST_PLANE_VECTOR: u8 = 1u8;
+public const ST_PLANE_GPR_PAIR: u8 = 2u8;
+public const ST_PLANE_GPR: u8 = 3u8;
+
+public data TransposeKeys [copy] {
+    deinterleave3_u8x16: u32;
+    deinterleave4_u8x16: u32;
+    interleave3_u8x16: u32;
+    interleave4_u8x16: u32;
+    interleave4_u8x8: u32;
+}
+
+public data TransposeForm [copy] {
+    valid: bool8;
+    register_kind: u8;
+    register_key: u32;
+    plane_count: u8;
+    plane_bytes: u32;
+    direction: u8;
+    footprint_bytes: u32;
+}
+
+public data StLocalPointer [copy] {
+    valid: bool8;
+    vreg: u32;
+    slot_id: u32;
+    byte_offset: u32;
+}
+
+public data StCellEntry [copy] {
+    active: bool8;
+    slot_id: u32;
+    byte_offset: u32;
+    cell_kind: u8;
+    reg_id: u32;
+}
+
+public data StPlaneSource [copy] {
+    source_kind: u8;
+    primary_vreg: u32;
+    high_vreg: u32;
+}
+
+public data StRow [copy] {
+    inst_id: u32;
+    kind: u8;
+    is_local_slot: bool8;
+    slot_id: u32;
+    byte_offset: u32;
+    byte_count: u32;
+    operand_count: u8;
+    op0_vreg: u32;
+    op1_vreg: u32;
+    op0_is_use: bool8;
+    op1_is_use: bool8;
+    op0_multi_def: bool8;
+    op1_multi_def: bool8;
+    op1_use_count: u32;
+    plain: bool8;
+    unconstrained: bool8;
+}
+
+public data StAccess [copy] {
+    inst_id: u32;
+    is_write: bool8;
+    byte_count: u32;
+}
+
+public data StCopyOutResult [copy] {
+    matched: bool8;
+    chunk_count: u8;
+    destination_vreg: u32;
+    last_store_pos: u64;
+    load_indices: [u64; 4];
+    store_indices: [u64; 4];
+}
+
+public machine st_transpose_form(
+    kind: u8,
+    keys: TransposeKeys
+) -> TransposeForm {
+    let miss: TransposeForm = TransposeForm {
+        valid: false,
+        register_kind: ST_KIND_OTHER,
+        register_key: 0u32,
+        plane_count: 0u8,
+        plane_bytes: 0u32,
+        direction: ST_DIR_NONE,
+        footprint_bytes: 0u32
+    };
+    match kind == ST_KIND_DEINTERLEAVE3_U8X16 && keys.deinterleave3_u8x16 != 0u32 {
+        true ->
+            TransposeForm {
+                valid: true,
+                register_kind: ST_KIND_DEINTERLEAVE3_MEM_TO_REGS,
+                register_key: keys.deinterleave3_u8x16,
+                plane_count: 3u8,
+                plane_bytes: 16u32,
+                direction: ST_DIR_DEINTERLEAVE,
+                footprint_bytes: 48u32
+            },
+        false ->
+            match kind == ST_KIND_DEINTERLEAVE4_U8X16 && keys.deinterleave4_u8x16 != 0u32 {
+                true ->
+                    TransposeForm {
+                        valid: true,
+                        register_kind: ST_KIND_DEINTERLEAVE4_MEM_TO_REGS,
+                        register_key: keys.deinterleave4_u8x16,
+                        plane_count: 4u8,
+                        plane_bytes: 16u32,
+                        direction: ST_DIR_DEINTERLEAVE,
+                        footprint_bytes: 64u32
+                    },
+                false ->
+                    match kind == ST_KIND_INTERLEAVE3_U8X16 && keys.interleave3_u8x16 != 0u32 {
+                        true ->
+                            TransposeForm {
+                                valid: true,
+                                register_kind: ST_KIND_INTERLEAVE3_REGS_TO_MEM,
+                                register_key: keys.interleave3_u8x16,
+                                plane_count: 3u8,
+                                plane_bytes: 16u32,
+                                direction: ST_DIR_INTERLEAVE,
+                                footprint_bytes: 48u32
+                            },
+                        false ->
+                            match kind == ST_KIND_INTERLEAVE4_U8X16 && keys.interleave4_u8x16 != 0u32 {
+                                true ->
+                                    TransposeForm {
+                                        valid: true,
+                                        register_kind: ST_KIND_INTERLEAVE4_REGS_TO_MEM,
+                                        register_key: keys.interleave4_u8x16,
+                                        plane_count: 4u8,
+                                        plane_bytes: 16u32,
+                                        direction: ST_DIR_INTERLEAVE,
+                                        footprint_bytes: 64u32
+                                    },
+                                false ->
+                                    match kind == ST_KIND_INTERLEAVE4_U8X8 && keys.interleave4_u8x8 != 0u32 {
+                                        true ->
+                                            TransposeForm {
+                                                valid: true,
+                                                register_kind: ST_KIND_INTERLEAVE4_U8X8_REGS_TO_MEM,
+                                                register_key: keys.interleave4_u8x8,
+                                                plane_count: 4u8,
+                                                plane_bytes: 8u32,
+                                                direction: ST_DIR_INTERLEAVE,
+                                                footprint_bytes: 32u32
+                                            },
+                                        false -> miss
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine st_register_interleave_footprint(
+    kind: u8
+) -> u32 {
+    match kind == ST_KIND_INTERLEAVE3_REGS_TO_MEM {
+        true -> 48u32,
+        false ->
+            match kind == ST_KIND_INTERLEAVE4_REGS_TO_MEM {
+                true -> 64u32,
+                false ->
+                    match kind == ST_KIND_INTERLEAVE4_U8X8_REGS_TO_MEM {
+                        true -> 32u32,
+                        false -> 0u32
+                    }
+            }
+    }
+}
+
+public machine st_staged_transpose_is_plain(
+    row: StRow
+) -> bool8 {
+    row.operand_count == 2u8 && row.op0_is_use && row.op1_is_use && row.plain
+}
+
+public machine st_staged_side_records_split_cleanly(
+    accesses: @[StAccess],
+    inst_id: u32,
+    staged_side_is_write: bool8,
+    footprint_bytes: u32
+) -> bool8 {
+    scan(accesses, inst_id, staged_side_is_write, footprint_bytes, 0u64)
+
+    machine scan(
+        items: @[StAccess],
+        target_id: u32,
+        want_write: bool8,
+        footprint: u32,
+        idx: u64
+    ) -> bool8
+        requires idx <= items.length
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> true,
+            false -> {
+                let row: StAccess = items[idx];
+                match row.inst_id == target_id && row.is_write == want_write && row.byte_count != footprint {
+                    true -> false,
+                    false -> scan(items, target_id, want_write, footprint, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine st_slot_is_non_escaping(
+    non_escaping: @[u32],
+    slot_id: u32,
+    idx: u64
+) -> bool8
+    requires idx <= non_escaping.length
+    terminates by non_escaping.length - idx {
+    transition idx >= non_escaping.length {
+        true -> false,
+        false ->
+            match non_escaping[idx] == slot_id {
+                true -> true,
+                false -> st_slot_is_non_escaping(non_escaping, slot_id, idx + 1u64)
+            }
+    }
+}
+
+public machine st_lookup_local_ptr(
+    ptrs: @[StLocalPointer],
+    ptr_count: u64,
+    vreg: u32
+) -> StLocalPointer {
+    let miss: StLocalPointer = StLocalPointer { valid: false, vreg: 0u32, slot_id: 0u32, byte_offset: 0u32 };
+    let limit: u64 = match ptr_count <= ptrs.length {
+        true -> ptr_count,
+        false -> ptrs.length
+    };
+    scan(ptrs, limit, vreg, 0u64, miss)
+
+    machine scan(
+        items: @[StLocalPointer],
+        limit: u64,
+        target: u32,
+        idx: u64,
+        fallback: StLocalPointer
+    ) -> StLocalPointer
+        requires limit <= items.length && idx <= limit
+        terminates by limit - idx {
+        transition idx >= limit {
+            true -> fallback,
+            false ->
+                match items[idx].valid && items[idx].vreg == target {
+                    true -> items[idx],
+                    false -> scan(items, limit, target, idx + 1u64, fallback)
+                }
+        }
+    }
+}
+
+public machine st_collect_local_slot_pointers(
+    rows: @[StRow],
+    non_escaping: @[u32],
+    out_ptrs: @mutable [StLocalPointer]
+) -> u64
+    ensures result <= out_ptrs.length {
+    fixpoint(rows, non_escaping, out_ptrs, 0u64)
+
+    machine pass(
+        items: @[StRow],
+        ne: @[u32],
+        ptrs: @mutable [StLocalPointer],
+        count: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= items.length && count <= ptrs.length
+        ensures result <= ptrs.length && result >= count
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> count,
+            false -> {
+                let row: StRow = items[idx];
+                let maybe: StLocalPointer = resolve_local_pointer(row, ne, @ptrs[..], count);
+                let already: bool8 = maybe.valid && st_lookup_local_ptr(@ptrs[..], count, maybe.vreg).valid;
+                transition maybe.valid && !already && count < ptrs.length {
+                    true -> {
+                        ptrs[count] = maybe;
+                        pass(items, ne, ptrs, count + 1u64, idx + 1u64)
+                    },
+                    false -> pass(items, ne, ptrs, count, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine resolve_local_pointer(
+        row: StRow,
+        ne: @[u32],
+        ptrs: @[StLocalPointer],
+        count: u64
+    ) -> StLocalPointer
+        requires count <= ptrs.length {
+        let none: StLocalPointer = StLocalPointer { valid: false, vreg: 0u32, slot_id: 0u32, byte_offset: 0u32 };
+        transition row.kind == ST_KIND_FRAME_ADDR && row.operand_count == 1u8 && row.is_local_slot && !row.op0_multi_def && st_slot_is_non_escaping(
+                ne,
+                row.slot_id,
+                0u64
+            ) {
+            true -> StLocalPointer {
+                    valid: true,
+                    vreg: row.op0_vreg,
+                    slot_id: row.slot_id,
+                    byte_offset: row.byte_offset
+                },
+            false -> resolve_derived_pointer(row, ptrs, count, none)
+        }
+    }
+
+    machine resolve_derived_pointer(
+        row: StRow,
+        ptrs: @[StLocalPointer],
+        count: u64,
+        none: StLocalPointer
+    ) -> StLocalPointer
+        requires count <= ptrs.length {
+        transition row.kind == ST_KIND_COPY_I64 && row.operand_count == 2u8 && !row.op1_multi_def {
+            true -> {
+                let orig: StLocalPointer = st_lookup_local_ptr(ptrs, count, row.op0_vreg);
+                StLocalPointer {
+                    valid: orig.valid,
+                    vreg: row.op1_vreg,
+                    slot_id: orig.slot_id,
+                    byte_offset: orig.byte_offset
+                }
+            },
+            false -> resolve_offset_pointer(row, ptrs, count, none)
+        }
+    }
+
+    machine resolve_offset_pointer(
+        row: StRow,
+        ptrs: @[StLocalPointer],
+        count: u64,
+        none: StLocalPointer
+    ) -> StLocalPointer
+        requires count <= ptrs.length {
+        transition row.kind == ST_KIND_ADDRESS_OFFSET && row.operand_count == 2u8 && !row.op1_multi_def {
+            true -> {
+                let orig: StLocalPointer = st_lookup_local_ptr(ptrs, count, row.op0_vreg);
+                let sum: u64 = (orig.byte_offset as u64) + (row.byte_offset as u64);
+                match orig.valid && sum <= 4294967295u64 {
+                    true -> StLocalPointer {
+                            valid: true,
+                            vreg: row.op1_vreg,
+                            slot_id: orig.slot_id,
+                            byte_offset: sum as u32
+                        },
+                    false -> none
+                }
+            },
+            false -> none
+        }
+    }
+
+    machine fixpoint(
+        items: @[StRow],
+        ne: @[u32],
+        ptrs: @mutable [StLocalPointer],
+        count: u64
+    ) -> u64
+        requires count <= ptrs.length
+        ensures result <= ptrs.length
+        terminates by ptrs.length - count {
+        let next_count: u64 = pass(items, ne, ptrs, count, 0u64);
+        transition next_count == count || next_count >= ptrs.length {
+            true -> next_count,
+            false -> fixpoint(items, ne, ptrs, next_count)
+        }
+    }
+}
+
+public machine st_cells_clear(
+    cells: @mutable [StCellEntry]
+) {
+    loop (cells, 0u64);
+
+    machine loop(
+        items: @mutable [StCellEntry],
+        idx: u64
+    )
+        requires idx <= items.length
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> {},
+            false -> {
+                items[idx].active = false;
+                loop (items, idx + 1u64);
+            }
+        }
+    }
+}
+
+public machine st_cells_forget_slot(
+    cells: @mutable [StCellEntry],
+    slot_id: u32
+) {
+    loop (cells, slot_id, 0u64);
+
+    machine loop(
+        items: @mutable [StCellEntry],
+        slot: u32,
+        idx: u64
+    )
+        requires idx <= items.length
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> {},
+            false -> {
+                match items[idx].active && items[idx].slot_id == slot {
+                    true -> {
+                        items[idx].active = false;
+                    },
+                    false -> {}
+                };
+                loop (items, slot, idx + 1u64);
+            }
+        }
+    }
+}
+
+public machine st_cells_forget_range(
+    cells: @mutable [StCellEntry],
+    slot_id: u32,
+    byte_offset: u32,
+    byte_count: u32
+) {
+    let start: u64 = byte_offset as u64;
+    let end_off: u64 = start + (byte_count as u64);
+    loop (cells, slot_id, start, end_off, 0u64);
+
+    machine loop(
+        items: @mutable [StCellEntry],
+        slot: u32,
+        start_b: u64,
+        end_b: u64,
+        idx: u64
+    )
+        requires idx <= items.length
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> {},
+            false -> {
+                let row: StCellEntry = items[idx];
+                let cstart: u64 = row.byte_offset as u64;
+                let overlaps: bool8 = row.active && row.slot_id == slot && cstart + 8u64 > start_b && cstart < end_b;
+                match overlaps {
+                    true -> {
+                        items[idx].active = false;
+                    },
+                    false -> {}
+                };
+                loop (items, slot, start_b, end_b, idx + 1u64);
+            }
+        }
+    }
+}
+
+public machine st_cells_record(
+    cells: @mutable [StCellEntry],
+    slot_id: u32,
+    byte_offset: u32,
+    cell_kind: u8,
+    reg_id: u32
+) {
+    st_cells_forget_range(cells, slot_id, byte_offset, 8u32);
+    insert(cells, slot_id, byte_offset, cell_kind, reg_id, 0u64);
+
+    machine insert(
+        items: @mutable [StCellEntry],
+        slot: u32,
+        offset: u32,
+        ckind: u8,
+        reg: u32,
+        idx: u64
+    )
+        requires idx <= items.length
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> {},
+            false ->
+                match !items[idx].active {
+                    true -> {
+                        items[idx] = StCellEntry {
+                            active: true,
+                            slot_id: slot,
+                            byte_offset: offset,
+                            cell_kind: ckind,
+                            reg_id: reg
+                        };
+                    },
+                    false -> insert(items, slot, offset, ckind, reg, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine st_cells_find(
+    cells: @[StCellEntry],
+    slot_id: u32,
+    byte_offset: u32
+) -> StCellEntry {
+    scan(cells, slot_id, byte_offset, 0u64)
+
+    machine scan(
+        items: @[StCellEntry],
+        slot: u32,
+        offset: u32,
+        idx: u64
+    ) -> StCellEntry
+        requires idx <= items.length
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> StCellEntry {
+                    active: false,
+                    slot_id: 0u32,
+                    byte_offset: 0u32,
+                    cell_kind: ST_CELL_NONE,
+                    reg_id: 0u32
+                },
+            false -> {
+                let row: StCellEntry = items[idx];
+                match row.active && row.slot_id == slot && row.byte_offset == offset {
+                    true -> row,
+                    false -> scan(items, slot, offset, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine st_plane_source_8(
+    low: StCellEntry,
+    reload: StPlaneSource
+) -> StPlaneSource {
+    transition low.cell_kind == ST_CELL_VEC_LOW {
+        true -> StPlaneSource {
+                source_kind: ST_PLANE_VECTOR,
+                primary_vreg: low.reg_id,
+                high_vreg: 0u32
+            },
+        false ->
+            match low.cell_kind == ST_CELL_GPR {
+                true -> StPlaneSource {
+                        source_kind: ST_PLANE_GPR,
+                        primary_vreg: low.reg_id,
+                        high_vreg: 0u32
+                    },
+                false -> reload
+            }
+    }
+}
+
+machine st_plane_source_16(
+    cells: @[StCellEntry],
+    slot_id: u32,
+    byte_offset: u32,
+    low: StCellEntry,
+    reload: StPlaneSource
+) -> StPlaneSource {
+    let hi_off: u64 = (byte_offset as u64) + 8u64;
+    transition hi_off > 4294967295u64 {
+        true -> reload,
+        false -> {
+            let high: StCellEntry = st_cells_find(cells, slot_id, hi_off as u32);
+            transition !high.active {
+                true -> reload,
+                false -> st_plane_pair(low, high, reload)
+            }
+        }
+    }
+
+    machine st_plane_pair(
+        lo: StCellEntry,
+        hi: StCellEntry,
+        fallback: StPlaneSource
+    ) -> StPlaneSource {
+        transition lo.cell_kind == ST_CELL_VEC_LOW && hi.cell_kind == ST_CELL_VEC_HIGH && lo.reg_id == hi.reg_id {
+            true -> StPlaneSource {
+                    source_kind: ST_PLANE_VECTOR,
+                    primary_vreg: lo.reg_id,
+                    high_vreg: 0u32
+                },
+            false ->
+                match lo.cell_kind == ST_CELL_GPR && hi.cell_kind == ST_CELL_GPR {
+                    true -> StPlaneSource {
+                            source_kind: ST_PLANE_GPR_PAIR,
+                            primary_vreg: lo.reg_id,
+                            high_vreg: hi.reg_id
+                        },
+                    false -> fallback
+                }
+        }
+    }
+}
+
+public machine st_plane_source(
+    cells: @[StCellEntry],
+    slot_id: u32,
+    byte_offset: u32,
+    plane_bytes: u32
+) -> StPlaneSource {
+    let reload: StPlaneSource = StPlaneSource {
+        source_kind: ST_PLANE_RELOAD,
+        primary_vreg: 0u32,
+        high_vreg: 0u32
+    };
+    let low: StCellEntry = st_cells_find(cells, slot_id, byte_offset);
+    transition !low.active {
+        true -> reload,
+        false ->
+            match plane_bytes == 8u32 {
+                true -> st_plane_source_8(low, reload),
+                false ->
+                    match plane_bytes == 16u32 {
+                        true -> st_plane_source_16(cells, slot_id, byte_offset, low, reload),
+                        false -> reload
+                    }
+            }
+    }
+}
+
+machine st_observe_packed_store_128(
+    cells: @mutable [StCellEntry],
+    row: StRow,
+    ptrs: @[StLocalPointer],
+    ptr_count: u64
+)
+    requires ptr_count <= ptrs.length {
+    let lp: StLocalPointer = st_lookup_local_ptr(ptrs, ptr_count, row.op0_vreg);
+    transition !lp.valid {
+        true -> {},
+        false -> {
+            let lo_off: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
+            let hi_off: u64 = lo_off + 8u64;
+            match lo_off <= 4294967295u64 && hi_off <= 4294967295u64 && !row.op1_multi_def {
+                true -> {
+                    st_cells_record(cells, lp.slot_id, lo_off as u32, ST_CELL_VEC_LOW, row.op1_vreg);
+                    st_cells_record(cells, lp.slot_id, hi_off as u32, ST_CELL_VEC_HIGH, row.op1_vreg);
+                },
+                false ->
+                    match lo_off <= 4294967295u64 {
+                        true -> {
+                            st_cells_forget_range(cells, lp.slot_id, lo_off as u32, 16u32);
+                        },
+                        false -> {
+                            st_cells_forget_slot(cells, lp.slot_id);
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine st_observe_store_8(
+    cells: @mutable [StCellEntry],
+    row: StRow,
+    ptrs: @[StLocalPointer],
+    ptr_count: u64
+)
+    requires ptr_count <= ptrs.length {
+    let lp: StLocalPointer = st_lookup_local_ptr(ptrs, ptr_count, row.op0_vreg);
+    transition !lp.valid {
+        true -> {},
+        false -> {
+            let off: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
+            match off <= 4294967295u64 && !row.op1_multi_def {
+                true -> {
+                    st_cells_record(cells, lp.slot_id, off as u32, ST_CELL_GPR, row.op1_vreg);
+                },
+                false ->
+                    match off <= 4294967295u64 {
+                        true -> {
+                            st_cells_forget_range(cells, lp.slot_id, off as u32, 8u32);
+                        },
+                        false -> {
+                            st_cells_forget_slot(cells, lp.slot_id);
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine st_observe_other_write(
+    cells: @mutable [StCellEntry],
+    row: StRow,
+    ptrs: @[StLocalPointer],
+    ptr_count: u64
+)
+    requires ptr_count <= ptrs.length {
+    transition row.kind == ST_KIND_DIRECT_FRAME_WRITE && row.is_local_slot {
+        true -> {
+            st_cells_forget_range(cells, row.slot_id, row.byte_offset, row.byte_count);
+        },
+        false ->
+            match row.kind == ST_KIND_PTR_WRITE {
+                true -> {
+                    let lp: StLocalPointer = st_lookup_local_ptr(ptrs, ptr_count, row.op0_vreg);
+                    let off: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
+                    match lp.valid && off <= 4294967295u64 {
+                        true -> {
+                            st_cells_forget_range(cells, lp.slot_id, off as u32, row.byte_count);
+                        },
+                        false -> {
+                            st_cells_clear(cells);
+                        }
+                    }
+                },
+                false ->
+                    match row.kind == ST_KIND_MAY_WRITE_MEM {
+                        true -> {
+                            st_cells_clear(cells);
+                        },
+                        false -> {}
+                    }
+            }
+    }
+}
+
+public machine st_cells_observe(
+    cells: @mutable [StCellEntry],
+    row: StRow,
+    ptrs: @[StLocalPointer],
+    ptr_count: u64
+)
+    requires ptr_count <= ptrs.length {
+    transition row.kind == ST_KIND_CALL_LIKE {
+        true -> {
+            st_cells_clear(cells);
+        },
+        false -> {
+            let plain_store: bool8 = row.operand_count == 2u8 && row.unconstrained;
+            match row.kind == ST_KIND_PACKED_STORE_128 && plain_store {
+                true -> {
+                    st_observe_packed_store_128(cells, row, ptrs, ptr_count);
+                },
+                false ->
+                    match row.kind == ST_KIND_STORE_8 && plain_store {
+                        true -> {
+                            st_observe_store_8(cells, row, ptrs, ptr_count);
+                        },
+                        false -> {
+                            st_observe_other_write(cells, row, ptrs, ptr_count);
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine st_match_copy_out(
+    rows: @[StRow],
+    interleave_pos: u64,
+    slot_id: u32,
+    base_offset: u32,
+    footprint: u32,
+    ptrs: @[StLocalPointer],
+    ptr_count: u64
+) -> StCopyOutResult
+    requires ptr_count <= ptrs.length {
+    let miss: StCopyOutResult = StCopyOutResult {
+        matched: false,
+        chunk_count: 0u8,
+        destination_vreg: 0u32,
+        last_store_pos: 0u64,
+        load_indices: [0u64, 0u64, 0u64, 0u64],
+        store_indices: [0u64, 0u64, 0u64, 0u64]
+    };
+    let chunks: u32 = footprint / 16u32;
+    transition interleave_pos >= rows.length || (footprint % 16u32) != 0u32 || chunks == 0u32 || chunks > 4u32 {
+        true -> miss,
+        false -> {
+            mutable load_idx: [u64; 4] = [rows.length, rows.length, rows.length, rows.length];
+            mutable store_idx: [u64; 4] = [rows.length, rows.length, rows.length, rows.length];
+            mutable loaded_vreg: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+            scan(
+                rows,
+                interleave_pos + 1u64,
+                slot_id,
+                base_offset,
+                chunks as u8,
+                ptrs,
+                ptr_count,
+                false,
+                0u32,
+                0u8,
+                0u64,
+                @mutable load_idx,
+                @mutable store_idx,
+                @mutable loaded_vreg,
+                miss
+            )
+        }
+    }
+
+    machine find_loaded_chunk(
+        regs: @[u32],
+        loads: @[u64],
+        sentinel: u64,
+        chunk_count: u8,
+        target: u32,
+        idx: u8
+    ) -> u8
+        requires regs.length >= 4u64 && loads.length >= 4u64 && chunk_count <= 4u8 && idx <= chunk_count
+        terminates by chunk_count - idx {
+        transition idx >= chunk_count {
+            true -> 4u8,
+            false ->
+                match loads[idx as u64] != sentinel && regs[idx as u64] == target {
+                    true -> idx,
+                    false -> find_loaded_chunk(regs, loads, sentinel, chunk_count, target, idx + 1u8)
+                }
+        }
+    }
+
+    machine scan(
+        items: @[StRow],
+        idx: u64,
+        slot: u32,
+        base_off: u32,
+        chunks: u8,
+        lptrs: @[StLocalPointer],
+        lptr_cnt: u64,
+        has_dst: bool8,
+        dst_vreg: u32,
+        stores_found: u8,
+        last_store: u64,
+        loads: @mutable [u64; 4],
+        stores: @mutable [u64; 4],
+        loaded_regs: @mutable [u32; 4],
+        fallback: StCopyOutResult
+    ) -> StCopyOutResult
+        requires idx <= items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_cnt <= lptrs.length
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> fallback,
+            false -> {
+                let row: StRow = items[idx];
+                let plain_pair: bool8 = row.operand_count == 2u8 && row.plain;
+                match row.kind == ST_KIND_PACKED_LOAD_128 && plain_pair {
+                    true ->
+                        scan_load_chunk(
+                            items,
+                            idx,
+                            row,
+                            slot,
+                            base_off,
+                            chunks,
+                            lptrs,
+                            lptr_cnt,
+                            has_dst,
+                            dst_vreg,
+                            stores_found,
+                            last_store,
+                            loads,
+                            stores,
+                            loaded_regs,
+                            fallback
+                        ),
+                    false ->
+                        match row.kind == ST_KIND_PACKED_STORE_128 && plain_pair {
+                            true ->
+                                scan_store_chunk(
+                                    items,
+                                    idx,
+                                    row,
+                                    slot,
+                                    base_off,
+                                    chunks,
+                                    lptrs,
+                                    lptr_cnt,
+                                    has_dst,
+                                    dst_vreg,
+                                    stores_found,
+                                    last_store,
+                                    loads,
+                                    stores,
+                                    loaded_regs,
+                                    fallback
+                                ),
+                            false ->
+                                match row.kind == ST_KIND_PURE_NO_MEM || row.kind == ST_KIND_FRAME_ADDR || row.kind == ST_KIND_COPY_I64 || row.kind == ST_KIND_ADDRESS_OFFSET {
+                                    true ->
+                                        scan(
+                                            items,
+                                            idx + 1u64,
+                                            slot,
+                                            base_off,
+                                            chunks,
+                                            lptrs,
+                                            lptr_cnt,
+                                            has_dst,
+                                            dst_vreg,
+                                            stores_found,
+                                            last_store,
+                                            loads,
+                                            stores,
+                                            loaded_regs,
+                                            fallback
+                                        ),
+                                    false -> fallback
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_load_chunk(
+        items: @[StRow],
+        idx: u64,
+        row: StRow,
+        slot: u32,
+        base_off: u32,
+        chunks: u8,
+        lptrs: @[StLocalPointer],
+        lptr_cnt: u64,
+        has_dst: bool8,
+        dst_vreg: u32,
+        stores_found: u8,
+        last_store: u64,
+        loads: @mutable [u64; 4],
+        stores: @mutable [u64; 4],
+        loaded_regs: @mutable [u32; 4],
+        fallback: StCopyOutResult
+    ) -> StCopyOutResult
+        requires idx < items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_cnt <= lptrs.length {
+        let lp: StLocalPointer = st_lookup_local_ptr(lptrs, lptr_cnt, row.op0_vreg);
+        let abs_off: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
+        let base_u64: u64 = base_off as u64;
+        transition !lp.valid || lp.slot_id != slot {
+            true -> fallback,
+            false -> {
+                transition abs_off < base_u64 {
+                    true -> fallback,
+                    false ->
+                        after_base(
+                            items,
+                            idx,
+                            row,
+                            slot,
+                            base_off,
+                            base_u64,
+                            abs_off,
+                            chunks,
+                            lptrs,
+                            lptr_cnt,
+                            has_dst,
+                            dst_vreg,
+                            stores_found,
+                            last_store,
+                            loads,
+                            stores,
+                            loaded_regs,
+                            fallback
+                        )
+                }
+            }
+        }
+    }
+
+    machine after_base(
+        items: @[StRow],
+        idx: u64,
+        row: StRow,
+        slot: u32,
+        base_off: u32,
+        base_u64: u64,
+        abs_off: u64,
+        chunks: u8,
+        lptrs: @[StLocalPointer],
+        lptr_cnt: u64,
+        has_dst: bool8,
+        dst_vreg: u32,
+        stores_found: u8,
+        last_store: u64,
+        loads: @mutable [u64; 4],
+        stores: @mutable [u64; 4],
+        loaded_regs: @mutable [u32; 4],
+        fallback: StCopyOutResult
+    ) -> StCopyOutResult
+        requires idx < items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_cnt <= lptrs.length && abs_off >= base_u64 {
+        let rel: u64 = abs_off - base_u64;
+        let chunk: u64 = rel / 16u64;
+        transition (rel % 16u64) != 0u64 || chunk >= (chunks as u64) || chunk >= 4u64 {
+            true -> fallback,
+            false -> {
+                match loads[chunk] != items.length || row.op1_multi_def || row.op1_use_count != 1u32 {
+                    true -> fallback,
+                    false -> {
+                        loads[chunk] = idx;
+                        loaded_regs[chunk] = row.op1_vreg;
+                        scan(
+                            items,
+                            idx + 1u64,
+                            slot,
+                            base_off,
+                            chunks,
+                            lptrs,
+                            lptr_cnt,
+                            has_dst,
+                            dst_vreg,
+                            stores_found,
+                            last_store,
+                            loads,
+                            stores,
+                            loaded_regs,
+                            fallback
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_store_chunk(
+        items: @[StRow],
+        idx: u64,
+        row: StRow,
+        slot: u32,
+        base_off: u32,
+        chunks: u8,
+        lptrs: @[StLocalPointer],
+        lptr_cnt: u64,
+        has_dst: bool8,
+        dst_vreg: u32,
+        stores_found: u8,
+        last_store: u64,
+        loads: @mutable [u64; 4],
+        stores: @mutable [u64; 4],
+        loaded_regs: @mutable [u32; 4],
+        fallback: StCopyOutResult
+    ) -> StCopyOutResult
+        requires idx < items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_cnt <= lptrs.length {
+        let chunk: u8 = find_loaded_chunk(@loaded_regs[..], @loads[..], items.length, chunks, row.op1_vreg, 0u8);
+        let ptr_lp: StLocalPointer = st_lookup_local_ptr(lptrs, lptr_cnt, row.op0_vreg);
+        let ok: bool8 = chunk < chunks && row.byte_offset == (chunk as u32) * 16u32 && stores[chunk as u64] == items.length && !row.op0_multi_def
+            && (!ptr_lp.valid || ptr_lp.slot_id != slot) && (!has_dst || dst_vreg == row.op0_vreg);
+        transition !ok {
+            true -> fallback,
+            false -> {
+                stores[chunk as u64] = idx;
+                let next_found: u8 = stores_found + 1u8;
+                let next_last: u64 = match idx > last_store {
+                    true -> idx,
+                    false -> last_store
+                };
+                match next_found == chunks {
+                    true ->
+                        StCopyOutResult {
+                            matched: true,
+                            chunk_count: chunks,
+                            destination_vreg: row.op0_vreg,
+                            last_store_pos: next_last,
+                            load_indices: $loads,
+                            store_indices: $stores
+                        },
+                    false ->
+                        scan(
+                            items,
+                            idx + 1u64,
+                            slot,
+                            base_off,
+                            chunks,
+                            lptrs,
+                            lptr_cnt,
+                            true,
+                            row.op0_vreg,
+                            next_found,
+                            next_last,
+                            loads,
+                            stores,
+                            loaded_regs,
+                            fallback
+                        )
+                }
+            }
+        }
+    }
+}

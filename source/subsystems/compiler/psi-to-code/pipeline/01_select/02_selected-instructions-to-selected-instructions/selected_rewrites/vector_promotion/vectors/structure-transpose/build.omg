@@ -1,0 +1,8 @@
+use structure_transpose_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_structure_transpose" };
+    _ = builder.tests.group::<|test|::StructureTransposeTests::run, |test|::run_structure_transpose_test>();
+}

@@ -1,0 +1,268 @@
+use slp.omg;
+
+public trait SlpTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data SlpTestFn = machine() crashes? Trap;
+
+public machine run_slp_test<const Test: SlpTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine assert_true(
+    cond: bool8
+)
+    crashes? Trap {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_row(
+    inst_id: u32,
+    kind: u8,
+    byte_offset: u32,
+    byte_size: u8,
+    operand_count: u8,
+    op0: u32,
+    op1: u32,
+    op2: u32
+) -> |slp|::SlpRow {
+    let is_store: bool8 = kind == |slp|::SLP_KIND_STORE;
+    |slp|::SlpRow {
+        inst_id: inst_id,
+        kind: kind,
+        byte_offset: byte_offset,
+        byte_size: byte_size,
+        operand_count: operand_count,
+        op0_vreg: op0,
+        op1_vreg: op1,
+        op2_vreg: op2,
+        op0_access: |slp|::SLP_ACCESS_USE,
+        op1_access: match is_store {
+            true -> |slp|::SLP_ACCESS_USE,
+            false ->
+                match operand_count == 3u8 {
+                    true -> |slp|::SLP_ACCESS_USE,
+                    false -> |slp|::SLP_ACCESS_DEF
+                }
+        },
+        op2_access: |slp|::SLP_ACCESS_DEF,
+        op0_class: 1u16,
+        op1_class: 1u16,
+        op2_class: 1u16,
+        has_fixed_or_early_clobber: false,
+        inline_machine_id: 0u32,
+        inline_chain_id: 0u32,
+        has_obligations: false,
+        has_work: false,
+        has_edges: false,
+        has_implicit_defs: false,
+        implicit_uses_match_constraint: true,
+        has_origin_any: false,
+        def_has_other_origin: false,
+        def_is_multi: false,
+        def_use_count: 1u32
+    }
+}
+
+machine mk_costs(
+) -> |slp|::SlpCosts {
+    |slp|::SlpCosts {
+        lane_insert_reg_qc: 2u16,
+        shuffle_in_lane_qc: 2u16,
+        mul_i16_qc: 2u16,
+        mul_i32_qc: 4u16,
+        f32_mul_qc: 2u16,
+        f32_alu_qc: 2u16,
+        int_alu_qc: 1u16
+    }
+}
+
+public machine test_slp_packs_clean_four_lane_interval()
+    satisfies SlpTests::run
+    crashes? Trap {
+    // 4 lanes of: tmp_i = Load32(base, 0+4*i) + Load32(base, 32+4*i); Store(base, 64+4*i, tmp_i)
+    let rows: [|slp|::SlpRow; 16] = [
+        mk_row(1u32, |slp|::SLP_KIND_LOAD32, 0u32, 4u8, 2u8, 1u32, 10u32, 0u32),
+        mk_row(2u32, |slp|::SLP_KIND_LOAD32, 4u32, 4u8, 2u8, 1u32, 11u32, 0u32),
+        mk_row(3u32, |slp|::SLP_KIND_LOAD32, 8u32, 4u8, 2u8, 1u32, 12u32, 0u32),
+        mk_row(4u32, |slp|::SLP_KIND_LOAD32, 12u32, 4u8, 2u8, 1u32, 13u32, 0u32),
+        mk_row(5u32, |slp|::SLP_KIND_LOAD32, 32u32, 4u8, 2u8, 1u32, 20u32, 0u32),
+        mk_row(6u32, |slp|::SLP_KIND_LOAD32, 36u32, 4u8, 2u8, 1u32, 21u32, 0u32),
+        mk_row(7u32, |slp|::SLP_KIND_LOAD32, 40u32, 4u8, 2u8, 1u32, 22u32, 0u32),
+        mk_row(8u32, |slp|::SLP_KIND_LOAD32, 44u32, 4u8, 2u8, 1u32, 23u32, 0u32),
+        mk_row(9u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 10u32, 20u32, 30u32),
+        mk_row(10u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 11u32, 21u32, 31u32),
+        mk_row(11u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 12u32, 22u32, 32u32),
+        mk_row(12u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 13u32, 23u32, 33u32),
+        mk_row(13u32, |slp|::SLP_KIND_STORE, 64u32, 4u8, 2u8, 1u32, 30u32, 0u32),
+        mk_row(14u32, |slp|::SLP_KIND_STORE, 68u32, 4u8, 2u8, 1u32, 31u32, 0u32),
+        mk_row(15u32, |slp|::SLP_KIND_STORE, 72u32, 4u8, 2u8, 1u32, 32u32, 0u32),
+        mk_row(16u32, |slp|::SLP_KIND_STORE, 76u32, 4u8, 2u8, 1u32, 33u32, 0u32)
+    ];
+    assert_true(|slp|::slp_has_candidates(@rows[..]));
+    let store_positions: [u64; 4] = [12u64, 13u64, 14u64, 15u64];
+    let spec: |slp|::SlpTreeSpec = |slp|::SlpTreeSpec {
+        base_vreg: 1u32,
+        base_is_multi: false,
+        destination_offset: 64u32,
+        lane_bytes: 4u8,
+        vector_bytes: 16u8,
+        broadcast_supported: true,
+        broadcast_input_class: 1u16,
+        vector_reg_class: 2u16,
+        vector_capacity: 8u32,
+        first_register: 100u32,
+        next_instruction_id: 200u32,
+        cursor: 0u64,
+        costs: mk_costs()
+    };
+    mutable scratch: [u64; 40];
+    mutable out_insts: [|slp|::SlpEmitInst; 24];
+    mutable out_remap: [|slp|::SlpRemapEntry; 24];
+    let out: |slp|::SlpTreeOutcome = |slp|::slp_try_store_tree(
+        @rows[..],
+        @store_positions[..],
+        4u64,
+        spec,
+        @mutable scratch[..],
+        @mutable out_insts[..],
+        @mutable out_remap[..]
+    );
+    assert_true(out.accepted);
+    assert_true(out.start_pos == 0u64 && out.end_pos == 15u64);
+    assert_true(out.inst_len == 4u64 && out.vreg_count == 3u32 && out.remap_len == 16u64);
+    assert_true(out.load_count == 2u32 && out.packed_cost < out.scalar_cost);
+    assert_true(out_insts[0u64].form_kind == |slp|::SLP_FORM_LOAD);
+    assert_true(out_insts[1u64].form_kind == |slp|::SLP_FORM_LOAD);
+    assert_true(out_insts[2u64].form_kind == |slp|::SLP_FORM_BINARY);
+    assert_true(out_insts[3u64].form_kind == |slp|::SLP_FORM_STORE);
+}
+
+public machine test_slp_rejects_overlap_obligation_and_multi_def_base()
+    satisfies SlpTests::run
+    crashes? Trap {
+    let rows_clean: [|slp|::SlpRow; 12] = [
+        mk_row(1u32, |slp|::SLP_KIND_LOAD32, 0u32, 4u8, 2u8, 1u32, 10u32, 0u32),
+        mk_row(2u32, |slp|::SLP_KIND_LOAD32, 4u32, 4u8, 2u8, 1u32, 11u32, 0u32),
+        mk_row(3u32, |slp|::SLP_KIND_LOAD32, 8u32, 4u8, 2u8, 1u32, 12u32, 0u32),
+        mk_row(4u32, |slp|::SLP_KIND_LOAD32, 12u32, 4u8, 2u8, 1u32, 13u32, 0u32),
+        mk_row(5u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 10u32, 99u32, 30u32),
+        mk_row(6u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 11u32, 99u32, 31u32),
+        mk_row(7u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 12u32, 99u32, 32u32),
+        mk_row(8u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 13u32, 99u32, 33u32),
+        mk_row(9u32, |slp|::SLP_KIND_STORE, 8u32, 4u8, 2u8, 1u32, 30u32, 0u32),
+        mk_row(10u32, |slp|::SLP_KIND_STORE, 12u32, 4u8, 2u8, 1u32, 31u32, 0u32),
+        mk_row(11u32, |slp|::SLP_KIND_STORE, 16u32, 4u8, 2u8, 1u32, 32u32, 0u32),
+        mk_row(12u32, |slp|::SLP_KIND_STORE, 20u32, 4u8, 2u8, 1u32, 33u32, 0u32)
+    ];
+    let store_positions: [u64; 4] = [8u64, 9u64, 10u64, 11u64];
+    mutable scratch: [u64; 40];
+    mutable out_insts: [|slp|::SlpEmitInst; 24];
+    mutable out_remap: [|slp|::SlpRemapEntry; 24];
+    let spec_overlap: |slp|::SlpTreeSpec = |slp|::SlpTreeSpec {
+        base_vreg: 1u32,
+        base_is_multi: false,
+        destination_offset: 8u32,
+        lane_bytes: 4u8,
+        vector_bytes: 16u8,
+        broadcast_supported: true,
+        broadcast_input_class: 1u16,
+        vector_reg_class: 2u16,
+        vector_capacity: 8u32,
+        first_register: 100u32,
+        next_instruction_id: 200u32,
+        cursor: 0u64,
+        costs: mk_costs()
+    };
+    assert_true(!|slp|::slp_try_store_tree(
+        @rows_clean[..],
+        @store_positions[..],
+        4u64,
+        spec_overlap,
+        @mutable scratch[..],
+        @mutable out_insts[..],
+        @mutable out_remap[..]
+    ).accepted);
+
+    mutable rows_obl: [|slp|::SlpRow; 12] = [
+        mk_row(1u32, |slp|::SLP_KIND_LOAD32, 0u32, 4u8, 2u8, 1u32, 10u32, 0u32),
+        mk_row(2u32, |slp|::SLP_KIND_LOAD32, 4u32, 4u8, 2u8, 1u32, 11u32, 0u32),
+        mk_row(3u32, |slp|::SLP_KIND_LOAD32, 8u32, 4u8, 2u8, 1u32, 12u32, 0u32),
+        mk_row(4u32, |slp|::SLP_KIND_LOAD32, 12u32, 4u8, 2u8, 1u32, 13u32, 0u32),
+        mk_row(5u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 10u32, 99u32, 30u32),
+        mk_row(6u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 11u32, 99u32, 31u32),
+        mk_row(7u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 12u32, 99u32, 32u32),
+        mk_row(8u32, |slp|::SLP_KIND_INT_ALU, 0u32, 4u8, 3u8, 13u32, 99u32, 33u32),
+        mk_row(9u32, |slp|::SLP_KIND_STORE, 64u32, 4u8, 2u8, 1u32, 30u32, 0u32),
+        mk_row(10u32, |slp|::SLP_KIND_STORE, 68u32, 4u8, 2u8, 1u32, 31u32, 0u32),
+        mk_row(11u32, |slp|::SLP_KIND_STORE, 72u32, 4u8, 2u8, 1u32, 32u32, 0u32),
+        mk_row(12u32, |slp|::SLP_KIND_STORE, 76u32, 4u8, 2u8, 1u32, 33u32, 0u32)
+    ];
+    let spec_ok: |slp|::SlpTreeSpec = |slp|::SlpTreeSpec {
+        base_vreg: 1u32,
+        base_is_multi: false,
+        destination_offset: 64u32,
+        lane_bytes: 4u8,
+        vector_bytes: 16u8,
+        broadcast_supported: true,
+        broadcast_input_class: 1u16,
+        vector_reg_class: 2u16,
+        vector_capacity: 8u32,
+        first_register: 100u32,
+        next_instruction_id: 200u32,
+        cursor: 0u64,
+        costs: mk_costs()
+    };
+    assert_true(|slp|::slp_try_store_tree(
+        @rows_obl[..],
+        @store_positions[..],
+        4u64,
+        spec_ok,
+        @mutable scratch[..],
+        @mutable out_insts[..],
+        @mutable out_remap[..]
+    ).accepted);
+    rows_obl[4u64].has_obligations = true;
+    assert_true(!|slp|::slp_try_store_tree(
+        @rows_obl[..],
+        @store_positions[..],
+        4u64,
+        spec_ok,
+        @mutable scratch[..],
+        @mutable out_insts[..],
+        @mutable out_remap[..]
+    ).accepted);
+    rows_obl[4u64].has_obligations = false;
+    let spec_multi: |slp|::SlpTreeSpec = |slp|::SlpTreeSpec {
+        base_vreg: 1u32,
+        base_is_multi: true,
+        destination_offset: 64u32,
+        lane_bytes: 4u8,
+        vector_bytes: 16u8,
+        broadcast_supported: true,
+        broadcast_input_class: 1u16,
+        vector_reg_class: 2u16,
+        vector_capacity: 8u32,
+        first_register: 100u32,
+        next_instruction_id: 200u32,
+        cursor: 0u64,
+        costs: mk_costs()
+    };
+    assert_true(!|slp|::slp_try_store_tree(
+        @rows_obl[..],
+        @store_positions[..],
+        4u64,
+        spec_multi,
+        @mutable scratch[..],
+        @mutable out_insts[..],
+        @mutable out_remap[..]
+    ).accepted);
+}

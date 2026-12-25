@@ -1,5 +1,7 @@
 use cleanup_passes.omg as cp;
 use compare_branch_and_tbl_split.omg as cb;
+use split_store_forward.omg as ssf;
+use widths_and_rotates.omg as wr;
 
 public trait CleanupPassesTests {
     machine run()
@@ -1347,4 +1349,157 @@ public machine test_zero_high_packed_load64_forwarding()
         slot_id: 3u32
     };
     require_true(!|cp|::can_forward_zero_high_packed_load64(@escaped_check, @stores[..], 1u64, @zh_good[..], 1u64).can_forward);
+}
+
+public machine test_split_store_forward_plans_and_guards()
+    satisfies CleanupPassesTests::run
+    crashes? Trap {
+    let caps: |ssf|::SsfCaps = |ssf|::SsfCaps {
+        is_aarch64: true,
+        gpr_combine_ok: true,
+        has_mat_zero: true,
+        has_vec_to_gpr64: true,
+        has_vec_to_gpr32: true,
+        has_vec_hi_to_gpr64: true,
+        has_xmm_combine: true,
+        has_vec_copy128: true
+    };
+    let z_gpr: |ssf|::SsfZeroFlags = |ssf|::ssf_classify_zero_def(|ssf|::SSF_KIND_MAT_I64_ZERO, 1u8, true, false);
+    require_true(z_gpr.is_zero_gpr && !z_gpr.is_zero_vec && !z_gpr.is_zero_high64);
+    let z_dup: |ssf|::SsfZeroFlags = |ssf|::ssf_classify_zero_def(|ssf|::SSF_KIND_PACKED_BROADCAST_GPR_HALF, 2u8, true, false);
+    require_true(z_dup.is_zero_high64);
+    let z_dup_x86: |ssf|::SsfZeroFlags = |ssf|::ssf_classify_zero_def(|ssf|::SSF_KIND_PACKED_BROADCAST_GPR_HALF, 2u8, false, false);
+    require_true(!z_dup_x86.is_zero_high64);
+
+    mutable s32: [|ssf|::SsfStore32Entry; 4];
+    mutable s64: [|ssf|::SsfStore64Entry; 4];
+    |ssf|::ssf_record_store32(@mutable s32[..], 2u32, 0u32, |ssf|::SSF_VAL_GPR, 10u32);
+    |ssf|::ssf_record_store32(@mutable s32[..], 2u32, 4u32, |ssf|::SSF_VAL_GPR, 11u32);
+    let ld64: |ssf|::SsfLoadSpec = |ssf|::SsfLoadSpec {
+        kind: |ssf|::SSF_KIND_LOAD_64,
+        slot_id: 2u32,
+        byte_offset: 0u32,
+        dst_vreg: 20u32,
+        escaped_local: false,
+        edge_only_escaped: false,
+        is_obligation_read: false,
+        has_obligations: false,
+        has_edges: false,
+        has_implicit_uses_or_defs: false,
+        operands_clean: true,
+        dst_class_matches: true,
+        replacement_units_dead: true
+    };
+    let p_gpr: |ssf|::SsfForwardPlan = |ssf|::ssf_plan_load_forward(ld64, caps, @s32[..], @s64[..], false);
+    require_true(p_gpr.plan_kind == |ssf|::SSF_PLAN_GPR_ZEXT_SHL_OR && p_gpr.lo_vreg == 10u32 && p_gpr.hi_vreg == 11u32 && p_gpr.mark_slot_forwarded);
+
+    // XMM pair forwarding + obligation read refusal.
+    |ssf|::ssf_invalidate_range(@mutable s32[..], @mutable s64[..], 2u32, 0u32, 8u32);
+    |ssf|::ssf_record_store32(@mutable s32[..], 2u32, 0u32, |ssf|::SSF_VAL_XMM, 30u32);
+    |ssf|::ssf_record_store32(@mutable s32[..], 2u32, 4u32, |ssf|::SSF_VAL_XMM, 31u32);
+    let p_xmm: |ssf|::SsfForwardPlan = |ssf|::ssf_plan_load_forward(ld64, caps, @s32[..], @s64[..], false);
+    require_true(p_xmm.plan_kind == |ssf|::SSF_PLAN_XMM_SHUFFLE_TO_GPR64 && p_xmm.lo_vreg == 30u32 && p_xmm.hi_vreg == 31u32);
+
+    mutable ld_obl: |ssf|::SsfLoadSpec = ld64;
+    ld_obl.is_obligation_read = true;
+    require_true(|ssf|::ssf_plan_load_forward(ld_obl, caps, @s32[..], @s64[..], false).plan_kind == |ssf|::SSF_PLAN_NONE);
+
+    // Zero-high64 packed load64 forwarding.
+    |ssf|::ssf_record_store64(@mutable s64[..], 5u32, 8u32, |ssf|::SSF_VEC64_LOW, 40u32);
+    mutable ld_p64: |ssf|::SsfLoadSpec = ld64;
+    ld_p64.kind = |ssf|::SSF_KIND_PACKED_LOAD_64_ZEXT;
+    ld_p64.slot_id = 5u32;
+    ld_p64.byte_offset = 8u32;
+    require_true(|ssf|::ssf_plan_load_forward(ld_p64, caps, @s32[..], @s64[..], true).plan_kind == |ssf|::SSF_PLAN_PACKED_COPY_128);
+    require_true(|ssf|::ssf_plan_load_forward(ld_p64, caps, @s32[..], @s64[..], false).plan_kind == |ssf|::SSF_PLAN_NONE);
+}
+
+public machine test_widths_and_rotates_folding_and_fusion()
+    satisfies CleanupPassesTests::run
+    crashes? Trap {
+    require_true(|wr|::wr_unsigned_bits(0u64) == 0u8);
+    require_true(|wr|::wr_unsigned_bits(255u64) == 8u8);
+    require_true(|wr|::wr_signed_bits(0i64) == 1u8);
+    require_true(|wr|::wr_signed_bits(127i64) == 8u8);
+    require_true(|wr|::wr_signed_bits(-128i64) == 8u8);
+    require_true(|wr|::wr_signed_bits(128i64) == 9u8);
+
+    let zero_bits: |wr|::WrBits = |wr|::WrBits {
+        has_clean: false,
+        clean_bits: 0u8,
+        has_signed: false,
+        signed_bits: 0u8
+    };
+    let u8_row: |wr|::WrRow = |wr|::WrRow {
+        kind: |wr|::WR_KIND_LOAD8,
+        shift: 0u8,
+        width: 8u8,
+        imm_u64: 0u64,
+        imm_i64: 0i64,
+        operand_count: 2u8,
+        op0_vreg: 1u32,
+        op1_vreg: 2u32,
+        op2_vreg: 0u32,
+        clean_operands: true,
+        has_implicit_defs_or_uses: false,
+        has_obligations_or_edges: false,
+        is_memory_access: false,
+        is_protected_foreign: false
+    };
+    let b8: |wr|::WrBits = |wr|::wr_derive_bits(u8_row, zero_bits, zero_bits);
+    require_true(b8.has_clean && b8.clean_bits == 8u8 && b8.has_signed && b8.signed_bits == 9u8);
+
+    mutable zext8: |wr|::WrRow = u8_row;
+    zext8.kind = |wr|::WR_KIND_ZEXT_U8;
+    require_true(|wr|::wr_is_redundant_to_copy(zext8, b8));
+    mutable sext8: |wr|::WrRow = u8_row;
+    sext8.kind = |wr|::WR_KIND_SEXT_I8;
+    require_true(!|wr|::wr_is_redundant_to_copy(sext8, b8));
+
+    // 4-instruction word rotate match (and rejection when source has > 32 clean bits).
+    let base_row: |wr|::WrRow = |wr|::WrRow {
+        kind: |wr|::WR_KIND_OTHER,
+        shift: 0u8,
+        width: 0u8,
+        imm_u64: 0u64,
+        imm_i64: 0i64,
+        operand_count: 2u8,
+        op0_vreg: 1u32,
+        op1_vreg: 0u32,
+        op2_vreg: 0u32,
+        clean_operands: true,
+        has_implicit_defs_or_uses: false,
+        has_obligations_or_edges: false,
+        is_memory_access: false,
+        is_protected_foreign: false
+    };
+    mutable shr_r: |wr|::WrRow = base_row;
+    shr_r.kind = |wr|::WR_KIND_SHR_U64_IMM;
+    shr_r.shift = 7u8;
+    shr_r.op1_vreg = 10u32;
+    mutable shl_l: |wr|::WrRow = base_row;
+    shl_l.kind = |wr|::WR_KIND_SHL_I64_IMM;
+    shl_l.shift = 25u8;
+    shl_l.op1_vreg = 11u32;
+    mutable narrow: |wr|::WrRow = base_row;
+    narrow.kind = |wr|::WR_KIND_ZEXT_U32;
+    narrow.op0_vreg = 11u32;
+    narrow.op1_vreg = 12u32;
+    mutable comb: |wr|::WrRow = base_row;
+    comb.kind = |wr|::WR_KIND_OR_I64;
+    comb.operand_count = 3u8;
+    comb.op0_vreg = 10u32;
+    comb.op1_vreg = 12u32;
+    comb.op2_vreg = 13u32;
+    let rot_rows: [|wr|::WrRow; 4] = [shr_r, shl_l, narrow, comb];
+    let rot_ok: |wr|::WrRotateMatch = |wr|::wr_match_word_rotate(@rot_rows[..], 3u64, 32u8, false);
+    require_true(rot_ok.matched && rot_ok.source_vreg == 1u32 && rot_ok.rotate_kind == |wr|::WR_KIND_ROR_I32_IMM && rot_ok.shift == 7u8);
+    require_true(!|wr|::wr_match_word_rotate(@rot_rows[..], 3u64, 33u8, false).matched);
+
+    // In-place 64-bit rotate match.
+    let shl_defs: [|wr|::WrShiftDef; 1] = [|wr|::WrShiftDef { active: true, is_left: true, def_index: 0u64, src_vreg: 1u32, dst_vreg: 10u32, shift: 13u8 }];
+    let shr_defs: [|wr|::WrShiftDef; 1] = [|wr|::WrShiftDef { active: true, is_left: false, def_index: 1u64, src_vreg: 1u32, dst_vreg: 12u32, shift: 51u8 }];
+    let r64: |wr|::WrRotateMatch = |wr|::wr_match_rotate_in_place(comb, @shl_defs[..], @shr_defs[..], false, false, false, true);
+    require_true(r64.matched && r64.rotate_kind == |wr|::WR_KIND_ROR_I64_IMM && r64.shift == 51u8);
+    require_true(!|wr|::wr_match_rotate_in_place(comb, @shl_defs[..], @shr_defs[..], false, false, true, true).matched);
 }

@@ -1,0 +1,665 @@
+// Known bit-width transfer, redundant extension/mask folding, and complementary
+// shift-to-rotate fusion (`selected_rewrites/vector_promotion/cleanup/cleanup_passes/widths_and_rotates.rs`).
+
+public const WR_KIND_OTHER: u8 = 0u8;
+public const WR_KIND_MAT_I64: u8 = 1u8;
+public const WR_KIND_MAT_BOOL: u8 = 2u8;
+public const WR_KIND_COUNT_BITS_U64: u8 = 3u8;
+public const WR_KIND_COUNT_BITS_U32: u8 = 4u8;
+public const WR_KIND_COPY_I64: u8 = 5u8;
+public const WR_KIND_SELECT_I64: u8 = 6u8;
+public const WR_KIND_ZEXT_U8: u8 = 7u8;
+public const WR_KIND_ZEXT_U16: u8 = 8u8;
+public const WR_KIND_ZEXT_U32: u8 = 9u8;
+public const WR_KIND_SEXT_I8: u8 = 10u8;
+public const WR_KIND_SEXT_I16: u8 = 11u8;
+public const WR_KIND_SEXT_I32: u8 = 12u8;
+public const WR_KIND_LOAD8: u8 = 13u8;
+public const WR_KIND_LOAD16: u8 = 14u8;
+public const WR_KIND_LOAD32: u8 = 15u8;
+public const WR_KIND_ROR_I32_IMM: u8 = 16u8;
+public const WR_KIND_ROR_I64_IMM: u8 = 17u8;
+public const WR_KIND_SWAP_BYTES_U32: u8 = 18u8;
+public const WR_KIND_AND_I64_IMM: u8 = 19u8;
+public const WR_KIND_AND_I64_MASK: u8 = 20u8;
+public const WR_KIND_AND_I64: u8 = 21u8;
+public const WR_KIND_OR_I64: u8 = 22u8;
+public const WR_KIND_XOR_I64: u8 = 23u8;
+public const WR_KIND_OR_I64_IMM: u8 = 24u8;
+public const WR_KIND_XOR_I64_IMM: u8 = 25u8;
+public const WR_KIND_EXTRACT_BITS_U64: u8 = 26u8;
+public const WR_KIND_SHL_I64_IMM: u8 = 27u8;
+public const WR_KIND_SHR_U64_IMM: u8 = 28u8;
+public const WR_KIND_SHR_I64_IMM: u8 = 29u8;
+public const WR_KIND_ADD_I64: u8 = 30u8;
+public const WR_KIND_SUB_I64: u8 = 31u8;
+public const WR_KIND_ADD_I64_IMM: u8 = 32u8;
+public const WR_KIND_SUB_I64_IMM: u8 = 33u8;
+public const WR_KIND_ADDRESS_OFFSET: u8 = 34u8;
+
+public data WrBits [copy] {
+    has_clean: bool8;
+    clean_bits: u8;
+    has_signed: bool8;
+    signed_bits: u8;
+}
+
+public data WrRow [copy] {
+    kind: u8;
+    shift: u8;
+    width: u8;
+    imm_u64: u64;
+    imm_i64: i64;
+    operand_count: u8;
+    op0_vreg: u32;
+    op1_vreg: u32;
+    op2_vreg: u32;
+    clean_operands: bool8;
+    has_implicit_defs_or_uses: bool8;
+    has_obligations_or_edges: bool8;
+    is_memory_access: bool8;
+    is_protected_foreign: bool8;
+}
+
+public data WrRotateMatch [copy] {
+    matched: bool8;
+    source_vreg: u32;
+    rotate_kind: u8;
+    shift: u8;
+}
+
+public data WrShiftDef [copy] {
+    active: bool8;
+    is_left: bool8;
+    def_index: u64;
+    src_vreg: u32;
+    dst_vreg: u32;
+    shift: u8;
+}
+
+public machine wr_unsigned_bits(
+    value: u64
+) -> u8 {
+    count(value, 0u8)
+
+    machine count(
+        rem: u64,
+        bits: u8
+    ) -> u8
+        requires bits <= 64u8
+        terminates by 64u8 - bits {
+        transition rem == 0u64 || bits >= 64u8 {
+            true -> bits,
+            false -> count(rem >> 1u64, bits + 1u8)
+        }
+    }
+}
+
+public machine wr_signed_bits(
+    value: i64
+) -> u8 {
+    match value == 0i64 {
+        true -> 1u8,
+        false -> {
+            let mag: u64 = match value > 0i64 {
+                true -> value as u64,
+                false -> (0i64 -| (value +| 1i64)) as u64
+            };
+            let bits: u8 = wr_unsigned_bits(mag) +| 1u8;
+            match bits > 64u8 {
+                true -> 64u8,
+                false -> bits
+            }
+        }
+    }
+}
+
+machine wr_min_u8(
+    left: u8,
+    right: u8
+) -> u8 {
+    match left <= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine wr_max_u8(
+    left: u8,
+    right: u8
+) -> u8 {
+    match left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine wr_trailing_ones(
+    mask: u64
+) -> u8 {
+    count(mask, 0u8)
+
+    machine count(
+        rem: u64,
+        bits: u8
+    ) -> u8
+        requires bits <= 64u8
+        terminates by 64u8 - bits {
+        transition (rem & 1u64) == 0u64 || bits >= 64u8 {
+            true -> bits,
+            false -> count(rem >> 1u64, bits + 1u8)
+        }
+    }
+}
+
+machine wr_make_clean_bits(
+    clean_bits: u8
+) -> WrBits {
+    WrBits {
+        has_clean: true,
+        clean_bits: clean_bits,
+        has_signed: true,
+        signed_bits: wr_min_u8(clean_bits +| 1u8, 64u8)
+    }
+}
+
+machine wr_make_signed_bits(
+    signed_bits: u8
+) -> WrBits {
+    WrBits {
+        has_clean: false,
+        clean_bits: 0u8,
+        has_signed: true,
+        signed_bits: signed_bits
+    }
+}
+
+machine wr_empty_bits(
+) -> WrBits {
+    WrBits {
+        has_clean: false,
+        clean_bits: 0u8,
+        has_signed: false,
+        signed_bits: 0u8
+    }
+}
+
+machine wr_derive_extend_bits(
+    row: WrRow
+) -> WrBits {
+    transition row.kind == WR_KIND_ZEXT_U8 || row.kind == WR_KIND_LOAD8 {
+        true -> wr_make_clean_bits(8u8),
+        false -> wr_derive_extend_wide(row)
+    }
+
+    machine wr_derive_extend_wide(
+        r: WrRow
+    ) -> WrBits {
+        transition r.kind == WR_KIND_ZEXT_U16 || r.kind == WR_KIND_LOAD16 {
+            true -> wr_make_clean_bits(16u8),
+            false -> wr_derive_extend_word(r)
+        }
+    }
+
+    machine wr_derive_extend_word(
+        r: WrRow
+    ) -> WrBits {
+        transition r.kind == WR_KIND_ZEXT_U32 || r.kind == WR_KIND_LOAD32 || r.kind == WR_KIND_ROR_I32_IMM || r.kind == WR_KIND_SWAP_BYTES_U32 {
+            true -> wr_make_clean_bits(32u8),
+            false -> wr_derive_sext_bits(r)
+        }
+    }
+
+    machine wr_derive_sext_bits(
+        r: WrRow
+    ) -> WrBits {
+        match r.kind == WR_KIND_SEXT_I8 {
+            true -> wr_make_signed_bits(8u8),
+            false ->
+                match r.kind == WR_KIND_SEXT_I16 {
+                    true -> wr_make_signed_bits(16u8),
+                    false ->
+                        match r.kind == WR_KIND_SEXT_I32 {
+                            true -> wr_make_signed_bits(32u8),
+                            false -> wr_empty_bits()
+                        }
+                }
+        }
+    }
+}
+
+machine wr_derive_and_bits(
+    row: WrRow,
+    src0: WrBits,
+    src1: WrBits
+) -> WrBits {
+    transition row.kind == WR_KIND_AND_I64_IMM && row.operand_count == 2u8 {
+        true -> {
+            let mask_bits: u8 = wr_unsigned_bits(row.imm_u64);
+            let combined: u8 = match src0.has_clean {
+                true -> wr_min_u8(src0.clean_bits, mask_bits),
+                false -> mask_bits
+            };
+            wr_make_clean_bits(combined)
+        },
+        false -> wr_derive_and_mask_or_reg(row, src0, src1)
+    }
+
+    machine wr_derive_and_mask_or_reg(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        transition r.kind == WR_KIND_AND_I64_MASK && r.operand_count == 2u8 && r.width <= 64u8 {
+            true -> {
+                let combined: u8 = match a.has_clean {
+                    true -> wr_min_u8(a.clean_bits, r.width),
+                    false -> r.width
+                };
+                wr_make_clean_bits(combined)
+            },
+            false -> wr_derive_and_reg(r, a, b)
+        }
+    }
+
+    machine wr_derive_and_reg(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        transition r.kind == WR_KIND_AND_I64 && r.operand_count == 3u8 && (a.has_clean || b.has_clean) {
+            true -> {
+                let combined: u8 = match a.has_clean && b.has_clean {
+                    true -> wr_min_u8(a.clean_bits, b.clean_bits),
+                    false ->
+                        match a.has_clean {
+                            true -> a.clean_bits,
+                            false -> b.clean_bits
+                        }
+                };
+                wr_make_clean_bits(combined)
+            },
+            false -> wr_empty_bits()
+        }
+    }
+}
+
+machine wr_derive_shift_bits(
+    row: WrRow,
+    src0: WrBits,
+    src1: WrBits
+) -> WrBits {
+    transition row.kind == WR_KIND_EXTRACT_BITS_U64 && row.operand_count == 2u8 && row.width >= 1u8 && (row.shift as u16) + (row.width as u16) <= 64u16 {
+        true -> wr_make_clean_bits(row.width),
+        false -> wr_derive_shl_bits(row, src0, src1)
+    }
+
+    machine wr_derive_shl_bits(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        transition r.kind == WR_KIND_SHL_I64_IMM && r.operand_count == 2u8 && r.shift <= 63u8 && a.has_clean {
+            true -> {
+                let sum: u16 = (a.clean_bits as u16) + (r.shift as u16);
+                match sum <= 64u16 {
+                    true -> WrBits {
+                            has_clean: true,
+                            clean_bits: sum as u8,
+                            has_signed: sum < 64u16,
+                            signed_bits: (sum as u8) +| 1u8
+                        },
+                    false -> wr_empty_bits()
+                }
+            },
+            false -> wr_derive_shr_u64_bits(r, a, b)
+        }
+    }
+
+    machine wr_derive_shr_u64_bits(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        transition r.kind == WR_KIND_SHR_U64_IMM && r.operand_count == 2u8 && r.shift <= 63u8 {
+            true -> {
+                let base_clean: u8 = match a.has_clean {
+                    true -> a.clean_bits,
+                    false -> 64u8
+                };
+                wr_make_clean_bits(base_clean -| r.shift)
+            },
+            false -> wr_derive_shr_i64_bits(r, a, b)
+        }
+    }
+
+    machine wr_derive_shr_i64_bits(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        transition r.kind == WR_KIND_SHR_I64_IMM && r.operand_count == 2u8 && r.shift <= 63u8 {
+            true -> wr_shr_i64_result(r.shift, a),
+            false -> wr_derive_add_sub_bits(r, a, b)
+        }
+    }
+
+    machine wr_shr_i64_result(
+        shift: u8,
+        a: WrBits
+    ) -> WrBits {
+        transition a.has_clean && a.clean_bits <= 63u8 {
+            true -> wr_make_clean_bits(a.clean_bits -| shift),
+            false ->
+                match a.has_signed {
+                    true -> wr_make_signed_bits(wr_max_u8(a.signed_bits -| shift, 1u8)),
+                    false -> wr_empty_bits()
+                }
+        }
+    }
+
+    machine wr_derive_add_sub_bits(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        transition (r.kind == WR_KIND_ADD_I64 || r.kind == WR_KIND_SUB_I64) && r.operand_count == 3u8 {
+            true -> {
+                let signed_sum: u8 = wr_max_u8(a.signed_bits, b.signed_bits) +| 1u8;
+                let has_signed: bool8 = a.has_signed && b.has_signed && signed_sum < 64u8;
+                let clean_sum: u8 = wr_max_u8(a.clean_bits, b.clean_bits) +| 1u8;
+                let has_clean: bool8 = r.kind == WR_KIND_ADD_I64 && a.has_clean && b.has_clean && clean_sum < 64u8;
+                WrBits {
+                    has_clean: has_clean,
+                    clean_bits: clean_sum,
+                    has_signed: has_signed,
+                    signed_bits: signed_sum
+                }
+            },
+            false -> wr_empty_bits()
+        }
+    }
+}
+
+public machine wr_derive_bits(
+    row: WrRow,
+    src0: WrBits,
+    src1: WrBits
+) -> WrBits {
+    transition row.kind == WR_KIND_MAT_I64 && row.operand_count == 1u8 {
+        true -> WrBits {
+                has_clean: true,
+                clean_bits: wr_unsigned_bits(row.imm_u64),
+                has_signed: true,
+                signed_bits: wr_signed_bits(row.imm_i64)
+            },
+        false -> wr_derive_scalar_const(row, src0, src1)
+    }
+
+    machine wr_derive_scalar_const(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        match r.kind == WR_KIND_MAT_BOOL && r.operand_count == 1u8 {
+            true -> wr_make_clean_bits(1u8),
+            false ->
+                match r.kind == WR_KIND_COUNT_BITS_U64 && r.operand_count == 2u8 {
+                    true -> wr_make_clean_bits(7u8),
+                    false ->
+                        match r.kind == WR_KIND_COUNT_BITS_U32 && r.operand_count == 2u8 {
+                            true -> wr_make_clean_bits(6u8),
+                            false ->
+                                match r.kind == WR_KIND_COPY_I64 && r.operand_count == 2u8 {
+                                    true -> a,
+                                    false -> wr_derive_non_const(r, a, b)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine wr_derive_non_const(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        let ext: WrBits = wr_derive_extend_bits(r);
+        transition ext.has_clean || ext.has_signed {
+            true -> ext,
+            false -> wr_derive_select_or_logic(r, a, b)
+        }
+    }
+
+    machine wr_derive_select_or_logic(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        transition r.kind == WR_KIND_SELECT_I64 && r.operand_count == 3u8 {
+            true ->
+                WrBits {
+                    has_clean: a.has_clean && b.has_clean,
+                    clean_bits: wr_max_u8(a.clean_bits, b.clean_bits),
+                    has_signed: a.has_signed && b.has_signed,
+                    signed_bits: wr_max_u8(a.signed_bits, b.signed_bits)
+                },
+            false -> wr_derive_logic_or_shift(r, a, b)
+        }
+    }
+
+    machine wr_derive_logic_or_shift(
+        r: WrRow,
+        a: WrBits,
+        b: WrBits
+    ) -> WrBits {
+        let and_res: WrBits = wr_derive_and_bits(r, a, b);
+        transition and_res.has_clean || and_res.has_signed {
+            true -> and_res,
+            false ->
+                match (r.kind == WR_KIND_OR_I64 || r.kind == WR_KIND_XOR_I64) && r.operand_count == 3u8 && a.has_clean && b.has_clean {
+                    true -> wr_make_clean_bits(wr_max_u8(a.clean_bits, b.clean_bits)),
+                    false -> wr_derive_shift_bits(r, a, b)
+                }
+        }
+    }
+}
+
+machine wr_is_redundant_mask(
+    row: WrRow,
+    src: WrBits
+) -> bool8 {
+    transition row.kind == WR_KIND_AND_I64_IMM {
+        true -> {
+            let is_low_mask: bool8 = row.imm_u64 == 18446744073709551615u64 || (row.imm_u64 > 0u64 && (row.imm_u64 & (row.imm_u64 +| 1u64)) == 0u64);
+            is_low_mask && src.has_clean && src.clean_bits <= wr_trailing_ones(row.imm_u64)
+        },
+        false ->
+            match row.kind == WR_KIND_AND_I64_MASK && row.width >= 1u8 && row.width <= 64u8 {
+                true -> src.has_clean && src.clean_bits <= row.width,
+                false ->
+                    row.kind == WR_KIND_EXTRACT_BITS_U64 && row.shift == 0u8 && row.width >= 1u8 && row.width <= 64u8 && src.has_clean && src.clean_bits <= row.width
+            }
+    }
+}
+
+machine wr_is_redundant_zext(
+    row: WrRow,
+    src: WrBits
+) -> bool8 {
+    match row.kind == WR_KIND_ZEXT_U8 {
+        true -> src.has_clean && src.clean_bits <= 8u8,
+        false ->
+            match row.kind == WR_KIND_ZEXT_U16 {
+                true -> src.has_clean && src.clean_bits <= 16u8,
+                false ->
+                    match row.kind == WR_KIND_ZEXT_U32 {
+                        true -> src.has_clean && src.clean_bits <= 32u8,
+                        false -> wr_is_redundant_mask(row, src)
+                    }
+            }
+    }
+}
+
+public machine wr_is_redundant_to_copy(
+    row: WrRow,
+    src: WrBits
+) -> bool8 {
+    transition row.is_protected_foreign || row.operand_count != 2u8 || !row.clean_operands || row.has_implicit_defs_or_uses {
+        true -> false,
+        false ->
+            match row.kind == WR_KIND_SEXT_I8 {
+                true -> src.has_signed && src.signed_bits <= 8u8,
+                false ->
+                    match row.kind == WR_KIND_SEXT_I16 {
+                        true -> src.has_signed && src.signed_bits <= 16u8,
+                        false ->
+                            match row.kind == WR_KIND_SEXT_I32 {
+                                true -> src.has_signed && src.signed_bits <= 32u8,
+                                false -> wr_is_redundant_zext(row, src)
+                            }
+                    }
+            }
+    }
+}
+
+public machine wr_is_u32_mask_kind(
+    row: WrRow
+) -> bool8 {
+    row.kind == WR_KIND_ZEXT_U32 || (row.kind == WR_KIND_AND_I64_MASK && row.width == 32u8) || (row.kind == WR_KIND_AND_I64_IMM && row.imm_u64 == 4294967295u64)
+}
+
+public machine wr_match_word_rotate(
+    rows: @[WrRow],
+    end_pos: u64,
+    src_clean_bits: u8,
+    src_is_non_global: bool8
+) -> WrRotateMatch {
+    let miss: WrRotateMatch = WrRotateMatch {
+        matched: false,
+        source_vreg: 0u32,
+        rotate_kind: WR_KIND_OTHER,
+        shift: 0u8
+    };
+    transition end_pos < 3u64 || end_pos >= rows.length || src_is_non_global || src_clean_bits > 32u8 {
+        true -> miss,
+        false -> {
+            let r0: WrRow = rows[end_pos - 3u64];
+            let r1: WrRow = rows[end_pos - 2u64];
+            let narrow: WrRow = rows[end_pos - 1u64];
+            let combine: WrRow = rows[end_pos];
+            let all_clean: bool8 = r0.clean_operands && r1.clean_operands && narrow.clean_operands && combine.clean_operands && !r0.has_implicit_defs_or_uses
+                && !r1.has_implicit_defs_or_uses && !narrow.has_implicit_defs_or_uses && !combine.has_implicit_defs_or_uses && !combine.is_protected_foreign;
+            let right: WrRow = match r0.kind == WR_KIND_SHR_U64_IMM {
+                true -> r0,
+                false -> r1
+            };
+            let left: WrRow = match r0.kind == WR_KIND_SHR_U64_IMM {
+                true -> r1,
+                false -> r0
+            };
+            let shape_ok: bool8 = all_clean && combine.kind == WR_KIND_OR_I64 && narrow.kind == WR_KIND_ZEXT_U32 && right.kind == WR_KIND_SHR_U64_IMM
+                && left.kind == WR_KIND_SHL_I64_IMM && right.shift >= 1u8 && right.shift < 32u8 && left.shift == (32u8 - right.shift) && right.operand_count == 2u8
+                && left.operand_count == 2u8 && narrow.operand_count == 2u8 && combine.operand_count == 3u8;
+            let regs_ok: bool8 = right.op0_vreg == left.op0_vreg && narrow.op0_vreg == left.op1_vreg && ((combine.op0_vreg == right.op1_vreg && combine.op1_vreg == narrow.op1_vreg)
+                || (combine.op0_vreg == narrow.op1_vreg && combine.op1_vreg == right.op1_vreg));
+            match shape_ok && regs_ok {
+                true -> WrRotateMatch {
+                        matched: true,
+                        source_vreg: right.op0_vreg,
+                        rotate_kind: WR_KIND_ROR_I32_IMM,
+                        shift: right.shift
+                    },
+                false -> miss
+            }
+        }
+    }
+}
+
+machine wr_find_shift_def(
+    defs: @[WrShiftDef],
+    want_left: bool8,
+    dst_vreg: u32,
+    idx: u64
+) -> WrShiftDef
+    requires idx <= defs.length
+    terminates by defs.length - idx {
+    transition idx >= defs.length {
+        true -> WrShiftDef {
+                active: false,
+                is_left: false,
+                def_index: 0u64,
+                src_vreg: 0u32,
+                dst_vreg: 0u32,
+                shift: 0u8
+            },
+        false -> {
+            let row: WrShiftDef = defs[idx];
+            match row.active && row.is_left == want_left && row.dst_vreg == dst_vreg {
+                true -> row,
+                false -> wr_find_shift_def(defs, want_left, dst_vreg, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine wr_match_rotate_in_place(
+    row: WrRow,
+    shl_defs: @[WrShiftDef],
+    shr_defs: @[WrShiftDef],
+    src_u32_clean: bool8,
+    src_multi_def: bool8,
+    src_redefined_between: bool8,
+    implicit_safe: bool8
+) -> WrRotateMatch {
+    let miss: WrRotateMatch = WrRotateMatch {
+        matched: false,
+        source_vreg: 0u32,
+        rotate_kind: WR_KIND_OTHER,
+        shift: 0u8
+    };
+    let is_comb: bool8 = row.kind == WR_KIND_OR_I64 || row.kind == WR_KIND_XOR_I64 || row.kind == WR_KIND_ADD_I64;
+    transition !is_comb || row.operand_count != 3u8 || !row.clean_operands || row.has_obligations_or_edges || row.is_memory_access || row.has_implicit_defs_or_uses
+            || !implicit_safe || src_multi_def || src_redefined_between {
+        true -> miss,
+        false -> {
+            let l0: WrShiftDef = wr_find_shift_def(shl_defs, true, row.op0_vreg, 0u64);
+            let r1: WrShiftDef = wr_find_shift_def(shr_defs, false, row.op1_vreg, 0u64);
+            let l1: WrShiftDef = wr_find_shift_def(shl_defs, true, row.op1_vreg, 0u64);
+            let r0: WrShiftDef = wr_find_shift_def(shr_defs, false, row.op0_vreg, 0u64);
+            let pair_ok: bool8 = (l0.active && r1.active) || (l1.active && r0.active);
+            let shl: WrShiftDef = match l0.active && r1.active {
+                true -> l0,
+                false -> l1
+            };
+            let shr: WrShiftDef = match l0.active && r1.active {
+                true -> r1,
+                false -> r0
+            };
+            transition !pair_ok || shl.src_vreg != shr.src_vreg {
+                true -> miss,
+                false -> {
+                    let sum: u16 = (shl.shift as u16) + (shr.shift as u16);
+                    match sum == 64u16 && shr.shift >= 1u8 && shr.shift <= 63u8 {
+                        true -> WrRotateMatch {
+                                matched: true,
+                                source_vreg: shl.src_vreg,
+                                rotate_kind: WR_KIND_ROR_I64_IMM,
+                                shift: shr.shift
+                            },
+                        false ->
+                            match sum == 32u16 && shr.shift >= 1u8 && shr.shift <= 31u8 && src_u32_clean {
+                                true -> WrRotateMatch {
+                                        matched: true,
+                                        source_vreg: shl.src_vreg,
+                                        rotate_kind: WR_KIND_ROR_I32_IMM,
+                                        shift: shr.shift
+                                    },
+                                false -> miss
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

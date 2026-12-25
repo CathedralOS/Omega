@@ -1,0 +1,131 @@
+use structure_transpose.omg as st;
+
+public trait StructureTransposeTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data StructureTransposeTestFn = machine() crashes? Trap;
+
+public machine run_structure_transpose_test<const Test: StructureTransposeTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine assert_true(
+    cond: bool8
+)
+    crashes? Trap {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_row(
+    inst_id: u32,
+    kind: u8,
+    offset: u32,
+    op_cnt: u8,
+    op0: u32,
+    op1: u32
+) -> |st|::StRow {
+    |st|::StRow {
+        inst_id: inst_id,
+        kind: kind,
+        is_local_slot: true,
+        slot_id: 0u32,
+        byte_offset: offset,
+        byte_count: 16u32,
+        operand_count: op_cnt,
+        op0_vreg: op0,
+        op1_vreg: op1,
+        op0_is_use: true,
+        op1_is_use: true,
+        op0_multi_def: false,
+        op1_multi_def: false,
+        op1_use_count: 1u32,
+        plain: true,
+        unconstrained: true
+    }
+}
+
+public machine test_transpose_forms_and_record_splitting()
+    satisfies StructureTransposeTests::run
+    crashes? Trap {
+    let keys: |st|::TransposeKeys = |st|::TransposeKeys {
+        deinterleave3_u8x16: 11u32,
+        deinterleave4_u8x16: 12u32,
+        interleave3_u8x16: 13u32,
+        interleave4_u8x16: 14u32,
+        interleave4_u8x8: 15u32
+    };
+    let d3: |st|::TransposeForm = |st|::st_transpose_form(|st|::ST_KIND_DEINTERLEAVE3_U8X16, keys);
+    assert_true(d3.valid && d3.direction == |st|::ST_DIR_DEINTERLEAVE && d3.plane_count == 3u8 && d3.footprint_bytes == 48u32);
+    let i4_8: |st|::TransposeForm = |st|::st_transpose_form(|st|::ST_KIND_INTERLEAVE4_U8X8, keys);
+    assert_true(i4_8.valid && i4_8.direction == |st|::ST_DIR_INTERLEAVE && i4_8.plane_bytes == 8u32 && i4_8.footprint_bytes == 32u32);
+    assert_true(|st|::st_register_interleave_footprint(|st|::ST_KIND_INTERLEAVE4_REGS_TO_MEM) == 64u32);
+    assert_true(|st|::st_register_interleave_footprint(|st|::ST_KIND_PACKED_LOAD_128) == 0u32);
+
+    let ok_accs: [|st|::StAccess; 2] = [
+        |st|::StAccess { inst_id: 7u32, is_write: true, byte_count: 48u32 },
+        |st|::StAccess { inst_id: 7u32, is_write: false, byte_count: 16u32 }
+    ];
+    assert_true(|st|::st_staged_side_records_split_cleanly(@ok_accs[..], 7u32, true, 48u32));
+    assert_true(!|st|::st_staged_side_records_split_cleanly(@ok_accs[..], 7u32, true, 64u32));
+}
+
+public machine test_local_ptr_cells_and_copy_out_coalescing()
+    satisfies StructureTransposeTests::run
+    crashes? Trap {
+    mutable fa: |st|::StRow = mk_row(1u32, |st|::ST_KIND_FRAME_ADDR, 8u32, 1u8, 10u32, 0u32);
+    fa.slot_id = 5u32;
+    let rows_ptr: [|st|::StRow; 3] = [
+        fa,
+        mk_row(2u32, |st|::ST_KIND_COPY_I64, 0u32, 2u8, 10u32, 11u32),
+        mk_row(3u32, |st|::ST_KIND_ADDRESS_OFFSET, 16u32, 2u8, 11u32, 12u32)
+    ];
+    let ne: [u32; 1] = [5u32];
+    mutable ptrs: [|st|::StLocalPointer; 8];
+    let ptr_cnt: u64 = |st|::st_collect_local_slot_pointers(@rows_ptr[..], @ne[..], @mutable ptrs[..]);
+    assert_true(ptr_cnt == 3u64);
+    let lp12: |st|::StLocalPointer = |st|::st_lookup_local_ptr(@ptrs[..], ptr_cnt, 12u32);
+    assert_true(lp12.valid && lp12.slot_id == 5u32 && lp12.byte_offset == 24u32);
+
+    // Cell forwarding: PackedStore128 -> Vector; two Store8 -> GPR pair; overwrite invalidates.
+    mutable cells: [|st|::StCellEntry; 8];
+    |st|::st_cells_observe(@mutable cells[..], mk_row(4u32, |st|::ST_KIND_PACKED_STORE_128, 0u32, 2u8, 10u32, 40u32), @ptrs[..], ptr_cnt);
+    let ps_vec: |st|::StPlaneSource = |st|::st_plane_source(@cells[..], 5u32, 8u32, 16u32);
+    assert_true(ps_vec.source_kind == |st|::ST_PLANE_VECTOR && ps_vec.primary_vreg == 40u32);
+
+    |st|::st_cells_observe(@mutable cells[..], mk_row(5u32, |st|::ST_KIND_STORE_8, 0u32, 2u8, 10u32, 50u32), @ptrs[..], ptr_cnt);
+    |st|::st_cells_observe(@mutable cells[..], mk_row(6u32, |st|::ST_KIND_STORE_8, 8u32, 2u8, 10u32, 51u32), @ptrs[..], ptr_cnt);
+    let ps_pair: |st|::StPlaneSource = |st|::st_plane_source(@cells[..], 5u32, 8u32, 16u32);
+    assert_true(ps_pair.source_kind == |st|::ST_PLANE_GPR_PAIR && ps_pair.primary_vreg == 50u32 && ps_pair.high_vreg == 51u32);
+
+    |st|::st_cells_observe(@mutable cells[..], mk_row(7u32, |st|::ST_KIND_CALL_LIKE, 0u32, 0u8, 0u32, 0u32), @ptrs[..], ptr_cnt);
+    assert_true(|st|::st_plane_source(@cells[..], 5u32, 8u32, 16u32).source_kind == |st|::ST_PLANE_RELOAD);
+
+    // Copy-out coalescing for 32-byte interleave output.
+    let copy_rows: [|st|::StRow; 5] = [
+        mk_row(10u32, |st|::ST_KIND_INTERLEAVE4_U8X8_REGS_TO_MEM, 0u32, 2u8, 10u32, 90u32),
+        mk_row(11u32, |st|::ST_KIND_PACKED_LOAD_128, 0u32, 2u8, 10u32, 60u32),
+        mk_row(12u32, |st|::ST_KIND_PACKED_LOAD_128, 16u32, 2u8, 10u32, 61u32),
+        mk_row(13u32, |st|::ST_KIND_PACKED_STORE_128, 0u32, 2u8, 99u32, 60u32),
+        mk_row(14u32, |st|::ST_KIND_PACKED_STORE_128, 16u32, 2u8, 99u32, 61u32)
+    ];
+    let co: |st|::StCopyOutResult = |st|::st_match_copy_out(@copy_rows[..], 0u64, 5u32, 8u32, 32u32, @ptrs[..], ptr_cnt);
+    assert_true(co.matched && co.chunk_count == 2u8 && co.destination_vreg == 99u32 && co.last_store_pos == 4u64);
+
+    // Negative twin: copy-out back to the same staging slot is rejected.
+    let bad_rows: [|st|::StRow; 5] = [
+        copy_rows[0u64],
+        copy_rows[1u64],
+        copy_rows[2u64],
+        mk_row(13u32, |st|::ST_KIND_PACKED_STORE_128, 0u32, 2u8, 10u32, 60u32),
+        mk_row(14u32, |st|::ST_KIND_PACKED_STORE_128, 16u32, 2u8, 10u32, 61u32)
+    ];
+    assert_true(!|st|::st_match_copy_out(@bad_rows[..], 0u64, 5u32, 8u32, 32u32, @ptrs[..], ptr_cnt).matched);
+}
