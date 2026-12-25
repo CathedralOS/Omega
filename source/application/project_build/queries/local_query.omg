@@ -111,7 +111,7 @@ machine prepare(
     subject_bytes: @[u8],
     inventory: @|capture|::Inventory,
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     product: @mutable |frontend|::Stage03Workspace
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -135,17 +135,17 @@ machine prepare(
                 !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
                 !(blocks? |hosted_sources|::retain(body, @product.parsed, path, @subject.path[..prefix], inventory, scratch, scratch_slabs, |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product }) in |batch|::BatchResult::Complete) ->
                     false,
-                !(|sources|::resolve_entry(@product.parsed.roots, scratch, scratch_slabs.additional, @mutable scratch_slabs.additional_bindings[..], scratch_slabs.scratch, @scratch_slabs.product_pool[..], @mutable product.resolved) in |resolver|::ModuleResult::Complete) ->
+                !(|sources|::resolve_entry(@product.parsed.roots, scratch, @scratch_slabs.additional, |page_slabs|::borrow_resolved(@mutable scratch_slabs.additional_bindings), @mutable scratch_slabs.scratch, |page_slabs|::slice_bytes(@scratch_slabs.product_pool), @mutable product.resolved) in |resolver|::ModuleResult::Complete) ->
                     false,
                 _ ->
                     |sources|::type_entry(
                         @product.parsed.roots,
                         scratch,
-                        scratch_slabs.additional,
-                        @scratch_slabs.additional_bindings[..],
-                        @mutable scratch_slabs.typed_pages[..],
-                        scratch_slabs.scratch,
-                        @scratch_slabs.product_pool[..],
+                        @scratch_slabs.additional,
+                        |page_slabs|::slice_resolved(@scratch_slabs.additional_bindings),
+                        |page_slabs|::borrow_typed(@mutable scratch_slabs.typed_pages),
+                        @mutable scratch_slabs.scratch,
+                        |page_slabs|::slice_bytes(@scratch_slabs.product_pool),
                         @mutable product.resolved,
                         @mutable product.typed
                     ) in |typing|::ModuleResult::Complete
@@ -167,7 +167,7 @@ machine answer(
     author: @|parser|::ParsedRootItems,
     joined: |pages|::Pages,
     scratch: @|sources|::Workspace,
-    scratch_slabs: @|page_slabs|::PageSlabs,
+    scratch_slabs: @|page_slabs|::PageStorage,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     encoded: @mutable [u8],
@@ -179,7 +179,7 @@ machine answer(
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     terminates? {
-    let typed_pages: @[|typing|::TypedPage] = @scratch_slabs.typed_pages[..];
+    let typed_pages: @[|typing|::TypedPage] = |page_slabs|::slice_typed(@scratch_slabs.typed_pages);
     answer_with_typed_pages(
         activation_id,
         serial,
@@ -191,7 +191,7 @@ machine answer(
         author,
         joined,
         scratch,
-        @scratch_slabs.product_pool[..],
+        |page_slabs|::slice_bytes(@scratch_slabs.product_pool),
         typed_pages,
         work,
         product,
@@ -343,11 +343,11 @@ machine drive_step(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
-    build_slabs: @|page_slabs|::PageSlabs,
+    build_slabs: @|page_slabs|::PageStorage,
     subject: @mutable |subject|::Subject,
     subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     encoded: @mutable [u8],
@@ -371,9 +371,9 @@ machine drive_step(
         vm,
         roots,
         build,
-        build_slabs.additional,
-        @build_slabs.typed_pages[..],
-        @build_slabs.product_pool[..],
+        @build_slabs.additional,
+        |page_slabs|::slice_typed(@build_slabs.typed_pages),
+        |page_slabs|::slice_bytes(@build_slabs.product_pool),
         @mutable scratch_slabs.scratch.parsed,
         @mutable work.imports
     );
@@ -392,8 +392,8 @@ machine drive_step(
         publication,
         roots,
         build,
-        @build_slabs.product_pool[..],
-        |packed|::view(build_slabs.additional),
+        |page_slabs|::slice_bytes(@build_slabs.product_pool),
+        |packed|::view(@build_slabs.additional),
         subject,
         subject_bytes,
         scratch,
@@ -429,7 +429,7 @@ machine drive_step_with_additional<'a>(
     subject: @mutable |subject|::Subject,
     subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     encoded: @mutable [u8],
@@ -475,7 +475,7 @@ machine drive_step_with_additional<'a>(
                                 build.files[file],
                                 @build_pool[..build.prepared.byte_count],
                                 scratch.files[0],
-                                @mutable scratch_slabs.product_pool[..],
+                                |page_slabs|::borrow_bytes(@mutable scratch_slabs.product_pool),
                                 scratch.prepared.byte_count
                             );
                             match file == 0 {
@@ -516,8 +516,8 @@ machine drive_step_with_additional<'a>(
                                                 @scratch_slabs.scratch.parsed.roots,
                                                 joined,
                                                 scratch,
-                                                @scratch_slabs.product_pool[..],
-                                                @scratch_slabs.typed_pages[..],
+                                                |page_slabs|::slice_bytes(@scratch_slabs.product_pool),
+                                                |page_slabs|::slice_typed(@scratch_slabs.typed_pages),
                                                 work,
                                                 product,
                                                 encoded,
@@ -547,11 +547,11 @@ machine drive_loop(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
-    build_slabs: @|page_slabs|::PageSlabs,
+    build_slabs: @|page_slabs|::PageStorage,
     subject: @mutable |subject|::Subject,
     subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     encoded: @mutable [u8],
@@ -631,11 +631,11 @@ machine drive_with_product(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
-    build_slabs: @|page_slabs|::PageSlabs,
+    build_slabs: @|page_slabs|::PageStorage,
     subject: @mutable |subject|::Subject,
     subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
@@ -690,11 +690,11 @@ public machine drive(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
-    build_slabs: @|page_slabs|::PageSlabs,
+    build_slabs: @|page_slabs|::PageStorage,
     subject: @mutable |subject|::Subject,
     subject_bytes: @mutable [u8],
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
     work: @mutable Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,

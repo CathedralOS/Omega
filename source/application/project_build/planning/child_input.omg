@@ -116,7 +116,7 @@ machine capture_path(
     cursor: @mutable Cursor,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -198,7 +198,7 @@ machine capture_scoped_path(
     cursor: @mutable Cursor,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -257,7 +257,7 @@ public machine capture(
     library_bytes: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs,
+    slabs: @mutable |hosted_pages|::PageStorage,
     rows: @mutable |children|::Workspace,
     spellings: @mutable |db|::DynamicBuffer<u8>
 ) -> Result
@@ -327,7 +327,7 @@ public machine capture(
         }
     };
     let selected: Result = match acquired {
-        Result::Path { .. } -> check_capture(host, cursor, acquired, scopes, scope_buffers, inputs, @slabs.product_pool[..], product),
+        Result::Path { .. } -> check_capture(host, cursor, acquired, scopes, scope_buffers, inputs, |hosted_pages|::slice_bytes(@slabs.product_pool), product),
         // Collect and verify the current bundle on every edge. Nested registrations
         // share a target and empty Build inputs. Their service ceilings stay on the
         // issuing edge. Top-level slots still need fresh successor evidence.

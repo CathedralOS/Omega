@@ -46,7 +46,7 @@ public machine retain(
     path: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -119,7 +119,7 @@ public machine retain_external(
     path: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -364,7 +364,7 @@ machine capture_entry(
     child: @|capture|::Inventory,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
     requires start <= end && end <= path.length
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -401,7 +401,7 @@ machine load(
     child: @|capture|::Inventory,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageStorage
 ) -> |batch|::BatchResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -415,7 +415,7 @@ machine load(
             let storage: @[u8] = |input|::as_slice(@buffer);
             let result: |batch|::BatchResult = match {
                 length == 0 || length > storage.length -> |batch|::BatchResult::InvalidSource,
-                length > slabs.product_pool.length -> |batch|::BatchResult::PageCapacity,
+                length > slabs.product_pool.count -> |batch|::BatchResult::PageCapacity,
                 _ -> {
                     let source: @[u8] = @storage[..length];
                     match |src|::validate_source_encoding(source) {

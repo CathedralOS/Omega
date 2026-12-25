@@ -575,46 +575,7 @@ machine prepare_batch_with_slabs(
     crashes? Trap
     crashes? Abort {
     mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
-    mutable slabs: |page_slabs|::ProjectSlabs = |page_slabs|::ProjectSlabs {
-        root: |page_slabs|::PageSlabs {
-            additional: @mutable owned_pages.root.additional,
-            additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.root.additional_bindings),
-            typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.root.typed_pages),
-            prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.root.prepared_pages),
-            scratch: @mutable owned_pages.root.scratch,
-            product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.product_pool),
-            successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.successor_pool),
-            original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.original_pool),
-            bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.bound_pool),
-            dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.root.dec_scratch)
-        },
-        child: |page_slabs|::PageSlabs {
-            additional: @mutable owned_pages.child.additional,
-            additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.child.additional_bindings),
-            typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.child.typed_pages),
-            prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.child.prepared_pages),
-            scratch: @mutable owned_pages.child.scratch,
-            product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.product_pool),
-            successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.successor_pool),
-            original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.original_pool),
-            bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.bound_pool),
-            dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.child.dec_scratch)
-        },
-        query: |page_slabs|::PageSlabs {
-            additional: @mutable owned_pages.query.additional,
-            additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.query.additional_bindings),
-            typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.query.typed_pages),
-            prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.query.prepared_pages),
-            scratch: @mutable owned_pages.query.scratch,
-            product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.product_pool),
-            successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.successor_pool),
-            original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.original_pool),
-            bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.bound_pool),
-            dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.query.dec_scratch)
-        },
-        bound_checked: @mutable owned_pages.bound_checked
-    };
-    let built: bool8 = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable slabs, buffers);
+    let built: bool8 = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable owned_pages, buffers);
     |page_slabs|::release_project(move owned_pages);
     built
 }
@@ -626,7 +587,7 @@ machine prepare_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -684,7 +645,7 @@ machine prepare_indexed(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -708,7 +669,7 @@ machine prepare_snapshot(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -751,7 +712,7 @@ machine prepare_snapshot_with_emission(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     emissions: @mutable [|executable|::Workspace],
     buffers: @mutable |build|::BuildBuffers
 ) -> bool8
@@ -849,7 +810,7 @@ machine compile_batch(
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -920,7 +881,7 @@ machine compile_batch_with_artifact(
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1000,7 +961,7 @@ machine compile_batch_with_workspaces(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1057,7 +1018,7 @@ machine compile_batch_with_library_bytes(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1116,7 +1077,7 @@ machine compile_batch_with_subject(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1277,7 +1238,7 @@ machine plan_targets(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers,
     failed: @mutable [bool8],
     index: u64,

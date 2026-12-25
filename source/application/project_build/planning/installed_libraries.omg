@@ -27,7 +27,7 @@ public machine bind_libraries<'library, 'plan, 'plan_bufs, 'candidates>(
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageStorage
 ) -> |plan_core|::Libraries
     crashes? Trap {
     transition supply {
@@ -46,7 +46,7 @@ machine bind_installed<'library>(
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageStorage
 ) -> |plan_core|::Libraries
     crashes? Trap {
     transition view.snapshot {
@@ -64,9 +64,9 @@ machine bind_installed<'library>(
                         host,
                         parsed,
                         inputs,
-                        slabs.additional,
-                        slabs.scratch,
-                        @mutable slabs.product_pool[..]
+                        @mutable slabs.additional,
+                        @mutable slabs.scratch,
+                        |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
                     )
             }
         },

@@ -6570,45 +6570,6 @@ machine compile_and_analyze_source(
                         |page_slabs|::ProjectAllocation::Failed -> 1i32,
                         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
-                            mutable slabs: |page_slabs|::ProjectSlabs = |page_slabs|::ProjectSlabs {
-                                root: |page_slabs|::PageSlabs {
-                                    additional: @mutable owned_pages.root.additional,
-                                    additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.root.additional_bindings),
-                                    typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.root.typed_pages),
-                                    prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.root.prepared_pages),
-                                    scratch: @mutable owned_pages.root.scratch,
-                                    product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.product_pool),
-                                    successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.successor_pool),
-                                    original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.original_pool),
-                                    bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.bound_pool),
-                                    dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.root.dec_scratch)
-                                },
-                                child: |page_slabs|::PageSlabs {
-                                    additional: @mutable owned_pages.child.additional,
-                                    additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.child.additional_bindings),
-                                    typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.child.typed_pages),
-                                    prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.child.prepared_pages),
-                                    scratch: @mutable owned_pages.child.scratch,
-                                    product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.product_pool),
-                                    successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.successor_pool),
-                                    original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.original_pool),
-                                    bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.bound_pool),
-                                    dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.child.dec_scratch)
-                                },
-                                query: |page_slabs|::PageSlabs {
-                                    additional: @mutable owned_pages.query.additional,
-                                    additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.query.additional_bindings),
-                                    typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.query.typed_pages),
-                                    prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.query.prepared_pages),
-                                    scratch: @mutable owned_pages.query.scratch,
-                                    product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.product_pool),
-                                    successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.successor_pool),
-                                    original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.original_pool),
-                                    bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.bound_pool),
-                                    dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.query.dec_scratch)
-                                },
-                                bound_checked: @mutable owned_pages.bound_checked
-                            };
                             let status: i32 = blocks? analyze_build_with_slabs(
                                 trace,
                                 command,
@@ -6625,7 +6586,7 @@ machine compile_and_analyze_source(
                                 ws,
                                 artifact_bytes,
                                 frontend_workspace,
-                                @mutable slabs
+                                @mutable owned_pages
                             );
                             |page_slabs|::release_project(move owned_pages);
                             status
@@ -6637,18 +6598,6 @@ machine compile_and_analyze_source(
                         |page_slabs|::Allocation::Failed -> 1i32,
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
-                            mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-                                additional: @mutable owned_pages.additional,
-                                additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.additional_bindings),
-                                typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.typed_pages),
-                                prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.prepared_pages),
-                                scratch: @mutable owned_pages.scratch,
-                                product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.product_pool),
-                                successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.successor_pool),
-                                original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.original_pool),
-                                bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.bound_pool),
-                                dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.dec_scratch)
-                            };
                             let check: |project_plan|::SourceCheck = blocks? |project|::check_product(
                                 |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
                                 source,
@@ -6656,7 +6605,7 @@ machine compile_and_analyze_source(
                                 prefix,
                                 inventory,
                                 @mutable ws.build_inputs,
-                                @mutable slabs,
+                                @mutable owned_pages,
                                 frontend_workspace
                             );
                             let exit_code: i32 = match |project|::accepted(check) {
@@ -6668,7 +6617,7 @@ machine compile_and_analyze_source(
                                     match blocks? |source_owner|::direct(
                                             executable,
                                             @ws.build_inputs,
-                                            @slabs.product_pool[..],
+                                            |page_slabs|::slice_bytes(@owned_pages.product_pool),
                                             @mutable ws.children,
                                             @mutable ws.owner,
                                             req.verbose
@@ -6680,7 +6629,7 @@ machine compile_and_analyze_source(
                                                 frontend_workspace,
                                                 |publication_api|::InspectionRequest { target: target_profile, package_key: key },
                                                 @ws.build_inputs,
-                                                @slabs.product_pool[..],
+                                                |page_slabs|::slice_bytes(@owned_pages.product_pool),
                                                 req,
                                                 @mutable ws.publication_workspace,
                                                 @mutable ws.analysis,
@@ -6715,7 +6664,7 @@ machine analyze_build_with_slabs(
     ws: @mutable SourceAnalyzeWorkspace,
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs
+    slabs: @mutable |page_slabs|::ProjectStorage
 ) -> i32
     reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -6780,7 +6729,7 @@ machine analyze_build_with_library_bytes(
     ws: @mutable SourceAnalyzeWorkspace,
     artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectStorage,
     library_bytes: @mutable [u8]
 ) -> i32
     reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -6838,7 +6787,7 @@ machine analyze_build_with_library_bytes(
                 @mutable slabs.query,
                 @mutable ws.bound,
                 @mutable build_buffers,
-                slabs.bound_checked
+                @mutable slabs.bound_checked
             );
             |project|::release_build_buffers(move build_buffers);
             transition ready {
@@ -6846,10 +6795,10 @@ machine analyze_build_with_library_bytes(
                 true ->
                     blocks? publish_and_analyze_checked(
                         trace,
-                        slabs.bound_checked,
-                        |publication_api|::bound_request(slabs.bound_checked, target_profile),
+                        @slabs.bound_checked,
+                        |publication_api|::bound_request(@slabs.bound_checked, target_profile),
                         @ws.child.query.inputs,
-                        @slabs.query.product_pool[..],
+                        |page_slabs|::slice_bytes(@slabs.query.product_pool),
                         req,
                         @mutable ws.publication_workspace,
                         @mutable ws.analysis,

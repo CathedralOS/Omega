@@ -99,7 +99,7 @@ public machine retain<'stage, 'library>(
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable |shared|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs,
+    slabs: @mutable |hosted_pages|::PageStorage,
     origin: Origin<'stage, 'library>
 ) -> |batch|::BatchResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -118,7 +118,7 @@ public machine retain_with_extra<'stage, 'library>(
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable |shared|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs,
+    slabs: @mutable |hosted_pages|::PageStorage,
     origin: Origin<'stage, 'library>,
     extras: @|shared|::ExtraMembers
 ) -> |batch|::BatchResult
@@ -135,8 +135,33 @@ public machine retain_with_extra<'stage, 'library>(
     };
     let start: |shared|::Seed = match captured {
         Entries::Captured { files, bytes, primary } ->
-            |shared|::seed(source, parsed, logical_path, stage, true, files, bytes, primary, extras, workspace, @mutable slabs.product_pool[..]),
-        Entries::Empty -> |shared|::seed(source, parsed, logical_path, stage, false, @empty[..], "", 0, extras, workspace, @mutable slabs.product_pool[..])
+            |shared|::seed(
+                source,
+                parsed,
+                logical_path,
+                stage,
+                true,
+                files,
+                bytes,
+                primary,
+                extras,
+                workspace,
+                |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
+            ),
+        Entries::Empty ->
+            |shared|::seed(
+                source,
+                parsed,
+                logical_path,
+                stage,
+                false,
+                @empty[..],
+                "",
+                0,
+                extras,
+                workspace,
+                |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
+            )
     };
     transition start {
         |shared|::Seed::Invalid -> |batch|::BatchResult::InvalidSource,
@@ -150,8 +175,8 @@ public machine retain_with_extra<'stage, 'library>(
                             prefix,
                             inventory,
                             workspace,
-                            @slabs.product_pool[..],
-                            @mutable slabs.successor_pool[..],
+                            |hosted_pages|::slice_bytes(@slabs.product_pool),
+                            |hosted_pages|::borrow_bytes(@mutable slabs.successor_pool),
                             0
                         ) {
                         false -> |batch|::BatchResult::PageCapacity,
@@ -164,9 +189,9 @@ public machine retain_with_extra<'stage, 'library>(
                                         logical_path,
                                         private_count,
                                         workspace,
-                                        slabs.additional,
-                                        slabs.scratch,
-                                        @mutable slabs.product_pool[..],
+                                        @mutable slabs.additional,
+                                        @mutable slabs.scratch,
+                                        |hosted_pages|::borrow_bytes(@mutable slabs.product_pool),
                                         result
                                     ),
                                 false -> result
@@ -187,7 +212,7 @@ machine discover<'stage, 'library>(
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable |shared|::Workspace,
-    slabs: @mutable |hosted_pages|::PageSlabs,
+    slabs: @mutable |hosted_pages|::PageStorage,
     cursor: u64
 ) -> |batch|::BatchResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -200,15 +225,15 @@ machine discover<'stage, 'library>(
         |shared|::Discovery::Read { limit, first, end } -> {
             transition {
                 cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
-                !blocks? read(origin, @workspace.packages, @workspace.requests, inventory, prefix, @mutable slabs.product_pool[..], @mutable workspace.captured, cursor) ->
+                !blocks? read(origin, @workspace.packages, @workspace.requests, inventory, prefix, |hosted_pages|::borrow_bytes(@mutable slabs.product_pool), @mutable workspace.captured, cursor) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let parsed: |batch|::BatchResult = |shared|::admit_pages(
                         source_origin(origin),
                         workspace,
-                        slabs.additional,
-                        slabs.scratch,
-                        @slabs.product_pool[..],
+                        @mutable slabs.additional,
+                        @mutable slabs.scratch,
+                        |hosted_pages|::slice_bytes(@slabs.product_pool),
                         cursor,
                         limit,
                         first,
@@ -433,7 +458,13 @@ machine capture_successors(
                                 |syntax|::ParsedTextCreateOutcome::Failed -> false,
                                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_page } -> {
                                     mutable page: |syntax|::ParsedText = move owned_page;
-                                    let scanned: bool8 = scan_successor(@workspace.packages, @mutable workspace.successors, @successor_pool[..], @mutable page, slot);
+                                    let scanned: bool8 = scan_successor(
+                                        @workspace.packages,
+                                        @mutable workspace.successors,
+                                        @successor_pool[..],
+                                        @mutable page,
+                                        slot
+                                    );
                                     |syntax|::parsed_text_release(move page);
                                     scanned
                                 }

@@ -15,26 +15,18 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
 
-// Keep each Run projection in the caller's loan. Its backing is the
-// mapped allocation, distinct from the descriptor stored in PageStorage.
-public data PageSlabs<'pages> {
-    additional: @'pages mutable |packed|::Block;
-    additional_bindings: @'pages mutable [|resolver|::ResolvedPage];
-    typed_pages: @'pages mutable [|typing|::TypedPage];
-    prepared_pages: @'pages mutable [|preparation|::PreparedPage];
-    scratch: @'pages mutable |views|::Scratch;
-    product_pool: @'pages mutable [u8];
-    successor_pool: @'pages mutable [u8];
-    original_pool: @'pages mutable [u8];
-    bound_pool: @'pages mutable [u8];
-    dec_scratch: @'pages mutable [u8];
-}
-
 public machine borrow_resolved<'pages>(
     buffer: @'pages mutable |pages|::PageBuffer<|resolver|::ResolvedPage>
 ) -> @'pages mutable [|resolver|::ResolvedPage]
     reaches none {
     |pages|::as_mut_slice::<|resolver|::ResolvedPage>(buffer)
+}
+
+public machine slice_resolved<'pages>(
+    buffer: @'pages |pages|::PageBuffer<|resolver|::ResolvedPage>
+) -> @'pages [|resolver|::ResolvedPage]
+    reaches none {
+    |pages|::as_slice::<|resolver|::ResolvedPage>(buffer)
 }
 
 public machine borrow_typed<'pages>(
@@ -44,11 +36,25 @@ public machine borrow_typed<'pages>(
     |pages|::as_mut_slice::<|typing|::TypedPage>(buffer)
 }
 
+public machine slice_typed<'pages>(
+    buffer: @'pages |pages|::PageBuffer<|typing|::TypedPage>
+) -> @'pages [|typing|::TypedPage]
+    reaches none {
+    |pages|::as_slice::<|typing|::TypedPage>(buffer)
+}
+
 public machine borrow_prepared<'pages>(
     buffer: @'pages mutable |pages|::PageBuffer<|preparation|::PreparedPage>
 ) -> @'pages mutable [|preparation|::PreparedPage]
     reaches none {
     |pages|::as_mut_slice::<|preparation|::PreparedPage>(buffer)
+}
+
+public machine slice_prepared<'pages>(
+    buffer: @'pages |pages|::PageBuffer<|preparation|::PreparedPage>
+) -> @'pages [|preparation|::PreparedPage]
+    reaches none {
+    |pages|::as_slice::<|preparation|::PreparedPage>(buffer)
 }
 
 public machine borrow_bytes<'pages>(
@@ -58,11 +64,21 @@ public machine borrow_bytes<'pages>(
     |pages|::as_mut_slice::<u8>(buffer)
 }
 
-public data ProjectSlabs<'pages> {
-    root: PageSlabs<'pages>;
-    child: PageSlabs<'pages>;
-    query: PageSlabs<'pages>;
-    bound_checked: @'pages mutable |frontend|::Stage06Workspace;
+public machine slice_bytes<'pages>(
+    buffer: @'pages |pages|::PageBuffer<u8>
+) -> @'pages [u8]
+    reaches none {
+    |pages|::as_slice::<u8>(buffer)
+}
+
+public machine slice_bytes_prefix<'pages>(
+    buffer: @'pages |pages|::PageBuffer<u8>,
+    end: u64
+) -> @'pages [u8]
+    reaches none
+    requires end <= buffer.count {
+    let bytes: @'pages [u8] = |pages|::as_slice::<u8>(buffer);
+    @bytes[..end]
 }
 
 public data PageStorage [linear] {
