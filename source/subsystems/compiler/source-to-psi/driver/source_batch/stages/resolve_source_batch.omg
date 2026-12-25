@@ -1263,7 +1263,7 @@ machine save_syntax_rows(
     let copied: bool8 = match resolved.syntax_extent {
         |rside|::SyntaxExtent::Unknown -> false,
         |rside|::SyntaxExtent::Rows { rows } ->
-            clear_saved_rows(binding) && |slice|::copy_range::<u32>(
+            clear_saved_rows_tail(binding, rows) && |slice|::copy_range::<u32>(
                 |rside|::static_syms_slice(resolved),
                 @mutable binding.static_syms[..],
                 0,
@@ -1295,19 +1295,41 @@ machine save_syntax_rows(
     };
     binding.syntax_extent = resolved.syntax_extent;
 
-    machine clear_saved_rows(
-        binding: @mutable ResolvedPage
+    machine clear_ids_tail(
+        ids: @mutable [u32],
+        from: u64,
+        to: u64
+    ) -> bool8 {
+        transition to > ids.length {
+            true -> false,
+            false -> {
+                transition from < to {
+                    true -> {
+                        |rside|::clear_u32_rows(@mutable ids[from..to], to - from);
+                        true
+                    },
+                    false -> true
+                }
+            }
+        }
+    }
+
+    machine clear_saved_rows_tail(
+        binding: @mutable ResolvedPage,
+        next_rows: |rside|::SyntaxRows
     ) -> bool8 {
         match binding.syntax_extent {
             |rside|::SyntaxExtent::Unknown -> binding.source_id == 0 && binding.generation == 0 && binding.occurrence_count == 0,
             |rside|::SyntaxExtent::Rows { rows } ->
-                |rside|::clear_ids(@mutable binding.static_syms[..], rows.static_arguments) && |rside|::clear_ids(
+                clear_ids_tail(@mutable binding.static_syms[..], next_rows.static_arguments, rows.static_arguments) && clear_ids_tail(
                     @mutable binding.type_syms[..],
+                    next_rows.type_references,
                     rows.type_references
-                ) && |rside|::clear_ids(@mutable binding.local_syms[..], rows.statements) && |rside|::clear_ids(
+                ) && clear_ids_tail(@mutable binding.local_syms[..], next_rows.statements, rows.statements) && clear_ids_tail(
                     @mutable binding.scalar_guarantee_owner[..],
+                    next_rows.facts,
                     rows.facts
-                ) && |rside|::clear_ids(@mutable binding.fact_syms[..], rows.facts)
+                ) && clear_ids_tail(@mutable binding.fact_syms[..], next_rows.facts, rows.facts)
         }
     }
 }

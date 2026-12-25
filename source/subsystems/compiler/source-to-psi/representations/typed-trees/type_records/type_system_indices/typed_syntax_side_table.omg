@@ -742,7 +742,7 @@ public machine clear_expression_rows(
             true -> count,
             false -> rows.length
         };
-        clear_u8_prefix(rows, 0u64, limit);
+        clear_u8_rows(rows, limit);
     }
 
     machine clear_u32_prefix(
@@ -776,33 +776,6 @@ public machine clear_expression_rows(
                 clear_u32_prefix(rows, index + 1u64, limit)
             },
             _ -> {}
-        }
-    }
-
-    machine clear_u8_prefix(
-        rows: @mutable [u8],
-        index: u64,
-        limit: u64
-    )
-        requires index <= limit && limit <= rows.length
-        terminates by limit - index {
-        transition (limit >= 4u64 && index <= limit - 4u64) {
-            true -> {
-                rows[index] = 0u8;
-                rows[index + 1u64] = 0u8;
-                rows[index + 2u64] = 0u8;
-                rows[index + 3u64] = 0u8;
-                clear_u8_prefix(rows, index + 4u64, limit)
-            },
-            false -> {
-                transition (index < limit) {
-                    true -> {
-                        rows[index] = 0u8;
-                        clear_u8_prefix(rows, index + 1u64, limit)
-                    },
-                    false -> {}
-                }
-            }
         }
     }
 }
