@@ -30,6 +30,7 @@
 
 mod compile;
 mod control;
+#[path = "vm/dispatch/dispatch.rs"]
 mod dispatch;
 
 #[cfg(test)]
