@@ -268,6 +268,54 @@ public machine leaf_classifier_push_byte_run(
     }
 }
 
+machine finish_sysv_aggregate_shape(
+    state: LeafClassifierState,
+    int_shape: |voc|::ValueShape
+) -> LeafClassificationResult
+    reaches none {
+    match {
+        state.sysv_error != SYSV_ERR_NONE -> LeafClassificationResult { ok: false, error_code: state.sysv_error, shape: int_shape },
+        state.first_eightbyte_state == EIGHTBYTE_UNSET -> LeafClassificationResult { ok: false, error_code: SYSV_ERR_NO_LEAVES, shape: int_shape },
+        state.referent_byte_size > 8u32 && state.second_eightbyte_state == EIGHTBYTE_UNSET ->
+            LeafClassificationResult {
+                ok: false,
+                error_code: SYSV_ERR_MISSING_SECOND_EIGHTBYTE,
+                shape: int_shape
+            },
+        _ -> {
+            let first_is_sse: bool8 = state.first_eightbyte_state == EIGHTBYTE_SSE;
+            let second_is_sse: bool8 = state.referent_byte_size > 8u32 && state.second_eightbyte_state == EIGHTBYTE_SSE;
+            match {
+                !first_is_sse && !second_is_sse -> LeafClassificationResult { ok: true, error_code: SYSV_ERR_NONE, shape: int_shape },
+                state.referent_byte_size <= 8u32 ->
+                    LeafClassificationResult {
+                        ok: false,
+                        error_code: SYSV_ERR_ONE_EIGHTBYTE_NON_HOMOGENEOUS_SSE,
+                        shape: int_shape
+                    },
+                _ ->
+                    LeafClassificationResult {
+                        ok: true,
+                        error_code: SYSV_ERR_NONE,
+                        shape: |voc|::ValueShape {
+                            class_kind: |voc|::VAL_CLASS_SYSV_AGGREGATE,
+                            aux_a: match first_is_sse {
+                                true -> |voc|::SYSV_EIGHTBYTE_SSE,
+                                false -> |voc|::SYSV_EIGHTBYTE_INTEGER
+                            },
+                            aux_b: match second_is_sse {
+                                true -> |voc|::SYSV_EIGHTBYTE_SSE,
+                                false -> |voc|::SYSV_EIGHTBYTE_INTEGER
+                            },
+                            byte_size: state.referent_byte_size,
+                            alignment: state.referent_alignment
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine leaf_classifier_finish(
     state: LeafClassifierState
 ) -> LeafClassificationResult
@@ -279,114 +327,53 @@ public machine leaf_classifier_finish(
         byte_size: state.referent_byte_size,
         alignment: state.referent_alignment
     };
-    match state.policy == |voc|::POLICY_MICROSOFT_X64 {
-        true -> LeafClassificationResult { ok: true, error_code: SYSV_ERR_NONE, shape: int_shape },
-        false -> {
-            let valid_hfa_shape: bool8 = state.hfa_possible && state.hfa_count >= 1u8 && state.hfa_count <= 4u8 && (state.hfa_member_size == 4u32
-                || state.hfa_member_size == 8u32) && state.referent_byte_size == state.hfa_member_size * (state.hfa_count as u32) && (state.referent_alignment as u32) == state.hfa_member_size;
-            let emit_hfa: bool8 = valid_hfa_shape && (policy_is_aapcs64(state.policy) || (state.policy == |voc|::POLICY_SYSTEM_V_AMD64 && state.hfa_count > 1u8
-                && state.referent_byte_size <= 16u32) || (state.policy == |voc|::POLICY_RISCV_LP64D && state.hfa_count == 2u8));
-            match emit_hfa {
-                true ->
-                    LeafClassificationResult {
-                        ok: true,
-                        error_code: SYSV_ERR_NONE,
-                        shape: |voc|::ValueShape {
-                            class_kind: |voc|::VAL_CLASS_HFA,
-                            aux_a: state.hfa_count,
-                            aux_b: 0u8,
-                            byte_size: state.referent_byte_size,
-                            alignment: state.referent_alignment
-                        }
-                    },
-                false ->
-                    match valid_hfa_shape && (state.policy == |voc|::POLICY_SYSTEM_V_AMD64 || state.policy == |voc|::POLICY_RISCV_LP64D) && state.hfa_count == 1u8 {
-                        true ->
-                            LeafClassificationResult {
-                                ok: true,
-                                error_code: SYSV_ERR_NONE,
-                                shape: |voc|::ValueShape {
-                                    class_kind: |voc|::VAL_CLASS_FLOAT,
-                                    aux_a: 0u8,
-                                    aux_b: 0u8,
-                                    byte_size: state.referent_byte_size,
-                                    alignment: state.referent_alignment
-                                }
-                            },
-                        false ->
-                            match state.policy == |voc|::POLICY_DARWIN_AAPCS64 {
-                                true ->
-                                    LeafClassificationResult {
-                                        ok: true,
-                                        error_code: SYSV_ERR_NONE,
-                                        shape: |voc|::ValueShape {
-                                            class_kind: |voc|::VAL_CLASS_INTEGER_AGGREGATE,
-                                            aux_a: 0u8,
-                                            aux_b: 0u8,
-                                            byte_size: state.referent_byte_size,
-                                            alignment: state.referent_alignment
-                                        }
-                                    },
-                                false ->
-                                    match state.policy != |voc|::POLICY_SYSTEM_V_AMD64 || state.referent_byte_size > 16u32 {
-                                        true -> LeafClassificationResult { ok: true, error_code: SYSV_ERR_NONE, shape: int_shape },
-                                        false ->
-                                            match state.sysv_error != SYSV_ERR_NONE {
-                                                true -> LeafClassificationResult { ok: false, error_code: state.sysv_error, shape: int_shape },
-                                                false ->
-                                                    match state.first_eightbyte_state == EIGHTBYTE_UNSET {
-                                                        true -> LeafClassificationResult { ok: false, error_code: SYSV_ERR_NO_LEAVES, shape: int_shape },
-                                                        false ->
-                                                            match state.referent_byte_size > 8u32 && state.second_eightbyte_state == EIGHTBYTE_UNSET {
-                                                                true ->
-                                                                    LeafClassificationResult {
-                                                                        ok: false,
-                                                                        error_code: SYSV_ERR_MISSING_SECOND_EIGHTBYTE,
-                                                                        shape: int_shape
-                                                                    },
-                                                                false -> {
-                                                                    let first_is_sse: bool8 = state.first_eightbyte_state == EIGHTBYTE_SSE;
-                                                                    let second_is_sse: bool8 = state.referent_byte_size > 8u32 && state.second_eightbyte_state == EIGHTBYTE_SSE;
-                                                                    match !first_is_sse && !second_is_sse {
-                                                                        true ->
-                                                                            LeafClassificationResult { ok: true, error_code: SYSV_ERR_NONE, shape: int_shape },
-                                                                        false ->
-                                                                            match state.referent_byte_size <= 8u32 {
-                                                                                true ->
-                                                                                    LeafClassificationResult {
-                                                                                        ok: false,
-                                                                                        error_code: SYSV_ERR_ONE_EIGHTBYTE_NON_HOMOGENEOUS_SSE,
-                                                                                        shape: int_shape
-                                                                                    },
-                                                                                false ->
-                                                                                    LeafClassificationResult {
-                                                                                        ok: true,
-                                                                                        error_code: SYSV_ERR_NONE,
-                                                                                        shape: |voc|::ValueShape {
-                                                                                            class_kind: |voc|::VAL_CLASS_SYSV_AGGREGATE,
-                                                                                            aux_a: match first_is_sse {
-                                                                                                true -> |voc|::SYSV_EIGHTBYTE_SSE,
-                                                                                                false -> |voc|::SYSV_EIGHTBYTE_INTEGER
-                                                                                            },
-                                                                                            aux_b: match second_is_sse {
-                                                                                                true -> |voc|::SYSV_EIGHTBYTE_SSE,
-                                                                                                false -> |voc|::SYSV_EIGHTBYTE_INTEGER
-                                                                                            },
-                                                                                            byte_size: state.referent_byte_size,
-                                                                                            alignment: state.referent_alignment
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-        }
+    let valid_hfa_shape: bool8 = state.hfa_possible && state.hfa_count >= 1u8 && state.hfa_count <= 4u8 && (state.hfa_member_size == 4u32 || state.hfa_member_size == 8u32)
+        && state.referent_byte_size == state.hfa_member_size * (state.hfa_count as u32) && (state.referent_alignment as u32) == state.hfa_member_size;
+    let emit_hfa: bool8 = valid_hfa_shape && (policy_is_aapcs64(state.policy) || (state.policy == |voc|::POLICY_SYSTEM_V_AMD64 && state.hfa_count > 1u8
+        && state.referent_byte_size <= 16u32) || (state.policy == |voc|::POLICY_RISCV_LP64D && state.hfa_count == 2u8));
+    let single_float_hfa: bool8 = valid_hfa_shape && (state.policy == |voc|::POLICY_SYSTEM_V_AMD64 || state.policy == |voc|::POLICY_RISCV_LP64D)
+        && state.hfa_count == 1u8;
+    match {
+        state.policy == |voc|::POLICY_MICROSOFT_X64 -> LeafClassificationResult { ok: true, error_code: SYSV_ERR_NONE, shape: int_shape },
+        emit_hfa ->
+            LeafClassificationResult {
+                ok: true,
+                error_code: SYSV_ERR_NONE,
+                shape: |voc|::ValueShape {
+                    class_kind: |voc|::VAL_CLASS_HFA,
+                    aux_a: state.hfa_count,
+                    aux_b: 0u8,
+                    byte_size: state.referent_byte_size,
+                    alignment: state.referent_alignment
+                }
+            },
+        single_float_hfa ->
+            LeafClassificationResult {
+                ok: true,
+                error_code: SYSV_ERR_NONE,
+                shape: |voc|::ValueShape {
+                    class_kind: |voc|::VAL_CLASS_FLOAT,
+                    aux_a: 0u8,
+                    aux_b: 0u8,
+                    byte_size: state.referent_byte_size,
+                    alignment: state.referent_alignment
+                }
+            },
+        state.policy == |voc|::POLICY_DARWIN_AAPCS64 ->
+            LeafClassificationResult {
+                ok: true,
+                error_code: SYSV_ERR_NONE,
+                shape: |voc|::ValueShape {
+                    class_kind: |voc|::VAL_CLASS_INTEGER_AGGREGATE,
+                    aux_a: 0u8,
+                    aux_b: 0u8,
+                    byte_size: state.referent_byte_size,
+                    alignment: state.referent_alignment
+                }
+            },
+        state.policy != |voc|::POLICY_SYSTEM_V_AMD64 || state.referent_byte_size > 16u32 ->
+            LeafClassificationResult { ok: true, error_code: SYSV_ERR_NONE, shape: int_shape },
+        _ -> finish_sysv_aggregate_shape(state, int_shape)
     }
 }
 
