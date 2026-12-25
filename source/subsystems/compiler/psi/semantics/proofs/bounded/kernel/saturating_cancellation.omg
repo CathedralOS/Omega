@@ -1,0 +1,733 @@
+// Guarded non-clamping cancellation for unsigned fixed-width saturating arithmetic in the primitive kernel.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/kernel/saturating_cancellation.rs` 1:1
+// over flat caller-owned node arenas with zero heap allocation.
+
+public const CARRIER_FIXED: u8 = 0u8;
+public const CARRIER_OTHER: u8 = 1u8;
+
+public const SIGN_UNSIGNED: u8 = 0u8;
+public const SIGN_SIGNED: u8 = 1u8;
+
+public const SCALAR_VALUE: u8 = 0u8;
+public const SCALAR_STRUCTURAL_READ: u8 = 1u8;
+public const SCALAR_INTEGER: u8 = 2u8;
+public const SCALAR_SAT_ADD: u8 = 3u8;
+public const SCALAR_SAT_SUB: u8 = 4u8;
+public const SCALAR_SAT_MUL: u8 = 5u8;
+public const SCALAR_WRAP_ADD: u8 = 6u8;
+public const SCALAR_WRAP_SUB: u8 = 7u8;
+public const SCALAR_WRAP_MUL: u8 = 8u8;
+public const SCALAR_EXACT_ADD: u8 = 9u8;
+public const SCALAR_OTHER: u8 = 10u8;
+
+public const MATH_LITERAL: u8 = 0u8;
+public const MATH_CARRIER_MAX: u8 = 1u8;
+public const MATH_ADD: u8 = 2u8;
+public const MATH_EMBED: u8 = 3u8;
+public const MATH_OTHER: u8 = 4u8;
+
+public const PROP_TRUTH: u8 = 0u8;
+public const PROP_FALSEHOOD: u8 = 1u8;
+public const PROP_CONJUNCTION: u8 = 2u8;
+public const PROP_EQUAL: u8 = 3u8;
+public const PROP_LESS_OR_EQUAL: u8 = 4u8;
+public const PROP_INT_MATH_LESS_OR_EQUAL: u8 = 5u8;
+public const PROP_OTHER: u8 = 6u8;
+
+public const MAX_U128: u128 = 340282366920938463463374607431768211455u128;
+
+public data IntegerCarrier [copy] {
+    kind: u8;
+    sign: u8;
+    has_bits: bool8;
+    bits: u16;
+}
+
+public data ScalarTermNode [copy] {
+    tag: u8;
+    carrier: IntegerCarrier;
+    id: u64;
+    is_unsigned_literal: bool8;
+    literal_value: u128;
+    left: u32;
+    right: u32;
+}
+
+public data IntegerMathNode [copy] {
+    tag: u8;
+    carrier: IntegerCarrier;
+    is_unsigned_literal: bool8;
+    literal_value: u128;
+    scalar_handle: u32;
+    left: u32;
+    right: u32;
+}
+
+public data PropositionNode [copy] {
+    tag: u8;
+    left: u32;
+    right: u32;
+    child_start: u32;
+    child_count: u32;
+}
+
+data MaxValueResult [copy] {
+    valid: bool8;
+    max_value: u128;
+}
+
+data ConjunctCollectResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+public machine is_unsigned_fixed_carrier(
+    carrier: IntegerCarrier
+) -> bool8 {
+    carrier.sign == SIGN_UNSIGNED && carrier.kind == CARRIER_FIXED && carrier.has_bits && carrier.bits >= 1u16 && carrier.bits <= 128u16
+}
+
+machine carrier_equal(
+    left: IntegerCarrier,
+    right: IntegerCarrier
+) -> bool8 {
+    left.kind == right.kind && left.sign == right.sign && left.has_bits == right.has_bits && left.bits == right.bits
+}
+
+machine unsigned_carrier_max(
+    carrier: IntegerCarrier
+) -> MaxValueResult {
+    match carrier.sign == SIGN_UNSIGNED && carrier.kind == CARRIER_FIXED && carrier.has_bits && carrier.bits >= 1u16 && carrier.bits <= 128u16 {
+        false -> MaxValueResult { valid: false, max_value: 0u128 },
+        true ->
+            match carrier.bits < 128u16 {
+                false -> MaxValueResult { valid: true, max_value: MAX_U128 },
+                true -> {
+                    let shift_down: u32 = 128u32 - (carrier.bits as u32);
+                    MaxValueResult { valid: true, max_value: MAX_U128 >> shift_down }
+                }
+            }
+    }
+}
+
+machine scalar_terms_equal(
+    scalar_nodes: @[ScalarTermNode],
+    left_handle: u32,
+    right_handle: u32,
+    remaining_depth: u64
+) -> bool8
+    terminates by remaining_depth {
+    transition {
+        remaining_depth == 0u64 -> false,
+        left_handle == right_handle -> (left_handle as u64) < scalar_nodes.length,
+        (left_handle as u64) >= scalar_nodes.length || (right_handle as u64) >= scalar_nodes.length -> false,
+        _ -> {
+            let left_node: ScalarTermNode = scalar_nodes[left_handle as u64];
+            let right_node: ScalarTermNode = scalar_nodes[right_handle as u64];
+            match {
+                left_node.tag != right_node.tag || !carrier_equal(left_node.carrier, right_node.carrier) -> false,
+                left_node.tag == SCALAR_VALUE || left_node.tag == SCALAR_STRUCTURAL_READ -> left_node.id == right_node.id,
+                left_node.tag == SCALAR_INTEGER ->
+                    left_node.is_unsigned_literal == right_node.is_unsigned_literal && left_node.literal_value == right_node.literal_value,
+                left_node.tag == SCALAR_SAT_ADD || left_node.tag == SCALAR_SAT_SUB || left_node.tag == SCALAR_SAT_MUL || left_node.tag == SCALAR_WRAP_ADD || left_node.tag == SCALAR_WRAP_SUB || left_node.tag == SCALAR_WRAP_MUL || left_node.tag == SCALAR_EXACT_ADD ->
+                    scalar_terms_equal(scalar_nodes, left_node.left, right_node.left, remaining_depth - 1u64) && scalar_terms_equal(
+                        scalar_nodes,
+                        left_node.right,
+                        right_node.right,
+                        remaining_depth - 1u64
+                    ),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine math_node_matches_scalar(
+    scalar_nodes: @[ScalarTermNode],
+    math_nodes: @[IntegerMathNode],
+    math_handle: u32,
+    scalar_handle: u32,
+    remaining_depth: u64
+) -> bool8 {
+    match (math_handle as u64) >= math_nodes.length || (scalar_handle as u64) >= scalar_nodes.length {
+        true -> false,
+        false -> {
+            let math_node: IntegerMathNode = math_nodes[math_handle as u64];
+            let scalar_node: ScalarTermNode = scalar_nodes[scalar_handle as u64];
+            match {
+                math_node.tag == MATH_EMBED -> scalar_terms_equal(scalar_nodes, math_node.scalar_handle, scalar_handle, remaining_depth),
+                math_node.tag == MATH_LITERAL && scalar_node.tag == SCALAR_INTEGER ->
+                    math_node.is_unsigned_literal == scalar_node.is_unsigned_literal && math_node.literal_value == scalar_node.literal_value,
+                _ -> false
+            }
+        }
+    }
+}
+
+machine math_node_is_unsigned_literal(
+    math_nodes: @[IntegerMathNode],
+    math_handle: u32,
+    expected: u128
+) -> bool8 {
+    match (math_handle as u64) >= math_nodes.length {
+        true -> false,
+        false -> {
+            let node: IntegerMathNode = math_nodes[math_handle as u64];
+            node.tag == MATH_LITERAL && node.is_unsigned_literal && node.literal_value == expected
+        }
+    }
+}
+
+machine math_node_is_carrier_max(
+    math_nodes: @[IntegerMathNode],
+    math_handle: u32,
+    carrier: IntegerCarrier,
+    max_value: u128
+) -> bool8 {
+    match (math_handle as u64) >= math_nodes.length {
+        true -> false,
+        false -> {
+            let node: IntegerMathNode = math_nodes[math_handle as u64];
+            match {
+                node.tag == MATH_LITERAL -> node.is_unsigned_literal && node.literal_value == max_value,
+                node.tag == MATH_CARRIER_MAX -> carrier_equal(node.carrier, carrier),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine scalar_node_is_unsigned_literal(
+    scalar_nodes: @[ScalarTermNode],
+    scalar_handle: u32,
+    carrier: IntegerCarrier,
+    expected: u128
+) -> bool8 {
+    match (scalar_handle as u64) >= scalar_nodes.length {
+        true -> false,
+        false -> {
+            let node: ScalarTermNode = scalar_nodes[scalar_handle as u64];
+            node.tag == SCALAR_INTEGER && carrier_equal(node.carrier, carrier) && node.is_unsigned_literal && node.literal_value == expected
+        }
+    }
+}
+
+// `SCALAR_SAT_SUB` is intentionally excluded: unsigned saturating subtraction
+// clamps only at 0, not at `max`, so an unguarded upper operand (e.g.
+// `ExactIntegerAdd(x, 10) -| 0`) must prove both bounds in `has_unsigned_range`.
+public machine term_in_unsigned_carrier_range(
+    scalar_nodes: @[ScalarTermNode],
+    term_handle: u32,
+    carrier: IntegerCarrier
+) -> bool8 {
+    match (term_handle as u64) >= scalar_nodes.length {
+        true -> false,
+        false -> {
+            let node: ScalarTermNode = scalar_nodes[term_handle as u64];
+            match {
+                node.tag == SCALAR_VALUE -> carrier_equal(node.carrier, carrier),
+                node.tag == SCALAR_STRUCTURAL_READ -> carrier_equal(node.carrier, carrier),
+                node.tag == SCALAR_INTEGER -> {
+                    let max_res: MaxValueResult = unsigned_carrier_max(carrier);
+                    carrier_equal(node.carrier, carrier) && max_res.valid && node.is_unsigned_literal && node.literal_value <= max_res.max_value
+                },
+                node.tag == SCALAR_SAT_ADD -> carrier_equal(node.carrier, carrier),
+                node.tag == SCALAR_SAT_MUL -> carrier_equal(node.carrier, carrier),
+                node.tag == SCALAR_WRAP_ADD -> carrier_equal(node.carrier, carrier),
+                node.tag == SCALAR_WRAP_SUB -> carrier_equal(node.carrier, carrier),
+                node.tag == SCALAR_WRAP_MUL -> carrier_equal(node.carrier, carrier),
+                node.tag == SCALAR_SAT_SUB -> false,
+                node.tag == SCALAR_EXACT_ADD -> false,
+                node.tag == SCALAR_OTHER -> false,
+                _ -> false
+            }
+        }
+    }
+}
+
+machine collect_conjuncts(
+    prop_nodes: @[PropositionNode],
+    prop_children: @[u32],
+    prop_handle: u32,
+    out_conjuncts: @mutable [u32],
+    out_count: u64,
+    remaining_steps: u64
+) -> ConjunctCollectResult
+    requires out_count <= out_conjuncts.length
+    terminates by remaining_steps {
+    transition {
+        remaining_steps == 0u64 -> ConjunctCollectResult { ok: false, count: out_count },
+        (prop_handle as u64) >= prop_nodes.length -> ConjunctCollectResult { ok: false, count: out_count },
+        _ -> {
+            let node: PropositionNode = prop_nodes[prop_handle as u64];
+            match {
+                node.tag == PROP_TRUTH -> ConjunctCollectResult { ok: true, count: out_count },
+                node.tag == PROP_CONJUNCTION -> {
+                    let start: u64 = node.child_start as u64;
+                    let count: u64 = node.child_count as u64;
+                    match start <= prop_children.length && count <= prop_children.length - start {
+                        false -> ConjunctCollectResult { ok: false, count: out_count },
+                        true -> collect_children(prop_nodes, prop_children, start, count, out_conjuncts, out_count, 0u64, remaining_steps - 1u64)
+                    }
+                },
+                node.tag == PROP_FALSEHOOD || node.tag == PROP_EQUAL || node.tag == PROP_LESS_OR_EQUAL || node.tag == PROP_INT_MATH_LESS_OR_EQUAL || node.tag == PROP_OTHER ->
+                    match out_count < out_conjuncts.length {
+                        false -> ConjunctCollectResult { ok: false, count: out_count },
+                        true -> {
+                            out_conjuncts[out_count] = prop_handle;
+                            ConjunctCollectResult { ok: true, count: out_count + 1u64 }
+                        }
+                    },
+                _ -> ConjunctCollectResult { ok: false, count: out_count }
+            }
+        }
+    }
+
+    machine collect_children(
+        prop_nodes: @[PropositionNode],
+        prop_children: @[u32],
+        start: u64,
+        child_count: u64,
+        out_conjuncts: @mutable [u32],
+        out_count: u64,
+        child_index: u64,
+        remaining_steps: u64
+    ) -> ConjunctCollectResult
+        requires start <= prop_children.length && child_count <= prop_children.length - start
+        requires out_count <= out_conjuncts.length && child_index <= child_count
+        terminates by remaining_steps {
+        transition {
+            child_index == child_count -> ConjunctCollectResult { ok: true, count: out_count },
+            remaining_steps == 0u64 -> ConjunctCollectResult { ok: false, count: out_count },
+            _ -> {
+                let child_handle: u32 = prop_children[start + child_index];
+                let step: ConjunctCollectResult = collect_conjuncts(prop_nodes, prop_children, child_handle, out_conjuncts, out_count, remaining_steps - 1u64);
+                match step.ok && step.count <= out_conjuncts.length {
+                    false -> ConjunctCollectResult { ok: false, count: out_count },
+                    true ->
+                        collect_children(prop_nodes, prop_children, start, child_count, out_conjuncts, step.count, child_index + 1u64, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine has_unsigned_range(
+    prop_nodes: @[PropositionNode],
+    scalar_nodes: @[ScalarTermNode],
+    math_nodes: @[IntegerMathNode],
+    conjuncts: @[u32],
+    term_handle: u32,
+    carrier: IntegerCarrier,
+    max_depth: u64
+) -> bool8 {
+    match term_in_unsigned_carrier_range(scalar_nodes, term_handle, carrier) {
+        true -> true,
+        false -> {
+            let max_res: MaxValueResult = unsigned_carrier_max(carrier);
+            match max_res.valid {
+                false -> false,
+                true ->
+                    has_lower_bound(prop_nodes, scalar_nodes, math_nodes, conjuncts, term_handle, carrier, max_depth, 0u64) && has_upper_bound(
+                        prop_nodes,
+                        scalar_nodes,
+                        math_nodes,
+                        conjuncts,
+                        term_handle,
+                        carrier,
+                        max_res.max_value,
+                        max_depth,
+                        0u64
+                    )
+            }
+        }
+    }
+
+    machine has_lower_bound(
+        prop_nodes: @[PropositionNode],
+        scalar_nodes: @[ScalarTermNode],
+        math_nodes: @[IntegerMathNode],
+        conjuncts: @[u32],
+        term_handle: u32,
+        carrier: IntegerCarrier,
+        max_depth: u64,
+        index: u64
+    ) -> bool8
+        requires index <= conjuncts.length
+        terminates by conjuncts.length - index {
+        transition index < conjuncts.length {
+            false -> false,
+            true -> {
+                let prop_handle: u32 = conjuncts[index];
+                let matched: bool8 = match (prop_handle as u64) < prop_nodes.length {
+                    false -> false,
+                    true -> {
+                        let node: PropositionNode = prop_nodes[prop_handle as u64];
+                        match {
+                            node.tag == PROP_LESS_OR_EQUAL ->
+                                scalar_node_is_unsigned_literal(scalar_nodes, node.left, carrier, 0u128) && scalar_terms_equal(
+                                    scalar_nodes,
+                                    node.right,
+                                    term_handle,
+                                    max_depth
+                                ),
+                            node.tag == PROP_INT_MATH_LESS_OR_EQUAL ->
+                                math_node_is_unsigned_literal(math_nodes, node.left, 0u128) && math_node_matches_scalar(
+                                    scalar_nodes,
+                                    math_nodes,
+                                    node.right,
+                                    term_handle,
+                                    max_depth
+                                ),
+                            _ -> false
+                        }
+                    }
+                };
+                match matched {
+                    true -> true,
+                    false -> has_lower_bound(prop_nodes, scalar_nodes, math_nodes, conjuncts, term_handle, carrier, max_depth, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_upper_bound(
+        prop_nodes: @[PropositionNode],
+        scalar_nodes: @[ScalarTermNode],
+        math_nodes: @[IntegerMathNode],
+        conjuncts: @[u32],
+        term_handle: u32,
+        carrier: IntegerCarrier,
+        max_value: u128,
+        max_depth: u64,
+        index: u64
+    ) -> bool8
+        requires index <= conjuncts.length
+        terminates by conjuncts.length - index {
+        transition index < conjuncts.length {
+            false -> false,
+            true -> {
+                let prop_handle: u32 = conjuncts[index];
+                let matched: bool8 = match (prop_handle as u64) < prop_nodes.length {
+                    false -> false,
+                    true -> {
+                        let node: PropositionNode = prop_nodes[prop_handle as u64];
+                        match {
+                            node.tag == PROP_LESS_OR_EQUAL ->
+                                scalar_terms_equal(scalar_nodes, node.left, term_handle, max_depth) && scalar_node_is_unsigned_literal(
+                                    scalar_nodes,
+                                    node.right,
+                                    carrier,
+                                    max_value
+                                ),
+                            node.tag == PROP_INT_MATH_LESS_OR_EQUAL ->
+                                math_node_matches_scalar(scalar_nodes, math_nodes, node.left, term_handle, max_depth) && math_node_is_unsigned_literal(
+                                    math_nodes,
+                                    node.right,
+                                    max_value
+                                ),
+                            _ -> false
+                        }
+                    }
+                };
+                match matched {
+                    true -> true,
+                    false -> has_upper_bound(prop_nodes, scalar_nodes, math_nodes, conjuncts, term_handle, carrier, max_value, max_depth, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine has_less_or_equal(
+    prop_nodes: @[PropositionNode],
+    scalar_nodes: @[ScalarTermNode],
+    math_nodes: @[IntegerMathNode],
+    conjuncts: @[u32],
+    left_handle: u32,
+    right_handle: u32,
+    max_depth: u64,
+    index: u64
+) -> bool8
+    requires index <= conjuncts.length
+    terminates by conjuncts.length - index {
+    transition index < conjuncts.length {
+        false -> false,
+        true -> {
+            let prop_handle: u32 = conjuncts[index];
+            let matched: bool8 = match (prop_handle as u64) < prop_nodes.length {
+                false -> false,
+                true -> {
+                    let node: PropositionNode = prop_nodes[prop_handle as u64];
+                    match {
+                        node.tag == PROP_LESS_OR_EQUAL ->
+                            scalar_terms_equal(scalar_nodes, node.left, left_handle, max_depth) && scalar_terms_equal(
+                                scalar_nodes,
+                                node.right,
+                                right_handle,
+                                max_depth
+                            ),
+                        node.tag == PROP_INT_MATH_LESS_OR_EQUAL ->
+                            math_node_matches_scalar(scalar_nodes, math_nodes, node.left, left_handle, max_depth) && math_node_matches_scalar(
+                                scalar_nodes,
+                                math_nodes,
+                                node.right,
+                                right_handle,
+                                max_depth
+                            ),
+                        _ -> false
+                    }
+                }
+            };
+            match matched {
+                true -> true,
+                false -> has_less_or_equal(prop_nodes, scalar_nodes, math_nodes, conjuncts, left_handle, right_handle, max_depth, index + 1u64)
+            }
+        }
+    }
+}
+
+machine has_sum_at_most_carrier_max(
+    prop_nodes: @[PropositionNode],
+    scalar_nodes: @[ScalarTermNode],
+    math_nodes: @[IntegerMathNode],
+    conjuncts: @[u32],
+    first_handle: u32,
+    second_handle: u32,
+    carrier: IntegerCarrier,
+    max_depth: u64
+) -> bool8 {
+    let max_res: MaxValueResult = unsigned_carrier_max(carrier);
+    match max_res.valid {
+        false -> false,
+        true -> scan_sum_bounds(prop_nodes, scalar_nodes, math_nodes, conjuncts, first_handle, second_handle, carrier, max_res.max_value, max_depth, 0u64)
+    }
+
+    machine scan_sum_bounds(
+        prop_nodes: @[PropositionNode],
+        scalar_nodes: @[ScalarTermNode],
+        math_nodes: @[IntegerMathNode],
+        conjuncts: @[u32],
+        first_handle: u32,
+        second_handle: u32,
+        carrier: IntegerCarrier,
+        max_value: u128,
+        max_depth: u64,
+        index: u64
+    ) -> bool8
+        requires index <= conjuncts.length
+        terminates by conjuncts.length - index {
+        transition index < conjuncts.length {
+            false -> false,
+            true -> {
+                let prop_handle: u32 = conjuncts[index];
+                let matched: bool8 = match (prop_handle as u64) < prop_nodes.length {
+                    false -> false,
+                    true -> {
+                        let node: PropositionNode = prop_nodes[prop_handle as u64];
+                        match node.tag == PROP_INT_MATH_LESS_OR_EQUAL && (node.left as u64) < math_nodes.length && math_node_is_carrier_max(
+                                math_nodes,
+                                node.right,
+                                carrier,
+                                max_value
+                            ) {
+                            false -> false,
+                            true -> {
+                                let sum_node: IntegerMathNode = math_nodes[node.left as u64];
+                                match sum_node.tag == MATH_ADD {
+                                    false -> false,
+                                    true ->
+                                        (math_node_matches_scalar(scalar_nodes, math_nodes, sum_node.left, first_handle, max_depth) && math_node_matches_scalar(
+                                            scalar_nodes,
+                                            math_nodes,
+                                            sum_node.right,
+                                            second_handle,
+                                            max_depth
+                                        )) || (math_node_matches_scalar(scalar_nodes, math_nodes, sum_node.left, second_handle, max_depth) && math_node_matches_scalar(
+                                            scalar_nodes,
+                                            math_nodes,
+                                            sum_node.right,
+                                            first_handle,
+                                            max_depth
+                                        ))
+                                }
+                            }
+                        }
+                    }
+                };
+                match matched {
+                    true -> true,
+                    false ->
+                        scan_sum_bounds(
+                            prop_nodes,
+                            scalar_nodes,
+                            math_nodes,
+                            conjuncts,
+                            first_handle,
+                            second_handle,
+                            carrier,
+                            max_value,
+                            max_depth,
+                            index + 1u64
+                        )
+                }
+            }
+        }
+    }
+}
+
+// Matches `(a -| b) +| b == a` (or commuted `b +| (a -| b) == a`), which holds
+// without clamping over `[0, max]` whenever `b <= a` and both lie in `[0, max]`.
+machine matches_subtract_then_add(
+    prop_nodes: @[PropositionNode],
+    scalar_nodes: @[ScalarTermNode],
+    math_nodes: @[IntegerMathNode],
+    conjuncts: @[u32],
+    expr_handle: u32,
+    target_handle: u32,
+    max_depth: u64
+) -> bool8 {
+    match (expr_handle as u64) >= scalar_nodes.length {
+        true -> false,
+        false -> {
+            let expr_node: ScalarTermNode = scalar_nodes[expr_handle as u64];
+            match expr_node.tag == SCALAR_SAT_ADD && is_unsigned_fixed_carrier(expr_node.carrier) {
+                false -> false,
+                true -> {
+                    let carrier: IntegerCarrier = expr_node.carrier;
+                    let left_matches: bool8 = extract_sub(scalar_nodes, expr_node.left, expr_node.right, carrier, target_handle, max_depth);
+                    let right_matches: bool8 = extract_sub(scalar_nodes, expr_node.right, expr_node.left, carrier, target_handle, max_depth);
+                    match {
+                        left_matches ->
+                            has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, carrier, max_depth) && has_unsigned_range(
+                                prop_nodes,
+                                scalar_nodes,
+                                math_nodes,
+                                conjuncts,
+                                expr_node.right,
+                                carrier,
+                                max_depth
+                            ) && has_less_or_equal(prop_nodes, scalar_nodes, math_nodes, conjuncts, expr_node.right, target_handle, max_depth, 0u64),
+                        right_matches ->
+                            has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, carrier, max_depth) && has_unsigned_range(
+                                prop_nodes,
+                                scalar_nodes,
+                                math_nodes,
+                                conjuncts,
+                                expr_node.left,
+                                carrier,
+                                max_depth
+                            ) && has_less_or_equal(prop_nodes, scalar_nodes, math_nodes, conjuncts, expr_node.left, target_handle, max_depth, 0u64),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine extract_sub(
+        scalar_nodes: @[ScalarTermNode],
+        sub_handle: u32,
+        sibling_handle: u32,
+        carrier: IntegerCarrier,
+        target_handle: u32,
+        max_depth: u64
+    ) -> bool8 {
+        match (sub_handle as u64) >= scalar_nodes.length {
+            true -> false,
+            false -> {
+                let sub_node: ScalarTermNode = scalar_nodes[sub_handle as u64];
+                sub_node.tag == SCALAR_SAT_SUB && carrier_equal(sub_node.carrier, carrier) && scalar_terms_equal(
+                    scalar_nodes,
+                    sub_node.left,
+                    target_handle,
+                    max_depth
+                ) && scalar_terms_equal(scalar_nodes, sub_node.right, sibling_handle, max_depth)
+            }
+        }
+    }
+}
+
+// Matches `(a +| b) -| b == a` (or commuted `(b +| a) -| b == a`), which holds
+// without clamping over `[0, max]` whenever `a + b <= max` and both lie in `[0, max]`.
+machine matches_add_then_subtract(
+    prop_nodes: @[PropositionNode],
+    scalar_nodes: @[ScalarTermNode],
+    math_nodes: @[IntegerMathNode],
+    conjuncts: @[u32],
+    expr_handle: u32,
+    target_handle: u32,
+    max_depth: u64
+) -> bool8 {
+    match (expr_handle as u64) >= scalar_nodes.length || (scalar_nodes[expr_handle as u64].left as u64) >= scalar_nodes.length {
+        true -> false,
+        false -> {
+            let expr_node: ScalarTermNode = scalar_nodes[expr_handle as u64];
+            let inner_node: ScalarTermNode = scalar_nodes[expr_node.left as u64];
+            match expr_node.tag == SCALAR_SAT_SUB && is_unsigned_fixed_carrier(expr_node.carrier) && inner_node.tag == SCALAR_SAT_ADD && carrier_equal(
+                    inner_node.carrier,
+                    expr_node.carrier
+                ) {
+                false -> false,
+                true -> {
+                    let carrier: IntegerCarrier = expr_node.carrier;
+                    let addend: u32 = expr_node.right;
+                    let operands_match: bool8 = (scalar_terms_equal(scalar_nodes, inner_node.left, target_handle, max_depth) && scalar_terms_equal(
+                        scalar_nodes,
+                        inner_node.right,
+                        addend,
+                        max_depth
+                    )) || (scalar_terms_equal(scalar_nodes, inner_node.right, target_handle, max_depth) && scalar_terms_equal(
+                        scalar_nodes,
+                        inner_node.left,
+                        addend,
+                        max_depth
+                    ));
+                    operands_match && has_unsigned_range(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, carrier, max_depth) && has_unsigned_range(
+                        prop_nodes,
+                        scalar_nodes,
+                        math_nodes,
+                        conjuncts,
+                        addend,
+                        carrier,
+                        max_depth
+                    ) && has_sum_at_most_carrier_max(prop_nodes, scalar_nodes, math_nodes, conjuncts, target_handle, addend, carrier, max_depth)
+                }
+            }
+        }
+    }
+}
+
+public machine establishes(
+    prop_nodes: @[PropositionNode],
+    prop_children: @[u32],
+    premise_root: u32,
+    conclusion_handle: u32,
+    scalar_nodes: @[ScalarTermNode],
+    math_nodes: @[IntegerMathNode],
+    conjunct_scratch: @mutable [u32],
+    max_steps: u64
+) -> bool8 {
+    match (conclusion_handle as u64) >= prop_nodes.length {
+        true -> false,
+        false -> {
+            let conclusion: PropositionNode = prop_nodes[conclusion_handle as u64];
+            match conclusion.tag == PROP_EQUAL || conclusion.tag == PROP_LESS_OR_EQUAL {
+                false -> false,
+                true -> {
+                    let collected: ConjunctCollectResult = collect_conjuncts(prop_nodes, prop_children, premise_root, conjunct_scratch, 0u64, max_steps);
+                    match collected.ok && collected.count <= conjunct_scratch.length {
+                        false -> false,
+                        true -> {
+                            let active: @[u32] = @conjunct_scratch[0u64..collected.count];
+                            matches_subtract_then_add(prop_nodes, scalar_nodes, math_nodes, active, conclusion.left, conclusion.right, max_steps)
+                                || matches_subtract_then_add(prop_nodes, scalar_nodes, math_nodes, active, conclusion.right, conclusion.left, max_steps)
+                                || matches_add_then_subtract(prop_nodes, scalar_nodes, math_nodes, active, conclusion.left, conclusion.right, max_steps)
+                                || matches_add_then_subtract(prop_nodes, scalar_nodes, math_nodes, active, conclusion.right, conclusion.left, max_steps)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

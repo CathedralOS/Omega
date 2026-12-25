@@ -4,6 +4,8 @@
 // - `module_psi_report/format_primitives.omg`: report cursor, scalar/hex/string writers, and rank hashing
 // - `module_psi_report/contract_scanners.omg`: wire scanners for declarations, claims, lifetimes, and reach bindings
 // - `module_psi_report/declaration_writers.omg`: structural types, capacity expressions, services, and entry claims
+// - `module_psi_report/term_and_prop_writers.omg`: shared argument/list helpers, scalar/math/content/proof terms, all 27 proposition tags, crash routes, and selected evidence
+// - `module_psi_report/extended_operation_writers.omg`: float, SIMD, atomic, register/descriptor, activation, CallMachine, byte-sequence, and layout operation writers
 // - `module_psi_report/operation_writers.omg`: scalar, call, cleanup, element-view, and structural operation writers
 // - `module_psi_report/block_and_sync_writers.omg`: block terminators, crash guards, machine blocks, and sync projections
 use inspection/module_psi_report/format_primitives.omg as fmt;

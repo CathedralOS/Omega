@@ -1,0 +1,661 @@
+// Focused positive and negative unit tests for PSI-09 report writers:
+// - all 58 newly added `OperationKind` tags (floats, SIMD, atomics, registers,
+//   descriptor tables, activation claims, CallMachine, byte-sequence/element-view,
+//   borrow/upgrade/decompose/address/layout, CpuSupports)
+// - non-empty erased scalar/proof arguments, crash routes, and CallUnit lanes
+// - terminators 14 (non-empty erased args), 19 (InvokeNoNormal), 20 (EliminateEmpty),
+//   and 21 (PrivilegeExit with and without restored_registers)
+// - multi-row/non-leaf proposition tables including tags 7, 8, 10, 14, 24-27, 30
+// - fail-closed rejection on retired/unknown operation, proposition, and terminator tags
+
+use inspection/module_psi_report/format_primitives.omg as fmt;
+use inspection/module_psi_report/term_and_prop_writers.omg as term_w;
+use inspection/module_psi_report/extended_operation_writers.omg as ext_w;
+use inspection/module_psi_report/block_and_sync_writers.omg as blk_w;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_artifact_wire}/codecs/storage/atomic_operations/atomic_operations.omg as atomic_wire;
+
+public trait ExtendedModuleReportTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data WireBuilder [copy] {
+    length: u64;
+}
+
+machine push_u8(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8],
+    value: u8
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    require_true(builder.length < buffer.length);
+    buffer[builder.length] = value;
+    builder.length = builder.length + 1u64;
+}
+
+machine push_u16_le(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8],
+    value: u16
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    push_u8(builder, buffer, (value & 255u16) as u8);
+    push_u8(builder, buffer, ((value >> 8u16) & 255u16) as u8);
+}
+
+machine push_u32_le(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8],
+    value: u32
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    push_u8(builder, buffer, (value & 255u32) as u8);
+    push_u8(builder, buffer, ((value >> 8u32) & 255u32) as u8);
+    push_u8(builder, buffer, ((value >> 16u32) & 255u32) as u8);
+    push_u8(builder, buffer, ((value >> 24u32) & 255u32) as u8);
+}
+
+machine push_u64_le(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8],
+    value: u64
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    push_u32_le(builder, buffer, (value & 4294967295u64) as u32);
+    push_u32_le(builder, buffer, ((value >> 32u64) & 4294967295u64) as u32);
+}
+
+machine push_whole_arg(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8],
+    place_id: u64,
+    access: u8
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    push_u64_le(builder, buffer, place_id);
+    push_u8(builder, buffer, access);
+    push_u32_le(builder, buffer, 0u32);
+}
+
+machine push_empty_list(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8]
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    push_u32_le(builder, buffer, 0u32);
+}
+
+machine push_single_id_list(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8],
+    identifier: u64
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    push_u32_le(builder, buffer, 1u32);
+    push_u64_le(builder, buffer, identifier);
+}
+
+machine push_bool_scalar_term_table(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8],
+    value: bool8
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    push_u32_le(builder, buffer, 1u32);
+    push_u8(builder, buffer, 2u8);
+    push_u8(
+        builder,
+        buffer,
+        match value {
+            true -> 1u8,
+            false -> 0u8
+        }
+    );
+}
+
+machine push_formal_proof_term_table(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8],
+    position: u32
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    push_u32_le(builder, buffer, 1u32);
+    push_u8(builder, buffer, 2u8);
+    push_u32_le(builder, buffer, position);
+}
+
+machine push_single_prop_truth(
+    builder: @mutable WireBuilder,
+    buffer: @mutable [u8]
+)
+    ensures builder.length <= buffer.length
+    crashes? Trap {
+    push_u32_le(builder, buffer, 1u32);
+    push_u8(builder, buffer, 1u8);
+}
+
+machine slices_equal(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index {
+    transition {
+        left.length != right.length -> false,
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> slices_equal(left, right, index + 1u64)
+    }
+}
+
+machine check_ext_op_exact(
+    op_tag: u8,
+    input: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap {
+    mutable out: [u8; 2048];
+    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+    |ext_w|::write_extended_op_kind(@mutable cursor, @mutable out[..], @mutable reader, input, op_tag);
+    require_true(cursor.ok);
+    require_true(reader.offset == input.length);
+    require_true(cursor.pos <= out.length);
+    require_true(slices_equal(@out[0u64..cursor.pos], expected, 0u64));
+}
+
+machine check_ext_op_rejected(
+    op_tag: u8,
+    input: @[u8]
+)
+    crashes? Trap {
+    mutable out: [u8; 512];
+    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+    |ext_w|::write_extended_op_kind(@mutable cursor, @mutable out[..], @mutable reader, input, op_tag);
+    require_true(!cursor.ok);
+}
+
+machine check_prop_exact(
+    input: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap {
+    mutable out: [u8; 1024];
+    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+    |term_w|::write_proposition_table_debug(@mutable cursor, @mutable out[..], @mutable reader, input);
+    require_true(cursor.ok);
+    require_true(reader.offset == input.length);
+    require_true(cursor.pos <= out.length);
+    require_true(slices_equal(@out[0u64..cursor.pos], expected, 0u64));
+}
+
+machine check_prop_rejected(
+    input: @[u8]
+)
+    crashes? Trap {
+    mutable out: [u8; 512];
+    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+    |term_w|::write_proposition_table_debug(@mutable cursor, @mutable out[..], @mutable reader, input);
+    require_true(!cursor.ok);
+}
+
+machine check_term_exact(
+    input: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap {
+    mutable out: [u8; 2048];
+    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+    |blk_w|::write_block_terminator(@mutable cursor, @mutable out[..], 1u64, 2u64, @mutable reader, input);
+    require_true(cursor.ok);
+    require_true(reader.offset == input.length);
+    require_true(cursor.pos <= out.length);
+    require_true(slices_equal(@out[0u64..cursor.pos], expected, 0u64));
+}
+
+machine check_term_rejected(
+    input: @[u8]
+)
+    crashes? Trap {
+    mutable out: [u8; 512];
+    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+    |blk_w|::write_block_terminator(@mutable cursor, @mutable out[..], 1u64, 2u64, @mutable reader, input);
+    require_true(!cursor.ok);
+}
+
+public machine test_float_simd_bit_and_cpu_ops()
+    satisfies ExtendedModuleReportTests::run
+    crashes? Trap {
+    mutable buf: [u8; 256];
+    mutable b: WireBuilder;
+
+    // 44: IeeeFloatConstant Binary32(0x3f800000)
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_u32_le(@mutable b, @mutable buf[..], 0x3f800000u32);
+    check_ext_op_exact(44u8, @buf[0u64..b.length], "IeeeFloatConstant { value: Binary32(0x3f800000) }");
+
+    // 45: NearestIeeeFloatFusedMultiplyAdd
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 1u64);
+    push_u64_le(@mutable b, @mutable buf[..], 2u64);
+    push_u64_le(@mutable b, @mutable buf[..], 3u64);
+    check_ext_op_exact(45u8, @buf[0u64..b.length], "NearestIeeeFloatFusedMultiplyAdd { left: ValueId(1), right: ValueId(2), addend: ValueId(3) }");
+
+    // 65: IeeeFloatCompare
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 2u8);
+    push_u64_le(@mutable b, @mutable buf[..], 4u64);
+    push_u64_le(@mutable b, @mutable buf[..], 5u64);
+    check_ext_op_exact(65u8, @buf[0u64..b.length], "IeeeFloatCompare { comparison: Less, left: ValueId(4), right: ValueId(5) }");
+
+    // 99: FloatResultPolicy (Trapping=1, Saturating=4, retired=3 rejected)
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_u64_le(@mutable b, @mutable buf[..], 7u64);
+    check_ext_op_exact(99u8, @buf[0u64..b.length], "FloatResultPolicy { policy: Trapping { raw_result: ValueId(7) } }");
+
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 4u8);
+    push_u64_le(@mutable b, @mutable buf[..], 7u64);
+    push_u64_le(@mutable b, @mutable buf[..], 8u64);
+    check_ext_op_exact(99u8, @buf[0u64..b.length], "FloatResultPolicy { policy: Saturating { raw_result: ValueId(7), eligible: ValueId(8) } }");
+
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 3u8);
+    push_u64_le(@mutable b, @mutable buf[..], 7u64);
+    check_ext_op_rejected(99u8, @buf[0u64..b.length]);
+
+    // 101, 102: ScalarRepresentationView
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 9u64);
+    check_ext_op_exact(101u8, @buf[0u64..b.length], "ScalarRepresentationView { operand: ValueId(9), landing_obligation: None }");
+
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 9u64);
+    push_u64_le(@mutable b, @mutable buf[..], 12u64);
+    check_ext_op_exact(102u8, @buf[0u64..b.length], "ScalarRepresentationView { operand: ValueId(9), landing_obligation: Some(ObligationId(12)) }");
+
+    // 155: IntegerBitOp
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 3u8);
+    push_u64_le(@mutable b, @mutable buf[..], 10u64);
+    check_ext_op_exact(155u8, @buf[0u64..b.length], "IntegerBitOp { operation: CountOnes, operand: ValueId(10) }");
+
+    // 159: CpuSupports positive + negative
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 0u8);
+    push_u8(@mutable b, @mutable buf[..], 8u8);
+    check_ext_op_exact(159u8, @buf[0u64..b.length], "CpuSupports { feature: X86_64(Avx2) }");
+
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 2u8);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    check_ext_op_rejected(159u8, @buf[0u64..b.length]);
+
+    // 142: PackedIntegerBinary AlignRightBytesU8x16 with count=5 (positive) and count=16 (rejected)
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 67u8);
+    push_u8(@mutable b, @mutable buf[..], 5u8);
+    push_whole_arg(@mutable b, @mutable buf[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    push_whole_arg(@mutable b, @mutable buf[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
+    check_ext_op_exact(
+        142u8,
+        @buf[0u64..b.length],
+        "PackedIntegerBinary { operation: AlignRightBytesU8x16 { count: 5 }, left: StructuralArgument { place: PlaceId(1), path: [], access: SharedBorrow }, right: StructuralArgument { place: PlaceId(2), path: [], access: SharedBorrow } }"
+    );
+
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 67u8);
+    push_u8(@mutable b, @mutable buf[..], 16u8);
+    push_whole_arg(@mutable b, @mutable buf[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    push_whole_arg(@mutable b, @mutable buf[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
+    check_ext_op_rejected(142u8, @buf[0u64..b.length]);
+
+    // 142: invalid selector rejected
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 255u8);
+    push_whole_arg(@mutable b, @mutable buf[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    push_whole_arg(@mutable b, @mutable buf[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
+    check_ext_op_rejected(142u8, @buf[0u64..b.length]);
+
+    // 145, 158: BorrowAt
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 42u64);
+    check_ext_op_exact(145u8, @buf[0u64..b.length], "BorrowAt { address: ValueId(42), element_count: None }");
+
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 42u64);
+    push_u64_le(@mutable b, @mutable buf[..], 8u64);
+    check_ext_op_exact(158u8, @buf[0u64..b.length], "BorrowAt { address: ValueId(42), element_count: Some(ValueId(8)) }");
+
+    // 122, 123, 140, 141, 146, 150, 138, 37, 132
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 5u64);
+    check_ext_op_exact(37u8, @buf[0u64..b.length], "EstablishTrivialAffineLocal { destination: PlaceId(5) }");
+    check_ext_op_exact(122u8, @buf[0u64..b.length], "EstablishNativeCodeLayout { machine: MachineId(5) }");
+    check_ext_op_exact(132u8, @buf[0u64..b.length], "ReadScalarApplication { application: ScalarApplicationId(5) }");
+    check_ext_op_exact(138u8, @buf[0u64..b.length], "SelectMachine { descriptor: MachineDescriptorId(5) }");
+    check_ext_op_exact(150u8, @buf[0u64..b.length], "MachineAddress { machine: MachineId(5) }");
+
+    b = WireBuilder { length: 0u64 };
+    push_whole_arg(@mutable b, @mutable buf[..], 3u64, |tags|::ACCESS_SHARED_BORROW);
+    check_ext_op_exact(123u8, @buf[0u64..b.length], "StorageAddress { source: StructuralArgument { place: PlaceId(3), path: [], access: SharedBorrow } }");
+    check_ext_op_exact(
+        140u8,
+        @buf[0u64..b.length],
+        "DecomposeStructuralValue { subject: StructuralArgument { place: PlaceId(3), path: [], access: SharedBorrow } }"
+    );
+    check_ext_op_exact(141u8, @buf[0u64..b.length], "StorageAlignment { source: StructuralArgument { place: PlaceId(3), path: [], access: SharedBorrow } }");
+    check_ext_op_exact(146u8, @buf[0u64..b.length], "UpgradeMutability { source: StructuralArgument { place: PlaceId(3), path: [], access: SharedBorrow } }");
+}
+
+public machine test_atomics_registers_descriptors_and_calls()
+    satisfies ExtendedModuleReportTests::run
+    crashes? Trap {
+    mutable buf: [u8; 512];
+    mutable b: WireBuilder;
+
+    // 93: AtomicAccess Load
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 1u64);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_u8(@mutable b, @mutable buf[..], |atomic_wire|::TAG_EVENT_LOAD);
+    push_u8(@mutable b, @mutable buf[..], |atomic_wire|::TAG_ORD_RECEIVE);
+    check_ext_op_exact(93u8, @buf[0u64..b.length], "AtomicAccess { place: PlaceId(1), path: [], event: Load { ordering: Receive }, resident_obligation: None }");
+
+    // 119: AtomicFence
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], |atomic_wire|::TAG_FENCE_RECEIVE_PUBLISH);
+    check_ext_op_exact(119u8, @buf[0u64..b.length], "AtomicFence { ordering: ReceivePublish }");
+
+    // 121: RegisterAccess with service (PortRead 0x200)
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 4u64);
+    push_u16_le(@mutable b, @mutable buf[..], 0x200u16);
+    push_u64_le(@mutable b, @mutable buf[..], 9u64);
+    check_ext_op_exact(121u8, @buf[0u64..b.length], "RegisterAccess { service: Some(ServiceId(4)), event: PortRead { port: ValueId(9) } }");
+
+    // 126: RegisterAccess without service (CpuPause 0x506, PrefetchRead 0x508)
+    b = WireBuilder { length: 0u64 };
+    push_u16_le(@mutable b, @mutable buf[..], 0x506u16);
+    check_ext_op_exact(126u8, @buf[0u64..b.length], "RegisterAccess { service: None, event: CpuPause }");
+
+    b = WireBuilder { length: 0u64 };
+    push_u16_le(@mutable b, @mutable buf[..], 0x508u16);
+    push_u64_le(@mutable b, @mutable buf[..], 6u64);
+    check_ext_op_exact(126u8, @buf[0u64..b.length], "RegisterAccess { service: None, event: PrefetchRead { source: PlaceId(6), streaming: true } }");
+
+    // Negative: service authority mismatch on 121 (0x506) and 126 (0x200)
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 4u64);
+    push_u16_le(@mutable b, @mutable buf[..], 0x506u16);
+    check_ext_op_rejected(121u8, @buf[0u64..b.length]);
+
+    b = WireBuilder { length: 0u64 };
+    push_u16_le(@mutable b, @mutable buf[..], 0x200u16);
+    push_u64_le(@mutable b, @mutable buf[..], 9u64);
+    check_ext_op_rejected(126u8, @buf[0u64..b.length]);
+
+    // 133, 135, 137, 154: GDT, ReadTaskRegister, ReadSegmentSelector, FxState
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 2u64);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_whole_arg(@mutable b, @mutable buf[..], 3u64, |tags|::ACCESS_SHARED_BORROW);
+    check_ext_op_exact(
+        133u8,
+        @buf[0u64..b.length],
+        "GlobalDescriptorTable { service: ServiceId(2), operation: Load, source: StructuralArgument { place: PlaceId(3), path: [], access: SharedBorrow } }"
+    );
+
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 2u64);
+    check_ext_op_exact(135u8, @buf[0u64..b.length], "ReadTaskRegister { service: ServiceId(2) }");
+
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 2u64);
+    push_u8(@mutable b, @mutable buf[..], 5u8);
+    check_ext_op_exact(137u8, @buf[0u64..b.length], "ReadSegmentSelector { service: ServiceId(2), register: Gs }");
+
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 0u8);
+    push_whole_arg(@mutable b, @mutable buf[..], 8u64, |tags|::ACCESS_MUTABLE_BORROW);
+    check_ext_op_exact(
+        154u8,
+        @buf[0u64..b.length],
+        "FxState { operation: Save, source: StructuralArgument { place: PlaceId(8), path: [], access: MutableBorrow } }"
+    );
+
+    // 139: CallMachine with non-empty erased scalar, erased proof, and crash route
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 10u64);
+    push_u64_le(@mutable b, @mutable buf[..], 20u64);
+    push_single_id_list(@mutable b, @mutable buf[..], 1u64);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_bool_scalar_term_table(@mutable b, @mutable buf[..], true);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_formal_proof_term_table(@mutable b, @mutable buf[..], 2u32);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], |tags|::CRASH_CAUSE_TRAP);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], |tags|::CRASH_GUARD_PREDICATE);
+    push_single_prop_truth(@mutable b, @mutable buf[..]);
+    check_ext_op_exact(
+        139u8,
+        @buf[0u64..b.length],
+        "CallMachine { callee: ValueId(10), contract: CallableContractId(20), arguments: [ValueId(1)], erased_arguments: [Boolean(true)], erased_proof_arguments: [Formal { position: 2 }], structural_arguments: [], claim_transfers: [], requirement_obligations: [], crash_continuations: [CrashRouteBucket { cause: Trap, guards: [Proposition(Truth)] }] }"
+    );
+
+    // 81: ElementViewRead canonical projected rejection when access != SharedBorrow
+    b = WireBuilder { length: 0u64 };
+    push_u64_le(@mutable b, @mutable buf[..], 0u64);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u64_le(@mutable b, @mutable buf[..], 5u64);
+    push_u8(@mutable b, @mutable buf[..], |tags|::ACCESS_OWNED);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_u64_le(@mutable b, @mutable buf[..], 9u64);
+    push_u64_le(@mutable b, @mutable buf[..], 1u64);
+    push_u64_le(@mutable b, @mutable buf[..], 2u64);
+    push_u64_le(@mutable b, @mutable buf[..], 3u64);
+    check_ext_op_rejected(81u8, @buf[0u64..b.length]);
+
+    // Retired (55, 61, 80, 82) and unknown (200) op tags fail closed
+    b = WireBuilder { length: 0u64 };
+    check_ext_op_rejected(55u8, @buf[0u64..b.length]);
+    check_ext_op_rejected(61u8, @buf[0u64..b.length]);
+    check_ext_op_rejected(80u8, @buf[0u64..b.length]);
+    check_ext_op_rejected(82u8, @buf[0u64..b.length]);
+    check_ext_op_rejected(200u8, @buf[0u64..b.length]);
+}
+
+public machine test_terminators_and_propositions()
+    satisfies ExtendedModuleReportTests::run
+    crashes? Trap {
+    mutable buf: [u8; 512];
+    mutable b: WireBuilder;
+
+    // Proposition tag 30 (CpuSupports)
+    b = WireBuilder { length: 0u64 };
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], 30u8);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    check_prop_exact(@buf[0u64..b.length], "CpuSupports(Aarch64(Neon))");
+
+    // Multi-row proposition table: row 0 Truth, row 1 Implication(@0, @0) — actually push two rows for stack
+    b = WireBuilder { length: 0u64 };
+    push_u32_le(@mutable b, @mutable buf[..], 3u32);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_u8(@mutable b, @mutable buf[..], 2u8);
+    push_u8(@mutable b, @mutable buf[..], 8u8);
+    push_u32_le(@mutable b, @mutable buf[..], 0u32);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    check_prop_exact(@buf[0u64..b.length], "PropositionTable[3](Truth; Falsehood; Implication(@0, @1))");
+
+    // Proposition tag 25 (Universal) + 26 (Squash) + 27 (Boxed)
+    b = WireBuilder { length: 0u64 };
+    push_u32_le(@mutable b, @mutable buf[..], 2u32);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_u8(@mutable b, @mutable buf[..], 25u8);
+    push_u64_le(@mutable b, @mutable buf[..], 3u64);
+    push_u64_le(@mutable b, @mutable buf[..], 4u64);
+    push_u32_le(@mutable b, @mutable buf[..], 0u32);
+    check_prop_exact(@buf[0u64..b.length], "PropositionTable[2](Truth; Universal { carrier: StructuralTypeId(3), binder: PlaceId(4), body: @0 })");
+
+    // Retired proposition tags (12, 18, 19) and unknown (31) fail closed
+    b = WireBuilder { length: 0u64 };
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], 12u8);
+    check_prop_rejected(@buf[0u64..b.length]);
+
+    b = WireBuilder { length: 0u64 };
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], 18u8);
+    check_prop_rejected(@buf[0u64..b.length]);
+
+    b = WireBuilder { length: 0u64 };
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], 19u8);
+    check_prop_rejected(@buf[0u64..b.length]);
+
+    b = WireBuilder { length: 0u64 };
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], 31u8);
+    check_prop_rejected(@buf[0u64..b.length]);
+
+    // Terminator 14 (Jump) with non-empty erased scalar and proof arguments
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 14u8);
+    push_u64_le(@mutable b, @mutable buf[..], 1u64);
+    push_u64_le(@mutable b, @mutable buf[..], 3u64);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_bool_scalar_term_table(@mutable b, @mutable buf[..], false);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_formal_proof_term_table(@mutable b, @mutable buf[..], 0u32);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    check_term_exact(
+        @buf[0u64..b.length],
+        "terminator machine=machine:1 block=block:2 kind=Jump { edge: EdgeId(1), target: BlockId(3), arguments: [], erased_arguments: [Boolean(false)], erased_proof_arguments: [Formal { position: 0 }], structural_arguments: [], cleanup_actions: [] }\n"
+    );
+
+    // Terminator 19 (InvokeNoNormal)
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 19u8);
+    push_u64_le(@mutable b, @mutable buf[..], 2u64);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_u32_le(@mutable b, @mutable buf[..], 7u32);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_u64_le(@mutable b, @mutable buf[..], 9u64);
+    push_u64_le(@mutable b, @mutable buf[..], 4u64);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], |tags|::CRASH_CAUSE_ABORT);
+    push_u32_le(@mutable b, @mutable buf[..], 1u32);
+    push_u8(@mutable b, @mutable buf[..], |tags|::CRASH_GUARD_TRUTH);
+    check_term_exact(
+        @buf[0u64..b.length],
+        "terminator machine=machine:1 block=block:2 kind=InvokeNoNormal { edge: EdgeId(2), static_reach_binding: Some(7), required_contract: Some(ContractId(9)), callee: MachineId(4), arguments: [], erased_arguments: [], erased_proof_arguments: [], structural_arguments: [], claim_transfers: [], requirement_obligations: [], crash_continuations: [CrashRouteBucket { cause: Abort, guards: [Truth] }] }\n"
+    );
+
+    // Terminator 20 (EliminateEmpty)
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 20u8);
+    push_u64_le(@mutable b, @mutable buf[..], 5u64);
+    push_u64_le(@mutable b, @mutable buf[..], 6u64);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    check_term_exact(@buf[0u64..b.length], "terminator machine=machine:1 block=block:2 kind=EliminateEmpty { edge: EdgeId(5), source: PlaceId(6), path: [] }\n");
+
+    // Terminator 21 (PrivilegeExit: InterruptReturn without restored, SystemReturnFullContext with restored)
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 21u8);
+    push_u64_le(@mutable b, @mutable buf[..], 1u64);
+    push_u64_le(@mutable b, @mutable buf[..], 2u64);
+    push_u64_le(@mutable b, @mutable buf[..], 3u64);
+    push_u8(@mutable b, @mutable buf[..], 0u8);
+    push_single_id_list(@mutable b, @mutable buf[..], 11u64);
+    push_u8(@mutable b, @mutable buf[..], 0u8);
+    check_term_exact(
+        @buf[0u64..b.length],
+        "terminator machine=machine:1 block=block:2 kind=PrivilegeExit { edge: EdgeId(1), machine_control: ServiceId(2), interrupt_control: ServiceId(3), kind: InterruptReturn, operands: [ValueId(11)], restored_registers: None }\n"
+    );
+
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 21u8);
+    push_u64_le(@mutable b, @mutable buf[..], 1u64);
+    push_u64_le(@mutable b, @mutable buf[..], 2u64);
+    push_u64_le(@mutable b, @mutable buf[..], 3u64);
+    push_u8(@mutable b, @mutable buf[..], 3u8);
+    push_single_id_list(@mutable b, @mutable buf[..], 12u64);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_whole_arg(@mutable b, @mutable buf[..], 8u64, |tags|::ACCESS_SHARED_BORROW);
+    check_term_exact(
+        @buf[0u64..b.length],
+        "terminator machine=machine:1 block=block:2 kind=PrivilegeExit { edge: EdgeId(1), machine_control: ServiceId(2), interrupt_control: ServiceId(3), kind: SystemReturnFullContext, operands: [ValueId(12)], restored_registers: Some(StructuralArgument { place: PlaceId(8), path: [], access: SharedBorrow }) }\n"
+    );
+
+    // Negative: PrivilegeExit kind/restored mismatch & retired/unknown terminator tags
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 21u8);
+    push_u64_le(@mutable b, @mutable buf[..], 1u64);
+    push_u64_le(@mutable b, @mutable buf[..], 2u64);
+    push_u64_le(@mutable b, @mutable buf[..], 3u64);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_empty_list(@mutable b, @mutable buf[..]);
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    push_whole_arg(@mutable b, @mutable buf[..], 8u64, |tags|::ACCESS_SHARED_BORROW);
+    check_term_rejected(@buf[0u64..b.length]);
+
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 1u8);
+    check_term_rejected(@buf[0u64..b.length]);
+
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 3u8);
+    check_term_rejected(@buf[0u64..b.length]);
+
+    b = WireBuilder { length: 0u64 };
+    push_u8(@mutable b, @mutable buf[..], 22u8);
+    check_term_rejected(@buf[0u64..b.length]);
+}

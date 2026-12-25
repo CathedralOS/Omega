@@ -11,6 +11,7 @@ use term/structural_equality_test.omg as seqtest;
 use typing/inferred_types_test.omg as ittest;
 use term/remap_memo_and_intern_test.omg as rmitest;
 use proof_evidence/signature_prefixes_test.omg as prefixes;
+use proof_evidence/strict_test.omg as strict_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -35,4 +36,5 @@ machine build(
     _ = builder.tests.group::<|abstraction_tests|::AbstractionTests::run>();
     _ = builder.tests.group::<|batch_tests|::BatchTests::run>();
     _ = builder.tests.group::<|prefixes|::SignaturePrefixTests::run>();
+    _ = builder.tests.group::<|strict_tests|::StrictProofEvidenceTests::run>();
 }

@@ -1,0 +1,181 @@
+// Positive and negative tests for `proof_evidence/strict.omg`.
+use proof_evidence/abstraction.omg;
+use proof_evidence/postorder.omg;
+use proof_evidence/strict.omg;
+use typing/strict_and_conversion.omg as strict_conv;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+
+public trait StrictProofEvidenceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_strict_and_abstract_positive_and_negative()
+    satisfies StrictProofEvidenceTests::run
+    crashes? Trap {
+    // Shared closed terms: 0 = Two, 1 = Constant(0), 2 = Pi(Two, Two), 3 = Variable(0).
+    mutable nodes: [|tw|::TermNode; 64];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0u32, .. };
+    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0u32, c1: 0u32, .. };
+    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
+    let declarations: [|tw|::Declaration; 1] = [|tw|::Declaration { ty: 0u32, kind: |tw|::DeclarationKind::Ordinary,.. }];
+    let context: [u32; 1] = [0u32];
+    let hypotheses: [u32; 1] = [2u32];
+    let selected: [u32; 1] = [0u32];
+    let empty_selected: [u32; 0] = [];
+    mutable out_context: [u32; 4];
+    mutable visits: [|strict_conv|::ContextVisit; 64];
+    mutable bindings: [|abstraction|::AbsBinding; 4];
+    mutable dependencies: [bool8; 64];
+    mutable marks: [|postorder|::Mark; 64];
+    mutable pending: [|postorder|::Visit; 64];
+    mutable ordered: [|postorder|::Ordered; 64];
+    mutable work: [|abstraction|::RewriteWork; 64];
+    mutable values: [u32; 64];
+
+    // Positive: lift `Two |- Constant(0) : Two` under Squash, prepend `Pi(Two, Two)`, abstract assumption 0.
+    let ok_res: |strict|::StrictAndAbstractResult = |strict|::strict_and_abstract_proof_evidence(
+        @mutable nodes[..],
+        4u32,
+        @declarations[..],
+        @context[..],
+        1u32,
+        0u32,
+        @hypotheses[..],
+        @selected[..],
+        @mutable out_context[..],
+        |tw|::Budget { remaining_steps: 256u32 },
+        @mutable visits[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        @mutable work[..],
+        @mutable values[..]
+    );
+    assert_true(ok_res.stage == |strict|::STRICT_ABS_OK && ok_res.status == |abstraction|::ABS_OK);
+    assert_true(ok_res.context_len == 2u64 && out_context[0] == 2u32);
+    let lifted_premise_index: u64 = out_context[1] as u64;
+    assert_true(lifted_premise_index < (ok_res.next_len as u64));
+    match lifted_premise_index < 64u64 {
+        true -> assert_true(nodes[lifted_premise_index].tag == |tw|::TERM_SQUASH),
+        false -> assert_true(false)
+    };
+    let expected_index: u64 = ok_res.expected as u64;
+    assert_true(expected_index < (ok_res.next_len as u64));
+    match expected_index < 64u64 {
+        true -> assert_true(nodes[expected_index].tag == |tw|::TERM_PI),
+        false -> assert_true(false)
+    };
+
+    // Negative 1: dependent premise fails in STRICT stage.
+    let dep_context: [u32; 1] = [3u32];
+    let dep_prem_res: |strict|::StrictAndAbstractResult = |strict|::strict_and_abstract_proof_evidence(
+        @mutable nodes[..],
+        4u32,
+        @declarations[..],
+        @dep_context[..],
+        1u32,
+        0u32,
+        @hypotheses[..],
+        @empty_selected[..],
+        @mutable out_context[..],
+        |tw|::Budget { remaining_steps: 256u32 },
+        @mutable visits[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        @mutable work[..],
+        @mutable values[..]
+    );
+    assert_true(dep_prem_res.stage == |strict|::STRICT_ABS_STAGE_STRICT && dep_prem_res.status == |strict_conv|::STRICT_ERR_DEPENDENT_PREMISE
+        && dep_prem_res.offending_index == 0u64);
+
+    // Negative 2: dependent conclusion fails in STRICT stage.
+    let dep_concl_res: |strict|::StrictAndAbstractResult = |strict|::strict_and_abstract_proof_evidence(
+        @mutable nodes[..],
+        4u32,
+        @declarations[..],
+        @context[..],
+        1u32,
+        3u32,
+        @hypotheses[..],
+        @empty_selected[..],
+        @mutable out_context[..],
+        |tw|::Budget { remaining_steps: 256u32 },
+        @mutable visits[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        @mutable work[..],
+        @mutable values[..]
+    );
+    assert_true(dep_concl_res.stage == |strict|::STRICT_ABS_STAGE_STRICT && dep_concl_res.status == |strict_conv|::STRICT_ERR_DEPENDENT_CONCLUSION);
+
+    // Negative 3: unknown selected assumption fails in ABSTRACTION stage.
+    let bad_selected: [u32; 1] = [9u32];
+    let bad_abs_res: |strict|::StrictAndAbstractResult = |strict|::strict_and_abstract_proof_evidence(
+        @mutable nodes[..],
+        4u32,
+        @declarations[..],
+        @context[..],
+        1u32,
+        0u32,
+        @hypotheses[..],
+        @bad_selected[..],
+        @mutable out_context[..],
+        |tw|::Budget { remaining_steps: 256u32 },
+        @mutable visits[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        @mutable work[..],
+        @mutable values[..]
+    );
+    assert_true(bad_abs_res.stage == |strict|::STRICT_ABS_STAGE_ABSTRACTION && bad_abs_res.status == |abstraction|::ABS_ERR_UNKNOWN_ASSUMPTION
+        && bad_abs_res.offending_index == 9u64);
+
+    // Negative 4: undersized out_context fails closed with STRICT_ERR_CONTEXT_OVERFLOW.
+    mutable tiny_context: [u32; 1];
+    let overflow_res: |strict|::StrictAndAbstractResult = |strict|::strict_and_abstract_proof_evidence(
+        @mutable nodes[..],
+        4u32,
+        @declarations[..],
+        @context[..],
+        1u32,
+        0u32,
+        @hypotheses[..],
+        @selected[..],
+        @mutable tiny_context[..],
+        |tw|::Budget { remaining_steps: 256u32 },
+        @mutable visits[..],
+        @mutable bindings[..],
+        @mutable dependencies[..],
+        @mutable marks[..],
+        @mutable pending[..],
+        @mutable ordered[..],
+        @mutable work[..],
+        @mutable values[..]
+    );
+    assert_true(overflow_res.stage == |strict|::STRICT_ABS_STAGE_STRICT && overflow_res.status == |strict_conv|::STRICT_ERR_CONTEXT_OVERFLOW);
+}

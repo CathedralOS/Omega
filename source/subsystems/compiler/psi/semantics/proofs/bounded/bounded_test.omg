@@ -8,6 +8,7 @@ use kernel/kernel_decision_rules.omg as kdr;
 use admission/wrapping_forbidden_and_truth.omg as wft;
 use floating_point/float_meaning_and_denotation.omg as fmd;
 use integer_rules/affine/affine_prefix_and_mapping.omg as apm;
+use kernel/saturating_cancellation.omg as sc;
 
 public trait PsiProofAdmissionTests {
     machine run()
@@ -3277,4 +3278,421 @@ public machine test_float_congruence_propagates_to_outer_applications()
             }
         }
     }
+}
+
+public machine test_saturating_cancellation_kernel_rules()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap {
+    let unsigned_8: |sc|::IntegerCarrier = |sc|::IntegerCarrier {
+        kind: |sc|::CARRIER_FIXED,
+        sign: |sc|::SIGN_UNSIGNED,
+        has_bits: true,
+        bits: 8u16
+    };
+    let signed_8: |sc|::IntegerCarrier = |sc|::IntegerCarrier {
+        kind: |sc|::CARRIER_FIXED,
+        sign: |sc|::SIGN_SIGNED,
+        has_bits: true,
+        bits: 8u16
+    };
+    require_true(|sc|::is_unsigned_fixed_carrier(unsigned_8));
+    require_true(!|sc|::is_unsigned_fixed_carrier(signed_8));
+
+    // Scalar nodes:
+    // 0: value_a (u8), 1: value_b (u8)
+    // 2: value_a -| value_b
+    // 3: (value_a -| value_b) +| value_b
+    // 4: value_b +| (value_a -| value_b)
+    // 5: value_a +| value_b
+    // 6: (value_a +| value_b) -| value_b
+    // 7: (value_b +| value_a) -| value_b
+    // 8: 0u8, 9: 255u8
+    // 10: 10u8, 11: ExactIntegerAdd(value_a, 10u8)
+    // 12: ExactIntegerAdd(value_a, 10u8) -| 0u8
+    // 13: (ExactIntegerAdd(value_a, 10u8) -| 0u8) -| 0u8
+    // 14: ExactIntegerAdd(value_a, 10u8) +| value_b
+    // 15: (ExactIntegerAdd(value_a, 10u8) +| value_b) -| value_b
+    // 16: value_a +| 10u8
+    // 17: (ExactIntegerAdd(value_a, 10u8) -| 0u8) +| 0u8
+    mutable scalars: [|sc|::ScalarTermNode; 18];
+    scalars[0] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_VALUE,
+        carrier: unsigned_8,
+        id: 1u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 0u32,
+        right: 0u32
+    };
+    scalars[1] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_VALUE,
+        carrier: unsigned_8,
+        id: 2u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 0u32,
+        right: 0u32
+    };
+    scalars[2] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_SUB,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 0u32,
+        right: 1u32
+    };
+    scalars[3] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_ADD,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 2u32,
+        right: 1u32
+    };
+    scalars[4] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_ADD,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 1u32,
+        right: 2u32
+    };
+    scalars[5] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_ADD,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 0u32,
+        right: 1u32
+    };
+    scalars[6] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_SUB,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 5u32,
+        right: 1u32
+    };
+    scalars[7] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_SUB,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 16u32,
+        right: 1u32
+    };
+    scalars[8] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_INTEGER,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: true,
+        literal_value: 0u128,
+        left: 0u32,
+        right: 0u32
+    };
+    scalars[9] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_INTEGER,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: true,
+        literal_value: 255u128,
+        left: 0u32,
+        right: 0u32
+    };
+    scalars[10] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_INTEGER,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: true,
+        literal_value: 10u128,
+        left: 0u32,
+        right: 0u32
+    };
+    scalars[11] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_EXACT_ADD,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 0u32,
+        right: 10u32
+    };
+    scalars[12] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_SUB,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 11u32,
+        right: 8u32
+    };
+    scalars[13] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_SUB,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 12u32,
+        right: 8u32
+    };
+    scalars[14] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_ADD,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 12u32,
+        right: 1u32
+    };
+    scalars[15] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_SUB,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 14u32,
+        right: 1u32
+    };
+    scalars[16] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_ADD,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 1u32,
+        right: 0u32
+    };
+    scalars[17] = |sc|::ScalarTermNode {
+        tag: |sc|::SCALAR_SAT_ADD,
+        carrier: unsigned_8,
+        id: 0u64,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        left: 13u32,
+        right: 8u32
+    };
+
+    // SCALAR_SAT_SUB is intentionally excluded from term_in_unsigned_carrier_range.
+    require_true(|sc|::term_in_unsigned_carrier_range(@scalars[..], 0u32, unsigned_8));
+    require_true(!|sc|::term_in_unsigned_carrier_range(@scalars[..], 2u32, unsigned_8));
+    require_true(!|sc|::term_in_unsigned_carrier_range(@scalars[..], 11u32, unsigned_8));
+    require_true(!|sc|::term_in_unsigned_carrier_range(@scalars[..], 12u32, unsigned_8));
+
+    // Math nodes:
+    // 0: embed(value_a), 1: embed(value_b), 2: math_add(value_a, value_b)
+    // 3: literal(255), 4: carrier_max(u8), 5: literal(0), 6: embed(scalars[12])
+    mutable maths: [|sc|::IntegerMathNode; 7];
+    maths[0] = |sc|::IntegerMathNode {
+        tag: |sc|::MATH_EMBED,
+        carrier: unsigned_8,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        scalar_handle: 0u32,
+        left: 0u32,
+        right: 0u32
+    };
+    maths[1] = |sc|::IntegerMathNode {
+        tag: |sc|::MATH_EMBED,
+        carrier: unsigned_8,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        scalar_handle: 1u32,
+        left: 0u32,
+        right: 0u32
+    };
+    maths[2] = |sc|::IntegerMathNode {
+        tag: |sc|::MATH_ADD,
+        carrier: unsigned_8,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        scalar_handle: 0u32,
+        left: 0u32,
+        right: 1u32
+    };
+    maths[3] = |sc|::IntegerMathNode {
+        tag: |sc|::MATH_LITERAL,
+        carrier: unsigned_8,
+        is_unsigned_literal: true,
+        literal_value: 255u128,
+        scalar_handle: 0u32,
+        left: 0u32,
+        right: 0u32
+    };
+    maths[4] = |sc|::IntegerMathNode {
+        tag: |sc|::MATH_CARRIER_MAX,
+        carrier: unsigned_8,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        scalar_handle: 0u32,
+        left: 0u32,
+        right: 0u32
+    };
+    maths[5] = |sc|::IntegerMathNode {
+        tag: |sc|::MATH_LITERAL,
+        carrier: unsigned_8,
+        is_unsigned_literal: true,
+        literal_value: 0u128,
+        scalar_handle: 0u32,
+        left: 0u32,
+        right: 0u32
+    };
+    maths[6] = |sc|::IntegerMathNode {
+        tag: |sc|::MATH_EMBED,
+        carrier: unsigned_8,
+        is_unsigned_literal: false,
+        literal_value: 0u128,
+        scalar_handle: 12u32,
+        left: 0u32,
+        right: 0u32
+    };
+
+    // Proposition nodes:
+    // 0: Truth
+    // 1: b <= a
+    // 2: (a -| b) +| b == a
+    // 3: (a -| b) +| b <= a
+    // 4: b +| (a -| b) == a
+    // 5: a + b <= 255 (literal max)
+    // 6: a + b <= carrier_max(u8)
+    // 7: (a +| b) -| b == a
+    // 8: (b +| a) -| b == a
+    // 9: 0 <= scalars[12]
+    // 10: scalars[12] <= 255
+    // 11: 0 <= 0 (for sub-then-add on scalars[12])
+    // 12: Conjunction(9, 10, 11)
+    // 13: (scalars[12] -| 0) +| 0 == scalars[12]
+    // 14: PROP_OTHER
+    mutable props: [|sc|::PropositionNode; 15];
+    props[0] = |sc|::PropositionNode {
+        tag: |sc|::PROP_TRUTH,
+        left: 0u32,
+        right: 0u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[1] = |sc|::PropositionNode {
+        tag: |sc|::PROP_LESS_OR_EQUAL,
+        left: 1u32,
+        right: 0u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[2] = |sc|::PropositionNode {
+        tag: |sc|::PROP_EQUAL,
+        left: 3u32,
+        right: 0u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[3] = |sc|::PropositionNode {
+        tag: |sc|::PROP_LESS_OR_EQUAL,
+        left: 3u32,
+        right: 0u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[4] = |sc|::PropositionNode {
+        tag: |sc|::PROP_EQUAL,
+        left: 4u32,
+        right: 0u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[5] = |sc|::PropositionNode {
+        tag: |sc|::PROP_INT_MATH_LESS_OR_EQUAL,
+        left: 2u32,
+        right: 3u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[6] = |sc|::PropositionNode {
+        tag: |sc|::PROP_INT_MATH_LESS_OR_EQUAL,
+        left: 2u32,
+        right: 4u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[7] = |sc|::PropositionNode {
+        tag: |sc|::PROP_EQUAL,
+        left: 6u32,
+        right: 0u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[8] = |sc|::PropositionNode {
+        tag: |sc|::PROP_EQUAL,
+        left: 7u32,
+        right: 0u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[9] = |sc|::PropositionNode {
+        tag: |sc|::PROP_INT_MATH_LESS_OR_EQUAL,
+        left: 5u32,
+        right: 6u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[10] = |sc|::PropositionNode {
+        tag: |sc|::PROP_INT_MATH_LESS_OR_EQUAL,
+        left: 6u32,
+        right: 3u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[11] = |sc|::PropositionNode {
+        tag: |sc|::PROP_LESS_OR_EQUAL,
+        left: 8u32,
+        right: 12u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[12] = |sc|::PropositionNode {
+        tag: |sc|::PROP_CONJUNCTION,
+        left: 0u32,
+        right: 0u32,
+        child_start: 0u32,
+        child_count: 3u32
+    };
+    props[13] = |sc|::PropositionNode {
+        tag: |sc|::PROP_EQUAL,
+        left: 17u32,
+        right: 12u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    props[14] = |sc|::PropositionNode {
+        tag: |sc|::PROP_OTHER,
+        left: 0u32,
+        right: 0u32,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+
+    let children: [u32; 3] = [9u32, 10u32, 11u32];
+    mutable scratch: [u32; 8];
+
+    // Subtract-then-add positive cases and unguarded rejection.
+    require_true(|sc|::establishes(@props[..], @children[..], 1u32, 2u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
+    require_true(|sc|::establishes(@props[..], @children[..], 1u32, 3u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
+    require_true(|sc|::establishes(@props[..], @children[..], 1u32, 4u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
+    require_true(!|sc|::establishes(@props[..], @children[..], 0u32, 2u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
+
+    // Add-then-subtract positive cases (literal max and carrier max) and unguarded rejection.
+    require_true(|sc|::establishes(@props[..], @children[..], 5u32, 7u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
+    require_true(|sc|::establishes(@props[..], @children[..], 6u32, 8u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
+    require_true(!|sc|::establishes(@props[..], @children[..], 0u32, 7u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
+
+    // ExactIntegerAdd(a, 10) -| 0 requires explicit lower and upper bounds.
+    require_true(!|sc|::establishes(@props[..], @children[..], 11u32, 13u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
+    require_true(|sc|::establishes(@props[..], @children[..], 12u32, 13u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
+
+    // PROP_OTHER conclusion is rejected.
+    require_true(!|sc|::establishes(@props[..], @children[..], 1u32, 14u32, @scalars[..], @maths[..], @mutable scratch[..], 64u64));
 }
