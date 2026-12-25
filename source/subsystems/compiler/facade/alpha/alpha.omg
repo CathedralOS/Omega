@@ -52,16 +52,16 @@ public machine ensure_artifact_capacity(
     |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable workspace.artifact, required_bytes)
 }
 
-public machine artifact_slice<'view>(
-    workspace: @'view Workspace
-) -> @'view [u8]
+public machine artifact_slice(
+    workspace: @Workspace
+) -> @[u8]
     reaches none {
     |dynamic_buffer|::as_slice::<u8>(@workspace.artifact)
 }
 
-public machine artifact_mut_slice<'view>(
-    workspace: @'view mutable Workspace
-) -> @'view mutable [u8]
+public machine artifact_mut_slice(
+    workspace: @mutable Workspace
+) -> @mutable [u8]
     reaches none {
     |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.artifact)
 }
