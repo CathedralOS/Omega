@@ -209,11 +209,12 @@ fn scalar_saturation() {
         "../../../application/tests/fixtures/simd/positive/auto_vectorize_x86/main.omg"
     );
     for (feature, prefix, width) in [(None, "", "xmm"), (Some("Avx2"), "v", "ymm")] {
-        let assembly = disassemble(compile(source, LinuxX64, feature).text());
+        let program = compile(source, LinuxX64, feature);
+        let saturating_maps = program.function("saturating_maps");
         for operation in ["paddusb", "psubusb", "paddsw", "psubsw"] {
-            require(&assembly, &format!("{prefix}{operation}"), width);
+            require(&saturating_maps, &format!("{prefix}{operation}"), width);
         }
-        assert!(!assembly.contains("zmm"));
+        assert!(!disassemble(program.text()).contains("zmm"));
     }
 }
 
@@ -303,13 +304,14 @@ machine expect(condition: bool8) crashes? Trap {
 #[test]
 fn integer_modules_x86() {
     for feature in ["Avx2", "Avx512bw"] {
-        let assembly = disassemble(compile(&integer_source(), LinuxX64, Some(feature)).text());
+        let program = compile(&integer_source(), LinuxX64, Some(feature));
+        let main_assembly = program.function("main");
         for (scalar, lanes, _, operation, _) in MODULES {
             let bits = scalar[1..].parse::<usize>().unwrap() * lanes;
             let wide = bits == 512 && feature == "Avx512bw";
             let width = if wide { "zmm" } else { "ymm" };
             let expected = if wide { 1 } else { bits / 256 };
-            let instructions: Vec<_> = assembly
+            let instructions: Vec<_> = main_assembly
                 .lines()
                 .filter(|line| line.split_whitespace().next() == Some(operation))
                 .collect();
@@ -324,7 +326,7 @@ fn integer_modules_x86() {
             );
         }
         if feature == "Avx2" {
-            assert!(!assembly.contains("zmm"));
+            assert!(!disassemble(program.text()).contains("zmm"));
         }
     }
 }

@@ -504,7 +504,7 @@ pub(super) fn analyze_loop_at_header(
         return Err("no_load");
     }
     let recurrence = if destination_bytes != 0 {
-        if reloads != 0 {
+        if reloads != 0 && (promoted || widening.is_some()) {
             return Err("store_with_base_reload");
         }
         None
@@ -622,9 +622,32 @@ pub(super) fn analyze_loop_at_header(
     }
     let broadcast_classes = broadcast_classes.filter(|_| stable_inputs);
 
+    if reloads != 0
+        && recurrence.is_none()
+        && (body_edge
+            .structural_bindings
+            .iter()
+            .any(|binding| !bases.preserves_invariant(binding))
+            || loop_blocks.iter().any(|&bid| {
+                cfg_index.block(function, bid).is_none_or(|blk| {
+                    terminator_successors(&blk.terminator)
+                        .into_iter()
+                        .any(|edge| {
+                            edge.structural_bindings
+                                .iter()
+                                .any(|binding| !bases.preserves_invariant(binding))
+                        })
+                })
+            }))
+    {
+        return Err("rebound_forwarded_base");
+    }
+
     // Single pass over non-loop blocks: verify no loop-defined register escapes
     // and record local stack slots referenced outside the loop (when needed).
     let mut entry = None;
+    let mut reload_entry_edge: Option<&SelectedSuccessor> = None;
+    let mut reload_entry_ambiguous = false;
     let mut slots_used_outside_loop: Vec<LocalStorageSlotId> = Vec::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
         if loop_blocks.contains(&block.id) {
@@ -639,6 +662,15 @@ pub(super) fn analyze_loop_at_header(
             });
             if escapes {
                 return Err("loop_def_live_out_edge");
+            }
+            if reloads != 0
+                && recurrence.is_none()
+                && edge.block == header.id
+                && (block.id == header.id
+                    || edge.structural_case.is_some()
+                    || reload_entry_edge.replace(edge).is_some())
+            {
+                reload_entry_ambiguous = true;
             }
         }
         if promoted {
@@ -704,6 +736,14 @@ pub(super) fn analyze_loop_at_header(
 
     if promoted && (entry.is_none() || !stable_inputs || function.entry_block == header.id) {
         return Err("unstable_conversion_input");
+    }
+    if reloads != 0
+        && recurrence.is_none()
+        && (reload_entry_ambiguous
+            || reload_entry_edge.is_none()
+            || function.entry_block == header.id)
+    {
+        return Err("ambiguous_forwarded_base_entry");
     }
     let backedge_bindings = match &cfg_index
         .block(function, *loop_blocks.last().ok_or("empty_chain")?)
@@ -1175,7 +1215,7 @@ pub(super) fn analyze_loop_at_header(
                     SelectedInstructionKind::Store64 {
                         slot: FrameStorageSlotId::Local(local),
                         byte_offset: 0,
-                    } if recurrence.is_some()
+                    } if (recurrence.is_some() || reloads != 0)
                         && inst
                             .operands
                             .first()
@@ -2257,6 +2297,7 @@ pub(super) fn analyze_loop_at_header(
 
     let candidate = |domain, output, dag, root| VectorizableLoop {
         header_block: header.id,
+        reloads,
         latch: loop_blocks[loop_blocks.len() - 1],
         header_src_block,
         owner_op,
@@ -2523,7 +2564,23 @@ pub(super) fn analyze_loop_at_header(
         {
             return Err("nonexclusive_field_base");
         }
-    } else if !proves_stage03_disjointness(structural, dst_place, &src_places) {
+    } else if !proves_stage03_disjointness(structural, dst_place, &src_places)
+        && !reload_entry_edge.is_some_and(|entry_edge| {
+            proves_forwarded_block_parameter_disjointness(ForwardedMapDisjointness {
+                function,
+                structural,
+                entry_edge,
+                bases: &bases,
+                limit,
+                elem_size,
+                dst_place,
+                dst_base,
+                store_instruction,
+                dag: &dag,
+                place_index,
+            })
+        })
+    {
         return Err("disjointness_unproven");
     }
 

@@ -482,6 +482,7 @@ pub(super) enum LoopOutput {
 
 pub(super) struct VectorizableLoop {
     pub(super) header_block: SelectedBlockId,
+    pub(super) reloads: usize, // Leading header base-reload instructions preserved before both vector and scalar paths.
     pub(super) latch: SelectedBlockId, // Final block in the loop chain whose terminator jumps back to `header_block`.
     pub(super) header_src_block: semantic_vocabulary::BlockId,
     pub(super) owner_op: OperationId, // Source operation id attached to synthesized vector blocks.
@@ -691,6 +692,7 @@ mod tests {
         };
         let store_loop = VectorizableLoop {
             header_block: SelectedBlockId(0),
+            reloads: 0,
             latch: SelectedBlockId(1),
             header_src_block: semantic_vocabulary::BlockId::new(1).unwrap(),
             owner_op: OperationId::new(1).unwrap(),

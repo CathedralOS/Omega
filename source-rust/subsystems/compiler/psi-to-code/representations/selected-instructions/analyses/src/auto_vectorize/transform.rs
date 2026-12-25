@@ -445,10 +445,12 @@ pub(super) fn transform_loop(
     let header_mut = function
         .block_mut(lp.header_block)
         .ok_or(VectorizationError::MalformedLoop)?;
-    let orig_header_insts = if let LoopOutput::Reduce(sum) = lp.output
-        && sum.reloads != 0
-    {
-        let scalar_test = header_mut.instructions.split_off(sum.reloads);
+    let header_reloads = match lp.output {
+        LoopOutput::Reduce(sum) => sum.reloads.max(lp.reloads),
+        LoopOutput::Store { .. } => lp.reloads,
+    };
+    let orig_header_insts = if header_reloads != 0 {
+        let scalar_test = header_mut.instructions.split_off(header_reloads);
         header_mut.instructions.extend(header_entry_instructions);
         scalar_test
     } else {
