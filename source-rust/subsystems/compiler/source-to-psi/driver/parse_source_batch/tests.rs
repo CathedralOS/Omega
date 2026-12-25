@@ -167,8 +167,8 @@ fn stage_batch_preserves_page_identity_metadata_and_owned_literals() {
     for (index, source) in records.iter().enumerate() {
         assert_eq!(source.source_id, SourceId(index));
         assert_eq!(
-            source.path,
-            std::path::PathBuf::from(format!("source-{index}.omg"))
+            source.path.as_ref(),
+            std::path::Path::new(&format!("source-{index}.omg"))
         );
         let [root] = source.root_items.as_slice() else {
             panic!("expected one constant in {}", source.path.display());

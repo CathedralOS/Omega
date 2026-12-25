@@ -105,7 +105,7 @@ pub(super) fn parse(
                 Ok((relocated, root_items)) => {
                     page.sources.push(ParsedSource {
                         source_id: file.source_id,
-                        path: std::mem::take(&mut file.path),
+                        path: std::mem::take(&mut file.path).into_boxed_path(),
                         source: file.source.clone(),
                         origin: file.origin,
                         scope: file.scope,
@@ -364,7 +364,7 @@ fn parse_page(
                 ) {
                     Ok(root_items) => page.sources.push(ParsedSource {
                         source_id: source.source_id,
-                        path,
+                        path: path.into_boxed_path(),
                         source: source.source.clone(),
                         origin: source.origin,
                         root_items: root_items.items,
@@ -439,7 +439,7 @@ fn parse_page(
                         .saturating_add(nodes_after.saturating_sub(nodes_before));
                     page.sources.push(ParsedSource {
                         source_id: source.source_id,
-                        path,
+                        path: path.into_boxed_path(),
                         source: source.source.clone(),
                         origin: source.origin,
                         root_items: root_items.items,

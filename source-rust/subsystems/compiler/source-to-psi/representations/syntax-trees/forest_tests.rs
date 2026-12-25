@@ -487,7 +487,7 @@ fn normalized_structural_expression_copy_remaps_children_and_preserves_source() 
     source.type_references.retain_const_argument_normalization(
         argument,
         source_span,
-        "array9:[bool; 1]13:boolean4:true".to_owned(),
+        Box::from("array9:[bool; 1]13:boolean4:true"),
         [],
         [],
     );
@@ -553,7 +553,7 @@ fn constant_argument_origin_survives_deep_copy_and_root_extension() {
     source.type_references.retain_const_argument_normalization(
         argument,
         span(1, 40),
-        result_encoding.to_owned(),
+        Box::from(result_encoding),
         origins.clone(),
         operators,
     );
@@ -593,7 +593,7 @@ fn constant_argument_origin_survives_deep_copy_and_root_extension() {
         .const_argument_normalization(copied_argument)
         .expect("copied normalization");
     assert_eq!(
-        copied_normalization.canonical_result_encoding,
+        copied_normalization.canonical_result_encoding.as_ref(),
         result_encoding
     );
     assert_eq!(
@@ -642,7 +642,7 @@ fn constant_argument_origin_survives_deep_copy_and_root_extension() {
         .const_argument_normalization(extended_argument)
         .expect("extended normalization");
     assert_eq!(
-        extended_normalization.canonical_result_encoding,
+        extended_normalization.canonical_result_encoding.as_ref(),
         result_encoding
     );
     assert_eq!(
@@ -679,14 +679,14 @@ fn duplicate_constant_argument_origin_cannot_overwrite_custody() {
     syntax.type_references.retain_const_argument_normalization(
         argument,
         Default::default(),
-        String::new(),
+        Box::from(""),
         [],
         [],
     );
     syntax.type_references.retain_const_argument_normalization(
         argument,
         Default::default(),
-        String::new(),
+        Box::from(""),
         [],
         [],
     );
@@ -1346,7 +1346,7 @@ fn copying_const_result_preserves_distinct_computation_and_materialized_value() 
     source.type_references.retain_const_argument_normalization(
         argument,
         Default::default(),
-        String::new(),
+        Box::from(""),
         [],
         [],
     );

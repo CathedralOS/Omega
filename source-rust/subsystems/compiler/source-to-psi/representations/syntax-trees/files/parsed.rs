@@ -5,7 +5,7 @@ use arena::{Arena, HandleSpan};
 use source_files::{DependencyScope, SourceOrigin};
 use source_text::SourceId;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -32,7 +32,7 @@ impl ParsedRootItems {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedSource {
     pub source_id: SourceId,
-    pub path: PathBuf,
+    pub path: Box<Path>,
     pub source: Arc<str>,
     pub origin: Option<SourceOrigin>,
     pub root_items: Vec<ItemHandle>, // Root declarations belonging to this file in the shared forest.
@@ -44,7 +44,7 @@ impl Default for ParsedSource {
     fn default() -> Self {
         Self {
             source_id: SourceId::default(),
-            path: PathBuf::default(),
+            path: Path::new("").into(),
             source: Arc::from(""),
             origin: None,
             root_items: Vec::new(),

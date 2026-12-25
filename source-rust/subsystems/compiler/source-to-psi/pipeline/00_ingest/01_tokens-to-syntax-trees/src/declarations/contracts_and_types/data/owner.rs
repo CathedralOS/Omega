@@ -131,7 +131,7 @@ impl DataOwner<'_> {
                         Namespace::Static => &mut visible,
                         Namespace::Lifetime => &mut visible_lifetimes,
                     };
-                    substitutions.push((spelling.to_owned(), selected.clone()));
+                    substitutions.push((Box::from(spelling), selected.clone()));
                 }
             }
             let (parameters, requirements) = if visible.is_empty() && visible_lifetimes.is_empty() {

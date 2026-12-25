@@ -900,7 +900,7 @@ pub struct ConstArgumentNormalization {
     pub authored_expression: ExpressionHandle,
     pub materialized_expression: ExpressionHandle,
     pub reference: source_text::SourceSpan,
-    pub canonical_result_encoding: String,
+    pub canonical_result_encoding: Box<str>,
     pub selections: HandleSpan<ConstArgumentOrigin>,
     pub builtin_operators: HandleSpan<source_text::SourceSpan>,
 }
@@ -1194,7 +1194,7 @@ impl TypeReferenceTable {
         &mut self,
         argument: TypeReferenceHandle,
         reference: source_text::SourceSpan,
-        canonical_result_encoding: String,
+        canonical_result_encoding: Box<str>,
         origins: impl IntoIterator<Item = ConstArgumentOrigin>,
         builtin_operators: impl IntoIterator<Item = source_text::SourceSpan>,
     ) {

@@ -24,20 +24,20 @@ use std::ops::{Deref, DerefMut};
 /// The supplied occurrence belongs to the destination tree and retains its declaring scope.
 #[derive(Clone)]
 pub struct SuppliedSyntaxArgument {
-    pub binder: String,
+    pub binder: Box<str>,
     pub ty: TypeReferenceHandle,
 }
 
 // Exact substitutions are tied to an authored occurrence. A spelling alone
 // can only select a scoped binder.
 pub(super) fn exact_substitution<'rows, T>(
-    substitutions: &'rows [(SourceSpan, String, T)],
+    substitutions: &'rows [(SourceSpan, Box<str>, T)],
     site: SourceSpan,
     spelling: &str,
 ) -> Option<&'rows T> {
-    substitutions
-        .iter()
-        .find_map(|(source, name, actual)| (*source == site && name == spelling).then_some(actual))
+    substitutions.iter().find_map(|(source, name, actual)| {
+        (*source == site && name.as_ref() == spelling).then_some(actual)
+    })
 }
 
 pub(crate) struct SyntaxCopy<'copy> {
@@ -47,10 +47,10 @@ pub(crate) struct SyntaxCopy<'copy> {
     pub(crate) expression_substitutions: &'copy [(ExpressionHandle, ExpressionHandle)],
     pub(crate) supplied_type_copies: Vec<TypeReferenceHandle>, // Every substituted type handle emitted during this copy session.
     pub(crate) retain_alias_header_role: bool, // Cleared during alias instantiation so expanded bodies lose header status.
-    lifetime_substitutions: &'copy [(SourceSpan, String, Identifier)], // Site-pinned `(SourceSpan, spelling)` lifetime replacements.
+    lifetime_substitutions: &'copy [(SourceSpan, Box<str>, Identifier)], // Site-pinned `(SourceSpan, spelling)` lifetime replacements.
     pub(crate) scoped_arguments: Vec<SuppliedSyntaxArgument>, // Lexical binders filtered by `with_binders` on inner telescopes.
-    pub(crate) scoped_lifetimes: Vec<(String, Identifier)>,
-    pub(crate) static_name_substitutions: &'copy [(SourceSpan, String, TypeReferenceHandle)], // Site-pinned static-operand replacements.
+    pub(crate) scoped_lifetimes: Vec<(Box<str>, Identifier)>,
+    pub(crate) static_name_substitutions: &'copy [(SourceSpan, Box<str>, TypeReferenceHandle)], // Site-pinned static-operand replacements.
     pub(crate) match_subject_copies: Vec<(
         Handle<crate::expression::MatchSubjectCapture>,
         Handle<crate::expression::MatchSubjectCapture>,
@@ -164,8 +164,8 @@ impl SyntaxTrees {
         &mut self,
         parameters: HandleSpan<TypeParameter>,
         bounds: &[GenericConformanceBound],
-        binders: &[(String, Identifier)],
-        lifetimes: &[(String, Identifier)],
+        binders: &[(Box<str>, Identifier)],
+        lifetimes: &[(Box<str>, Identifier)],
     ) -> (Vec<TypeParameter>, Vec<GenericConformanceBound>) {
         let original = self.clone();
         let mut copy = SyntaxCopy::new(self, &original);
@@ -183,7 +183,7 @@ impl SyntaxTrees {
             .map(|bound| GenericConformanceBound {
                 binder: binders
                     .iter()
-                    .find(|(name, _)| name == bound.binder.as_str(&original))
+                    .find(|(name, _)| name.as_ref() == bound.binder.as_str(&original))
                     .map_or_else(|| bound.binder.clone(), |(_, selected)| selected.clone()),
                 trait_name: bound.trait_name.clone(),
                 lifetime_arguments: bound
@@ -202,7 +202,7 @@ impl SyntaxTrees {
         other: &SyntaxTrees,
         signature: &StateSignature,
         arguments: Vec<SuppliedSyntaxArgument>,
-        lifetimes: &[(String, Identifier)],
+        lifetimes: &[(Box<str>, Identifier)],
     ) -> StateSignature {
         let mut copy = SyntaxCopy::new(self, other);
         copy.scoped_arguments = arguments;
@@ -232,8 +232,8 @@ impl SyntaxTrees {
         reference: TypeReferenceHandle,
         types: &[(TypeReferenceHandle, TypeReferenceHandle)],
         expressions: &[(ExpressionHandle, ExpressionHandle)],
-        lifetimes: &[(SourceSpan, String, Identifier)],
-        static_names: &[(SourceSpan, String, TypeReferenceHandle)],
+        lifetimes: &[(SourceSpan, Box<str>, Identifier)],
+        static_names: &[(SourceSpan, Box<str>, TypeReferenceHandle)],
     ) -> (TypeReferenceHandle, Vec<TypeReferenceHandle>) {
         let mut copy = SyntaxCopy::new(self, other);
         copy.retain_alias_header_role = false;
@@ -264,7 +264,7 @@ impl SyntaxCopy<'_> {
             .or_else(|| {
                 self.scoped_lifetimes
                     .iter()
-                    .find_map(|(binder, actual)| (binder == spelling).then_some(actual))
+                    .find_map(|(binder, actual)| (binder.as_ref() == spelling).then_some(actual))
             })
             .unwrap_or(name)
             .clone()
@@ -684,7 +684,7 @@ impl SyntaxCopy<'_> {
                     .filter(|argument| {
                         !parameter_slice
                             .iter()
-                            .any(|param| param.name.as_str(other) == argument.binder)
+                            .any(|param| param.name.as_str(other) == argument.binder.as_ref())
                     })
                     .cloned(),
             );
@@ -698,7 +698,9 @@ impl SyntaxCopy<'_> {
                 regions
                     .iter()
                     .filter(|(name, _)| {
-                        !lifetimes.iter().any(|region| region.as_str(other) == name)
+                        !lifetimes
+                            .iter()
+                            .any(|region| region.as_str(other) == name.as_ref())
                     })
                     .cloned(),
             );
