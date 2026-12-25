@@ -2024,22 +2024,26 @@ machine check_index_bounds(
                 !length.known || length.minimum < 0 || length.minimum > 18446744073709551615i128 || length.minimum > length.maximum ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val),
                 _ -> {
+                    let canonical_index: u32 = peel_index_policy_cast(program, facts, index_val, 4u64);
                     let index_slot: u64 = (index_val - 1u32) as u64;
+                    let canonical_slot: u64 = (canonical_index -| 1u32) as u64;
                     let minimum: u64 = length.minimum as u64;
                     // A narrower interval is evidence at this use. If none
                     // was learned, the declared carrier can still fit in the
                     // collection. Keep that fallback out of the fact table.
-                    let index: |cverdict|::Interval = match |cverdict|::range_known_at(verdict, index_slot) {
-                        true -> |cverdict|::value_range_at(verdict, index_slot),
-                        false -> |branch_bounds|::operand(program, facts, verdict, index_val).range
+                    let index: |cverdict|::Interval = match {
+                        |cverdict|::range_known_at(verdict, index_slot) -> |cverdict|::value_range_at(verdict, index_slot),
+                        canonical_index > 0u32 && canonical_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, canonical_slot) ->
+                            |cverdict|::value_range_at(verdict, canonical_slot),
+                        _ -> |branch_bounds|::operand(program, facts, verdict, canonical_index).range
                     };
                     // Last valid start is length - width. Subtract before
                     // comparing so even u64::MAX cannot wrap into the view.
                     let bounded: bool8 = width > 0 && length.minimum >= (width as i128) && |integer_bounds|::within_extent(index, minimum - width + 1);
                     // Retain the exact operands when the contract or arithmetic proves a
                     // relation to the live length beyond its static minimum.
-                    let relative: bool8 = width == 1 && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, index_val)
-                        || midpoint_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, true, index_val) || index_proved_below_length(
+                    let relative: bool8 = width == 1 && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, canonical_index)
+                        || midpoint_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, true, canonical_index) || index_proved_below_length(
                         program,
                         facts,
                         machine_idx,
@@ -2047,18 +2051,18 @@ machine check_index_bounds(
                         workspace,
                         verdict,
                         collection_val,
-                        index_val,
+                        canonical_index,
                         length.minimum >= 1i128
                     ));
                     let direct_in_bounds: bool8 = bounded || relative || (width > 0 && |collection_bounds|::fits_window(
                         program,
                         machine_idx,
-                        |branch_bounds|::affine_operand(program, facts, verdict, index_val),
+                        |branch_bounds|::affine_operand(program, facts, verdict, canonical_index),
                         |branch_bounds|::stable_collection_local(program, facts, collection_val),
                         width
                     ));
                     let site: u64 = inst_id as u64;
-                    let direct_guarded: bool8 = !direct_in_bounds && site > 0 && site <= program.insts.length && guarded_index_below_length(
+                    let direct_guarded: bool8 = !direct_in_bounds && site > 0 && site <= program.insts.length && (guarded_index_below_length(
                         program,
                         facts,
                         workspace,
@@ -2069,9 +2073,20 @@ machine check_index_bounds(
                         collection_val,
                         index_val,
                         width
-                    );
+                    ) || (canonical_index != index_val && guarded_index_below_length(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        machine_idx,
+                        block_idx,
+                        block_local_slot,
+                        collection_val,
+                        canonical_index,
+                        width
+                    )));
                     let sub_minuend: u32 = match !direct_in_bounds && !direct_guarded {
-                        true -> unsigned_nonincreasing_minuend(program, facts, verdict, index_val),
+                        true -> unsigned_nonincreasing_minuend(program, facts, verdict, canonical_index),
                         false -> 0u32
                     };
                     let minuend_fit: bool8 = sub_minuend != 0u32 && minuend_in_bounds(
@@ -2094,7 +2109,7 @@ machine check_index_bounds(
                         facts,
                         machine_idx,
                         collection_val,
-                        index_val,
+                        canonical_index,
                         width
                     );
                     let guarded: bool8 = direct_guarded || minuend_fit || field_col_guard;
@@ -8310,6 +8325,34 @@ machine shard2_unpack_conjuncts(
                             false -> {}
                         };
                         walk(program, yes, q_op, q_l, q_r, index, fuel - 1u64, out)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine peel_index_policy_cast(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    value: u32,
+    depth: u64
+) -> u32
+    terminates by depth {
+    let idx: u64 = value as u64;
+    transition depth == 0u64 || idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+        true -> value,
+        false -> {
+            let inst: |lpir|::LoweredInst = program.insts[idx - 1u64];
+            let src_idx: u64 = inst.arg_a as u64;
+            transition inst.op == |lpir|::OP_CAST && src_idx > 0u64 && src_idx < idx && src_idx <= program.insts.length {
+                false -> value,
+                true -> {
+                    let dst_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, inst.type_id as u32);
+                    let src_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[src_idx - 1u64].type_id as u32);
+                    transition dst_carrier == src_carrier && |lowered_types|::type_kind(@facts.pool, dst_carrier) == |lowered_types|::TY_KIND_INT {
+                        true -> peel_index_policy_cast(program, facts, inst.arg_a, depth - 1u64),
+                        false -> value
                     }
                 }
             }

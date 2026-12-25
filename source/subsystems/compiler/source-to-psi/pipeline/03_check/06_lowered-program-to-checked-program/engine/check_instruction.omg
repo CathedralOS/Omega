@@ -4285,6 +4285,25 @@ machine successor_fits(
     }
 }
 
+machine normalize_bitwise_kb_width(
+    bits: |s6_kb|::KnownBits,
+    target_width: u32
+) -> |s6_kb|::KnownBits {
+    match {
+        target_width == 0u32 || target_width > 64u32 -> |s6_kb|::kb_unknown(target_width),
+        bits.width == target_width -> bits,
+        bits.width > target_width -> {
+            let low_mask: u64 = |s6_kb|::all_bits_u64(target_width);
+            |s6_kb|::KnownBits {
+                width: target_width,
+                mask: bits.mask & low_mask,
+                value: bits.value & bits.mask & low_mask
+            }
+        },
+        _ -> |s6_kb|::kb_unknown(target_width)
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -4333,7 +4352,10 @@ machine check_instruction(
                             match (carrier.known && inst.imm_u64 <= carrier.maximum) {
                                 true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
                                 false ->
-                                    match (!carrier.known && (bit_width == 128u32 || |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_UNTYPED_INT)) {
+                                    match (!carrier.known && (bit_width == 128u32 || |lowered_types|::type_kind(
+                                            @facts.pool,
+                                            |scalar_facts|::unwrap_integer_carrier(@facts.pool, inst.type_id as u32)
+                                        ) == |lowered_types|::TY_KIND_UNTYPED_INT)) {
                                         true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
                                         false -> {}
                                     }
@@ -4373,7 +4395,7 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_CONST_INT -> {
-            let const_kind: u8 = |lowered_types|::type_kind(@facts.pool, inst.type_id as u32);
+            let const_kind: u8 = |lowered_types|::type_kind(@facts.pool, |scalar_facts|::unwrap_integer_carrier(@facts.pool, inst.type_id as u32));
             match const_kind == |lowered_types|::TY_KIND_UNTYPED_INT {
                 true -> {
                     |cverdict|::set_value_range(verdict, inst_id, |integer_bounds|::signed_word(inst.imm_u64, 64u32));
@@ -4458,17 +4480,24 @@ machine check_instruction(
             };
             let is_bool_param: bool8 = |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_BOOL;
             let is_float_param: bool8 = |scalar_facts|::is_float_type(inst.type_id as u32);
+            let is_untyped_int_param: bool8 = |lowered_types|::type_kind(@facts.pool, |scalar_facts|::unwrap_integer_carrier(@facts.pool, inst.type_id as u32)) == |lowered_types|::TY_KIND_UNTYPED_INT;
             let param_carrier: |cverdict|::Interval = match {
                 is_bool_param -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
                 is_float_param -> |scalar_facts|::float_carrier_interval(inst.type_id as u32),
+                is_untyped_int_param -> |cverdict|::Interval {
+                        known: true,
+                        minimum: -9223372036854775808i128,
+                        maximum: 18446744073709551615i128
+                    },
                 _ -> carrier
             };
             match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != program.machines[machine_slot - 1].entry_block
-                    && inst_slot == program.blocks[block - 1].inst_start as u64 && ((bit_width > 0 && bit_width <= 64) || is_bool_param || is_float_param)
-                    && start < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
+                    && inst_slot == program.blocks[block - 1].inst_start as u64 && ((bit_width > 0 && bit_width <= 64) || is_bool_param || is_float_param
+                    || is_untyped_int_param) && start < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
                 true -> {
                     let argument_facts: |block_arguments|::ArgumentFacts = |block_arguments|::argument_bounds(
                         program,
+                        facts,
                         workspace,
                         verdict,
                         program.machines[machine_slot - 1].block_start,
@@ -5447,8 +5476,14 @@ machine check_instruction(
             |ssa|::check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             match |cverdict|::is_ok(verdict) {
                 true -> {
-                    let left_kb: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb_with_range(workspace, verdict, inst.arg_a, effective_width);
-                    let right_kb: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb_with_range(workspace, verdict, inst.arg_b, effective_width);
+                    let left_kb: |s6_kb|::KnownBits = normalize_bitwise_kb_width(
+                        |scalar_facts|::get_value_kb_with_range(workspace, verdict, inst.arg_a, effective_width),
+                        effective_width
+                    );
+                    let right_kb: |s6_kb|::KnownBits = normalize_bitwise_kb_width(
+                        |scalar_facts|::get_value_kb_with_range(workspace, verdict, inst.arg_b, effective_width),
+                        effective_width
+                    );
                     let result_kb: |s6_kb|::KnownBits = match {
                         op == |lpir|::OP_BIT_AND -> |s6_kb|::kb_bit_and(left_kb, right_kb),
                         op == |lpir|::OP_BIT_OR -> |s6_kb|::kb_bit_or(left_kb, right_kb),
@@ -5835,8 +5870,11 @@ machine check_instruction(
                                         false -> {}
                                     };
                                     propagate_same_carrier_cast_metadata(program, inst, inst_slot, workspace);
-                                    match source > 0 && source <= program.insts.length && source <= |cverdict|::MAX_CHECKED_VALUES && program.insts[source - 1].type_id == inst.type_id
-                                            && |cverdict|::range_known_at(verdict, source - 1) {
+                                    match source > 0 && source <= program.insts.length && source <= |cverdict|::MAX_CHECKED_VALUES && (program.insts[source - 1].type_id == inst.type_id
+                                            || |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[source - 1].type_id as u32) == |scalar_facts|::unwrap_integer_carrier(
+                                            @facts.pool,
+                                            inst.type_id as u32
+                                        )) && |cverdict|::range_known_at(verdict, source - 1) {
                                         true -> {
                                             let copied: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source - 1);
                                             |cverdict|::set_value_range(verdict, inst_id, copied);

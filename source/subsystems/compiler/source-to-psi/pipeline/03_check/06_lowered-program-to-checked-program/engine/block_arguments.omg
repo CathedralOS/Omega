@@ -25,6 +25,7 @@ machine common_bits(
 
 machine jump_facts(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     slot: u64,
@@ -36,7 +37,11 @@ machine jump_facts(
             let jump: |lpir|::LoweredBlock = program.blocks[slot];
             let value: u64 = jump.term_val_a as u64;
             transition jump.terminator_kind == |lpir|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
-                    && value <= |cverdict|::MAX_CHECKED_VALUES && program.insts[value - 1].type_id == ty && |cverdict|::range_known_at(verdict, value - 1) {
+                    && value <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, value - 1) && (program.insts[value - 1].type_id == ty
+                    || |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[value - 1].type_id as u32) == |scalar_facts|::unwrap_integer_carrier(
+                    @facts.pool,
+                    ty
+                )) {
                 false -> ArgumentFacts { .. },
                 true ->
                     ArgumentFacts {
@@ -80,11 +85,11 @@ machine check_block_param_types(
                             match pred_blk.terminator_kind == |lpir|::TERM_JUMP && incoming_id != 0u32 && incoming_slot < program.insts.length {
                                 true -> {
                                     let incoming_ty: u32 = program.insts[incoming_slot].type_id as u32;
-                                    match expected_ty != |lowered_types|::TYPE_NONE && incoming_ty != |lowered_types|::TYPE_NONE && !|lowered_types|::runtime_types_compatible(
-                                            facts,
-                                            expected_ty,
-                                            incoming_ty
-                                        ) {
+                                    let same_untyped_policy: bool8 = expected_ty == incoming_ty || (|lowered_types|::type_kind(@facts.pool, expected_ty) == |lowered_types|::TY_KIND_POLICY_INTEGER
+                                        && |lowered_types|::type_kind(@facts.pool, |lowered_types|::type_data_a(@facts.pool, expected_ty)) == |lowered_types|::TY_KIND_UNTYPED_INT
+                                        && |lowered_types|::type_kind(@facts.pool, incoming_ty) == |lowered_types|::TY_KIND_UNTYPED_INT);
+                                    match expected_ty != |lowered_types|::TYPE_NONE && incoming_ty != |lowered_types|::TYPE_NONE && !same_untyped_policy
+                                            && !|lowered_types|::runtime_types_compatible(facts, expected_ty, incoming_ty) {
                                         true ->
                                             |cverdict|::record_refusal(
                                                 verdict,
@@ -115,6 +120,7 @@ machine check_block_param_types(
 // check. An absent or unbounded arrival prevents a proof on the join.
 machine argument_bounds(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     first: u32,
@@ -133,9 +139,9 @@ machine argument_bounds(
                 false -> ArgumentFacts { .. },
                 true -> {
                     transition workspace.block_checked[source] && !workspace.normal_entry[source] {
-                        true -> argument_bounds(program, workspace, verdict, first, ty, edge + 1, end, result),
+                        true -> argument_bounds(program, facts, workspace, verdict, first, ty, edge + 1, end, result),
                         false -> {
-                            let incoming: ArgumentFacts = jump_facts(program, workspace, verdict, (first as u64) + source, ty);
+                            let incoming: ArgumentFacts = jump_facts(program, facts, workspace, verdict, (first as u64) + source, ty);
                             transition incoming.range.known && workspace.block_checked[source] {
                                 false -> ArgumentFacts { .. },
                                 true -> {
@@ -147,7 +153,7 @@ machine argument_bounds(
                                             },
                                         false -> incoming
                                     };
-                                    argument_bounds(program, workspace, verdict, first, ty, edge + 1, end, next)
+                                    argument_bounds(program, facts, workspace, verdict, first, ty, edge + 1, end, next)
                                 }
                             }
                         }

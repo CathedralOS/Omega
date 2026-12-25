@@ -714,9 +714,33 @@ machine check_integer_cast(
                         },
                         false -> {}
                     };
-                    let range: |cverdict|::Interval = match {
+                    let full_src: |cverdict|::Interval = match from_width <= 64 {
+                        true -> |branch_bounds|::carrier(from_width, signed),
+                        false -> |cverdict|::Interval { .. }
+                    };
+                    let same_seed: |cverdict|::Interval = match {
                         |cverdict|::range_known_at(verdict, slot) -> |cverdict|::value_range_at(verdict, slot),
-                        from_width < to_width && from_width <= 64 -> |branch_bounds|::carrier(from_width, signed),
+                        full_src.known -> full_src,
+                        _ -> |cverdict|::Interval { .. }
+                    };
+                    let peeled_same: u32 = peel_same_carrier_policy_cast(program, facts, source, 4u64);
+                    let same_local: u32 = |branch_bounds|::stable_local(program, peeled_same);
+                    let same_refined: |cverdict|::Interval = refine_cast_operand_interval(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        block_local_slot,
+                        same_local,
+                        source,
+                        peeled_same,
+                        same_seed
+                    );
+                    let tightened: bool8 = same_refined.known && (!full_src.known || same_refined.minimum > full_src.minimum || same_refined.maximum < full_src.maximum);
+                    let range: |cverdict|::Interval = match {
+                        tightened -> same_refined,
+                        |cverdict|::range_known_at(verdict, slot) -> |cverdict|::value_range_at(verdict, slot),
+                        from_width < to_width && full_src.known -> full_src,
                         _ -> |cverdict|::Interval { .. }
                     };
                     match range.known {
@@ -736,22 +760,10 @@ machine check_integer_cast(
                             },
                         _ -> |branch_bounds|::carrier(from_width, signed)
                     };
-                    let src_local: u32 = |branch_bounds|::stable_local(program, source);
-                    let sub_lin_seed: |cverdict|::Interval = tighten_sub_cast_by_linear_guard(program, machine_idx, original, source, seed_input);
-                    let branch_input: |cverdict|::Interval = refine_cast_input_with_branches(
-                        program,
-                        facts,
-                        @workspace.history,
-                        verdict,
-                        @workspace.branches[..],
-                        @workspace.dominators[block_local_slot].positive,
-                        @workspace.dominators[block_local_slot].negative,
-                        src_local,
-                        source,
-                        0u64,
-                        sub_lin_seed
-                    );
-                    let input: |cverdict|::Interval = refine_cast_with_peers(
+                    let peeled_src: u32 = peel_same_carrier_policy_cast(program, facts, source, 4u64);
+                    let src_local: u32 = |branch_bounds|::stable_local(program, peeled_src);
+                    let sub_lin_seed: |cverdict|::Interval = tighten_sub_cast_by_linear_guard(program, machine_idx, original, peeled_src, seed_input);
+                    let input: |cverdict|::Interval = refine_cast_operand_interval(
                         program,
                         facts,
                         workspace,
@@ -759,7 +771,8 @@ machine check_integer_cast(
                         block_local_slot,
                         src_local,
                         source,
-                        branch_input
+                        peeled_src,
+                        sub_lin_seed
                     );
                     let target: |cverdict|::Interval = |branch_bounds|::carrier(to_width, target_signed);
                     let fits: bool8 = match {
@@ -776,6 +789,88 @@ machine check_integer_cast(
                         },
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW, machine_idx, block_idx, value, source)
                     }
+                }
+            }
+        }
+    }
+}
+
+// Peel arithmetic-policy-only casts (`T -> T in Wrapping/Saturating/Trapping`)
+// whose source and destination share the exact same concrete integer carrier.
+machine peel_same_carrier_policy_cast(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    value: u32,
+    depth: u64
+) -> u32
+    terminates by depth {
+    let idx: u64 = value as u64;
+    transition depth == 0u64 || idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+        true -> value,
+        false -> {
+            let inst: |lpir|::LoweredInst = program.insts[idx - 1u64];
+            let src_idx: u64 = inst.arg_a as u64;
+            transition inst.op == |lpir|::OP_CAST && src_idx > 0u64 && src_idx < idx && src_idx <= program.insts.length {
+                false -> value,
+                true -> {
+                    let dst_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, inst.type_id as u32);
+                    let src_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[src_idx - 1u64].type_id as u32);
+                    transition dst_carrier == src_carrier && |lowered_types|::type_kind(@facts.pool, dst_carrier) == |lowered_types|::TY_KIND_INT {
+                        true -> peel_same_carrier_policy_cast(program, facts, inst.arg_a, depth - 1u64),
+                        false -> value
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refine_cast_operand_interval(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block_local_slot: u64,
+    src_local: u32,
+    source: u32,
+    peeled_source: u32,
+    seed: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    transition !seed.known {
+        true -> seed,
+        false -> {
+            let b0: |cverdict|::Interval = refine_cast_input_with_branches(
+                program,
+                facts,
+                @workspace.history,
+                verdict,
+                @workspace.branches[..],
+                @workspace.dominators[block_local_slot].positive,
+                @workspace.dominators[block_local_slot].negative,
+                src_local,
+                source,
+                0u64,
+                seed
+            );
+            let p0: |cverdict|::Interval = refine_cast_with_peers(program, facts, workspace, verdict, block_local_slot, src_local, source, b0);
+            transition peeled_source == source {
+                true -> p0,
+                false -> {
+                    let b1: |cverdict|::Interval = refine_cast_input_with_branches(
+                        program,
+                        facts,
+                        @workspace.history,
+                        verdict,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].positive,
+                        @workspace.dominators[block_local_slot].negative,
+                        src_local,
+                        peeled_source,
+                        0u64,
+                        p0
+                    );
+                    refine_cast_with_peers(program, facts, workspace, verdict, block_local_slot, src_local, peeled_source, b1)
                 }
             }
         }
