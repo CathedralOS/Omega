@@ -752,6 +752,7 @@ struct RegisteredMachine<'input> {
 #[derive(Clone)]
 struct OperatorMachine {
     spelling: language_core::OperatorSpelling,
+    symbol: Option<SymbolId>,
     machine_type: TypeId,
     private_declaration: Option<SourceSpan>,
     domains: [Vec<SymbolId>; 2],

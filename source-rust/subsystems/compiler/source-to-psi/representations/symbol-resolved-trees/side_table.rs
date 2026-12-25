@@ -1595,6 +1595,45 @@ impl ResolvedSideTable {
             })
     }
 
+    pub fn all_static_descriptor_uses(&self) -> impl Iterator<Item = (SourceSpan, SymbolId)> + '_ {
+        self.static_descriptors
+            .iter()
+            .flat_map(|&(span, descriptor)| {
+                let (first, second) = match descriptor {
+                    StaticDescriptor::Declaration(symbol)
+                    | StaticDescriptor::Data(symbol)
+                    | StaticDescriptor::Machine(symbol) => (Some(symbol), None),
+                    StaticDescriptor::Conformance {
+                        symbol,
+                        implemented_trait,
+                    } => (Some(symbol), implemented_trait),
+                };
+                first
+                    .into_iter()
+                    .chain(second)
+                    .map(move |symbol| (span, symbol))
+            })
+    }
+
+    pub fn all_constraint_domains(&self) -> impl Iterator<Item = (u32, SymbolId)> + '_ {
+        self.constraint_domains
+            .iter()
+            .map(|entry| (entry.type_slot, entry.symbol))
+    }
+
+    pub fn all_variant_owners(&self) -> &[(SymbolId, SymbolId, u32)] {
+        &self.variant_owners
+    }
+
+    pub fn all_conformance_members(&self) -> impl Iterator<Item = (SymbolId, SymbolId)> + '_ {
+        self.conformance_members
+            .iter()
+            .filter_map(|&(key, member)| {
+                let owner = SymbolId::new((key >> 32) as u32)?;
+                Some((owner, member))
+            })
+    }
+
     pub fn static_conformance_argument(&self, span: SourceSpan) -> Option<(SymbolId, SymbolId)> {
         match self.static_descriptor(span)? {
             StaticDescriptor::Conformance {

@@ -76,20 +76,33 @@ pub struct DeclarationUsageAdvisories(
     Vec<(AdvisoryKey, (String, bool))>, // Sorted by `AdvisoryKey`; `(name, granted)` OR-merged across stages.
 );
 
+/// Side tables consulted for package-private declaration reachability.
+#[derive(Clone, Copy)]
+pub(crate) struct UsageSideTables<'a> {
+    pub(crate) syntax: &'a syntax_trees::SyntaxTrees,
+    pub(crate) dense_index: &'a syntax_trees::DenseSyntaxIndex,
+    pub(crate) resolved: &'a symbol_resolved_trees::side_table::ResolvedSideTable,
+    pub(crate) typed: &'a typed_trees::side_table::TypedSideTable,
+    pub(crate) prepared: &'a prepared_source::side_table::PreparedSideTable,
+}
+
 impl DeclarationUsageAdvisories {
     /// Observe package-private top-level declarations (`machine`, `const`, `data`,
-    /// `domain`) directly from frozen `SyntaxTrees` + Stage 02/04 additive
-    /// side-tables (`ResolvedSideTable`, `PreparedSideTable`) without touching
-    /// legacy `TypedTrees`.
+    /// `domain`) directly from frozen `SyntaxTrees` + Stage 02/03/04 additive
+    /// side-tables (`ResolvedSideTable`, `TypedSideTable`, `PreparedSideTable`).
     pub(crate) fn observe_side_tables(
         &mut self,
-        syntax: &syntax_trees::SyntaxTrees,
-        dense_index: &syntax_trees::DenseSyntaxIndex,
-        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-        prepared: &prepared_source::side_table::PreparedSideTable,
+        tables: UsageSideTables<'_>,
         sources: &crate::source_inputs::SourceMap,
         roots: AdvisoryRoots<'_>,
     ) {
+        let UsageSideTables {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            prepared,
+        } = tables;
         use syntax_trees::item::Item;
 
         let (purpose, subject) = match roots {
@@ -197,33 +210,45 @@ impl DeclarationUsageAdvisories {
                 }
             }
 
-            // Map machine overload group symbols to their member item indices.
+            // Map derived symbols (machine overloads, sum variants, record fields,
+            // and conformance member machines) to their owning item indices.
             sym_to_items.sort_unstable();
             sym_to_items.dedup();
             unreached_sym_to_items.sort_unstable();
             unreached_sym_to_items.dedup();
-            let mut group_edges: Vec<(u32, usize)> = Vec::new();
-            let mut unreached_group_edges: Vec<(u32, usize)> = Vec::new();
-            for entry in &resolved.machine_overloads {
-                let machine_raw = entry.machine_symbol.raw();
-                let start = sym_to_items.partition_point(|&(sym, _)| sym < machine_raw);
+            let mut derived_edges: Vec<(u32, usize)> = Vec::new();
+            let mut unreached_derived_edges: Vec<(u32, usize)> = Vec::new();
+            let mut map_derived = |derived_sym: u32, owner_sym: u32| {
+                let start = sym_to_items.partition_point(|&(sym, _)| sym < owner_sym);
                 for &(sym, item_idx) in &sym_to_items[start..] {
-                    if sym != machine_raw {
+                    if sym != owner_sym {
                         break;
                     }
-                    group_edges.push((entry.group.raw(), item_idx));
+                    derived_edges.push((derived_sym, item_idx));
                     if !reachable[item_idx] {
-                        unreached_group_edges.push((entry.group.raw(), item_idx));
+                        unreached_derived_edges.push((derived_sym, item_idx));
                     }
                 }
+            };
+            for entry in &resolved.machine_overloads {
+                map_derived(entry.group.raw(), entry.machine_symbol.raw());
             }
-            if !group_edges.is_empty() {
-                sym_to_items.extend(group_edges);
+            for &(variant_sym, owner_sym, _) in resolved.all_variant_owners() {
+                map_derived(variant_sym.raw(), owner_sym.raw());
+            }
+            for &(field_sym, owner_sym) in &resolved.field_owners {
+                map_derived(field_sym.raw(), owner_sym.raw());
+            }
+            for (owner_sym, member_sym) in resolved.all_conformance_members() {
+                map_derived(member_sym.raw(), owner_sym.raw());
+            }
+            if !derived_edges.is_empty() {
+                sym_to_items.extend(derived_edges);
                 sym_to_items.sort_unstable();
                 sym_to_items.dedup();
             }
-            if !unreached_group_edges.is_empty() {
-                unreached_sym_to_items.extend(unreached_group_edges);
+            if !unreached_derived_edges.is_empty() {
+                unreached_sym_to_items.extend(unreached_derived_edges);
                 unreached_sym_to_items.sort_unstable();
                 unreached_sym_to_items.dedup();
             }
@@ -255,6 +280,75 @@ impl DeclarationUsageAdvisories {
                 };
 
                 let mut edges: Vec<Vec<usize>> = vec![Vec::new(); item_count];
+
+                // Nested declarations (`Envelope::Body`, `Frame::Two`, `Pair::LeftPos`)
+                // retain their enclosing declaration's generic parameters and namespace.
+                let mut named_items: Vec<(source_text::SourceId, &str, usize)> = Vec::new();
+                for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
+                    if let Some((source_id, name)) = root_item_source_name(syntax, handle) {
+                        named_items.push((source_id, name, item_idx));
+                    }
+                }
+                named_items.sort_unstable_by(|a, b| (a.0.0, a.1).cmp(&(b.0.0, b.1)));
+                for &(source_id, name, child_idx) in &named_items {
+                    if let Some((parent_name, _)) = name.rsplit_once("::") {
+                        let start = named_items.partition_point(|&(sid, cand, _)| {
+                            (sid.0, cand) < (source_id.0, parent_name)
+                        });
+                        for &(sid, cand, parent_idx) in &named_items[start..] {
+                            if sid != source_id || cand != parent_name {
+                                break;
+                            }
+                            if parent_idx != child_idx && !reachable[parent_idx] {
+                                edges[child_idx].push(parent_idx);
+                            }
+                        }
+                    }
+                }
+                // Domain aliases (`domain A::Both = A::Left & A::Right`) keep their
+                // constituent domains reachable whenever the alias is reachable.
+                for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
+                    let Item::Domain(domain) = syntax.root_item(handle) else {
+                        continue;
+                    };
+                    let Some(alias) = domain.alias.as_deref() else {
+                        continue;
+                    };
+                    let source_id = domain.name.source_span().source_id;
+                    let carrier_prefix =
+                        domain.name.as_str(syntax).rsplit_once("::").map(|(p, _)| p);
+                    for &constituent in &alias.constituents {
+                        let members = syntax.items.identifier_path_members(constituent);
+                        if members.is_empty() {
+                            continue;
+                        }
+                        let joined = members
+                            .iter()
+                            .map(|id| id.as_str(syntax))
+                            .collect::<Vec<_>>()
+                            .join("::");
+                        let qualified = (!joined.contains("::"))
+                            .then(|| carrier_prefix.map(|prefix| format!("{prefix}::{joined}")))
+                            .flatten();
+                        for candidate in [Some(joined.as_str()), qualified.as_deref()]
+                            .into_iter()
+                            .flatten()
+                        {
+                            let start = named_items.partition_point(|&(sid, cand, _)| {
+                                (sid.0, cand) < (source_id.0, candidate)
+                            });
+                            for &(sid, cand, target_idx) in &named_items[start..] {
+                                if sid != source_id || cand != candidate {
+                                    break;
+                                }
+                                if target_idx != item_idx && !reachable[target_idx] {
+                                    edges[item_idx].push(target_idx);
+                                }
+                            }
+                        }
+                    }
+                }
+
                 let mut add_unreached_edges = |owner_idx: usize, symbol_id: u32, start: usize| {
                     for &(sym, target_idx) in &unreached_sym_to_items[start..] {
                         if sym != symbol_id {
@@ -291,14 +385,155 @@ impl DeclarationUsageAdvisories {
                         add_unreached_edges(owner_idx, symbol_id, start);
                     }
                 }
-                // Cleanup selections and static machine arguments have no ordinary call expression.
-                for (span, symbol) in resolved.static_machine_uses() {
+                // Type alias expansions may synthesize carrier-qualified references
+                // whose spans do not lie after the alias header; attach their resolved
+                // targets directly to the alias item.
+                for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
+                    let Item::TypeAlias(alias) = syntax.root_item(handle) else {
+                        continue;
+                    };
+                    let mut stack = Vec::new();
+                    for root_ref in [alias.authored_expansion, alias.expansion] {
+                        if root_ref.is_valid() {
+                            stack.push(root_ref);
+                        }
+                    }
+                    while let Some(type_ref) = stack.pop() {
+                        if !type_ref.is_valid() {
+                            continue;
+                        }
+                        if let Some(slot) = dense_index.type_references.slot_index(type_ref)
+                            && let Some(symbol_id) = resolved.type_syms.get_raw_slot(slot as usize)
+                            && let Some(start) = targets_unreached(symbol_id)
+                        {
+                            add_unreached_edges(item_idx, symbol_id, start);
+                        }
+                        use syntax_trees::types::TypeReferenceNode;
+                        match syntax.type_references.type_reference(type_ref) {
+                            TypeReferenceNode::Generic { arguments, .. } => {
+                                stack.extend_from_slice(
+                                    syntax.type_references.type_reference_handles(*arguments),
+                                );
+                            }
+                            TypeReferenceNode::Reference { referee, .. } => stack.push(*referee),
+                            TypeReferenceNode::Constrained { base_type, .. } => {
+                                stack.push(*base_type);
+                            }
+                            TypeReferenceNode::FixedArray { element_type, .. }
+                            | TypeReferenceNode::Slice { element_type } => {
+                                stack.push(*element_type);
+                            }
+                            TypeReferenceNode::StaticSelection(path)
+                            | TypeReferenceNode::ConstructorCarrier(path) => {
+                                if path.type_reference.is_valid() {
+                                    stack.push(path.type_reference);
+                                }
+                            }
+                            TypeReferenceNode::Callable { .. }
+                            | TypeReferenceNode::Named(_)
+                            | TypeReferenceNode::SomeOpening(_)
+                            | TypeReferenceNode::ConstExpression(_)
+                            | TypeReferenceNode::Unit => {}
+                        }
+                    }
+                }
+                for (type_slot, domain_sym) in resolved.all_constraint_domains() {
+                    let symbol_id = domain_sym.raw();
+                    let Some(start) = targets_unreached(symbol_id) else {
+                        continue;
+                    };
+                    let Some(handle) = dense_index.type_references.handle_at(type_slot as usize)
+                    else {
+                        continue;
+                    };
+                    if let Some(span) = type_reference_span(syntax, handle)
+                        && let Some(owner_idx) = enclosing_item(span)
+                    {
+                        add_unreached_edges(owner_idx, symbol_id, start);
+                    }
+                }
+                // Static arguments (`size_of::<T>()`, `width::<u<WIDTH>>()`, callbacks,
+                // conformances) and span-resolved domains/data/carriers.
+                let span_uses = resolved
+                    .all_static_descriptor_uses()
+                    .chain(resolved.cast_domains.iter().copied())
+                    .chain(resolved.proof_memberships.iter().copied())
+                    .chain(resolved.data_declarations.iter().copied())
+                    .chain(resolved.domain_carriers.iter().copied())
+                    .chain(resolved.satisfied_traits.iter().copied());
+                for (span, symbol) in span_uses {
                     let symbol_id = symbol.raw();
                     let Some(start) = targets_unreached(symbol_id) else {
                         continue;
                     };
                     if let Some(owner) = enclosing_item(span) {
                         add_unreached_edges(owner, symbol_id, start);
+                    }
+                }
+                // Operator dispatches (`a + b`, `s > 10`) and typed overload calls.
+                for entry in &typed.call_targets {
+                    let Some(start) = targets_unreached(entry.target_symbol) else {
+                        continue;
+                    };
+                    let Some(handle) = dense_index
+                        .expressions
+                        .handle_at(entry.expression_slot as usize)
+                    else {
+                        continue;
+                    };
+                    let span = syntax.expressions.source_span(handle);
+                    if let Some(owner_idx) = enclosing_item(span) {
+                        add_unreached_edges(owner_idx, entry.target_symbol, start);
+                    }
+                }
+                // Expanded transparent type aliases (`Frame<u32>::Two<bool8>` -> `Frame::Pair`)
+                // surface their target `data` symbol on typed expressions and type references.
+                let nominal_data_symbol = |raw_ty: u32| -> Option<u32> {
+                    use typed_trees::side_table::{TypeId, TypeKind};
+                    let mut current = TypeId::new(raw_ty)?;
+                    for _ in 0..16 {
+                        let row = typed.type_pool.row(current)?;
+                        match row.kind {
+                            TypeKind::Data | TypeKind::GenericInstance => {
+                                return Some(row.data_first);
+                            }
+                            TypeKind::Reference | TypeKind::Slice | TypeKind::Array => {
+                                current = TypeId::new(row.data_first)?;
+                            }
+                            _ => return None,
+                        }
+                    }
+                    None
+                };
+                for (slot, &raw_ty) in typed.expr_types.as_slice().iter().enumerate() {
+                    let Some(symbol_id) = nominal_data_symbol(raw_ty) else {
+                        continue;
+                    };
+                    let Some(start) = targets_unreached(symbol_id) else {
+                        continue;
+                    };
+                    let Some(handle) = dense_index.expressions.handle_at(slot) else {
+                        continue;
+                    };
+                    let span = syntax.expressions.source_span(handle);
+                    if let Some(owner_idx) = enclosing_item(span) {
+                        add_unreached_edges(owner_idx, symbol_id, start);
+                    }
+                }
+                for (slot, &raw_ty) in typed.type_ref_types.as_slice().iter().enumerate() {
+                    let Some(symbol_id) = nominal_data_symbol(raw_ty) else {
+                        continue;
+                    };
+                    let Some(start) = targets_unreached(symbol_id) else {
+                        continue;
+                    };
+                    let Some(handle) = dense_index.type_references.handle_at(slot) else {
+                        continue;
+                    };
+                    if let Some(span) = type_reference_span(syntax, handle)
+                        && let Some(owner_idx) = enclosing_item(span)
+                    {
+                        add_unreached_edges(owner_idx, symbol_id, start);
                     }
                 }
                 for call in &prepared.closed_calls {
@@ -475,6 +710,39 @@ impl DeclarationUsageAdvisories {
     }
 }
 
+fn root_item_source_name(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: syntax_trees::declarations::ItemHandle,
+) -> Option<(source_text::SourceId, &str)> {
+    use syntax_trees::item::Item;
+    let ident = match syntax.root_item(handle) {
+        Item::Capability(item) => &item.name,
+        Item::Const(item) => &item.name,
+        Item::Data(item) => &item.name,
+        Item::Domain(item) => &item.name,
+        Item::Machine(item) => &item.name,
+        Item::Trait(item) => &item.name,
+        Item::TypeAlias(item) => &item.name,
+        Item::Conformance(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => return None,
+    };
+    Some((ident.source_span().source_id, ident.as_str(syntax)))
+}
+
+fn earlier_span(
+    first: Option<source_text::SourceSpan>,
+    second: source_text::SourceSpan,
+) -> source_text::SourceSpan {
+    match first {
+        Some(candidate)
+            if candidate.source_id == second.source_id
+                && candidate.span.start < second.span.start =>
+        {
+            candidate
+        }
+        _ => second,
+    }
+}
+
 fn root_item_start_span(
     syntax: &syntax_trees::SyntaxTrees,
     handle: syntax_trees::declarations::ItemHandle,
@@ -482,10 +750,20 @@ fn root_item_start_span(
     use syntax_trees::item::Item;
     match syntax.root_item(handle) {
         Item::Capability(item) => Some(item.name.source_span()),
-        Item::Conformance(item) => Some(item.trait_name.source_span()),
+        Item::Conformance(item) => Some(earlier_span(
+            item.alias.as_ref().map(|alias| alias.source_span()),
+            item.trait_name.source_span(),
+        )),
         Item::Const(item) => Some(item.name.source_span()),
         Item::Data(item) => Some(item.name.source_span()),
-        Item::Domain(item) => Some(item.name.source_span()),
+        Item::Domain(item) => {
+            let target_span = item
+                .target_type
+                .is_valid()
+                .then(|| type_reference_span(syntax, item.target_type))
+                .flatten();
+            Some(earlier_span(target_span, item.name.source_span()))
+        }
         Item::Measure(item) => syntax
             .items
             .identifier_path_members(item.name)
@@ -509,6 +787,9 @@ fn type_reference_span(
 ) -> Option<source_text::SourceSpan> {
     use syntax_trees::types::TypeReferenceNode;
     for _ in 0..64 {
+        if !handle.is_valid() {
+            return None;
+        }
         match syntax.type_references.type_reference(handle) {
             TypeReferenceNode::Named(id) | TypeReferenceNode::SomeOpening(id) => {
                 return Some(id.source_span());
@@ -521,7 +802,13 @@ fn type_reference_span(
             TypeReferenceNode::FixedArray { element_type, .. }
             | TypeReferenceNode::Slice { element_type } => handle = *element_type,
             TypeReferenceNode::StaticSelection(path)
-            | TypeReferenceNode::ConstructorCarrier(path) => handle = path.type_reference,
+            | TypeReferenceNode::ConstructorCarrier(path) => {
+                if path.type_reference.is_valid() {
+                    handle = path.type_reference;
+                } else {
+                    return path.path.first().map(|id| id.source_span());
+                }
+            }
             TypeReferenceNode::ConstExpression(expr) => {
                 return Some(syntax.expressions.source_span(*expr));
             }
@@ -692,10 +979,13 @@ mod tests {
         let warnings = |roots| {
             let mut usage = DeclarationUsageAdvisories::default();
             usage.observe_side_tables(
-                &typed.ast,
-                &typed.dense_index,
-                &typed.resolved,
-                &prepared,
+                UsageSideTables {
+                    syntax: &typed.ast,
+                    dense_index: &typed.dense_index,
+                    resolved: &typed.resolved,
+                    typed: &typed.typed,
+                    prepared: &prepared,
+                },
                 &sources,
                 roots,
             );
@@ -790,10 +1080,13 @@ machine main() -> u64 {
 
         let mut advisories = DeclarationUsageAdvisories::default();
         advisories.observe_side_tables(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            &prepared,
+            UsageSideTables {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                typed: &typed.typed,
+                prepared: &prepared,
+            },
             &sources,
             AdvisoryRoots::Product {
                 entry: Some("main"),
@@ -892,10 +1185,13 @@ machine main() -> u64 {
             );
             let mut usage = DeclarationUsageAdvisories::default();
             usage.observe_side_tables(
-                &typed.ast,
-                &typed.dense_index,
-                &typed.resolved,
-                &prepared,
+                UsageSideTables {
+                    syntax: &typed.ast,
+                    dense_index: &typed.dense_index,
+                    resolved: &typed.resolved,
+                    typed: &typed.typed,
+                    prepared: &prepared,
+                },
                 &sources,
                 AdvisoryRoots::Product {
                     entry: Some("main"),
@@ -934,6 +1230,43 @@ machine main() -> u64 {
                 .iter()
                 .map(|w| &w.message)
                 .collect::<Vec<_>>()
+        );
+
+        let advanced_warnings = observe_product(
+            "\
+const WIDTH: u64 = 13u64;
+data Pair { left: u32; right: u32; }
+domain Pair::LeftPos requires self.left > 0u32;
+domain Pair::RightPos requires self.right > 0u32;
+domain Pair::BothPos = Pair::LeftPos & Pair::RightPos;
+domain u32::Small requires self < 100u32;
+machine + Small::add_small(a: u32 in Small, b: u32 in Small) -> u32 in Small {
+    (((a as -Small) +% (b as -Small)) % 100u32) as +Small
+}
+machine unused_sentinel() -> u64 { 0u64 }
+machine width<T, const W: u64>() -> u64 requires T == u::<W> { W }
+machine main() -> u64 {
+    let p: Pair in Pair::BothPos = Pair { left: 1u32, right: 2u32 } as +Pair::BothPos;
+    let a: u32 in Small = 10u32 as +Small;
+    let b: u32 in Small = 20u32 as +Small;
+    let c: u32 in Small = a + b;
+    let _sum: u32 = (c as -Small) +% p.left;
+    width::<u<WIDTH>>()
+}",
+        );
+        assert_eq!(
+            advanced_warnings.len(),
+            1,
+            "expected only unused_sentinel warning, got: {:?}",
+            advanced_warnings
+                .iter()
+                .map(|w| &w.message)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            advanced_warnings[0]
+                .message
+                .contains("unused machine `unused_sentinel`")
         );
     }
 }
