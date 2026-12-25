@@ -293,32 +293,15 @@ fn temporary_producer<'a>(
     Some((producer, register.scalar_type))
 }
 
-/// A proof key identifies the source operation. Its arithmetic family alone
-/// cannot distinguish signed division, remainder or right shift from unsigned.
-fn checked_exact_definition<'source>(
-    definitions: &[&'source ExactDefinition],
-    key: ProofKey,
+/// Verify that one source exact definition matches the selected word signedness.
+fn verify_exact_definition_word(
+    definition: &ExactDefinition,
     kind: SelectedInstructionKind,
-) -> Result<Option<&'source ExactDefinition>, &'static str> {
-    let start = definitions.partition_point(|row| proof_key(&row.token) < key);
-    let Some(&definition) = definitions
-        .get(start)
-        .filter(|row| proof_key(&row.token) == key)
-    else {
-        // Some selected operations are backed by non-exact source operations.
-        // The caller must still reconcile these against their own evidence.
-        return Ok(None);
-    };
-    if definitions
-        .get(start + 1)
-        .is_some_and(|row| proof_key(&row.token) == key)
-    {
-        return Err("ambiguous exact definition");
-    }
+) -> Result<(), &'static str> {
     let Some(selected_sign) =
         extract_selected_exact_instruction_details(kind).and_then(|(_, _, _, _, _, sign)| sign)
     else {
-        return Ok(Some(definition));
+        return Ok(());
     };
     let Some(integer) = definition.scalar_type.as_integer() else {
         return Err("non-integer exact result");
@@ -332,7 +315,37 @@ fn checked_exact_definition<'source>(
     if !fits_both && integer.sign() != selected_sign {
         return Err("exact word signedness changed");
     }
-    Ok(Some(definition))
+    Ok(())
+}
+
+/// A proof key identifies the source operation. Multiple inlined copies of the
+/// same callee site share one proof key and must agree on their result word type
+/// before signedness verification accepts the selected instruction.
+fn checked_exact_definitions_word<'a, 'source>(
+    definitions: &'a [&'source ExactDefinition],
+    key: ProofKey,
+    kind: SelectedInstructionKind,
+) -> Result<&'a [&'source ExactDefinition], &'static str> {
+    let start = definitions.partition_point(|row| proof_key(&row.token) < key);
+    let end = start
+        + definitions[start..]
+            .iter()
+            .take_while(|row| proof_key(&row.token) == key)
+            .count();
+    let matches = &definitions[start..end];
+    let Some(&first) = matches.first() else {
+        // Some selected operations are backed by non-exact source operations.
+        // The caller must still reconcile these against their own evidence.
+        return Ok(matches);
+    };
+    if matches
+        .iter()
+        .any(|row| row.scalar_type != first.scalar_type)
+    {
+        return Err("ambiguous exact definition");
+    }
+    verify_exact_definition_word(first, kind)?;
+    Ok(matches)
 }
 
 pub(super) fn temporary_exact_result(
@@ -343,7 +356,10 @@ pub(super) fn temporary_exact_result(
 ) -> Option<ValueId> {
     let (operator, obligation, accepted, _, _) = extract_selected_exact_instruction(kind)?;
     let key = (machine, obligation, accepted.bytes());
-    let definition = checked_exact_definition(definitions, key, kind).ok()??;
+    let matches = checked_exact_definitions_word(definitions, key, kind).ok()?;
+    let &[definition] = matches else {
+        return None;
+    };
     (definition.token.operator == operator && definition.scalar_type.as_checking() == scalar)
         .then_some(definition.value)
 }
@@ -401,7 +417,7 @@ pub(super) fn audit_selected_word(
         ExactArithmeticKind::Divide
             | ExactArithmeticKind::Remainder
             | ExactArithmeticKind::ShiftRight
-    ) && let Err(reason) = checked_exact_definition(definitions, key, kind)
+    ) && let Err(reason) = checked_exact_definitions_word(definitions, key, kind)
     {
         report.exact_tokens_in += 1;
         report.exact_tokens_substituted += 1;

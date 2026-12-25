@@ -584,7 +584,8 @@ pub(super) fn audit_snapshot(
         );
     let (backed_non_exact_facts, backed_non_exact_obligations) =
         collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
-    let integer_constants = collect_integer_constants(legalized_plan, &lowered_machines);
+    let integer_constants =
+        collect_integer_constants(terminal_module, legalized_plan, &lowered_machines);
     let all_downstream_tokens = collect_selected_exact_tokens(
         terminal_module,
         legalized_plan,
@@ -608,6 +609,7 @@ pub(super) fn audit_snapshot(
     // 3. Audit SelectedInstructionProvenance.obligations against known TerminalModule obligations.
     let known_obligations = collect_module_obligations(
         terminal_module,
+        legalized_plan,
         &lowered_machines,
         &upstream_token_obligations,
         &backed_non_exact_obligations,
