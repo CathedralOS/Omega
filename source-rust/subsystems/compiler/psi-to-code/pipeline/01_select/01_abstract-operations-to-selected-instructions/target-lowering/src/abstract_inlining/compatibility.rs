@@ -63,6 +63,14 @@ pub(super) fn callee_is_sound_to_inline(
     lowering_facts: &AdmittedLoweringFacts,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
+    callee_is_sound_to_inline_with_optional_facts(callee, Some(lowering_facts), structural_types)
+}
+
+pub(super) fn callee_is_sound_to_inline_with_optional_facts(
+    callee: &AbstractFunction,
+    lowering_facts: Option<&AdmittedLoweringFacts>,
+    structural_types: &[StructuralTypeDeclaration],
+) -> bool {
     if !callee
         .blocks
         .iter()
@@ -71,7 +79,7 @@ pub(super) fn callee_is_sound_to_inline(
     {
         return false;
     }
-    if lowering_facts.assembly_call_plan(callee.machine).is_some() {
+    if lowering_facts.is_some_and(|facts| facts.assembly_call_plan(callee.machine).is_some()) {
         return false;
     }
     if !callee.entry_claims.is_empty() || !callee.block_entry_claims.is_empty() {
@@ -97,7 +105,8 @@ pub(super) fn callee_is_sound_to_inline(
                 | AbstractOperation::ReleaseActivationClaim { .. }
                 | AbstractOperation::SplitActivationClaim { .. }
                 | AbstractOperation::MergeActivationClaim { .. }
-                | AbstractOperation::EstablishNativeCodeLayout { .. } => return false,
+                | AbstractOperation::EstablishNativeCodeLayout { .. }
+                | AbstractOperation::BorrowAt { .. } => return false,
 
                 AbstractOperation::RegisterAccess { event, .. } => match event {
                     RegisterAccessEvent::ModelSpecificEntryWrite { .. }
@@ -158,10 +167,11 @@ pub(super) fn callee_is_sound_to_inline(
                         let (origin_machine, origin_operation) = callee
                             .inlined_origins
                             .resolve_operation(callee.machine, *psi_operation);
-                        if lowering_facts
-                            .call_origins_by_operation(origin_machine, origin_operation)
-                            .is_some_and(|origins| !origins.is_empty())
-                        {
+                        if lowering_facts.is_some_and(|facts| {
+                            facts
+                                .call_origins_by_operation(origin_machine, origin_operation)
+                                .is_some_and(|origins| !origins.is_empty())
+                        }) {
                             return false;
                         }
                     }
@@ -302,7 +312,6 @@ pub(super) fn callee_is_sound_to_inline(
                 | AbstractOperation::IntegerArithmetic { .. }
                 | AbstractOperation::TrappingInteger { .. }
                 | AbstractOperation::EstablishAccessReference { .. }
-                | AbstractOperation::BorrowAt { .. }
                 | AbstractOperation::UpgradeMutability { .. }
                 | AbstractOperation::EstablishReference { .. }
                 | AbstractOperation::ReleaseReference { .. }

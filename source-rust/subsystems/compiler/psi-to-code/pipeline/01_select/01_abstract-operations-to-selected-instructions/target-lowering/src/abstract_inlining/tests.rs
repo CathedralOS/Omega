@@ -934,3 +934,78 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         &types,
     ));
 }
+
+#[test]
+fn callee_containing_borrow_at_is_refused_from_abstract_inlining() {
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let elem_ty = test_support::ty(1);
+    let ref_ty = test_support::ty(2);
+    let types = vec![
+        primitive_decl(
+            &mut names,
+            elem_ty,
+            semantic_vocabulary::ScalarType::Integer(test_support::u32_type()),
+        ),
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: ref_ty,
+            identity: names.intern("ref_u32"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::Reference {
+                access: StructuralAccess::SharedBorrow,
+                referent: elem_ty,
+            },
+        },
+    ];
+
+    let plain_callee = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            1,
+            vec![AbstractOperation::ReturnUnit {
+                psi_edge: test_support::edge(1),
+                cleanup_actions: Vec::new(),
+            }],
+        )],
+    );
+    assert!(
+        compatibility::callee_is_sound_to_inline_with_optional_facts(&plain_callee, None, &types)
+    );
+
+    for element_count in [None, Some(test_support::val(2))] {
+        let borrow_callee = test_support::function_with_body(
+            Vec::new(),
+            vec![test_support::entry(
+                1,
+                vec![
+                    AbstractOperation::BorrowAt {
+                        psi_operation: test_support::op(1),
+                        result: test_support::structural_result(test_support::place(2), ref_ty),
+                        address: test_support::val(1),
+                        element_count,
+                    },
+                    AbstractOperation::ReturnUnit {
+                        psi_edge: test_support::edge(1),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            )],
+        );
+        assert!(
+            !compatibility::callee_is_sound_to_inline_with_optional_facts(
+                &borrow_callee,
+                None,
+                &types
+            ),
+            "BorrowAt(element_count={element_count:?}) must block abstract inlining because native_roots are keyed on un-inlined machine operations"
+        );
+    }
+}
