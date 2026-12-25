@@ -1127,6 +1127,14 @@ public machine publish_canonical_psiart(
     custody_result.result
 }
 
+const SMALL_DECODED_MACHINES: u64 = 32u64;
+const FULL_DECODED_MACHINES: u64 = 512u64;
+
+data VerifyAttempt {
+    case Decoded(result: CanonicalPsiClosedVerification);
+    case NeedWide;
+}
+
 // Round-trip verifies canonical `PSIART` v4 bytes through `{psi_artifact_codec}/envelope.omg`,
 // `{psi_artifact_codec}/scalar_inspection.omg`, and `{psi_artifact_codec}/closed_module.omg`
 // (portable scope, host admission, and contained admission).
@@ -1153,43 +1161,79 @@ public machine verify_canonical_psiart_closed_module(
         false -> {
             // Round trips retain checked operations, including their seals.
             // An empty target keeps every machine in the portable artifact.
-            mutable decoded_machines: [|scalar_inspection|::MachineSummary; 512];
-            match |scalar_inspection|::read_for_native_admission(bytes, limits, "", @mutable decoded_machines[..], decoded_params, decoded_ops, arguments) {
-                |scalar_inspection|::Inspection::Program { summary } -> {
-                    let entry_machine_id: u64 = match summary.entry {
-                        |semantic_prefix|::CallableEntry::Machine { id } -> id,
-                        _ -> 0u64
-                    };
-                    let closed_identity: |closed_module|::TerminalPsiIdentity = |closed_module|::TerminalPsiIdentity {
-                        vocabulary_marker: summary.identity.vocabulary_marker,
-                        program_fingerprint: summary.identity.program_fingerprint
-                    };
-                    let portable_scope: |closed_module|::InvocationCodeScope = |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
-                    let received_meta: |closed_module|::ClosedTerminalModuleMeta = |closed_module|::closed_received(
-                        closed_identity,
-                        portable_scope,
-                        decoded_envelope.slices.semantic_start,
-                        decoded_envelope.slices.semantic_len,
-                        decoded_envelope.account,
-                        true
-                    );
-                    let portable_ok: bool8 = |closed_module|::require_portable_scope(@received_meta) == |closed_module|::CLOSED_OK;
-                    let host_result: |closed_module|::ClosedTransitionResult = |closed_module|::closed_host_admit(received_meta, 0u64);
-                    let contained_result: |closed_module|::ClosedTransitionResult = |closed_module|::closed_contained_admit(received_meta, 0u64);
-                    let host_ok: bool8 = host_result.status == |closed_module|::CLOSED_OK && !|closed_module|::closed_requires_host_trust(@host_result.module);
-                    let contained_ok: bool8 = contained_result.status == |closed_module|::CLOSED_OK && |closed_module|::closed_admitted_for_contained(@contained_result.module);
-                    CanonicalPsiClosedVerification {
-                        ok: portable_ok && host_ok && contained_ok && entry_machine_id != 0u64,
-                        machine_count: summary.count,
-                        entry_machine_id: entry_machine_id,
-                        is_portable: portable_ok,
-                        host_admitted: host_ok,
-                        contained_admitted: contained_ok,
-                        closed_module: host_result.module
-                    }
-                },
-                _ -> fail
+            let first: VerifyAttempt = verify_small(bytes, limits, decoded_envelope, decoded_params, decoded_ops, arguments);
+            match first {
+                VerifyAttempt::Decoded { result } -> result,
+                VerifyAttempt::NeedWide -> verify_large(bytes, limits, decoded_envelope, decoded_params, decoded_ops, arguments, fail)
             }
+        }
+    }
+
+    machine finish_verification(
+        decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult,
+        summary: |scalar_inspection|::ScalarProgram
+    ) -> CanonicalPsiClosedVerification {
+        let entry_machine_id: u64 = match summary.entry {
+            |semantic_prefix|::CallableEntry::Machine { id } -> id,
+            _ -> 0u64
+        };
+        let closed_identity: |closed_module|::TerminalPsiIdentity = |closed_module|::TerminalPsiIdentity {
+            vocabulary_marker: summary.identity.vocabulary_marker,
+            program_fingerprint: summary.identity.program_fingerprint
+        };
+        let portable_scope: |closed_module|::InvocationCodeScope = |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
+        let received_meta: |closed_module|::ClosedTerminalModuleMeta = |closed_module|::closed_received(
+            closed_identity,
+            portable_scope,
+            decoded_envelope.slices.semantic_start,
+            decoded_envelope.slices.semantic_len,
+            decoded_envelope.account,
+            true
+        );
+        let portable_ok: bool8 = |closed_module|::require_portable_scope(@received_meta) == |closed_module|::CLOSED_OK;
+        let host_result: |closed_module|::ClosedTransitionResult = |closed_module|::closed_host_admit(received_meta, 0u64);
+        let contained_result: |closed_module|::ClosedTransitionResult = |closed_module|::closed_contained_admit(received_meta, 0u64);
+        let host_ok: bool8 = host_result.status == |closed_module|::CLOSED_OK && !|closed_module|::closed_requires_host_trust(@host_result.module);
+        let contained_ok: bool8 = contained_result.status == |closed_module|::CLOSED_OK && |closed_module|::closed_admitted_for_contained(@contained_result.module);
+        CanonicalPsiClosedVerification {
+            ok: portable_ok && host_ok && contained_ok && entry_machine_id != 0u64,
+            machine_count: summary.count,
+            entry_machine_id: entry_machine_id,
+            is_portable: portable_ok,
+            host_admitted: host_ok,
+            contained_admitted: contained_ok,
+            closed_module: host_result.module
+        }
+    }
+
+    machine verify_small(
+        bytes: @[u8],
+        limits: |closed_module|::PsiLoadLimits,
+        decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult,
+        decoded_params: @mutable [|scalar_body|::ScalarValue],
+        decoded_ops: @mutable [|scalar_body|::ScalarOperation],
+        arguments: @mutable [u64]
+    ) -> VerifyAttempt {
+        mutable decoded_machines: [|scalar_inspection|::MachineSummary; SMALL_DECODED_MACHINES];
+        match |scalar_inspection|::read_for_native_admission(bytes, limits, "", @mutable decoded_machines[..], decoded_params, decoded_ops, arguments) {
+            |scalar_inspection|::Inspection::Program { summary } -> VerifyAttempt::Decoded { result: finish_verification(decoded_envelope, summary) },
+            _ -> VerifyAttempt::NeedWide
+        }
+    }
+
+    machine verify_large(
+        bytes: @[u8],
+        limits: |closed_module|::PsiLoadLimits,
+        decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult,
+        decoded_params: @mutable [|scalar_body|::ScalarValue],
+        decoded_ops: @mutable [|scalar_body|::ScalarOperation],
+        arguments: @mutable [u64],
+        fail: CanonicalPsiClosedVerification
+    ) -> CanonicalPsiClosedVerification {
+        mutable decoded_machines: [|scalar_inspection|::MachineSummary; FULL_DECODED_MACHINES];
+        match |scalar_inspection|::read_for_native_admission(bytes, limits, "", @mutable decoded_machines[..], decoded_params, decoded_ops, arguments) {
+            |scalar_inspection|::Inspection::Program { summary } -> finish_verification(decoded_envelope, summary),
+            _ -> fail
         }
     }
 }

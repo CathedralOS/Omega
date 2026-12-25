@@ -584,6 +584,10 @@ machine members(
     }
 }
 
+const SMALL_TEXT_BYTES: u64 = 512u64;
+const SMALL_METHODS: u64 = 16u64;
+const SMALL_PARAMS: u64 = 64u64;
+
 machine publish_one(
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::Publication,
@@ -610,11 +614,20 @@ machine publish_one(
                 true -> false,
                 false -> {
                     let service_name: @[u8] = @name_buf[..name_len];
-                    mutable decl_text: [u8; |surface|::MAX_TEXT_BYTES];
-                    mutable decl_methods: [|surface|::Method; |surface|::MAX_METHODS];
-                    mutable decl_params: [|surface|::TextSpan; |surface|::MAX_TEXT_BYTES];
-                    mutable decl_indices: [u32; |surface|::MAX_TEXT_BYTES];
-                    transition !members(
+                    // The conformance's source file owns the selection, including
+                    // when the selecting Build imported it from another package.
+                    let scope: u32 = |syntax|::symbol_parent_at(resolved, slot);
+                    let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
+                    let package: [u8; 32] = match file.owner {
+                        |symbols|::FileOwner::Package { key as identity } ->
+                            match |provenance|::package_key_is_valid(identity) {
+                                true -> identity.digest,
+                                false -> key
+                            },
+                        _ -> key
+                    };
+                    let provider_name: @[u8] = name(resolved, provider);
+                    match publish_small(
                             program,
                             resolved,
                             typed,
@@ -624,43 +637,148 @@ machine publish_one(
                             receiver,
                             service_name,
                             provider,
+                            provider_name,
+                            target,
+                            package,
                             work,
-                            @mutable decl_text[..],
-                            @mutable decl_methods[..],
-                            @mutable decl_params[..],
-                            |symbols|::first_child_symbol(resolved, owner),
-                            resolved.symbol_count
+                            input
                         ) {
-                        true -> false,
+                        true -> true,
                         false -> {
-                            // The conformance's source file owns the selection, including
-                            // when the selecting Build imported it from another package.
-                            let scope: u32 = |syntax|::symbol_parent_at(resolved, slot);
-                            let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
-                            let package: [u8; 32] = match file.owner {
-                                |symbols|::FileOwner::Package { key as identity } ->
-                                    match |provenance|::package_key_is_valid(identity) {
-                                        true -> identity.digest,
-                                        false -> key
-                                    },
-                                _ -> key
-                            };
-                            |surface|::publish_fused(
-                                input,
-                                target,
+                            |surface|::reset(@mutable work.declaration);
+                            publish_large(
+                                program,
+                                resolved,
+                                typed,
+                                rows,
+                                applications,
+                                owner,
+                                receiver,
                                 service_name,
+                                provider,
+                                provider_name,
+                                target,
                                 package,
-                                name(resolved, provider),
-                                @mutable work.declaration,
-                                @decl_text[..],
-                                @decl_methods[..],
-                                @decl_params[..],
-                                @mutable decl_indices[..],
-                                @mutable work.encoded[..]
+                                work,
+                                input
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Fast path (~2.75 KiB stack vs 176 KiB): covers ordinary providers with zero syscalls.
+    machine publish_small(
+        program: @|ir|::LoweredProgram,
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        rows: @[|ir|::BoundaryProviderSelection],
+        applications: @[u32],
+        owner: u32,
+        receiver: u32,
+        service_name: @[u8],
+        provider: u32,
+        provider_name: @[u8],
+        target: @[u8],
+        package: [u8; 32],
+        work: @mutable Workspace,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8 {
+        mutable decl_text: [u8; SMALL_TEXT_BYTES];
+        mutable decl_methods: [|surface|::Method; SMALL_METHODS];
+        mutable decl_params: [|surface|::TextSpan; SMALL_PARAMS];
+        transition members(
+                program,
+                resolved,
+                typed,
+                rows,
+                applications,
+                owner,
+                receiver,
+                service_name,
+                provider,
+                work,
+                @mutable decl_text[..],
+                @mutable decl_methods[..],
+                @mutable decl_params[..],
+                |symbols|::first_child_symbol(resolved, owner),
+                resolved.symbol_count
+            ) {
+            false -> false,
+            true -> {
+                mutable decl_indices: [u32; SMALL_PARAMS];
+                |surface|::publish_fused(
+                    input,
+                    target,
+                    service_name,
+                    package,
+                    provider_name,
+                    @mutable work.declaration,
+                    @decl_text[..],
+                    @decl_methods[..],
+                    @decl_params[..],
+                    @mutable decl_indices[..],
+                    @mutable work.encoded[..]
+                )
+            }
+        }
+    }
+
+    // Full-capacity fallback (176 KiB), entered only when the small fast path does not finish.
+    machine publish_large(
+        program: @|ir|::LoweredProgram,
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        rows: @[|ir|::BoundaryProviderSelection],
+        applications: @[u32],
+        owner: u32,
+        receiver: u32,
+        service_name: @[u8],
+        provider: u32,
+        provider_name: @[u8],
+        target: @[u8],
+        package: [u8; 32],
+        work: @mutable Workspace,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8 {
+        mutable decl_text: [u8; |surface|::MAX_TEXT_BYTES];
+        mutable decl_methods: [|surface|::Method; |surface|::MAX_METHODS];
+        mutable decl_params: [|surface|::TextSpan; |surface|::MAX_TEXT_BYTES];
+        transition members(
+                program,
+                resolved,
+                typed,
+                rows,
+                applications,
+                owner,
+                receiver,
+                service_name,
+                provider,
+                work,
+                @mutable decl_text[..],
+                @mutable decl_methods[..],
+                @mutable decl_params[..],
+                |symbols|::first_child_symbol(resolved, owner),
+                resolved.symbol_count
+            ) {
+            false -> false,
+            true -> {
+                mutable decl_indices: [u32; |surface|::MAX_TEXT_BYTES];
+                |surface|::publish_fused(
+                    input,
+                    target,
+                    service_name,
+                    package,
+                    provider_name,
+                    @mutable work.declaration,
+                    @decl_text[..],
+                    @decl_methods[..],
+                    @decl_params[..],
+                    @mutable decl_indices[..],
+                    @mutable work.encoded[..]
+                )
             }
         }
     }
