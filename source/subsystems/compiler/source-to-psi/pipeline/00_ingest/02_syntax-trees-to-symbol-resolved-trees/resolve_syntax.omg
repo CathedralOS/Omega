@@ -1628,6 +1628,61 @@ machine drain_worklist(
         }
     }
 
+    machine resolve_requirement_binding(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        slot: u64,
+        binding_slot: u32,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        let index: u64 = binding_slot as u64;
+        transition index < (tables.expressions.requirement_binding_count as u64) && index < tables.expressions.requirement_bindings.length {
+            false -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+            true -> {
+                let binding: |exprs|::TableRequirementBinding = |exprs|::expr_requirement_bindings_get(@tables.expressions, index);
+                |primitives|::push_work(stack, |primitives|::WORK_EXPR, binding.machine_expr, scope_symbol, resolved);
+                push_type_args(@tables.type_references, binding.trait_arguments, 0u32, scope_symbol, stack, resolved);
+                let trait_id: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, binding.trait_name, resolved);
+                let trait_symbol: u32 = |declarations|::resolve_named_path(
+                    resolved,
+                    scope_symbol,
+                    trait_id,
+                    binding.trait_name.source_span.source_id as u64,
+                    |declarations|::PathRole::StaticType
+                );
+                match trait_symbol != SYMBOL_NONE && (trait_symbol as u64) <= MAX_SYMBOLS && slot < resolved.expr_syms.length && |rside|::symbol_kind_get(
+                        resolved,
+                        (trait_symbol - 1u32) as u64
+                    ) == |rside|::KIND_TRAIT {
+                    true -> |rside|::expr_syms_set(resolved, slot, trait_symbol),
+                    false -> {}
+                };
+            }
+        }
+
+        machine push_type_args(
+            type_refs: @|types|::TypeReferenceTable,
+            span: |rel|::PageHandleSpan,
+            offset: u32,
+            scope_symbol: u32,
+            stack: @mutable WorkStack,
+            resolved: @mutable ResolvedSyntaxSideTable
+        )
+            terminates by span.count -| offset {
+            let start: u64 = (span.start.arena_index -| 1u32) as u64;
+            let current: u64 = start +| (offset as u64);
+            transition offset >= span.count || span.start.arena_index == 0u32 || current >= type_refs.arguments.length {
+                true -> {},
+                false -> {
+                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, |types|::tref_arguments_get(type_refs, current), scope_symbol, resolved);
+                    push_type_args(type_refs, span, offset + 1u32, scope_symbol, stack, resolved)
+                }
+            }
+        }
+    }
+
     machine process_expr_item(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -1658,9 +1713,12 @@ machine drain_worklist(
                                     false -> {}
                                 },
                             |exprs|::ExpressionNode::Float { .. } -> {},
+                            |exprs|::ExpressionNode::UndeterminedNaN { .. } -> {},
                             |exprs|::ExpressionNode::String { byte_start, byte_end } -> {},
                             |exprs|::ExpressionNode::Boolean { value } -> {},
                             |exprs|::ExpressionNode::SavedSubject { value } -> {},
+                            |exprs|::ExpressionNode::RequirementBinding { slot as binding_slot } ->
+                                resolve_requirement_binding(source, tables, slot, binding_slot, scope_symbol, stack, resolved),
                             |exprs|::ExpressionNode::TypeExpression { type_reference } -> {
                                 |primitives|::push_work(stack, |primitives|::WORK_TYPE, type_reference, scope_symbol, resolved);
                             },

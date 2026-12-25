@@ -159,6 +159,15 @@ public data TableNameExtra [copy] {
 // Variable/wide variants live in cold homogeneous side-arrays indexed by `slot`.
 // For `Name`, `extra == 0` means the single identifier sits at `path_members[members.start]`
 // with an empty `StaticSymbolApplication`; `extra > 0` indexes `name_extras[extra - 1]`.
+// `trait_arguments` indexes `TypeReferenceTable.arguments`, matching `Generic`.
+public data TableRequirementBinding [copy] {
+    machine_expr: |rel|::PageHandle;
+    trait_name: |identifiers|::Identifier;
+    trait_lifetime_arguments: |rel|::PageHandleSpan;
+    trait_arguments: |rel|::PageHandleSpan;
+    requirement: |identifiers|::Identifier;
+}
+
 public data ExpressionNode [copy] {
     case ZeroValue(type_reference: |rel|::PageHandle);
     case TypeExpression(type_reference: |rel|::PageHandle);
@@ -166,6 +175,7 @@ public data ExpressionNode [copy] {
     case SavedSubject(value: TableSavedSubject);
     case Block(value: TableBlockExpression);
     case Float(slot: u32);
+    case UndeterminedNaN(format: u8);
     case Integer(slot: u32);
     // Half-open range in this parsed file's decoded bytes. The source span
     // separately includes the quotes and any escape sequences.
@@ -178,6 +188,7 @@ public data ExpressionNode [copy] {
     case ArrayLiteral(elements: |rel|::PageHandleSpan);
     case Indexed(expression: TableIndexedExpression);
     case Range(expression: TableRangeExpression);
+    case RequirementBinding(slot: u32);
     case Membership(slot: u32);
     case Cast(slot: u32);
     case Borrow(expression: TableBorrowExpression);
@@ -223,10 +234,11 @@ public const CAST_EXPRESSION_CAPACITY: u64 = 2048u64;
 public const STRUCT_LITERAL_CAPACITY: u64 = 2048u64;
 public const FLOAT_SPELLING_CAPACITY: u64 = 512u64;
 public const MEMBERSHIP_EXPRESSION_CAPACITY: u64 = 1024u64;
+public const REQUIREMENT_BINDING_CAPACITY: u64 = 256u64;
 public const NAME_EXTRA_CAPACITY: u64 = 4096u64;
 
 public data ExpressionTable [linear]
-    requires self.subjects.length <= 4294967294u64, self.patterns.length <= 4294967294u64, self.match_fields.length <= 4294967294u64, self.arms.length <= 4294967294u64, self.qualifiers.length <= 4294967294u64, self.nodes.length <= 4294967294u64, self.spans.length <= 4294967294u64, self.expression_handles.length <= 4294967294u64, self.path_members.length <= 4294967294u64, self.fields.length <= 4294967294u64, self.static_arguments.length <= 4294967294u64, self.static_argument_ends.length <= 4294967294u64, self.lifetimes.length <= 4294967294u64, self.mark_call_slots.length <= 4294967294u64, self.member_expressions.length <= 4294967294u64, self.call_expressions.length <= 4294967294u64, self.integer_expressions.length <= 4294967294u64, self.cast_expressions.length <= 4294967294u64, self.struct_literals.length <= 4294967294u64, self.float_spellings.length <= 4294967294u64, self.membership_expressions.length <= 4294967294u64, self.name_extras.length <= 4294967294u64 {
+    requires self.subjects.length <= 4294967294u64, self.patterns.length <= 4294967294u64, self.match_fields.length <= 4294967294u64, self.arms.length <= 4294967294u64, self.qualifiers.length <= 4294967294u64, self.nodes.length <= 4294967294u64, self.spans.length <= 4294967294u64, self.expression_handles.length <= 4294967294u64, self.path_members.length <= 4294967294u64, self.fields.length <= 4294967294u64, self.static_arguments.length <= 4294967294u64, self.static_argument_ends.length <= 4294967294u64, self.lifetimes.length <= 4294967294u64, self.mark_call_slots.length <= 4294967294u64, self.member_expressions.length <= 4294967294u64, self.call_expressions.length <= 4294967294u64, self.integer_expressions.length <= 4294967294u64, self.cast_expressions.length <= 4294967294u64, self.struct_literals.length <= 4294967294u64, self.float_spellings.length <= 4294967294u64, self.membership_expressions.length <= 4294967294u64, self.requirement_bindings.length <= 4294967294u64, self.name_extras.length <= 4294967294u64 {
     subjects: |dyn|::DynamicBuffer<MatchSubjectCapture>;
     patterns: |dyn|::DynamicBuffer<MatchPattern>;
     // All patterns in a file share the published field page, independent
@@ -279,6 +291,8 @@ public data ExpressionTable [linear]
     float_count: u32;
     membership_expressions: |dyn|::DynamicBuffer<TableMembershipExpression>;
     membership_count: u32;
+    requirement_bindings: |dyn|::DynamicBuffer<TableRequirementBinding>;
+    requirement_binding_count: u32;
     name_extras: |dyn|::DynamicBuffer<TableNameExtra>;
     name_extra_count: u32;
 }
@@ -324,6 +338,7 @@ public data ExpressionCheckpoint [copy] {
     struct_literal_count: u32;
     float_count: u32;
     membership_count: u32;
+    requirement_binding_count: u32;
     name_extra_count: u32;
 }
 
@@ -354,6 +369,7 @@ public machine checkpoint(
         struct_literal_count: table.struct_literal_count,
         float_count: table.float_count,
         membership_count: table.membership_count,
+        requirement_binding_count: table.requirement_binding_count,
         name_extra_count: table.name_extra_count
     }
 }
@@ -385,6 +401,7 @@ public machine rewind(
     table.struct_literal_count = saved.struct_literal_count;
     table.float_count = saved.float_count;
     table.membership_count = saved.membership_count;
+    table.requirement_binding_count = saved.requirement_binding_count;
     table.name_extra_count = saved.name_extra_count;
 }
 
@@ -435,6 +452,7 @@ public machine note_mark_call_node(
         ExpressionNode::SavedSubject { .. } -> {},
         ExpressionNode::Block { .. } -> {},
         ExpressionNode::Float { .. } -> {},
+        ExpressionNode::UndeterminedNaN { .. } -> {},
         ExpressionNode::Integer { .. } -> {},
         ExpressionNode::String { .. } -> {},
         ExpressionNode::Name { .. } -> {},
@@ -444,6 +462,7 @@ public machine note_mark_call_node(
         ExpressionNode::ArrayLiteral { .. } -> {},
         ExpressionNode::Indexed { .. } -> {},
         ExpressionNode::Range { .. } -> {},
+        ExpressionNode::RequirementBinding { .. } -> {},
         ExpressionNode::Membership { .. } -> {},
         ExpressionNode::Cast { .. } -> {},
         ExpressionNode::Borrow { .. } -> {},
@@ -527,6 +546,16 @@ public machine membership_at(
     match (slot as u64) < table.membership_expressions.length {
         true -> expr_membership_expressions_get(table, slot as u64),
         false -> TableMembershipExpression { .. }
+    }
+}
+
+public machine requirement_binding_at(
+    table: @ExpressionTable,
+    slot: u32
+) -> TableRequirementBinding {
+    match (slot as u64) < table.requirement_bindings.length {
+        true -> expr_requirement_bindings_get(table, slot as u64),
+        false -> TableRequirementBinding { .. }
     }
 }
 
@@ -816,6 +845,62 @@ public machine insert_float(
             expr_float_spellings_set(table, payload_slot as u64, spelling);
             table.float_count = payload_slot + 1u32;
             expr_nodes_set(table, expr_slot, ExpressionNode::Float { slot: payload_slot });
+            expr_spans_set(table, expr_slot, location);
+            table.count = expr_slot + 1;
+            |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+public machine store_requirement_binding(
+    table: @mutable ExpressionTable,
+    binding: TableRequirementBinding
+) -> u32 {
+    let slot: u32 = table.requirement_binding_count;
+    transition (slot as u64) < table.requirement_bindings.length && slot < 4294967295u32 {
+        true -> {
+            expr_requirement_bindings_set(table, slot as u64, binding);
+            table.requirement_binding_count = slot + 1u32;
+            slot
+        },
+        false -> 4294967295u32
+    }
+}
+
+public machine insert_requirement_binding(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    binding: TableRequirementBinding
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    let payload_slot: u32 = table.requirement_binding_count;
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && expr_slot < 4294967295u64 && (payload_slot as u64) < table.requirement_bindings.length
+            && payload_slot < 4294967295u32 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            expr_requirement_bindings_set(table, payload_slot as u64, binding);
+            table.requirement_binding_count = payload_slot + 1u32;
+            expr_nodes_set(table, expr_slot, ExpressionNode::RequirementBinding { slot: payload_slot });
+            expr_spans_set(table, expr_slot, location);
+            table.count = expr_slot + 1;
+            |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+public machine insert_undetermined_nan(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    format: u8
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    let valid_format: bool8 = format == |float_spelling|::FLOAT_FMT_F32 || format == |float_spelling|::FLOAT_FMT_F64;
+    transition valid_format && expr_slot < table.nodes.length && expr_slot < table.spans.length && expr_slot < 4294967295u64 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            expr_nodes_set(table, expr_slot, ExpressionNode::UndeterminedNaN { format: format });
             expr_spans_set(table, expr_slot, location);
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
@@ -1595,70 +1680,126 @@ data ExpressionTableGrp2Outcome {
     case Failed;
 }
 
-machine expressiontablegrp2_create(
-) -> ExpressionTableGrp2Outcome
+data ExpressionTableGrp2Head [linear]
+    requires self.lifetimes.length <= 4294967294u64, self.mark_call_slots.length <= 4294967294u64, self.member_expressions.length <= 4294967294u64 {
+    lifetimes: |dyn|::DynamicBuffer<|identifiers|::Identifier>;
+    mark_call_slots: |dyn|::DynamicBuffer<u32>;
+    member_expressions: |dyn|::DynamicBuffer<TableMemberExpression>;
+}
+data ExpressionTableGrp2HeadOutcome {
+    case Ok(value: ExpressionTableGrp2Head);
+    case Failed;
+}
+
+machine expressiontablegrp2_head_create(
+) -> ExpressionTableGrp2HeadOutcome
     reaches |vm|::OsPageMemory {
     transition |dyn|::allocate_zeroed::<|identifiers|::Identifier>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            ExpressionTableGrp2Outcome::Failed
-        },
+        |dyn|::CreateOutcome::Failed -> ExpressionTableGrp2HeadOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as lifetimes } -> {
             transition |dyn|::allocate_zeroed::<u32>(MARK_CALL_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|identifiers|::Identifier>(move lifetimes);
-                    ExpressionTableGrp2Outcome::Failed
+                    ExpressionTableGrp2HeadOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as mark_call_slots } -> {
                     transition |dyn|::allocate_zeroed::<TableMemberExpression>(MEMBER_EXPRESSION_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move mark_call_slots);
                             |dyn|::release::<|identifiers|::Identifier>(move lifetimes);
-                            ExpressionTableGrp2Outcome::Failed
+                            ExpressionTableGrp2HeadOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as member_expressions } -> {
-                            transition |dyn|::allocate_zeroed::<TableCallExpression>(CALL_EXPRESSION_CAPACITY) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<TableMemberExpression>(move member_expressions);
-                                    |dyn|::release::<u32>(move mark_call_slots);
-                                    |dyn|::release::<|identifiers|::Identifier>(move lifetimes);
-                                    ExpressionTableGrp2Outcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as call_expressions } -> {
-                                    transition |dyn|::allocate_zeroed::<TableIntegerExpression>(INTEGER_EXPRESSION_CAPACITY) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<TableCallExpression>(move call_expressions);
-                                            |dyn|::release::<TableMemberExpression>(move member_expressions);
-                                            |dyn|::release::<u32>(move mark_call_slots);
-                                            |dyn|::release::<|identifiers|::Identifier>(move lifetimes);
-                                            ExpressionTableGrp2Outcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as integer_expressions } -> {
-                                            transition |dyn|::allocate_zeroed::<TableCastExpression>(CAST_EXPRESSION_CAPACITY) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<TableIntegerExpression>(move integer_expressions);
-                                                    |dyn|::release::<TableCallExpression>(move call_expressions);
-                                                    |dyn|::release::<TableMemberExpression>(move member_expressions);
-                                                    |dyn|::release::<u32>(move mark_call_slots);
-                                                    |dyn|::release::<|identifiers|::Identifier>(move lifetimes);
-                                                    ExpressionTableGrp2Outcome::Failed
-                                                },
-                                                |dyn|::CreateOutcome::Ok { buffer as cast_expressions } -> {
-                                                    ExpressionTableGrp2Outcome::Ok {
-                                                        value: ExpressionTableGrp2 {
-                                                            lifetimes: move lifetimes,
-                                                            mark_call_slots: move mark_call_slots,
-                                                            member_expressions: move member_expressions,
-                                                            call_expressions: move call_expressions,
-                                                            integer_expressions: move integer_expressions,
-                                                            cast_expressions: move cast_expressions
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                        |dyn|::CreateOutcome::Ok { buffer as member_expressions } ->
+                            ExpressionTableGrp2HeadOutcome::Ok {
+                                value: ExpressionTableGrp2Head {
+                                    lifetimes: move lifetimes,
+                                    mark_call_slots: move mark_call_slots,
+                                    member_expressions: move member_expressions
                                 }
                             }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expressiontablegrp2_head_release(
+    value: ExpressionTableGrp2Head
+)
+    reaches |vm|::OsPageMemory {
+    let { lifetimes, mark_call_slots, member_expressions } = move value;
+    |dyn|::release::<TableMemberExpression>(move member_expressions);
+    |dyn|::release::<u32>(move mark_call_slots);
+    |dyn|::release::<|identifiers|::Identifier>(move lifetimes);
+}
+
+data ExpressionTableGrp2Tail [linear]
+    requires self.call_expressions.length <= 4294967294u64, self.integer_expressions.length <= 4294967294u64, self.cast_expressions.length <= 4294967294u64 {
+    call_expressions: |dyn|::DynamicBuffer<TableCallExpression>;
+    integer_expressions: |dyn|::DynamicBuffer<TableIntegerExpression>;
+    cast_expressions: |dyn|::DynamicBuffer<TableCastExpression>;
+}
+data ExpressionTableGrp2TailOutcome {
+    case Ok(value: ExpressionTableGrp2Tail);
+    case Failed;
+}
+
+machine expressiontablegrp2_tail_create(
+) -> ExpressionTableGrp2TailOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<TableCallExpression>(CALL_EXPRESSION_CAPACITY) {
+        |dyn|::CreateOutcome::Failed -> ExpressionTableGrp2TailOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as call_expressions } -> {
+            transition |dyn|::allocate_zeroed::<TableIntegerExpression>(INTEGER_EXPRESSION_CAPACITY) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<TableCallExpression>(move call_expressions);
+                    ExpressionTableGrp2TailOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as integer_expressions } -> {
+                    transition |dyn|::allocate_zeroed::<TableCastExpression>(CAST_EXPRESSION_CAPACITY) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<TableIntegerExpression>(move integer_expressions);
+                            |dyn|::release::<TableCallExpression>(move call_expressions);
+                            ExpressionTableGrp2TailOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as cast_expressions } ->
+                            ExpressionTableGrp2TailOutcome::Ok {
+                                value: ExpressionTableGrp2Tail {
+                                    call_expressions: move call_expressions,
+                                    integer_expressions: move integer_expressions,
+                                    cast_expressions: move cast_expressions
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expressiontablegrp2_create(
+) -> ExpressionTableGrp2Outcome
+    reaches |vm|::OsPageMemory {
+    transition expressiontablegrp2_head_create() {
+        ExpressionTableGrp2HeadOutcome::Failed -> ExpressionTableGrp2Outcome::Failed,
+        ExpressionTableGrp2HeadOutcome::Ok { value as head } -> {
+            transition expressiontablegrp2_tail_create() {
+                ExpressionTableGrp2TailOutcome::Failed -> {
+                    expressiontablegrp2_head_release(move head);
+                    ExpressionTableGrp2Outcome::Failed
+                },
+                ExpressionTableGrp2TailOutcome::Ok { value as tail } -> {
+                    let { lifetimes, mark_call_slots, member_expressions } = move head;
+                    let { call_expressions, integer_expressions, cast_expressions } = move tail;
+                    ExpressionTableGrp2Outcome::Ok {
+                        value: ExpressionTableGrp2 {
+                            lifetimes: move lifetimes,
+                            mark_call_slots: move mark_call_slots,
+                            member_expressions: move member_expressions,
+                            call_expressions: move call_expressions,
+                            integer_expressions: move integer_expressions,
+                            cast_expressions: move cast_expressions
                         }
                     }
                 }
@@ -1688,10 +1829,11 @@ machine expressiontablegrp2_release(
 }
 
 data ExpressionTableGrp3 [linear]
-    requires self.struct_literals.length <= 4294967294u64, self.float_spellings.length <= 4294967294u64, self.membership_expressions.length <= 4294967294u64, self.name_extras.length <= 4294967294u64 {
+    requires self.struct_literals.length <= 4294967294u64, self.float_spellings.length <= 4294967294u64, self.membership_expressions.length <= 4294967294u64, self.requirement_bindings.length <= 4294967294u64, self.name_extras.length <= 4294967294u64 {
     struct_literals: |dyn|::DynamicBuffer<TableStructLiteral>;
     float_spellings: |dyn|::DynamicBuffer<|float_spelling|::FloatSpelling>;
     membership_expressions: |dyn|::DynamicBuffer<TableMembershipExpression>;
+    requirement_bindings: |dyn|::DynamicBuffer<TableRequirementBinding>;
     name_extras: |dyn|::DynamicBuffer<TableNameExtra>;
 }
 data ExpressionTableGrp3Outcome {
@@ -1699,45 +1841,114 @@ data ExpressionTableGrp3Outcome {
     case Failed;
 }
 
-machine expressiontablegrp3_create(
-) -> ExpressionTableGrp3Outcome
+data ExpressionTableGrp3Head [linear]
+    requires self.struct_literals.length <= 4294967294u64, self.float_spellings.length <= 4294967294u64, self.membership_expressions.length <= 4294967294u64 {
+    struct_literals: |dyn|::DynamicBuffer<TableStructLiteral>;
+    float_spellings: |dyn|::DynamicBuffer<|float_spelling|::FloatSpelling>;
+    membership_expressions: |dyn|::DynamicBuffer<TableMembershipExpression>;
+}
+data ExpressionTableGrp3HeadOutcome {
+    case Ok(value: ExpressionTableGrp3Head);
+    case Failed;
+}
+
+machine expressiontablegrp3_head_create(
+) -> ExpressionTableGrp3HeadOutcome
     reaches |vm|::OsPageMemory {
     transition |dyn|::allocate_zeroed::<TableStructLiteral>(STRUCT_LITERAL_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> {
-            ExpressionTableGrp3Outcome::Failed
-        },
+        |dyn|::CreateOutcome::Failed -> ExpressionTableGrp3HeadOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as struct_literals } -> {
             transition |dyn|::allocate_zeroed::<|float_spelling|::FloatSpelling>(FLOAT_SPELLING_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<TableStructLiteral>(move struct_literals);
-                    ExpressionTableGrp3Outcome::Failed
+                    ExpressionTableGrp3HeadOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as float_spellings } -> {
                     transition |dyn|::allocate_zeroed::<TableMembershipExpression>(MEMBERSHIP_EXPRESSION_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|float_spelling|::FloatSpelling>(move float_spellings);
                             |dyn|::release::<TableStructLiteral>(move struct_literals);
-                            ExpressionTableGrp3Outcome::Failed
+                            ExpressionTableGrp3HeadOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as membership_expressions } -> {
-                            transition |dyn|::allocate_zeroed::<TableNameExtra>(NAME_EXTRA_CAPACITY) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<TableMembershipExpression>(move membership_expressions);
-                                    |dyn|::release::<|float_spelling|::FloatSpelling>(move float_spellings);
-                                    |dyn|::release::<TableStructLiteral>(move struct_literals);
-                                    ExpressionTableGrp3Outcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as name_extras } -> {
-                                    ExpressionTableGrp3Outcome::Ok {
-                                        value: ExpressionTableGrp3 {
-                                            struct_literals: move struct_literals,
-                                            float_spellings: move float_spellings,
-                                            membership_expressions: move membership_expressions,
-                                            name_extras: move name_extras
-                                        }
-                                    }
+                        |dyn|::CreateOutcome::Ok { buffer as membership_expressions } ->
+                            ExpressionTableGrp3HeadOutcome::Ok {
+                                value: ExpressionTableGrp3Head {
+                                    struct_literals: move struct_literals,
+                                    float_spellings: move float_spellings,
+                                    membership_expressions: move membership_expressions
                                 }
                             }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expressiontablegrp3_head_release(
+    value: ExpressionTableGrp3Head
+)
+    reaches |vm|::OsPageMemory {
+    let { struct_literals, float_spellings, membership_expressions } = move value;
+    |dyn|::release::<TableMembershipExpression>(move membership_expressions);
+    |dyn|::release::<|float_spelling|::FloatSpelling>(move float_spellings);
+    |dyn|::release::<TableStructLiteral>(move struct_literals);
+}
+
+data ExpressionTableGrp3Tail [linear]
+    requires self.requirement_bindings.length <= 4294967294u64, self.name_extras.length <= 4294967294u64 {
+    requirement_bindings: |dyn|::DynamicBuffer<TableRequirementBinding>;
+    name_extras: |dyn|::DynamicBuffer<TableNameExtra>;
+}
+data ExpressionTableGrp3TailOutcome {
+    case Ok(value: ExpressionTableGrp3Tail);
+    case Failed;
+}
+
+machine expressiontablegrp3_tail_create(
+) -> ExpressionTableGrp3TailOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<TableRequirementBinding>(REQUIREMENT_BINDING_CAPACITY) {
+        |dyn|::CreateOutcome::Failed -> ExpressionTableGrp3TailOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as requirement_bindings } -> {
+            transition |dyn|::allocate_zeroed::<TableNameExtra>(NAME_EXTRA_CAPACITY) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<TableRequirementBinding>(move requirement_bindings);
+                    ExpressionTableGrp3TailOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as name_extras } ->
+                    ExpressionTableGrp3TailOutcome::Ok {
+                        value: ExpressionTableGrp3Tail {
+                            requirement_bindings: move requirement_bindings,
+                            name_extras: move name_extras
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine expressiontablegrp3_create(
+) -> ExpressionTableGrp3Outcome
+    reaches |vm|::OsPageMemory {
+    transition expressiontablegrp3_head_create() {
+        ExpressionTableGrp3HeadOutcome::Failed -> ExpressionTableGrp3Outcome::Failed,
+        ExpressionTableGrp3HeadOutcome::Ok { value as head } -> {
+            transition expressiontablegrp3_tail_create() {
+                ExpressionTableGrp3TailOutcome::Failed -> {
+                    expressiontablegrp3_head_release(move head);
+                    ExpressionTableGrp3Outcome::Failed
+                },
+                ExpressionTableGrp3TailOutcome::Ok { value as tail } -> {
+                    let { struct_literals, float_spellings, membership_expressions } = move head;
+                    let { requirement_bindings, name_extras } = move tail;
+                    ExpressionTableGrp3Outcome::Ok {
+                        value: ExpressionTableGrp3 {
+                            struct_literals: move struct_literals,
+                            float_spellings: move float_spellings,
+                            membership_expressions: move membership_expressions,
+                            requirement_bindings: move requirement_bindings,
+                            name_extras: move name_extras
                         }
                     }
                 }
@@ -1754,9 +1965,11 @@ machine expressiontablegrp3_release(
         struct_literals,
         float_spellings,
         membership_expressions,
+        requirement_bindings,
         name_extras
     } = move value;
     |dyn|::release::<TableNameExtra>(move name_extras);
+    |dyn|::release::<TableRequirementBinding>(move requirement_bindings);
     |dyn|::release::<TableMembershipExpression>(move membership_expressions);
     |dyn|::release::<|float_spelling|::FloatSpelling>(move float_spellings);
     |dyn|::release::<TableStructLiteral>(move struct_literals);
@@ -1817,6 +2030,7 @@ public machine expression_table_create(
                                         struct_literals,
                                         float_spellings,
                                         membership_expressions,
+                                        requirement_bindings,
                                         name_extras
                                     } = move expressiontablegrp3;
                                     ExpressionTableCreateOutcome::Ok {
@@ -1842,6 +2056,7 @@ public machine expression_table_create(
                                             struct_literals: move struct_literals,
                                             float_spellings: move float_spellings,
                                             membership_expressions: move membership_expressions,
+                                            requirement_bindings: move requirement_bindings,
                                             name_extras: move name_extras,
                                             ..
                                         }
@@ -1882,10 +2097,12 @@ public machine expression_table_release(
         struct_literals,
         float_spellings,
         membership_expressions,
+        requirement_bindings,
         name_extras,
         ..
     } = move value;
     |dyn|::release::<TableNameExtra>(move name_extras);
+    |dyn|::release::<TableRequirementBinding>(move requirement_bindings);
     |dyn|::release::<TableMembershipExpression>(move membership_expressions);
     |dyn|::release::<|float_spelling|::FloatSpelling>(move float_spellings);
     |dyn|::release::<TableStructLiteral>(move struct_literals);
@@ -2830,6 +3047,50 @@ public machine expr_membership_expressions_get(
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TableMembershipExpression>()
+    }
+}
+
+public machine expr_requirement_bindings_slice(
+    table: @ExpressionTable
+) -> @[TableRequirementBinding]
+    ensures result.length == table.requirement_bindings.length
+    reaches none {
+    |dyn|::as_slice::<TableRequirementBinding>(@table.requirement_bindings)
+}
+
+public machine expr_requirement_bindings_mut_slice(
+    table: @mutable ExpressionTable
+) -> @mutable [TableRequirementBinding]
+    ensures result.length == table.requirement_bindings.length
+    reaches none {
+    |dyn|::as_mut_slice::<TableRequirementBinding>(@mutable table.requirement_bindings)
+}
+
+public machine expr_requirement_bindings_set(
+    table: @mutable ExpressionTable,
+    slot: u64,
+    value: TableRequirementBinding
+)
+    ensures table.requirement_bindings.length == old(table.requirement_bindings.length)
+    reaches none {
+    let rows: @mutable [TableRequirementBinding] = |dyn|::as_mut_slice::<TableRequirementBinding>(@mutable table.requirement_bindings);
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine expr_requirement_bindings_get(
+    table: @ExpressionTable,
+    slot: u64
+) -> TableRequirementBinding
+    reaches none {
+    let rows: @[TableRequirementBinding] = |dyn|::as_slice::<TableRequirementBinding>(@table.requirement_bindings);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<TableRequirementBinding>()
     }
 }
 

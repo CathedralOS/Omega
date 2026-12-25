@@ -133,10 +133,17 @@ public data BorrowFrame [copy] {
     allows_some: bool8;
 }
 
+public data RequirementBindingFrame [copy] {
+    machine_expr: |spans|::PageHandle;
+    base: u64;
+    level: u64;
+}
+
 public data ColdFrame [copy] {
     case CastTarget(site: |casts|::Site);
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
     case AppliedRequirement(applied: AppliedFrame);
+    case RequirementBinding(binding: RequirementBindingFrame);
     case Borrow(borrow: BorrowFrame);
     case Application(call: |args|::Application);
 }
@@ -150,6 +157,7 @@ public data TypeFrame [copy] {
     case SelectedReceiver;
     case StaticType(base: u64, has_bracket_probe: bool8);
     case ZeroValue(base: u64, level: u64);
+    case RequirementBinding;
     case AppliedRequirement;
     case Borrow;
     case Application;
@@ -160,6 +168,7 @@ public data SmallFrame [copy] {
     case CastTarget;
     case SelectedReceiver;
     case ZeroValue(base: u64, level: u64);
+    case RequirementBinding;
     case AppliedRequirement;
     case Borrow;
     case Application;
@@ -1024,6 +1033,33 @@ machine unwind(
         TypeFrame::ZeroValue { base, level } -> {
             stack.expressions.base = base;
             set_expr(stack, |expr_suffixes|::finish_zero_value(stream, @mutable tables.expressions, @stack.expressions, level, current, cursor))
+        },
+        TypeFrame::RequirementBinding -> {
+            let cold_view: @[ColdFrame] = |dyn|::as_slice::<ColdFrame>(@stack.frame_cold);
+            transition frame_slot < cold_view.length {
+                false -> Step::Stop { result: TypeResult::Incomplete },
+                true -> {
+                    let cold_frame: ColdFrame = cold_view[frame_slot];
+                    transition cold_frame {
+                        ColdFrame::RequirementBinding { binding } -> {
+                            stack.expressions.base = binding.base;
+                            set_expr(
+                                stack,
+                                |expr_suffixes|::finish_requirement_binding(
+                                    stream,
+                                    @mutable tables.expressions,
+                                    @tables.type_references,
+                                    binding.machine_expr,
+                                    binding.level,
+                                    current,
+                                    cursor
+                                )
+                            )
+                        },
+                        _ -> Step::Stop { result: TypeResult::Incomplete }
+                    }
+                }
+            }
         },
         TypeFrame::AppliedRequirement -> {
             let cold_view: @[ColdFrame] = |dyn|::as_slice::<ColdFrame>(@stack.frame_cold);
@@ -3063,6 +3099,21 @@ machine advance_type(
                         }
                     }
                 },
+                |expr_state|::Step::RequirementBinding { machine_expr, cursor, depth as level } -> {
+                    let base: u64 = stack.expressions.base;
+                    transition level < 18446744073709551615u64 && |expr_state|::ensure_frame_slot(@mutable stack.expressions, level) {
+                        false -> Step::Stop { result: TypeResult::Incomplete },
+                        true -> {
+                            stack.expressions.base = level + 1;
+                            stack.pending_frame = SmallFrame::RequirementBinding;
+                            stack.pending_cold = ColdFrame::RequirementBinding {
+                                binding: RequirementBindingFrame { machine_expr: machine_expr, base: base, level: level }
+                            };
+                            stack.pending_frame_rest = cursor;
+                            Step::EnterPending
+                        }
+                    }
+                },
                 |expr_state|::Step::AppliedRequirement -> {
                     let cursor: |input|::ParserCursor = stack.expressions.pending_applied_cursor;
                     let separator: u64 = stack.expressions.pending_applied_separator;
@@ -3191,6 +3242,11 @@ machine advance_type(
                                 SmallFrame::ZeroValue { base, level } -> {
                                     frames_view[depth] = TypeFrame::ZeroValue { base: base, level: level };
                                     enter_type(source, stream, rest, generation, tables, stack, start, false)
+                                },
+                                SmallFrame::RequirementBinding -> {
+                                    frames_view[depth] = TypeFrame::RequirementBinding;
+                                    cold_view[depth] = stack.pending_cold;
+                                    enter_named(source, stream, rest, generation, tables, stack, start, false, TypePosition::TraitApplication)
                                 },
                                 SmallFrame::AppliedRequirement -> {
                                     frames_view[depth] = TypeFrame::AppliedRequirement;

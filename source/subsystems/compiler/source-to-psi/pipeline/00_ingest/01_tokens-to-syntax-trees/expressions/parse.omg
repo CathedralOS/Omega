@@ -2048,6 +2048,7 @@ public machine advance(
         |st|::Step::StaticType -> step,
         |st|::Step::TypePrimary -> step,
         |st|::Step::ZeroValue { .. } -> step,
+        |st|::Step::RequirementBinding { .. } -> step,
         |st|::Step::AppliedRequirement -> step,
         |st|::Step::Membership -> {
             let membership_action: |membership|::Action = stack.pending_membership;

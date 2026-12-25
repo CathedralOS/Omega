@@ -3617,6 +3617,31 @@ machine finish_lower_expr(
                                         block_id,
                                         program
                                     ),
+                                |exprs|::ExpressionNode::UndeterminedNaN { format } -> {
+                                    let is_f32: bool8 = format == |fspell|::FLOAT_FMT_F32 && (expr_ty == |tside|::TYPE_F32 || expr_ty == |tside|::TYPE_UNTYPED_FLOAT);
+                                    let is_f64: bool8 = format == |fspell|::FLOAT_FMT_F64 && (expr_ty == |tside|::TYPE_F64 || expr_ty == |tside|::TYPE_UNTYPED_FLOAT);
+                                    match {
+                                        is_f32 -> |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_FLOAT, |tside|::TYPE_F32, 0u32, 0u32, 2143289344u64),
+                                        is_f64 ->
+                                            |lpir|::append_inst(
+                                                program,
+                                                block_id,
+                                                |lpir|::OP_CONST_FLOAT,
+                                                |tside|::TYPE_F64,
+                                                1u32,
+                                                0u32,
+                                                9221120237041090560u64
+                                            ),
+                                        _ -> {
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);
+                                            |lpir|::VALUE_NONE
+                                        }
+                                    }
+                                },
+                                |exprs|::ExpressionNode::RequirementBinding { .. } -> {
+                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);
+                                    |lpir|::VALUE_NONE
+                                },
                                 |exprs|::ExpressionNode::ZeroValue { .. } -> {
                                     let zero_scalar: u32 = scalar_zero(typed, expr_ty, block_id, program);
                                     let zero_kind: u8 = |tside|::type_kind(@typed.pool, expr_ty);
@@ -4931,6 +4956,7 @@ machine expand_assign_target(
                         |exprs|::ExpressionNode::SavedSubject { .. } -> {},
                         |exprs|::ExpressionNode::Block { .. } -> {},
                         |exprs|::ExpressionNode::Float { .. } -> {},
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> {},
                         |exprs|::ExpressionNode::Integer { .. } -> {},
                         |exprs|::ExpressionNode::String { .. } -> {},
                         |exprs|::ExpressionNode::Name { .. } -> {},
@@ -4939,6 +4965,7 @@ machine expand_assign_target(
                         |exprs|::ExpressionNode::Boolean { .. } -> {},
                         |exprs|::ExpressionNode::ArrayLiteral { .. } -> {},
                         |exprs|::ExpressionNode::Range { .. } -> {},
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> {},
                         |exprs|::ExpressionNode::Membership { .. } -> {},
                         |exprs|::ExpressionNode::Cast { .. } -> {},
                         |exprs|::ExpressionNode::Borrow { .. } -> {},
@@ -5770,10 +5797,12 @@ machine drain_lower_worklist(
                                                                 |exprs|::ExpressionNode::Match { .. } -> {},
                                                                 |exprs|::ExpressionNode::SavedSubject { .. } -> {},
                                                                 |exprs|::ExpressionNode::Float { .. } -> {},
+                                                                |exprs|::ExpressionNode::UndeterminedNaN { .. } -> {},
                                                                 |exprs|::ExpressionNode::Integer { .. } -> {},
                                                                 |exprs|::ExpressionNode::String { .. } -> {},
                                                                 |exprs|::ExpressionNode::Boolean { .. } -> {},
                                                                 |exprs|::ExpressionNode::Range { .. } -> {},
+                                                                |exprs|::ExpressionNode::RequirementBinding { .. } -> {},
                                                                 |exprs|::ExpressionNode::Membership { .. } -> {},
                                                                 |exprs|::ExpressionNode::Cast { .. } -> {},
                                                                 |exprs|::ExpressionNode::Binary { .. } -> {}

@@ -121,15 +121,14 @@ public machine test_captured_operand_belongs_to_the_live_generation(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     match |values|::expression_table_create() {
-        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
             mutable table: |values|::ExpressionTable = move table_init;
             let operand: |rel|::PageHandle = |rel|::PageHandle { arena_index: 2, generation: 7 };
             let capture: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 7 };
-            |values|::expr_subjects_set(@mutable table, 0, |values|::MatchSubjectCapture {
-                purpose: |values|::SubjectCapturePurpose::Match,
-                subject: operand
-            });
+            |values|::expr_subjects_set(@mutable table, 0, |values|::MatchSubjectCapture { purpose: |values|::SubjectCapturePurpose::Match, subject: operand });
             table.subject_count = 1;
             table.count = 2;
             require_true(|values|::expression_slot(@table, capture, 7) == 0);
@@ -140,15 +139,16 @@ public machine test_captured_operand_belongs_to_the_live_generation(
             let read: |rel|::PageHandle = |values|::captured_subject(@table, capture, 7);
             require_true(read.arena_index == 2 && read.generation == 7);
             require_true(|values|::captured_subject(@table, capture, 8).arena_index == 0);
-            |values|::expr_subjects_set(@mutable table, 0, |values|::MatchSubjectCapture {
-                purpose: |values|::SubjectCapturePurpose::Match,
-                subject: |rel|::PageHandle { arena_index: 2, generation: 8 }
-            });
+            |values|::expr_subjects_set(
+                @mutable table,
+                0,
+                |values|::MatchSubjectCapture {
+                    purpose: |values|::SubjectCapturePurpose::Match,
+                    subject: |rel|::PageHandle { arena_index: 2, generation: 8 }
+                }
+            );
             require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
-            |values|::expr_subjects_set(@mutable table, 0, |values|::MatchSubjectCapture {
-                purpose: |values|::SubjectCapturePurpose::Match,
-                subject: operand
-            });
+            |values|::expr_subjects_set(@mutable table, 0, |values|::MatchSubjectCapture { purpose: |values|::SubjectCapturePurpose::Match, subject: operand });
             table.count = 1;
             require_true(|values|::expression_slot(@table, operand, 7) == table.nodes.length);
             require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
@@ -195,7 +195,9 @@ public machine test_only_an_unconditional_final_crash_has_no_result(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     match |control_flow|::statement_table_create() {
-        |control_flow|::StatementTableCreateOutcome::Failed -> { crash Trap; },
+        |control_flow|::StatementTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |control_flow|::StatementTableCreateOutcome::Ok { value as table_init } -> {
             mutable table: |control_flow|::StatementTable = move table_init;
             let first: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 1 };
@@ -491,7 +493,9 @@ public machine test_expression_page_keeps_last_node_and_span_together(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     match |values|::expression_table_create() {
-        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
             mutable table: |values|::ExpressionTable = move table_init;
             require_true(table.nodes.length == table.spans.length && table.nodes.length >= 256);
@@ -549,59 +553,118 @@ public machine test_syntax_trees_entrypoints_wiring(
     require_true(_arena_ok);
 
     match |trees|::syntax_tree_tables_create() {
-        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
-    |trees|::clear(@mutable tables);
-    let cp: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(@tables);
-    let inserted: |rel|::PageHandle = |values|::insert(
-        @mutable tables.expressions,
-        1u32,
-        |rel|::SyntaxSourceSpan { .. },
-        |values|::ExpressionNode::Boolean { value: true }
-    );
-    require_true(inserted.arena_index == 1u32 && tables.expressions.count == 1u64);
-    |trees|::rewind_operand(@mutable tables, cp);
-    require_true(tables.expressions.count == 0u64);
+            |trees|::clear(@mutable tables);
+            let cp: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(@tables);
+            let inserted: |rel|::PageHandle = |values|::insert(
+                @mutable tables.expressions,
+                1u32,
+                |rel|::SyntaxSourceSpan { .. },
+                |values|::ExpressionNode::Boolean { value: true }
+            );
+            require_true(inserted.arena_index == 1u32 && tables.expressions.count == 1u64);
+            |trees|::rewind_operand(@mutable tables, cp);
+            require_true(tables.expressions.count == 0u64);
 
-    // Fail-closed: empty tables return missing pattern and empty subject handle.
-    let missing_pat: |trees|::PatternEntry = |trees|::pattern_at(@tables, false, 0u64);
-    let missing_subj: |rel|::PageHandle = |trees|::subject_at(@tables, true, 0u64);
-    require_true(!missing_pat.found && missing_subj.arena_index == 0u32);
+            // Fail-closed: empty tables return missing pattern and empty subject handle.
+            let missing_pat: |trees|::PatternEntry = |trees|::pattern_at(@tables, false, 0u64);
+            let missing_subj: |rel|::PageHandle = |trees|::subject_at(@tables, true, 0u64);
+            require_true(!missing_pat.found && missing_subj.arena_index == 0u32);
 
-    // declarations & mathematics root wrappers preserve spans and handles.
-    let pkg: |declarations|::PackageDeclaration = |declarations|::PackageDeclaration { path: |rel|::PageHandleSpan { start: inserted, count: 2u32 } };
-    let ty: |math|::TypeNode = |math|::TypeNode::Ordinary { reference: inserted };
-    require_true(pkg.path.start.arena_index == 1u32 && pkg.path.count == 2u32 && (ty in |math|::TypeNode::Ordinary));
+            // declarations & mathematics root wrappers preserve spans and handles.
+            let pkg: |declarations|::PackageDeclaration = |declarations|::PackageDeclaration { path: |rel|::PageHandleSpan { start: inserted, count: 2u32 } };
+            let ty: |math|::TypeNode = |math|::TypeNode::Ordinary { reference: inserted };
+            require_true(pkg.path.start.arena_index == 1u32 && pkg.path.count == 2u32 && (ty in |math|::TypeNode::Ordinary));
 
-    // display, cold_spans, side_table, type_preparation, type_preparation_index wrappers.
-    let disp: |id|::Identifier = |display|::display_identifier(
-        "",
-        @tables.expressions,
-        |rel|::PageHandle { arena_index: 0u32, generation: 0u32 },
-        @mutable bufs.arena
-    );
-    require_true(disp.kind == |id|::IDENT_KIND_MISSING);
+            // display, cold_spans, side_table, type_preparation, type_preparation_index wrappers.
+            let disp: |id|::Identifier = |display|::display_identifier(
+                "",
+                @tables.expressions,
+                |rel|::PageHandle { arena_index: 0u32, generation: 0u32 },
+                @mutable bufs.arena
+            );
+            require_true(disp.kind == |id|::IDENT_KIND_MISSING);
 
-    require_true(|cold|::cold_span_end_byte(|cold|::cold_span_from_offsets(4u64, 19u64)) == 19u64);
-    require_true(|side|::dense_handle_index_is_empty(|side|::dense_handle_index_empty()));
+            require_true(|cold|::cold_span_end_byte(|cold|::cold_span_from_offsets(4u64, 19u64)) == 19u64);
+            require_true(|side|::dense_handle_index_is_empty(|side|::dense_handle_index_empty()));
 
-    let empty_entries: [u32; 0] = [];
-    let empty_buckets: [u32; 0] = [];
-    require_true(!|prep_idx|::flat_set_contains(@empty_entries[..], @empty_buckets[..], 0u64, 7u32));
-    require_true(|prep_idx|::empty_target_count_entry().target_handle == 0u32);
+            let empty_entries: [u32; 0] = [];
+            let empty_buckets: [u32; 0] = [];
+            require_true(!|prep_idx|::flat_set_contains(@empty_entries[..], @empty_buckets[..], 0u64, 7u32));
+            require_true(|prep_idx|::empty_target_count_entry().target_handle == 0u32);
 
-    // names/import_qualifiers.omg through facade (positive + fail-closed empty/Product/Description)
-    let empty_quals: [|iq|::FileQualifier; 0] = [];
-    require_true(!|iq|::used_in_build(false, @empty_quals[..]));
-    let prod_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Product,.. }];
-    require_true(!|iq|::used_in_build(true, @prod_qual[..]));
-    let desc_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Description,.. }];
-    require_true(!|iq|::used_in_build(false, @desc_qual[..]));
-    require_true(|iq|::used_in_build(true, @desc_qual[..]));
-    let code_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Code,.. }];
-    require_true(|iq|::used_in_build(false, @code_qual[..]));
+            // names/import_qualifiers.omg through facade (positive + fail-closed empty/Product/Description)
+            let empty_quals: [|iq|::FileQualifier; 0] = [];
+            require_true(!|iq|::used_in_build(false, @empty_quals[..]));
+            let prod_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Product,.. }];
+            require_true(!|iq|::used_in_build(true, @prod_qual[..]));
+            let desc_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Description,.. }];
+            require_true(!|iq|::used_in_build(false, @desc_qual[..]));
+            require_true(|iq|::used_in_build(true, @desc_qual[..]));
+            let code_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Code,.. }];
+            require_true(|iq|::used_in_build(false, @code_qual[..]));
             |trees|::syntax_tree_tables_release(move tables);
+        }
+    }
+}
+
+public machine test_requirement_binding_and_undetermined_nan_twins(
+    bufs: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+            let span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                source_id: 1u32,
+                span: |rel|::SyntaxSpan { start: 2u32, end: 8u32 }
+            };
+            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
+
+            let nan_f32: |rel|::PageHandle = |values|::insert_undetermined_nan(@mutable table, 4u32, span, 0u8);
+            let nan_f64: |rel|::PageHandle = |values|::insert_undetermined_nan(@mutable table, 4u32, span, 1u8);
+            require_true(nan_f32.arena_index == 1u32 && nan_f64.arena_index == 2u32);
+            require_true(|values|::expr_nodes_get(@table, 0u64) in |values|::ExpressionNode::UndeterminedNaN);
+            require_true(|values|::expr_nodes_get(@table, 1u64) in |values|::ExpressionNode::UndeterminedNaN);
+
+            // Negative: invalid float format fails closed without inserting.
+            let bad_nan: |rel|::PageHandle = |values|::insert_undetermined_nan(@mutable table, 4u32, span, 9u8);
+            require_true(bad_nan.arena_index == 0u32 && table.count == 2u64);
+
+            // Positive: insert and read back TableRequirementBinding.
+            let trait_id: |id|::Identifier = source_member(3u64, 8u64);
+            let req_id: |id|::Identifier = source_member(10u64, 13u64);
+            let binding: |values|::TableRequirementBinding = |values|::TableRequirementBinding {
+                machine_expr: nan_f32,
+                trait_name: trait_id,
+                trait_lifetime_arguments: |rel|::PageHandleSpan { .. },
+                trait_arguments: |rel|::PageHandleSpan { count: 2u32, .. },
+                requirement: req_id
+            };
+            let bound_handle: |rel|::PageHandle = |values|::insert_requirement_binding(@mutable table, 4u32, span, binding);
+            require_true(bound_handle.arena_index == 3u32 && table.requirement_binding_count == 1u32);
+            require_true(|values|::expr_nodes_get(@table, 2u64) in |values|::ExpressionNode::RequirementBinding);
+            let loaded: |values|::TableRequirementBinding = |values|::requirement_binding_at(@table, 0u32);
+            require_true(loaded.machine_expr.arena_index == 1u32 && loaded.trait_arguments.count == 2u32 && loaded.requirement.source_span.span.start == 10u32);
+
+            // Rewind drops both nodes and requirement_binding_count.
+            |values|::rewind(@mutable table, before);
+            require_true(table.count == 0u64 && table.requirement_binding_count == 0u32);
+
+            // Negative: full requirement_bindings page rejects insertion without advancing count.
+            table.requirement_binding_count = table.requirement_bindings.length as u32;
+            let full_handle: |rel|::PageHandle = |values|::insert_requirement_binding(@mutable table, 4u32, span, binding);
+            require_true(full_handle.arena_index == 0u32 && table.count == 0u64);
+            |values|::expression_table_release(move table);
         }
     }
 }

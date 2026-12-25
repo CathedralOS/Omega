@@ -199,7 +199,11 @@ machine static_target(
     transition used <= table.path_members.length {
         false -> false,
         true -> {
-            let path: |postfix|::CallPath = |postfix|::call_path_target_and_receiver(@|values|::expr_path_members_slice(table)[..used], call.callee.generation, members);
+            let path: |postfix|::CallPath = |postfix|::call_path_target_and_receiver(
+                @|values|::expr_path_members_slice(table)[..used],
+                call.callee.generation,
+                members
+            );
             call.target = path.target;
             call.target_is_static = true;
             transition {
@@ -240,6 +244,7 @@ machine member_receiver(
                 |values|::ExpressionNode::SavedSubject -> true,
                 |values|::ExpressionNode::Block -> true,
                 |values|::ExpressionNode::Float -> true,
+                |values|::ExpressionNode::UndeterminedNaN -> true,
                 |values|::ExpressionNode::Integer -> true,
                 |values|::ExpressionNode::String -> true,
                 |values|::ExpressionNode::Call -> true,
@@ -249,6 +254,7 @@ machine member_receiver(
                 |values|::ExpressionNode::ArrayLiteral -> true,
                 |values|::ExpressionNode::Indexed -> true,
                 |values|::ExpressionNode::Range -> true,
+                |values|::ExpressionNode::RequirementBinding -> true,
                 |values|::ExpressionNode::Membership -> true,
                 |values|::ExpressionNode::Cast -> true,
                 |values|::ExpressionNode::Borrow -> true,

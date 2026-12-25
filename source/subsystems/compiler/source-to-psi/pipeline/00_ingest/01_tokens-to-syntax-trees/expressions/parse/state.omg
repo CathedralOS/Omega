@@ -87,6 +87,7 @@ public data ExpressionError [copy] {
     case InvalidInteger;
     case UnknownIntegerSuffix;
     case RawByteStringNotAllowed;
+    case RequirementBindingSyntax;
 }
 
 public machine error_message(
@@ -131,7 +132,8 @@ public machine error_message(
         ExpressionError::RetiredSelf -> "implicit `self` is retired; name the explicit parameter or domain subject",
         ExpressionError::InvalidInteger -> "invalid integer literal",
         ExpressionError::UnknownIntegerSuffix -> "unknown integer literal suffix",
-        ExpressionError::RawByteStringNotAllowed -> "raw byte string literal requires the terminal byte-sequence lowering path"
+        ExpressionError::RawByteStringNotAllowed -> "raw byte string literal requires the terminal byte-sequence lowering path",
+        ExpressionError::RequirementBindingSyntax -> "requirement binding requires `(machine satisfies Trait::requirement)`"
     }
 }
 
@@ -859,6 +861,7 @@ public data Step [copy] {
     case Block(opening: |input|::ParserCursor, depth: u64);
     case StaticType;
     case ZeroValue(cursor: |input|::ParserCursor, depth: u64);
+    case RequirementBinding(machine_expr: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
     case AppliedRequirement;
     case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
     case Operand(cursor: |input|::ParserCursor, depth: u64);
