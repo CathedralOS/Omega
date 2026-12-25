@@ -85,8 +85,8 @@ mod tests {
     fn conflicting_opaque_uses_cannot_hide_behind_another_requirement() {
         let row = |requirement, shape_root, digest| BoundaryOpaqueRepresentationApplication {
             abi: semantic_vocabulary::CallingAbiIdentity {
-                requirement_identity: "service::send".to_owned(),
-                declaring_application: "service".to_owned(),
+                requirement_identity: "service::send".into(),
+                declaring_application: "service".into(),
                 operands: Vec::new(),
             },
             requirement_identity: terminal_psi::TerminalIdentityIndex(requirement),
@@ -114,8 +114,8 @@ mod tests {
         let row = |abi_name: &str, requirement: u32, shape_root: u16, digest: u8| {
             BoundaryOpaqueRepresentationApplication {
                 abi: semantic_vocabulary::CallingAbiIdentity {
-                    requirement_identity: abi_name.to_owned(),
-                    declaring_application: "service".to_owned(),
+                    requirement_identity: abi_name.into(),
+                    declaring_application: "service".into(),
                     operands: Vec::new(),
                 },
                 requirement_identity: terminal_psi::TerminalIdentityIndex(requirement),
