@@ -509,6 +509,132 @@ public machine fast_struct_literal_leaf(
 }
 
 // Non-recursive leaf helper for closing `Frame::Match` (`Phase::Value`) when `}` follows.
+machine fast_match_int_arm_pattern(
+    source: @[u8],
+    source_id: u32,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    arm_code: u8,
+    pat_start_u32: u32,
+    pat_end_u32: u32
+) -> |rel|::PageHandle
+    requires arm_code >= |tokens|::INT_BASE && arm_code < |tokens|::FLOAT_BASE {
+    let pat_start: u64 = pat_start_u32 as u64;
+    let pat_end: u64 = pat_end_u32 as u64;
+    let int_offset: u8 = arm_code - |tokens|::INT_BASE;
+    let base_code: u8 = int_offset >> 2u8;
+    let empty_digits: bool8 = (int_offset & 2u8) != 0u8;
+    let has_suffix: bool8 = (int_offset & 1u8) != 0u8;
+    let expr_slot: u64 = table.count;
+    let int_slot: u32 = table.integer_count;
+    transition base_code == |tokens|::NUM_BASE_DECIMAL && !empty_digits && pat_end > pat_start && pat_end <= source.length && expr_slot < table.nodes.length
+            && expr_slot < table.spans.length && expr_slot < 4294967295u64 && (int_slot as u64) < table.integer_expressions.length && int_slot < 4294967295u32 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            let span_len: u64 = pat_end - pat_start;
+            let first_byte: u8 = source[pat_start];
+            let valid_digit: bool8 = first_byte >= 48u8 && first_byte <= 57u8;
+            let has_valid_shape: bool8 = (!has_suffix && span_len == 1u64) || (has_suffix && (span_len == 3u64 || span_len == 4u64));
+            transition valid_digit && has_valid_shape {
+                false -> |rel|::PageHandle { .. },
+                true -> {
+                    let lexeme: @[u8] = @source[pat_start..pat_end];
+                    let suffix_ok: bool8 = match has_suffix {
+                        false -> true,
+                        true -> lexeme.length >= 3u64 && (lexeme[1u64] == 117u8 || lexeme[1u64] == 105u8)
+                    };
+                    let width: u64 = match has_suffix {
+                        false -> 0u64,
+                        true ->
+                            match lexeme.length {
+                                3u64 ->
+                                    match lexeme[2u64] == 56u8 {
+                                        true -> 8u64,
+                                        false -> 0u64
+                                    },
+                                4u64 -> {
+                                    let mid: u8 = lexeme[2u64];
+                                    let tail: u8 = lexeme[3u64];
+                                    match {
+                                        mid == 54u8 && tail == 52u8 -> 64u64,
+                                        mid == 51u8 && tail == 50u8 -> 32u64,
+                                        mid == 49u8 && tail == 54u8 -> 16u64,
+                                        _ -> 0u64
+                                    }
+                                },
+                                _ -> 0u64
+                            }
+                    };
+                    transition suffix_ok && (!has_suffix || width != 0u64) {
+                        false -> |rel|::PageHandle { .. },
+                        true -> {
+                            let sign: u8 = match has_suffix && lexeme.length >= 2u64 && lexeme[1u64] == 105u8 {
+                                true -> |carriers|::SIGN_SIGNED,
+                                false -> |carriers|::SIGN_UNSIGNED
+                            };
+                            let landed_type: |numbers|::LandedIntegerType = match has_suffix {
+                                true -> |numbers|::landed_fixed(|carriers|::FixedInteger { sign: sign, width: width }),
+                                false -> |numbers|::landed_none()
+                            };
+                            let digits_end: u32 = match has_suffix {
+                                true -> pat_start_u32 +% 1u32,
+                                false -> pat_end_u32
+                            };
+                            let int_view: @mutable [|values|::TableIntegerExpression] = |dyn|::as_mut_slice::<|values|::TableIntegerExpression>(@mutable table.integer_expressions);
+                            let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                            let sp_view: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                            int_view[int_slot as u64] = |values|::TableIntegerExpression {
+                                value: |numbers|::IntegerLiteral {
+                                    is_large: false,
+                                    magnitude: (first_byte - 48u8) as u64,
+                                    radix: |numbers|::RADIX_DECIMAL,
+                                    negative: false,
+                                    has_landing: has_suffix,
+                                    landing: |numbers|::IntegerLanding { landed_type: landed_type, domain: |domain|::ARITH_EXACT }
+                                },
+                                digits: |rel|::SyntaxSpan { start: pat_start_u32, end: digits_end },
+                                spelling_end: pat_end
+                            };
+                            table.integer_count = int_slot + 1u32;
+                            nd_view[expr_slot] = |values|::ExpressionNode::Integer { slot: int_slot };
+                            sp_view[expr_slot] = |rel|::SyntaxSourceSpan {
+                                source_id: source_id,
+                                span: |rel|::SyntaxSpan { start: pat_start_u32, end: pat_end_u32 }
+                            };
+                            table.count = expr_slot + 1u64;
+                            |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: generation
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fast_finish_match_rhs(
+    stack: @mutable |st|::ExpressionStack,
+    rhs_code: u8,
+    rhs_pos: u64,
+    block_depth: u64
+) -> u8
+    requires rhs_pos <= |tokens|::COMPACT_MAX_TOKENS {
+    transition rhs_code == |input|::PUNCT_LEFT_BRACE {
+        false -> {
+            stack.fast_pos = rhs_pos;
+            |st|::FAST_LEAF_OPERAND_SAME
+        },
+        true -> {
+            mutable open_cursor: |input|::ParserCursor = stack.fast_cursor;
+            open_cursor.pos = rhs_pos as u32;
+            stack.handoff = |st|::Step::Block { opening: open_cursor, depth: block_depth };
+            |st|::FAST_LEAF_HANDOFF
+        }
+    }
+}
+
 public machine fast_match_start_arm_leaf(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -540,7 +666,8 @@ public machine fast_match_start_arm_leaf(
             let is_wildcard_arm: bool8 = arm_code == |tokens|::KIND_IDENTIFIER && pat_end > pat_start && pat_end - pat_start == 1u64 && pat_start < source.length
                 && source[pat_start] == 95u8;
             let is_bool_arm: bool8 = arm_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || arm_code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
-            transition (is_bool_arm || is_wildcard_arm) && arrow_code == |st|::ARROW && arrow_pos < limit {
+            let is_int_arm: bool8 = arm_code >= |tokens|::INT_BASE && arm_code < |tokens|::FLOAT_BASE;
+            transition (is_bool_arm || is_wildcard_arm || is_int_arm) && arrow_code == |st|::ARROW && arrow_pos < limit {
                 false -> {
                     stack.fast_pos = arm_pos;
                     |st|::FAST_LEAF_FALLBACK_MATCH
@@ -552,51 +679,65 @@ public machine fast_match_start_arm_leaf(
                         false -> |tokens|::TAG_INVALID
                     };
                     let expr_slot: u64 = table.count;
-                    transition rhs_pos < limit && rhs_code != |input|::PUNCT_LEFT_BRACE && parent_depth < stack.match_decompositions.length && (is_wildcard_arm
-                            || (expr_slot < table.nodes.length && expr_slot < table.spans.length)) {
+                    transition rhs_pos < limit && parent_depth < stack.match_decompositions.length {
                         false -> {
                             stack.fast_pos = arm_pos;
                             |st|::FAST_LEAF_FALLBACK_MATCH
                         },
                         true -> {
-                            let pat_handle: |rel|::PageHandle = match is_wildcard_arm {
-                                true -> |rel|::PageHandle { .. },
-                                false -> {
-                                    let pat_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                        source_id: source_id as u32,
-                                        span: |rel|::SyntaxSpan { start: pat_start as u32, end: pat_end as u32 }
-                                    };
-                                    let wv_17: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
-                                    wv_17[expr_slot] = |values|::ExpressionNode::Boolean {
-                                        value: arm_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
-                                    };
-                                    let wv_18: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
-                                    wv_18[expr_slot] = pat_loc;
-                                    table.count = expr_slot + 1u64;
-                                    |rel|::PageHandle {
-                                        arena_index: (expr_slot + 1u64) as u32,
-                                        generation: generation
-                                    }
-                                }
+                            let pat_handle: |rel|::PageHandle = match {
+                                is_wildcard_arm -> |rel|::PageHandle { .. },
+                                is_bool_arm ->
+                                    match expr_slot < table.nodes.length && expr_slot < table.spans.length && expr_slot < 4294967295u64 {
+                                        false -> |rel|::PageHandle { .. },
+                                        true -> {
+                                            let pat_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                                source_id: source_id as u32,
+                                                span: |rel|::SyntaxSpan { start: pat_start as u32, end: pat_end as u32 }
+                                            };
+                                            let wv_17: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.nodes);
+                                            wv_17[expr_slot] = |values|::ExpressionNode::Boolean {
+                                                value: arm_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
+                                            };
+                                            let wv_18: @mutable [|rel|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|rel|::SyntaxSourceSpan>(@mutable table.spans);
+                                            wv_18[expr_slot] = pat_loc;
+                                            table.count = expr_slot + 1u64;
+                                            |rel|::PageHandle {
+                                                arena_index: (expr_slot + 1u64) as u32,
+                                                generation: generation
+                                            }
+                                        }
+                                    },
+                                is_int_arm ->
+                                    fast_match_int_arm_pattern(source, source_id, generation, table, arm_code, starts[arm_pos], starts[arm_pos + 1u64]),
+                                _ -> |rel|::PageHandle { .. }
                             };
-                            mutable m_frame: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[parent_depth];
-                            m_frame.phase = |arms|::Phase::Value;
-                            m_frame.arm_start_token = arm_pos;
-                            m_frame.binding_base = stack.matches.bound;
-                            m_frame.input_end = limit;
-                            m_frame.row_start = 0u32;
-                            m_frame.pattern = pat_handle;
-                            m_frame.duplicate = |tokens|::TokenSpan { .. };
-                            m_frame.guard = |rel|::PageHandle { .. };
-                            transition |st|::set_match_frame(@mutable stack.match_frames, parent_depth, m_frame) && |st|::set_decomp(
-                                    @mutable stack.match_decompositions,
-                                    parent_depth,
-                                    |values|::TableDestructurePattern { .. }
-                                ) {
-                                false -> |st|::FAST_LEAF_INCOMPLETE,
+                            transition !is_wildcard_arm && pat_handle.arena_index == 0u32 {
                                 true -> {
-                                    stack.fast_pos = rhs_pos;
-                                    |st|::FAST_LEAF_OPERAND_SAME
+                                    stack.fast_pos = arm_pos;
+                                    |st|::FAST_LEAF_FALLBACK_MATCH
+                                },
+                                false -> {
+                                    mutable m_frame: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[parent_depth];
+                                    m_frame.phase = |arms|::Phase::Value;
+                                    m_frame.arm_start_token = arm_pos;
+                                    m_frame.binding_base = stack.matches.bound;
+                                    m_frame.input_end = limit;
+                                    m_frame.row_start = 0u32;
+                                    m_frame.pattern = pat_handle;
+                                    m_frame.duplicate = |tokens|::TokenSpan { .. };
+                                    m_frame.guard = |rel|::PageHandle { .. };
+                                    let dec_view: @mutable [|values|::TableDestructurePattern] = |dyn|::as_mut_slice::<|values|::TableDestructurePattern>(@mutable stack.match_decompositions);
+                                    transition parent_depth < dec_view.length && |st|::set_match_frame(@mutable stack.match_frames, parent_depth, m_frame) {
+                                        false -> |st|::FAST_LEAF_INCOMPLETE,
+                                        true -> {
+                                            dec_view[parent_depth] = |values|::TableDestructurePattern { .. };
+                                            transition parent_depth < 18446744073709551615u64 {
+                                                true -> fast_finish_match_rhs(stack, rhs_code, rhs_pos, parent_depth + 1u64),
+                                                false -> |st|::FAST_LEAF_INCOMPLETE
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

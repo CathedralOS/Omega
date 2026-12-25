@@ -595,7 +595,30 @@ machine read_operand(
                                     |flow|::TransitionTargetNode::Terminal
                                 )
                             ),
-                        false -> open_block(stream, table.statements.handle_count, stack, start, Continuation::Target { frame: frame })
+                        false -> {
+                            let saved_frame: |blocks|::Dispatch = frame;
+                            let fast_blk: SingleExprBlock = try_fast_single_expr_block(source, stream, start, generation, table, stack);
+                            transition fast_blk.ok {
+                                true -> {
+                                    let node: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: fast_blk.handle };
+                                    dispatch_step(
+                                        stack,
+                                        |blocks|::resume_target(
+                                            source,
+                                            stream,
+                                            fast_blk.rest,
+                                            generation,
+                                            table,
+                                            @mutable stack.pending,
+                                            @mutable stack.parser,
+                                            saved_frame,
+                                            node
+                                        )
+                                    )
+                                },
+                                false -> open_block(stream, table.statements.handle_count, stack, start, Continuation::Target { frame: saved_frame })
+                            }
+                        }
                     }
                 },
                 _ -> set_incomplete(stack)
@@ -715,32 +738,135 @@ machine handle_operand_handoff(
             stack.parser.expressions.goal = goal;
             match stack.parser.expressions.handoff {
                 |expr_state|::Step::Block { opening, depth } -> {
-                    let resume: Continuation = Continuation::Match {
-                        operand: stack.step_operand,
-                        root: stack.parser.expressions.base
-                    };
-                    stack.parser.expressions.base = depth;
-                    open_block(stream, table.statements.handle_count, stack, opening, resume)
+                    let saved_opening: |input|::ParserCursor = opening;
+                    let saved_depth: u64 = depth;
+                    let root: u64 = stack.parser.expressions.base;
+                    let saved_operand: Operand = stack.step_operand;
+                    loop_match_block_arms(source, stream, start, generation, table, stack, goal, saved_operand, root, saved_opening, saved_depth, 64u64)
                 },
                 _ -> set_incomplete(stack)
             }
         },
+        false -> handle_non_block_handoff(source, stream, start, generation, table, stack, goal, status)
+    }
+}
+
+machine loop_match_block_arms(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    goal: |expr_state|::Goal,
+    saved_operand: Operand,
+    root: u64,
+    opening: |input|::ParserCursor,
+    depth: u64,
+    remaining: u64
+) -> u8
+    crashes? Trap
+    terminates by remaining {
+    stack.parser.expressions.base = depth;
+    let fast_blk: SingleExprBlock = try_fast_single_expr_block(source, stream, opening, generation, table, stack);
+    transition fast_blk.ok {
         false -> {
-            let progress: |refs|::Progress = match status == |expr_state|::FAST_HANDOFF {
-                true -> |refs|::statement_operand_handoff(source, stream, generation, table, @mutable stack.parser),
-                false -> {
-                    mutable rest: |input|::ParserCursor = start;
+            let resume: Continuation = Continuation::Match { operand: saved_operand, root: root };
+            open_block(stream, table.statements.handle_count, stack, opening, resume)
+        },
+        true -> {
+            let arm_goal: |expr_state|::Goal = stack.parser.expressions.goal;
+            stack.parser.expressions.goal = operand_goal(saved_operand.form, arm_goal);
+            let status: u8 = |expressions|::resume_match_fast(
+                source,
+                stream,
+                generation,
+                @mutable table.expressions,
+                @mutable table.type_references,
+                @mutable stack.parser.expressions,
+                root,
+                fast_blk.handle,
+                fast_blk.rest
+            );
+            stack.step_operand = saved_operand;
+            transition {
+                status == |expr_state|::FAST_PARSED && stack.parser.depth == 0u64 -> {
+                    stack.parser.expressions.goal = arm_goal;
+                    mutable rest: |input|::ParserCursor = fast_blk.rest;
                     rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
-                    let stop_step: |expr_state|::Step = |expr_state|::Step::Stop {
-                        result: |expr_state|::ExpressionResult::Parsed { handle: stack.parser.expressions.fast_handle, rest: rest }
-                    };
-                    |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, stop_step)
-                }
-            };
-            stack.parser.expressions.goal = goal;
-            continue_operand(source, stream, generation, table, stack, stack.step_operand, progress)
+                    dispatch_parsed_operand(source, stream, generation, table, stack, stack.parser.expressions.fast_handle, rest)
+                },
+                status == |expr_state|::FAST_EXPECTED -> {
+                    stack.parser.expressions.goal = arm_goal;
+                    mutable site: |input|::ParserCursor = fast_blk.rest;
+                    site.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
+                    set_refused(stack, Issue::Expected { code: stack.parser.expressions.fast_expected_code }, site)
+                },
+                status == |expr_state|::FAST_REFUSED -> {
+                    stack.parser.expressions.goal = arm_goal;
+                    mutable site: |input|::ParserCursor = fast_blk.rest;
+                    site.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
+                    set_refused(stack, Issue::Expression { error: stack.parser.expressions.fast_error }, site)
+                },
+                status == |expr_state|::FAST_INCOMPLETE -> {
+                    stack.parser.expressions.goal = arm_goal;
+                    set_incomplete(stack)
+                },
+                remaining > 0u64 && status == |expr_state|::FAST_HANDOFF && stack.parser.depth == 0u64 && (stack.parser.expressions.handoff in |expr_state|::Step::Block) -> {
+                    stack.parser.expressions.goal = arm_goal;
+                    match stack.parser.expressions.handoff {
+                        |expr_state|::Step::Block { opening as next_opening, depth as next_depth } -> {
+                            let saved_next_opening: |input|::ParserCursor = next_opening;
+                            let saved_next_depth: u64 = next_depth;
+                            let next_root: u64 = stack.parser.expressions.base;
+                            loop_match_block_arms(
+                                source,
+                                stream,
+                                fast_blk.rest,
+                                generation,
+                                table,
+                                stack,
+                                arm_goal,
+                                saved_operand,
+                                next_root,
+                                saved_next_opening,
+                                saved_next_depth,
+                                remaining - 1u64
+                            )
+                        },
+                        _ -> set_incomplete(stack)
+                    }
+                },
+                _ -> handle_non_block_handoff(source, stream, fast_blk.rest, generation, table, stack, arm_goal, status)
+            }
         }
     }
+}
+
+machine handle_non_block_handoff(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    goal: |expr_state|::Goal,
+    status: u8
+) -> u8
+    crashes? Trap {
+    let progress: |refs|::Progress = match status == |expr_state|::FAST_HANDOFF {
+        true -> |refs|::statement_operand_handoff(source, stream, generation, table, @mutable stack.parser),
+        false -> {
+            mutable rest: |input|::ParserCursor = start;
+            rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
+            let stop_step: |expr_state|::Step = |expr_state|::Step::Stop {
+                result: |expr_state|::ExpressionResult::Parsed { handle: stack.parser.expressions.fast_handle, rest: rest }
+            };
+            |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, stop_step)
+        }
+    };
+    stack.parser.expressions.goal = goal;
+    continue_operand(source, stream, generation, table, stack, stack.step_operand, progress)
 }
 
 // A header excludes unparenthesized constructors. A block inside its
@@ -755,6 +881,215 @@ machine operand_goal(
     }
 }
 
+data SingleExprBlock [copy] {
+    ok: bool8;
+    handle: |spans|::PageHandle;
+    rest: |input|::ParserCursor;
+}
+
+// Zero-double-parse fast path for empty `{}` and 1-token `{ ident }` /
+// `{ true }` / `{ false }` block arms in `match` and `transition`.
+// Never speculatively parses multi-statement blocks (avoiding rewinds).
+machine try_fast_single_expr_block(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack
+) -> SingleExprBlock {
+    let kinds: @[u8] = |tokens|::stream_kinds(stream);
+    let starts: @[u32] = |tokens|::stream_starts(stream);
+    let stream_len: u64 = stream.token_len;
+    let clamped_len: u64 = match stream_len <= |tokens|::COMPACT_MAX_TOKENS {
+        true -> stream_len,
+        false -> |tokens|::COMPACT_MAX_TOKENS
+    };
+    let cur_end: u64 = opening.end as u64;
+    let limit: u64 = match cur_end < clamped_len {
+        true -> cur_end,
+        false -> clamped_len
+    };
+    let open_pos: u64 = opening.pos as u64;
+    transition open_pos < limit && limit <= kinds.length && limit < starts.length {
+        false -> SingleExprBlock { .. },
+        true -> {
+            let first_pos: u64 = |input|::skip_trivia_within(stream, open_pos + 1u64, limit);
+            let first_code: u8 = match first_pos < limit {
+                true -> kinds[first_pos],
+                false -> |tokens|::TAG_INVALID
+            };
+            transition first_code == |input|::PUNCT_RIGHT_BRACE && first_pos < limit {
+                true -> commit_empty_block(stream, opening, open_pos, first_pos, limit, starts, generation, table),
+                false -> {
+                    let is_bool: bool8 = first_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || first_code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
+                    let is_ident: bool8 = first_code == |tokens|::KIND_IDENTIFIER && stack.parser.expressions.matches.bound == 0u64;
+                    transition (is_bool || is_ident) && first_pos < limit {
+                        false -> SingleExprBlock { .. },
+                        true -> {
+                            let close_pos: u64 = |input|::skip_trivia_within(stream, first_pos + 1u64, limit);
+                            transition close_pos < limit && kinds[close_pos] == |input|::PUNCT_RIGHT_BRACE {
+                                false -> SingleExprBlock { .. },
+                                true ->
+                                    commit_one_token_block(
+                                        stream,
+                                        opening,
+                                        open_pos,
+                                        first_pos,
+                                        close_pos,
+                                        limit,
+                                        first_code,
+                                        is_bool,
+                                        starts,
+                                        generation,
+                                        table,
+                                        stack
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine commit_empty_block(
+        stream: @|tokens|::CompactTokenStream,
+        opening: |input|::ParserCursor,
+        open_pos: u64,
+        close_pos: u64,
+        limit: u64,
+        starts: @[u32],
+        generation: u32,
+        table: @mutable |trees|::SyntaxTreeTables
+    ) -> SingleExprBlock
+        requires open_pos < limit && close_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit < starts.length {
+        let e_slot: u64 = table.expressions.count;
+        transition e_slot < table.expressions.nodes.length && e_slot < table.expressions.spans.length && e_slot < 4294967295u64 {
+            false -> SingleExprBlock { .. },
+            true -> {
+                let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.expressions.nodes);
+                let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable table.expressions.spans);
+                nd_view[e_slot] = |values|::ExpressionNode::Block { value: |values|::TableBlockExpression { .. } };
+                sp_view[e_slot] = |spans|::SyntaxSourceSpan {
+                    source_id: opening.source_id,
+                    span: |spans|::SyntaxSpan { start: starts[open_pos], end: starts[close_pos + 1u64] }
+                };
+                table.expressions.count = e_slot + 1u64;
+                mutable close_cur: |input|::ParserCursor = opening;
+                close_cur.pos = close_pos as u32;
+                SingleExprBlock {
+                    ok: true,
+                    handle: |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation },
+                    rest: |input|::cursor_advance(stream, close_cur)
+                }
+            }
+        }
+    }
+
+    machine commit_one_token_block(
+        stream: @|tokens|::CompactTokenStream,
+        opening: |input|::ParserCursor,
+        open_pos: u64,
+        tok_pos: u64,
+        close_pos: u64,
+        limit: u64,
+        tok_code: u8,
+        is_bool: bool8,
+        starts: @[u32],
+        generation: u32,
+        table: @mutable |trees|::SyntaxTreeTables,
+        stack: @mutable SequenceStack
+    ) -> SingleExprBlock
+        requires open_pos < limit && tok_pos < limit && close_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit < starts.length {
+        let tok_start: u32 = starts[tok_pos];
+        let tok_end: u32 = starts[tok_pos + 1u64];
+        let tok_len: u32 = match tok_end >= tok_start {
+            true -> tok_end - tok_start,
+            false -> 0u32
+        };
+        let e_slot: u64 = table.expressions.count;
+        let path_slot: u32 = table.expressions.path_count;
+        let row: u32 = table.statements.count;
+        let t_idx: u32 = table.statements.target_count;
+        let tr_idx: u32 = table.statements.transition_count;
+        transition (is_bool || (tok_len < 4u32 || tok_len > 8u32)) && row == stack.published && (row as u64) < table.statements.statements.length
+                && row < 4294967295u32 && (t_idx as u64) < table.statements.targets.length && t_idx < 4294967295u32 && (tr_idx as u64) < table.statements.transitions.length
+                && tr_idx < 4294967295u32 && e_slot < 4294967294u64 && e_slot + 1u64 < table.expressions.nodes.length && e_slot + 1u64 < table.expressions.spans.length
+                && (is_bool || (path_slot < 4294967295u32 && (path_slot as u64) < table.expressions.path_members.length)) {
+            false -> SingleExprBlock { .. },
+            true -> {
+                let expr_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                    source_id: opening.source_id,
+                    span: |spans|::SyntaxSpan { start: tok_start, end: tok_end }
+                };
+                let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.expressions.nodes);
+                let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable table.expressions.spans);
+                nd_view[e_slot] = match is_bool {
+                    true -> |values|::ExpressionNode::Boolean {
+                            value: tok_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
+                        },
+                    false -> {
+                        let pm_view: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable table.expressions.path_members);
+                        pm_view[path_slot as u64] = |ids|::Identifier {
+                            kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                            source_gen: generation,
+                            source_span: expr_span,
+                            ..
+                        };
+                        table.expressions.path_count = path_slot + 1u32;
+                        |values|::ExpressionNode::Name {
+                            members: |spans|::PageHandleSpan {
+                                start: |spans|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                count: 1u32
+                            },
+                            extra: 0u32
+                        }
+                    }
+                };
+                sp_view[e_slot] = expr_span;
+                let expr_handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation };
+                let blk_slot: u64 = e_slot + 1u64;
+                nd_view[blk_slot] = |values|::ExpressionNode::Block {
+                    value: |values|::TableBlockExpression { tail: expr_handle, .. }
+                };
+                sp_view[blk_slot] = |spans|::SyntaxSourceSpan {
+                    source_id: opening.source_id,
+                    span: |spans|::SyntaxSpan { start: starts[open_pos], end: starts[close_pos + 1u64] }
+                };
+                table.expressions.count = blk_slot + 1u64;
+                let tgt_view: @mutable [|flow|::TransitionTargetNode] = |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable table.statements.targets);
+                let tr_view: @mutable [|flow|::TableTransition] = |dyn|::as_mut_slice::<|flow|::TableTransition>(@mutable table.statements.transitions);
+                let st_view: @mutable [|flow|::StatementNode] = |dyn|::as_mut_slice::<|flow|::StatementNode>(@mutable table.statements.statements);
+                tgt_view[t_idx as u64] = |flow|::TransitionTargetNode::Value { expression: expr_handle };
+                tr_view[tr_idx as u64] = |flow|::TableTransition {
+                    target: |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation },
+                    guard: |flow|::TransitionGuardNode::Always,
+                    exit: |flow|::TransitionExit::Ordinary,
+                    ends_dispatch: true,
+                    source_span: expr_span,
+                    ..
+                };
+                st_view[row as u64] = |flow|::StatementNode::Transition { slot: tr_idx };
+                table.statements.target_count = t_idx + 1u32;
+                table.statements.transition_count = tr_idx + 1u32;
+                table.statements.count = row + 1u32;
+                stack.published = row + 1u32;
+                mutable close_cur: |input|::ParserCursor = opening;
+                close_cur.pos = close_pos as u32;
+                SingleExprBlock {
+                    ok: true,
+                    handle: |spans|::PageHandle {
+                        arena_index: (blk_slot + 1u64) as u32,
+                        generation: generation
+                    },
+                    rest: |input|::cursor_advance(stream, close_cur)
+                }
+            }
+        }
+    }
+}
+
 machine open_block(
     stream: @|tokens|::CompactTokenStream,
     first: u32,
@@ -763,13 +1098,25 @@ machine open_block(
     resume: Continuation
 ) -> u8 {
     let index: u64 = stack.depth;
-    transition ensure_block_slot(stack, index) {
-        false -> set_incomplete(stack),
+    transition index < stack.blocks.length {
         true -> {
             let blocks_view: @mutable [Block] = |dyn|::as_mut_slice::<Block>(@mutable stack.blocks);
-            transition index < blocks_view.length {
+            blocks_view[index] = Block {
+                bound: stack.parser.expressions.matches.bound,
+                site: stack.site,
+                resume: resume,
+                opening: opening,
+                first: first,
+                ..
+            };
+            stack.depth = index + 1u64;
+            set_read(stack, |input|::cursor_advance(stream, opening))
+        },
+        false -> {
+            transition ensure_block_slot(stack, index) {
                 false -> set_incomplete(stack),
                 true -> {
+                    let blocks_view: @mutable [Block] = |dyn|::as_mut_slice::<Block>(@mutable stack.blocks);
                     blocks_view[index] = Block {
                         bound: stack.parser.expressions.matches.bound,
                         site: stack.site,
@@ -778,7 +1125,7 @@ machine open_block(
                         first: first,
                         ..
                     };
-                    stack.depth = index + 1;
+                    stack.depth = index + 1u64;
                     set_read(stack, |input|::cursor_advance(stream, opening))
                 }
             }
@@ -868,19 +1215,23 @@ machine publish(
 ) -> u8 {
     let row: u32 = stack.published;
     let depth: u64 = stack.depth;
+    let h_idx: u32 = table.handle_count;
     transition {
-        row == 4294967295u32 || (row as u64) >= table.statements.length || !append_handle(table, row, generation) -> set_incomplete(stack),
+        row >= table.count || row == 4294967295u32 || (row as u64) >= table.statements.length || (h_idx as u64) >= table.handles.length || h_idx == 4294967295u32 ->
+            set_incomplete(stack),
         _ -> {
+            let sh_view: @mutable [|spans|::PageHandle] = |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable table.handles);
+            sh_view[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+            table.handle_count = h_idx + 1u32;
             stack.published = row + 1u32;
             let next_tag: u8 = match row + 1u32 < table.count {
                 true -> set_parsed(stack, rest),
                 false -> set_read(stack, rest)
             };
-            let blocks_len: u64 = |dyn|::len::<Block>(@stack.blocks);
-            transition depth > 0 && depth <= blocks_len {
+            transition depth > 0u64 && depth <= stack.blocks.length {
                 false -> next_tag,
                 true -> {
-                    let node: |flow|::StatementNode = |flow|::stmt_statements_get(table, row as u64);
+                    let node: |flow|::StatementNode = |dyn|::as_slice::<|flow|::StatementNode>(@table.statements)[row as u64];
                     let action: u32 = |dispatch|::classify_block_value_statement(
                         block_kind(table, node),
                         |input|::cursor_code(stream, rest) == |input|::PUNCT_RIGHT_BRACE
@@ -889,7 +1240,7 @@ machine publish(
                         |dispatch|::BLOCK_STATEMENT_ALLOWED -> {
                             transition node {
                                 |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < table.local_data.length -> {
-                                    let value: |flow|::TableLocalData = |flow|::stmt_local_data_get(table, stmt_slot as u64);
+                                    let value: |flow|::TableLocalData = |dyn|::as_slice::<|flow|::TableLocalData>(@table.local_data)[stmt_slot as u64];
                                     transition |arms|::shadow_local(@mutable stack.parser.expressions.matches, value.name.source_span.span) {
                                         true -> next_tag,
                                         false -> set_incomplete(stack)
@@ -991,7 +1342,7 @@ machine close_scope(
             };
             set_stop(stack, Result::Parsed { handles: handles, rest: cursor })
         },
-        depth > |dyn|::len::<Block>(@stack.blocks) -> set_incomplete(stack),
+        depth > stack.blocks.length -> set_incomplete(stack),
         _ -> {
             let blocks_view: @[Block] = |dyn|::as_slice::<Block>(@stack.blocks);
             let frame: Block = blocks_view[depth - 1];
@@ -1083,7 +1434,18 @@ machine finish_block(
                         true -> {
                             table.statements.block_count = used + block.statements.count;
                             table.statements.handle_count = frame.first;
-                            |values|::insert(@mutable table.expressions, generation, span, |values|::ExpressionNode::Block { value: block })
+                            let e_slot: u64 = table.expressions.count;
+                            transition e_slot < table.expressions.nodes.length && e_slot < table.expressions.spans.length && e_slot < 4294967295u64 {
+                                false -> |spans|::PageHandle { .. },
+                                true -> {
+                                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable table.expressions.nodes);
+                                    let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable table.expressions.spans);
+                                    nd_view[e_slot] = |values|::ExpressionNode::Block { value: block };
+                                    sp_view[e_slot] = span;
+                                    table.expressions.count = e_slot + 1u64;
+                                    |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation }
+                                }
+                            }
                         }
                     }
                 }
@@ -1231,7 +1593,7 @@ machine finish_fast_expression_statement(
     crashes? Trap {
     let next_code: u8 = |input|::cursor_code(stream, rest);
     let id: u64 = handle.arena_index as u64;
-    let is_call: bool8 = id > 0u64 && id <= table.expressions.nodes.length && (|values|::expr_nodes_get(@table.expressions, id - 1u64) in |values|::ExpressionNode::Call);
+    let is_call: bool8 = id > 0u64 && id <= table.expressions.nodes.length && (|dyn|::as_slice::<|values|::ExpressionNode>(@table.expressions.nodes)[id - 1u64] in |values|::ExpressionNode::Call);
     let retired: |spans|::SyntaxSpan = match is_call {
         true -> retired_root_receiver(source, @table.expressions, id),
         false -> |spans|::SyntaxSpan { .. }
@@ -1315,26 +1677,22 @@ machine fast_emit_assign_statement(
             let rhs_handle: |spans|::PageHandle = stack.parser.expressions.fast_handle;
             let row: u32 = table.statements.count;
             let h_idx: u32 = table.statements.handle_count;
+            let as_slot: u32 = table.statements.assignment_count;
             transition |input|::cursor_code(stream, rhs_rest) == |input|::PUNCT_SEMICOLON && rhs_handle.arena_index != 0u32 && row == stack.published
                     && (row as u64) < table.statements.statements.length && row < 4294967295u32 && (h_idx as u64) < table.statements.handles.length
-                    && h_idx < 4294967295u32 {
+                    && h_idx < 4294967295u32 && (as_slot as u64) < table.statements.assignments.length && as_slot < 4294967295u32 {
                 true -> {
-                    let assign_slot: u32 = |flow|::store_assignment(@mutable table.statements, |flow|::TableAssignment { target: target, value: rhs_handle });
-                    transition assign_slot == 0u32 {
-                        true -> set_incomplete(stack),
-                        false -> {
-                            |flow|::stmt_statements_set(@mutable table.statements, row as u64, |flow|::StatementNode::Assignment { slot: assign_slot - 1u32 });
-                            table.statements.count = row + 1u32;
-                            |flow|::stmt_handles_set(
-                                @mutable table.statements,
-                                h_idx as u64,
-                                |spans|::PageHandle { arena_index: row + 1u32, generation: generation }
-                            );
-                            table.statements.handle_count = h_idx + 1u32;
-                            stack.published = row + 1u32;
-                            set_read(stack, |input|::cursor_advance(stream, rhs_rest))
-                        }
-                    }
+                    let as_view: @mutable [|flow|::TableAssignment] = |dyn|::as_mut_slice::<|flow|::TableAssignment>(@mutable table.statements.assignments);
+                    let st_view: @mutable [|flow|::StatementNode] = |dyn|::as_mut_slice::<|flow|::StatementNode>(@mutable table.statements.statements);
+                    let sh_view: @mutable [|spans|::PageHandle] = |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable table.statements.handles);
+                    as_view[as_slot as u64] = |flow|::TableAssignment { target: target, value: rhs_handle };
+                    table.statements.assignment_count = as_slot + 1u32;
+                    st_view[row as u64] = |flow|::StatementNode::Assignment { slot: as_slot };
+                    table.statements.count = row + 1u32;
+                    sh_view[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+                    table.statements.handle_count = h_idx + 1u32;
+                    stack.published = row + 1u32;
+                    set_read(stack, |input|::cursor_advance(stream, rhs_rest))
                 },
                 false -> assignment(stream, equal_site, generation, table, stack, target, Assignment::Direct, rhs_handle, rhs_rest)
             }
@@ -1360,47 +1718,46 @@ machine fast_emit_tail_statement(
     requires id > 0u64 && id <= table.expressions.spans.length {
     let row: u32 = table.statements.count;
     let t_idx: u32 = table.statements.target_count;
+    let tr_idx: u32 = table.statements.transition_count;
     let h_idx: u32 = table.statements.handle_count;
     transition row == stack.published && (row as u64) < table.statements.statements.length && row < 4294967295u32 && (t_idx as u64) < table.statements.targets.length
-            && t_idx < 4294967295u32 && (h_idx as u64) < table.statements.handles.length && h_idx < 4294967295u32 && (stack.depth == 0u64 || stack.depth <= |dyn|::len::<Block>(@stack.blocks)) {
+            && t_idx < 4294967295u32 && (tr_idx as u64) < table.statements.transitions.length && tr_idx < 4294967295u32 && (h_idx as u64) < table.statements.handles.length
+            && h_idx < 4294967295u32 && (stack.depth == 0u64 || stack.depth <= stack.blocks.length) {
         true -> {
-            let span: |spans|::SyntaxSourceSpan = |values|::expr_spans_get(@table.expressions, id - 1u64);
-            let trans_slot: u32 = |flow|::store_transition(
-                @mutable table.statements,
-                |flow|::TableTransition {
-                    target: |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation },
-                    guard: |flow|::TransitionGuardNode::Always,
-                    exit: |flow|::TransitionExit::Ordinary,
-                    ends_dispatch: true,
-                    source_span: span,
-                    ..
-                }
-            );
-            transition trans_slot == 0u32 {
-                true -> set_incomplete(stack),
-                false -> {
-                    |flow|::stmt_targets_set(@mutable table.statements, t_idx as u64, |flow|::TransitionTargetNode::Value { expression: handle });
-                    |flow|::stmt_statements_set(@mutable table.statements, row as u64, |flow|::StatementNode::Transition { slot: trans_slot - 1u32 });
-                    table.statements.target_count = t_idx + 1u32;
-                    table.statements.count = row + 1u32;
-                    |flow|::stmt_handles_set(@mutable table.statements, h_idx as u64, |spans|::PageHandle { arena_index: row + 1u32, generation: generation });
-                    table.statements.handle_count = h_idx + 1u32;
-                    stack.published = row + 1u32;
-                    match stack.depth > 0u64 {
+            let span: |spans|::SyntaxSourceSpan = |dyn|::as_slice::<|spans|::SyntaxSourceSpan>(@table.expressions.spans)[id - 1u64];
+            let tr_view: @mutable [|flow|::TableTransition] = |dyn|::as_mut_slice::<|flow|::TableTransition>(@mutable table.statements.transitions);
+            let tgt_view: @mutable [|flow|::TransitionTargetNode] = |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable table.statements.targets);
+            let st_view: @mutable [|flow|::StatementNode] = |dyn|::as_mut_slice::<|flow|::StatementNode>(@mutable table.statements.statements);
+            let sh_view: @mutable [|spans|::PageHandle] = |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable table.statements.handles);
+            tr_view[tr_idx as u64] = |flow|::TableTransition {
+                target: |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation },
+                guard: |flow|::TransitionGuardNode::Always,
+                exit: |flow|::TransitionExit::Ordinary,
+                ends_dispatch: true,
+                source_span: span,
+                ..
+            };
+            tgt_view[t_idx as u64] = |flow|::TransitionTargetNode::Value { expression: handle };
+            st_view[row as u64] = |flow|::StatementNode::Transition { slot: tr_idx };
+            sh_view[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+            table.statements.transition_count = tr_idx + 1u32;
+            table.statements.target_count = t_idx + 1u32;
+            table.statements.count = row + 1u32;
+            table.statements.handle_count = h_idx + 1u32;
+            stack.published = row + 1u32;
+            match stack.depth > 0u64 {
+                true -> {
+                    let blocks_view: @mutable [Block] = |dyn|::as_mut_slice::<Block>(@mutable stack.blocks);
+                    match stack.depth <= blocks_view.length {
                         true -> {
-                            let blocks_view: @mutable [Block] = |dyn|::as_mut_slice::<Block>(@mutable stack.blocks);
-                            match stack.depth <= blocks_view.length {
-                                true -> {
-                                    blocks_view[stack.depth - 1u64].tail = handle;
-                                },
-                                false -> {}
-                            };
+                            blocks_view[stack.depth - 1u64].tail = handle;
                         },
                         false -> {}
                     };
-                    set_read(stack, rest)
-                }
-            }
+                },
+                false -> {}
+            };
+            set_read(stack, rest)
         },
         false -> expression_statement(source, stream, cursor, generation, table, stack, handle, rest)
     }
@@ -1456,14 +1813,19 @@ machine local_or_expression_fast(
                     };
                     let binding: |flow|::TableLocalData = |flow|::TableLocalData {
                         role: |semantics|::ROLE_VALUE,
-                        name: |ids|::ident_source_backed(generation, member),
+                        name: |ids|::Identifier {
+                            kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                            source_gen: generation,
+                            source_span: member,
+                            ..
+                        },
                         type_reference: handle,
                         is_mutable: writable,
                         relevance: |semantics|::RELEVANCE_RELEVANT,
                         ..
                     };
                     transition |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
-                        true -> fast_init_local(source, stream, after, generation, table, stack, (name.pos as u64), name.source_id, handle, writable),
+                        true -> fast_init_local(source, stream, after, generation, table, stack, member, handle, writable),
                         false -> terminated_local_data(stream, after, @mutable table.statements, stack, binding)
                     }
                 },
@@ -1480,8 +1842,7 @@ machine fast_init_local(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    name_pos: u64,
-    name_source_id: u32,
+    binding_member: |spans|::SyntaxSourceSpan,
     type_handle: |spans|::PageHandle,
     writable: bool8
 ) -> u8
@@ -1497,14 +1858,14 @@ machine fast_init_local(
         @mutable stack.parser.expressions,
         stack.parser.expressions.base
     );
-    let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name_pos);
-    let binding_member: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-        source_id: name_source_id as u32,
-        span: |spans|::SyntaxSpan { start: n_span.start as u32, end: n_span.end as u32 }
-    };
     mutable binding: |flow|::TableLocalData = |flow|::TableLocalData {
         role: |semantics|::ROLE_VALUE,
-        name: |ids|::ident_source_backed(generation, binding_member),
+        name: |ids|::Identifier {
+            kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+            source_gen: generation,
+            source_span: binding_member,
+            ..
+        },
         type_reference: type_handle,
         is_mutable: writable,
         relevance: |semantics|::RELEVANCE_RELEVANT,

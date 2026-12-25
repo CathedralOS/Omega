@@ -19,6 +19,7 @@ use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as spans;
@@ -518,14 +519,202 @@ machine close_dispatch(
     }
 }
 
+machine is_safe_plain_target_ident(
+    source: @[u8],
+    tok_start: u32,
+    tok_end: u32
+) -> bool8 {
+    let start_offset: u64 = tok_start as u64;
+    let end_offset: u64 = tok_end as u64;
+    transition end_offset > start_offset && end_offset <= source.length {
+        false -> false,
+        true -> {
+            let byte_len: u64 = end_offset - start_offset;
+            let first_byte: u8 = source[start_offset];
+            transition {
+                byte_len == 1u64 -> first_byte != 95u8,
+                byte_len == 2u64 -> first_byte != 105u8,
+                byte_len == 3u64 -> first_byte != 97u8,
+                byte_len == 4u64 -> first_byte != 109u8 && first_byte != 116u8,
+                byte_len == 5u64 -> first_byte != 98u8 && first_byte != 99u8 && first_byte != 114u8 && first_byte != 115u8,
+                byte_len == 6u64 -> first_byte != 98u8 && first_byte != 105u8,
+                byte_len == 7u64 -> first_byte != 109u8 && first_byte != 115u8,
+                byte_len == 8u64 -> first_byte != 115u8,
+                byte_len == 10u64 -> first_byte != 116u8,
+                _ -> true
+            }
+        }
+    }
+}
+
+machine emit_simple_transition_target(
+    source: @[u8],
+    cursor_source_id: u32,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    arm_slot: u64,
+    tok_code: u8,
+    is_bool: bool8,
+    tok_start: u32,
+    tok_end: u32,
+    is_block: bool8,
+    open_start: u32,
+    close_end: u32
+) -> bool8 {
+    let e_slot: u64 = tables.expressions.count;
+    let path_slot: u32 = tables.expressions.path_count;
+    let t_idx: u32 = tables.statements.target_count;
+    let arm_cap: u64 = tables.statements.dispatches.arms.length;
+    transition !is_block {
+        true -> {
+            transition arm_slot < arm_cap && (t_idx as u64) < tables.statements.targets.length && t_idx < 4294967295u32 && e_slot < 4294967295u64
+                    && e_slot < tables.expressions.nodes.length && e_slot < tables.expressions.spans.length && (is_bool || (path_slot < 4294967295u32
+                    && (path_slot as u64) < tables.expressions.path_members.length)) {
+                false -> false,
+                true -> {
+                    let expr_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                        source_id: cursor_source_id,
+                        span: |spans|::SyntaxSpan { start: tok_start, end: tok_end }
+                    };
+                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable tables.expressions.nodes);
+                    let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable tables.expressions.spans);
+                    nd_view[e_slot] = match is_bool {
+                        true -> |values|::ExpressionNode::Boolean {
+                                value: tok_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
+                            },
+                        false -> {
+                            let pm_view: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable tables.expressions.path_members);
+                            pm_view[path_slot as u64] = |ids|::Identifier {
+                                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                                source_gen: generation,
+                                source_span: expr_span,
+                                ..
+                            };
+                            tables.expressions.path_count = path_slot + 1u32;
+                            |values|::ExpressionNode::Name {
+                                members: |spans|::PageHandleSpan {
+                                    start: |spans|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                    count: 1u32
+                                },
+                                extra: 0u32
+                            }
+                        }
+                    };
+                    sp_view[e_slot] = expr_span;
+                    tables.expressions.count = e_slot + 1u64;
+                    let tgt_view: @mutable [|flow|::TransitionTargetNode] = |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable tables.statements.targets);
+                    let da_view: @mutable [|flow|::DispatchArm] = |dyn|::as_mut_slice::<|flow|::DispatchArm>(@mutable tables.statements.dispatches.arms);
+                    tgt_view[t_idx as u64] = |flow|::TransitionTargetNode::Value {
+                        expression: |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation }
+                    };
+                    tables.statements.target_count = t_idx + 1u32;
+                    da_view[arm_slot].target = |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation };
+                    true
+                }
+            }
+        },
+        false -> {
+            let row: u32 = tables.statements.count;
+            let tr_idx: u32 = tables.statements.transition_count;
+            transition arm_slot < arm_cap && (row as u64) < tables.statements.statements.length && row < 4294967295u32 && (t_idx as u64) + 1u64 < tables.statements.targets.length
+                    && t_idx < 4294967294u32 && (tr_idx as u64) < tables.statements.transitions.length && tr_idx < 4294967295u32 && e_slot < 4294967294u64
+                    && e_slot + 1u64 < tables.expressions.nodes.length && e_slot + 1u64 < tables.expressions.spans.length && (is_bool || (path_slot < 4294967295u32
+                    && (path_slot as u64) < tables.expressions.path_members.length)) {
+                false -> false,
+                true -> {
+                    let expr_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                        source_id: cursor_source_id,
+                        span: |spans|::SyntaxSpan { start: tok_start, end: tok_end }
+                    };
+                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable tables.expressions.nodes);
+                    let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable tables.expressions.spans);
+                    nd_view[e_slot] = match is_bool {
+                        true -> |values|::ExpressionNode::Boolean {
+                                value: tok_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
+                            },
+                        false -> {
+                            let pm_view: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable tables.expressions.path_members);
+                            pm_view[path_slot as u64] = |ids|::Identifier {
+                                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                                source_gen: generation,
+                                source_span: expr_span,
+                                ..
+                            };
+                            tables.expressions.path_count = path_slot + 1u32;
+                            |values|::ExpressionNode::Name {
+                                members: |spans|::PageHandleSpan {
+                                    start: |spans|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                    count: 1u32
+                                },
+                                extra: 0u32
+                            }
+                        }
+                    };
+                    sp_view[e_slot] = expr_span;
+                    let expr_handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: (e_slot + 1u64) as u32, generation: generation };
+                    let blk_slot: u64 = e_slot + 1u64;
+                    nd_view[blk_slot] = |values|::ExpressionNode::Block {
+                        value: |values|::TableBlockExpression { tail: expr_handle, .. }
+                    };
+                    sp_view[blk_slot] = |spans|::SyntaxSourceSpan {
+                        source_id: cursor_source_id,
+                        span: |spans|::SyntaxSpan { start: open_start, end: close_end }
+                    };
+                    tables.expressions.count = blk_slot + 1u64;
+                    let tgt_view: @mutable [|flow|::TransitionTargetNode] = |dyn|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable tables.statements.targets);
+                    let tr_view: @mutable [|flow|::TableTransition] = |dyn|::as_mut_slice::<|flow|::TableTransition>(@mutable tables.statements.transitions);
+                    let st_view: @mutable [|flow|::StatementNode] = |dyn|::as_mut_slice::<|flow|::StatementNode>(@mutable tables.statements.statements);
+                    let da_view: @mutable [|flow|::DispatchArm] = |dyn|::as_mut_slice::<|flow|::DispatchArm>(@mutable tables.statements.dispatches.arms);
+                    tgt_view[t_idx as u64] = |flow|::TransitionTargetNode::Value { expression: expr_handle };
+                    tr_view[tr_idx as u64] = |flow|::TableTransition {
+                        target: |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation },
+                        guard: |flow|::TransitionGuardNode::Always,
+                        exit: |flow|::TransitionExit::Ordinary,
+                        ends_dispatch: true,
+                        source_span: expr_span,
+                        ..
+                    };
+                    st_view[row as u64] = |flow|::StatementNode::Transition { slot: tr_idx };
+                    let outer_idx: u32 = t_idx + 1u32;
+                    tgt_view[outer_idx as u64] = |flow|::TransitionTargetNode::Value {
+                        expression: |spans|::PageHandle {
+                            arena_index: (blk_slot + 1u64) as u32,
+                            generation: generation
+                        }
+                    };
+                    da_view[arm_slot].target = |spans|::PageHandle { arena_index: outer_idx + 1u32, generation: generation };
+                    tables.statements.target_count = outer_idx + 1u32;
+                    tables.statements.transition_count = tr_idx + 1u32;
+                    tables.statements.count = row + 1u32;
+                    true
+                }
+            }
+        }
+    }
+}
+
+data FastTargetOutcome [copy] {
+    case Fallback;
+    case Close(close_pos: u64);
+    case Next(next_pos: u64);
+}
+
+data FastBoolLoopResult [copy] {
+    case Done(result: Result);
+    case General(site: |input|::ParserCursor);
+}
+
 machine try_fast_bool_transition_arm(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    frame: Dispatch
-) -> Result {
+    frame: Dispatch,
+    remaining: u64
+) -> FastBoolLoopResult
+    crashes? Trap
+    terminates by remaining {
     let kinds: @[u8] = |tokens|::stream_kinds(stream);
     let starts: @[u32] = |tokens|::stream_starts(stream);
     let cur_pos: u64 = cursor.pos as u64;
@@ -540,13 +729,13 @@ machine try_fast_bool_transition_arm(
         false -> clamped_len
     };
     transition frame.subjects.count == 1u32 && cur_pos < limit && limit <= kinds.length && limit < starts.length {
-        false -> Result::Incomplete,
+        false -> FastBoolLoopResult::General { site: cursor },
         true -> {
             let code: u8 = kinds[cur_pos];
             let is_true: bool8 = code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE;
             let is_false: bool8 = code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
             transition is_true || is_false {
-                false -> Result::Incomplete,
+                false -> FastBoolLoopResult::General { site: cursor },
                 true -> {
                     let a1: u64 = cur_pos + 1u64;
                     let arrow_pos: u64 = match a1 < limit && (kinds[a1] -% 2u8) >= 3u8 {
@@ -562,7 +751,7 @@ machine try_fast_bool_transition_arm(
                         false -> |tokens|::TAG_INVALID
                     };
                     transition arrow_pos < limit && arrow_code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
-                        false -> Result::Incomplete,
+                        false -> FastBoolLoopResult::General { site: cursor },
                         true -> {
                             let t1: u64 = arrow_pos + 1u64;
                             let target_pos: u64 = match t1 < limit && (kinds[t1] -% 2u8) >= 3u8 {
@@ -580,53 +769,243 @@ machine try_fast_bool_transition_arm(
                             transition expr_slot < tables.expressions.nodes.length && expr_slot < tables.expressions.spans.length && expr_slot < 4294967295u64
                                     && (pat_used as u64) < tables.statements.dispatches.patterns.length && pat_used < 4294967295u32 && (arm_index as u64) < arm_cap
                                     && (tables.statements.dispatches.used.arms as u64) < arm_cap - (arm_index as u64) && arm_index < 4294967295u32 {
-                                false -> Result::Incomplete,
+                                false -> FastBoolLoopResult::General { site: cursor },
                                 true -> {
-                                    let pat_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                                        source_id: cursor.source_id,
-                                        span: |spans|::SyntaxSpan { start: starts[cur_pos], end: starts[cur_pos + 1u64] }
+                                    let arm_slot: u64 = commit_fast_bool_arm_head(
+                                        kinds,
+                                        starts,
+                                        limit,
+                                        cursor.source_id,
+                                        cur_pos,
+                                        arrow_pos,
+                                        is_true,
+                                        generation,
+                                        tables
+                                    );
+                                    mutable target_cursor: |input|::ParserCursor = cursor;
+                                    target_cursor.pos = |input|::bounded_pos(target_pos);
+                                    target_cursor.end = |input|::bounded_pos(limit);
+                                    let outcome: FastTargetOutcome = match remaining > 0u64 && frame.binding_base == 0u64 && target_pos < limit {
+                                        false -> FastTargetOutcome::Fallback,
+                                        true ->
+                                            try_inline_target(source, stream, kinds, starts, limit, cursor.source_id, target_pos, arm_slot, generation, tables)
                                     };
-                                    let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable tables.expressions.nodes);
-                                    let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable tables.expressions.spans);
-                                    let dp_view: @mutable [|flow|::DispatchPattern] = |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable tables.statements.dispatches.patterns);
-                                    let da_view: @mutable [|flow|::DispatchArm] = |dyn|::as_mut_slice::<|flow|::DispatchArm>(@mutable tables.statements.dispatches.arms);
-                                    let arm_slot: u64 = arm_cap - (arm_index as u64) - 1u64;
-                                    transition expr_slot < nd_view.length && expr_slot < sp_view.length && (pat_used as u64) < dp_view.length
-                                            && arm_slot < da_view.length {
-                                        false -> Result::Incomplete,
-                                        true -> {
-                                            nd_view[expr_slot] = |values|::ExpressionNode::Boolean { value: is_true };
-                                            sp_view[expr_slot] = pat_loc;
-                                            tables.expressions.count = expr_slot + 1u64;
-                                            let pat_handle: |spans|::PageHandle = |spans|::PageHandle {
-                                                arena_index: (expr_slot + 1u64) as u32,
-                                                generation: generation
-                                            };
-                                            dp_view[pat_used as u64] = |rows|::value_pattern(pat_handle);
-                                            tables.statements.dispatches.used.patterns = pat_used + 1u32;
-                                            let arrow_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                                                source_id: cursor.source_id,
-                                                span: |spans|::SyntaxSpan { start: starts[arrow_pos], end: starts[arrow_pos + 1u64] }
-                                            };
-                                            let pat_span: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
-                                                start: |spans|::PageHandle { arena_index: pat_used + 1u32, generation: generation },
-                                                count: 1u32
-                                            };
-                                            da_view[arm_slot] = |flow|::DispatchArm {
-                                                patterns: pat_span,
-                                                guard: |flow|::TransitionGuardNode::Always,
-                                                target: |spans|::PageHandle { .. },
-                                                source_span: arrow_span
-                                            };
-                                            tables.statements.dispatches.used.pending_arms = arm_index + 1u32;
-                                            mutable target_cursor: |input|::ParserCursor = cursor;
-                                            target_cursor.pos = target_pos as u32;
-                                            target_cursor.end = limit as u32;
-                                            Result::Target { dispatch: frame, site: target_cursor }
+                                    transition outcome {
+                                        FastTargetOutcome::Fallback ->
+                                            FastBoolLoopResult::Done {
+                                                result: Result::Target { dispatch: frame, site: target_cursor }
+                                            },
+                                        FastTargetOutcome::Close { close_pos } -> {
+                                            mutable close_cur: |input|::ParserCursor = target_cursor;
+                                            close_cur.pos = |input|::bounded_pos(close_pos);
+                                            FastBoolLoopResult::Done {
+                                                result: close_dispatch(stream, close_cur, generation, @mutable tables.statements, frame)
+                                            }
+                                        },
+                                        FastTargetOutcome::Next { next_pos } -> {
+                                            mutable next_cur: |input|::ParserCursor = target_cursor;
+                                            next_cur.pos = |input|::bounded_pos(next_pos);
+                                            transition remaining > 0u64 {
+                                                true -> try_fast_bool_transition_arm(source, stream, next_cur, generation, tables, frame, remaining - 1u64),
+                                                false -> FastBoolLoopResult::General { site: next_cur }
+                                            }
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine commit_fast_bool_arm_head(
+        kinds: @[u8],
+        starts: @[u32],
+        limit: u64,
+        source_id: u32,
+        cur_pos: u64,
+        arrow_pos: u64,
+        is_true: bool8,
+        generation: u32,
+        tables: @mutable |trees|::SyntaxTreeTables
+    ) -> u64
+        requires cur_pos < limit && arrow_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length {
+        let expr_slot: u64 = tables.expressions.count;
+        let pat_used: u32 = tables.statements.dispatches.used.patterns;
+        let arm_index: u32 = tables.statements.dispatches.used.pending_arms;
+        let arm_cap: u64 = tables.statements.dispatches.arms.length;
+        transition expr_slot < tables.expressions.nodes.length && expr_slot < tables.expressions.spans.length && expr_slot < 4294967295u64 && (pat_used as u64) < tables.statements.dispatches.patterns.length
+                && pat_used < 4294967295u32 && (arm_index as u64) < arm_cap && (tables.statements.dispatches.used.arms as u64) < arm_cap - (arm_index as u64)
+                && arm_index < 4294967295u32 {
+            false -> 0u64,
+            true -> {
+                let pat_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                    source_id: source_id,
+                    span: |spans|::SyntaxSpan { start: starts[cur_pos], end: starts[cur_pos + 1u64] }
+                };
+                let nd_view: @mutable [|values|::ExpressionNode] = |dyn|::as_mut_slice::<|values|::ExpressionNode>(@mutable tables.expressions.nodes);
+                let sp_view: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable tables.expressions.spans);
+                let dp_view: @mutable [|flow|::DispatchPattern] = |dyn|::as_mut_slice::<|flow|::DispatchPattern>(@mutable tables.statements.dispatches.patterns);
+                let da_view: @mutable [|flow|::DispatchArm] = |dyn|::as_mut_slice::<|flow|::DispatchArm>(@mutable tables.statements.dispatches.arms);
+                let arm_slot: u64 = arm_cap - (arm_index as u64) - 1u64;
+                nd_view[expr_slot] = |values|::ExpressionNode::Boolean { value: is_true };
+                sp_view[expr_slot] = pat_loc;
+                tables.expressions.count = expr_slot + 1u64;
+                let pat_handle: |spans|::PageHandle = |spans|::PageHandle {
+                    arena_index: (expr_slot + 1u64) as u32,
+                    generation: generation
+                };
+                dp_view[pat_used as u64] = |rows|::value_pattern(pat_handle);
+                tables.statements.dispatches.used.patterns = pat_used + 1u32;
+                let arrow_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                    source_id: source_id,
+                    span: |spans|::SyntaxSpan { start: starts[arrow_pos], end: starts[arrow_pos + 1u64] }
+                };
+                let pat_span: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
+                    start: |spans|::PageHandle { arena_index: pat_used + 1u32, generation: generation },
+                    count: 1u32
+                };
+                da_view[arm_slot] = |flow|::DispatchArm {
+                    patterns: pat_span,
+                    guard: |flow|::TransitionGuardNode::Always,
+                    target: |spans|::PageHandle { .. },
+                    source_span: arrow_span
+                };
+                tables.statements.dispatches.used.pending_arms = arm_index + 1u32;
+                arm_slot
+            }
+        }
+    }
+
+    machine classify_after_target(
+        stream: @|tokens|::CompactTokenStream,
+        kinds: @[u8],
+        limit: u64,
+        sep_pos: u64,
+        sep_code: u8
+    ) -> FastTargetOutcome
+        requires sep_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length {
+        transition sep_code == |input|::PUNCT_RIGHT_BRACE {
+            true -> FastTargetOutcome::Close { close_pos: sep_pos },
+            false -> {
+                let next_pos: u64 = |input|::skip_trivia_within(stream, sep_pos + 1u64, limit);
+                let next_code: u8 = match next_pos < limit {
+                    true -> kinds[next_pos],
+                    false -> |tokens|::TAG_INVALID
+                };
+                match next_code == |input|::PUNCT_RIGHT_BRACE {
+                    true -> FastTargetOutcome::Close { close_pos: next_pos },
+                    false -> FastTargetOutcome::Next { next_pos: next_pos }
+                }
+            }
+        }
+    }
+
+    machine try_inline_target(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        kinds: @[u8],
+        starts: @[u32],
+        limit: u64,
+        source_id: u32,
+        target_pos: u64,
+        arm_slot: u64,
+        generation: u32,
+        tables: @mutable |trees|::SyntaxTreeTables
+    ) -> FastTargetOutcome
+        requires target_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length {
+        let t_code: u8 = kinds[target_pos];
+        let t_is_bool: bool8 = t_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || t_code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
+        let t_is_ident: bool8 = t_code == |tokens|::KIND_IDENTIFIER && is_safe_plain_target_ident(source, starts[target_pos], starts[target_pos + 1u64]);
+        let t_is_lbrace: bool8 = t_code == |input|::PUNCT_LEFT_BRACE;
+        transition {
+            t_is_bool || t_is_ident -> {
+                let sep_pos: u64 = |input|::skip_trivia_within(stream, target_pos + 1u64, limit);
+                let sep_code: u8 = match sep_pos < limit {
+                    true -> kinds[sep_pos],
+                    false -> |tokens|::TAG_INVALID
+                };
+                transition (sep_code == |input|::PUNCT_COMMA || sep_code == |input|::PUNCT_RIGHT_BRACE) && sep_pos < limit && emit_simple_transition_target(
+                        source,
+                        source_id,
+                        generation,
+                        tables,
+                        arm_slot,
+                        t_code,
+                        t_is_bool,
+                        starts[target_pos],
+                        starts[target_pos + 1u64],
+                        false,
+                        0u32,
+                        0u32
+                    ) {
+                    false -> FastTargetOutcome::Fallback,
+                    true -> classify_after_target(stream, kinds, limit, sep_pos, sep_code)
+                }
+            },
+            t_is_lbrace -> try_inline_block_target(source, stream, kinds, starts, limit, source_id, target_pos, arm_slot, generation, tables),
+            _ -> FastTargetOutcome::Fallback
+        }
+    }
+
+    machine try_inline_block_target(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        kinds: @[u8],
+        starts: @[u32],
+        limit: u64,
+        source_id: u32,
+        target_pos: u64,
+        arm_slot: u64,
+        generation: u32,
+        tables: @mutable |trees|::SyntaxTreeTables
+    ) -> FastTargetOutcome
+        requires target_pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length {
+        let inner_pos: u64 = |input|::skip_trivia_within(stream, target_pos + 1u64, limit);
+        let inner_code: u8 = match inner_pos < limit {
+            true -> kinds[inner_pos],
+            false -> |tokens|::TAG_INVALID
+        };
+        let b_is_bool: bool8 = inner_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || inner_code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
+        let b_is_ident: bool8 = inner_code == |tokens|::KIND_IDENTIFIER && inner_pos < limit && is_safe_plain_target_ident(
+            source,
+            starts[inner_pos],
+            starts[inner_pos + 1u64]
+        );
+        transition (b_is_bool || b_is_ident) && inner_pos < limit {
+            false -> FastTargetOutcome::Fallback,
+            true -> {
+                let close_pos: u64 = |input|::skip_trivia_within(stream, inner_pos + 1u64, limit);
+                let close_code: u8 = match close_pos < limit {
+                    true -> kinds[close_pos],
+                    false -> |tokens|::TAG_INVALID
+                };
+                transition close_code == |input|::PUNCT_RIGHT_BRACE && close_pos < limit {
+                    false -> FastTargetOutcome::Fallback,
+                    true -> {
+                        let sep_pos: u64 = |input|::skip_trivia_within(stream, close_pos + 1u64, limit);
+                        let sep_code: u8 = match sep_pos < limit {
+                            true -> kinds[sep_pos],
+                            false -> |tokens|::TAG_INVALID
+                        };
+                        transition (sep_code == |input|::PUNCT_COMMA || sep_code == |input|::PUNCT_RIGHT_BRACE) && sep_pos < limit && emit_simple_transition_target(
+                                source,
+                                source_id,
+                                generation,
+                                tables,
+                                arm_slot,
+                                inner_code,
+                                b_is_bool,
+                                starts[inner_pos],
+                                starts[inner_pos + 1u64],
+                                true,
+                                starts[target_pos],
+                                starts[close_pos + 1u64]
+                            ) {
+                            false -> FastTargetOutcome::Fallback,
+                            true -> classify_after_target(stream, kinds, limit, sep_pos, sep_code)
                         }
                     }
                 }
@@ -655,10 +1034,10 @@ machine next_arm(
                 site: cursor
             },
         _ -> {
-            let fast_bool: Result = try_fast_bool_transition_arm(source, stream, cursor, generation, tables, frame);
+            let fast_bool: FastBoolLoopResult = try_fast_bool_transition_arm(source, stream, cursor, generation, tables, frame, 32u64);
             transition fast_bool {
-                Result::Target { .. } -> fast_bool,
-                _ -> next_arm_general(source, stream, cursor, generation, tables, pending, parser, frame)
+                FastBoolLoopResult::Done { result } -> result,
+                FastBoolLoopResult::General { site } -> next_arm_general(source, stream, site, generation, tables, pending, parser, frame)
             }
         }
     }

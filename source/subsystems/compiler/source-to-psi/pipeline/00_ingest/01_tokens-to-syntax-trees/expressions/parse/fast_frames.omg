@@ -828,6 +828,7 @@ public machine fast_enclosed_frame_leaf(
                                         m_status == |st|::FAST_LEAF_VALUE -> |st|::FAST_LEAF_VALUE_POP,
                                         m_status == |st|::FAST_LEAF_REFUSED -> |st|::FAST_LEAF_REFUSED,
                                         m_status == |st|::FAST_LEAF_INCOMPLETE -> |st|::FAST_LEAF_INCOMPLETE,
+                                        m_status == |st|::FAST_LEAF_HANDOFF -> |st|::FAST_LEAF_HANDOFF,
                                         m_status == |st|::FAST_LEAF_OPERAND_SAME -> |st|::FAST_LEAF_OPERAND_SAME,
                                         _ -> |st|::FAST_LEAF_FALLBACK_MATCH
                                     }
@@ -866,7 +867,7 @@ public machine fast_enclosed_frame_leaf(
                                         true -> kinds[after_arrow],
                                         false -> |tokens|::TAG_INVALID
                                     };
-                                    transition after_code != |input|::PUNCT_LEFT_BRACE && after_arrow < limit {
+                                    transition after_arrow < limit {
                                         false -> |st|::FAST_LEAF_FALLBACK,
                                         true -> {
                                             match m_no_subj {
@@ -880,10 +881,7 @@ public machine fast_enclosed_frame_leaf(
                                             m_frame.phase = |arms|::Phase::Value;
                                             transition |st|::set_match_frame(@mutable stack.match_frames, parent_depth, m_frame) {
                                                 false -> |st|::FAST_LEAF_INCOMPLETE,
-                                                true -> {
-                                                    stack.fast_pos = after_arrow;
-                                                    |st|::FAST_LEAF_OPERAND_SAME
-                                                }
+                                                true -> |fop|::fast_finish_match_rhs(stack, after_code, after_arrow, depth)
                                             }
                                         }
                                     }
