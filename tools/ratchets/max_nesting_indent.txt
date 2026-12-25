@@ -889,8 +889,6 @@
 72 source/subsystems/compiler/psi/semantics/supply/services-and-package-fields/package_field_access_gates.omg
 56 source/subsystems/compiler/psi/semantics/supply/services-and-package-fields/package_storage_versions.omg
 80 source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier/pillars/callables_verifier.omg
-104 source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier/pillars/membership_and_content_verifier.omg
-104 source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier/pillars/packages_and_supply_verifier.omg
 52 source/subsystems/compiler/psi/semantics/work/attribution.omg
 84 source/subsystems/compiler/psi/semantics/work/meter.omg
 64 source/subsystems/compiler/psi/types/portable-propositions/portable_propositions.omg
