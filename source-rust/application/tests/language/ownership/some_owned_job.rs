@@ -155,20 +155,10 @@ fn an_opened_call_returns_the_owner_and_its_original_field_values() {
     program::assert_silent_return(SOURCE);
     let wrong_provider = SOURCE.replace("complete(17, 173)", "complete(17, 172)");
     assert_ne!(wrong_provider, SOURCE);
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "received-linear-owner",
-        false,
-    )
-    .unwrap();
-    let observed = scratch.path().join("observed");
-    let (output, report) = program::invoke(
-        &wrong_provider,
-        &["run", "--outputs", observed.to_str().unwrap()],
-    );
-    assert!(output.status.success(), "{report}");
-    assert_eq!(
-        std::fs::read_to_string(observed.join("termination.tsv")).unwrap(),
-        "psi\tcrash\tTrap\n",
+    let (output, report) = program::invoke(&wrong_provider, &["run"]);
+    assert_eq!(output.status.code(), Some(203), "{report}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Psi crash: Trap"),
         "{report}"
     );
 }

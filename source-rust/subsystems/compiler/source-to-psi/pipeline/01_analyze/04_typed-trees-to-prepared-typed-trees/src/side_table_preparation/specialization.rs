@@ -1162,36 +1162,28 @@ pub(super) fn close_call_site(
             if let Some(carrier_type) = receiver_type
                 && let Some(carrier_row) = typed.type_pool.row(carrier_type)
             {
-                let is_builtin_slice_len =
-                    matches!(carrier_row.kind, TypeKind::Slice | TypeKind::Array)
-                        && method_name == "len"
-                        && syntax
-                            .expressions
-                            .expression_handles(call.arguments)
-                            .is_empty();
                 let is_data_carrier =
                     matches!(carrier_row.kind, TypeKind::Data | TypeKind::GenericInstance);
-                if is_builtin_slice_len
-                    || (is_data_carrier
-                        && ((index.is_atomic_type_symbol(carrier_row.data_first)
-                            && is_builtin_atomic_method(method_name))
-                            || typed.build_method(global_slot).is_some()
-                            || data_symbol_has_callable_field(
-                                syntax,
-                                dense_index,
-                                typed,
-                                index,
-                                carrier_row.data_first,
-                                method_name,
-                            )
-                            || trait_symbol_has_method(
-                                syntax,
-                                dense_index,
-                                resolved,
-                                index,
-                                carrier_row.data_first,
-                                method_name,
-                            )))
+                if is_data_carrier
+                    && ((index.is_atomic_type_symbol(carrier_row.data_first)
+                        && is_builtin_atomic_method(method_name))
+                        || typed.build_method(global_slot).is_some()
+                        || data_symbol_has_callable_field(
+                            syntax,
+                            dense_index,
+                            typed,
+                            index,
+                            carrier_row.data_first,
+                            method_name,
+                        )
+                        || trait_symbol_has_method(
+                            syntax,
+                            dense_index,
+                            resolved,
+                            index,
+                            carrier_row.data_first,
+                            method_name,
+                        ))
                 {
                     prepared.record_closed_call(
                         caller_spec,

@@ -91,16 +91,17 @@ machine build(plan: @mutable BuildPlan) {{
     }
 
     fn interpreted(&self) -> Output {
-        self.command(&["run", "--outputs", "observed", "build.omg"])
-            .output()
-            .unwrap()
+        self.command(&["run", "build.omg"]).output().unwrap()
     }
 
     fn assert_psi_returns(&self) {
         let interpreted = self.interpreted();
         assert!(interpreted.status.success(), "{}", report(&interpreted));
-        let observed = fs::read_to_string(self.0.path().join("observed/termination.tsv")).unwrap();
-        assert_eq!(observed.trim_end(), "psi\treturn");
+        assert!(
+            interpreted.stdout.is_empty() && interpreted.stderr.is_empty(),
+            "{}",
+            report(&interpreted)
+        );
     }
 
     fn assert_native_returns(&self) {

@@ -554,11 +554,12 @@ impl<'artifact> TerminalExecution<'artifact> {
                     )?
                 }
             } else {
-                boundary_arguments.into_call_arguments(
-                    &select_positions(&callee.structural_parameters, &opaque_positions)?,
-                    self,
-                    None,
-                )?
+                let opaque_parameters =
+                    select_positions(&callee.structural_parameters, &opaque_positions)?;
+                let mut prepared =
+                    boundary_arguments.into_call_arguments(&opaque_parameters, self, None)?;
+                prepared.descriptor_parameters = Some(opaque_parameters);
+                prepared
             };
             for position in owned_arrays {
                 let formal = callee

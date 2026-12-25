@@ -228,18 +228,14 @@ fn packed_rows_keep_resident_and_copied_slice_descriptors() {
     assert!(emitted.status.success(), "{report}");
     let (replayed, report) = observations::run(
         &scratch,
-        &["run", "--target", "linux_x86_64", "--outputs", "replayed"],
+        &["run", "--target", "linux_x86_64"],
         &["descriptor-edges.psi"],
     );
     assert!(replayed.status.success(), "{report}");
-    let replay = scratch.path().join("replayed");
-    assert_eq!(
-        fs::read_to_string(replay.join("termination.tsv")).unwrap(),
-        "psi\treturn\n"
+    assert!(
+        replayed.stdout.is_empty() && replayed.stderr.is_empty(),
+        "{report}"
     );
-    for stream in ["stdout", "stderr"] {
-        assert!(fs::read(replay.join(stream)).unwrap().is_empty());
-    }
 }
 
 #[test]

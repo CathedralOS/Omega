@@ -1144,7 +1144,7 @@ pub(super) fn infer_operand_scalar_hint(
         ExpressionNode::Member(member_handle) => {
             let member = context.syntax.expressions.member(*member_handle);
             let member_name = member.member.as_str(context.syntax);
-            if matches!(member_name, "length" | "len")
+            if member_name == "length"
                 && resolve_structural_place(context, scope, member.receiver).is_some()
             {
                 return Some(ScalarType::Integer(
@@ -1492,7 +1492,7 @@ pub(super) fn lower_scalar_term(
             )? {
                 return Ok(pair);
             }
-            if matches!(member_name, "length" | "len")
+            if member_name == "length"
                 && let Some((root_place, path, owner_record)) =
                     resolve_structural_place(context, scope, member.receiver)
                 && let Some(record) = context.records.get(owner_record)

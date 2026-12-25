@@ -9,9 +9,6 @@ use std::process::Output;
 
 fn run(project: &Path, command: &str, inputs: &[&str]) -> Output {
     let mut arguments = vec![command];
-    if command == "run" {
-        arguments.extend(["--outputs", "observed"]);
-    }
     for path in inputs {
         arguments.extend(["--build-input", *path]);
     }
@@ -41,15 +38,12 @@ fn report(result: &Output) -> String {
     )
 }
 
-fn assert_returned(root: &Path, command: &str) {
+fn assert_returned(result: &Output, command: &str) {
     if command == "build" {
         return;
     }
-    let output = root.join("observed");
-    let termination = fs::read_to_string(output.join("termination.tsv")).unwrap();
-    assert_eq!(termination, "psi\treturn\n");
-    assert!(fs::read(output.join("stdout")).unwrap().is_empty());
-    assert!(fs::read(output.join("stderr")).unwrap().is_empty());
+    assert!(result.stdout.is_empty(), "{result:?}");
+    assert!(result.stderr.is_empty(), "{result:?}");
 }
 
 #[test]
@@ -118,7 +112,7 @@ machine copy<const N: u64>(source: @[u8], destination: @[u8]) blocks? {{
             let report = report(&result);
             assert_eq!(result.status.success(), valid, "{command}: {report}");
             if valid {
-                assert_returned(project.path(), command);
+                assert_returned(&result, command);
                 // The staged Product compiles `out/main.omg`, where `generated`
                 // is used by `launch()` and `unused` is still reported once.
                 let product_main = project.path().join("out").join("main.omg");
@@ -255,7 +249,7 @@ fn a_consumer_runs_its_nested_dependency_from_the_returned_directory() {
     for command in ["run", "build"] {
         let result = run(root, command, &["build.omg", "main.omg"]);
         assert!(result.status.success(), "{}", report(&result));
-        assert_returned(root, command);
+        assert_returned(&result, command);
     }
 
     let generator = root.join("dependency/build.omg");

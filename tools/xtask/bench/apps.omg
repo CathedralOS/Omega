@@ -17,7 +17,7 @@ use {xtask_samples}/foundation/repository.omg;
 
 // Registered real-app benchmarks (`tools/bench/apps.json`):
 // validates `omega-bench-apps/2`, implements `bench apps [--list]` with
-// warmup/measured/`--timings-tsv` stage collection and `bench roll [id|all]`.
+// warmup/measured/`--timings` stage collection and `bench roll [id|all]`.
 
 public data AppManifestSummary [linear] {
     app_count: u64;
@@ -4200,7 +4200,10 @@ public machine run_apps_benchmark(
                                     false -> in_stages
                                 }
                         };
-                        let count_this: bool8 = next_stages && !is_stages && line.length > 0u64 && line[0] != 35u8 && !|byte_text|::starts_with(line, "scope\t");
+                        let count_this: bool8 = (next_stages && !is_stages && line.length > 0u64 && line[0] != 35u8 && !|byte_text|::starts_with(
+                            line,
+                            "scope\t"
+                        )) || is_human_timing_stage_line(line);
                         let next_total: u64 = match count_this {
                             true -> total_stages +% 1u64,
                             false -> total_stages
@@ -4260,48 +4263,72 @@ public machine run_apps_benchmark(
                             true ->
                                 scan_timings_lines(bytes, next_offset, next_in_stages, next_in_counters, run_index, stage_runs, stage_cursor, move collection),
                             false ->
-                                match next_in_stages {
-                                    true ->
-                                        match apply_stage_line(line, run_index, stage_runs, stage_cursor, move collection) {
-                                            StageLineOutcome::Failed -> StageCollectionOutcome::Failed,
-                                            StageLineOutcome::Next { next_cursor, collection as updated } ->
-                                                scan_timings_lines(
-                                                    bytes,
-                                                    next_offset,
-                                                    next_in_stages,
-                                                    next_in_counters,
-                                                    run_index,
-                                                    stage_runs,
-                                                    next_cursor,
-                                                    move updated
-                                                )
-                                        },
+                                match line.length >= 15u64 && |byte_text|::starts_with(line, "Work counters: ") {
+                                    true -> {
+                                        let next_collection: StageSampleCollection = match run_index == 0u64 {
+                                            true -> update_human_counters_line(@line[15..line.length], move collection),
+                                            false -> move collection
+                                        };
+                                        scan_timings_lines(
+                                            bytes,
+                                            next_offset,
+                                            next_in_stages,
+                                            next_in_counters,
+                                            run_index,
+                                            stage_runs,
+                                            stage_cursor,
+                                            move next_collection
+                                        )
+                                    },
                                     false ->
-                                        match next_in_counters && run_index == 0u64 {
+                                        match next_in_stages || is_human_timing_stage_line(line) {
                                             true -> {
-                                                let next_collection: StageSampleCollection = update_counter_line(line, move collection);
-                                                scan_timings_lines(
-                                                    bytes,
-                                                    next_offset,
-                                                    next_in_stages,
-                                                    next_in_counters,
-                                                    run_index,
-                                                    stage_runs,
-                                                    stage_cursor,
-                                                    move next_collection
-                                                )
+                                                let line_outcome: StageLineOutcome = match next_in_stages {
+                                                    true -> apply_stage_line(line, run_index, stage_runs, stage_cursor, move collection),
+                                                    false -> apply_human_stage_line(line, run_index, stage_runs, stage_cursor, move collection)
+                                                };
+                                                match line_outcome {
+                                                    StageLineOutcome::Failed -> StageCollectionOutcome::Failed,
+                                                    StageLineOutcome::Next { next_cursor, collection as updated } ->
+                                                        scan_timings_lines(
+                                                            bytes,
+                                                            next_offset,
+                                                            next_in_stages,
+                                                            next_in_counters,
+                                                            run_index,
+                                                            stage_runs,
+                                                            next_cursor,
+                                                            move updated
+                                                        )
+                                                }
                                             },
                                             false ->
-                                                scan_timings_lines(
-                                                    bytes,
-                                                    next_offset,
-                                                    next_in_stages,
-                                                    next_in_counters,
-                                                    run_index,
-                                                    stage_runs,
-                                                    stage_cursor,
-                                                    move collection
-                                                )
+                                                match next_in_counters && run_index == 0u64 {
+                                                    true -> {
+                                                        let next_collection: StageSampleCollection = update_counter_line(line, move collection);
+                                                        scan_timings_lines(
+                                                            bytes,
+                                                            next_offset,
+                                                            next_in_stages,
+                                                            next_in_counters,
+                                                            run_index,
+                                                            stage_runs,
+                                                            stage_cursor,
+                                                            move next_collection
+                                                        )
+                                                    },
+                                                    false ->
+                                                        scan_timings_lines(
+                                                            bytes,
+                                                            next_offset,
+                                                            next_in_stages,
+                                                            next_in_counters,
+                                                            run_index,
+                                                            stage_runs,
+                                                            stage_cursor,
+                                                            move collection
+                                                        )
+                                                }
                                         }
                                 }
                         }
@@ -4380,6 +4407,308 @@ public machine run_apps_benchmark(
                             }
                         }
                     }
+                }
+            }
+
+            machine is_human_timing_stage_line(
+                line: @[u8]
+            ) -> bool8
+                reaches none {
+                |byte_text|::contains_bytes(line, " ms  ") && |byte_text|::contains_bytes(line, " / ") && |byte_text|::contains_bytes(line, "  [n=")
+            }
+
+            machine parse_ms_to_us(
+                text: @[u8]
+            ) -> |byte_text|::ParsedU64
+                reaches none {
+                let start: u64 = skip_leading_spaces(text, 0u64);
+                let dot: u64 = |byte_text|::find_byte(text, 46u8, start);
+                transition dot >= text.length || dot == start || dot +| 1u64 >= text.length {
+                    true -> |byte_text|::ParsedU64::Invalid,
+                    false ->
+                        match |byte_text|::parse_u64_decimal(@text[start..dot]) {
+                            |byte_text|::ParsedU64::Invalid -> |byte_text|::ParsedU64::Invalid,
+                            |byte_text|::ParsedU64::Ok { value as ms_whole } ->
+                                match |byte_text|::parse_u64_decimal(@text[dot + 1u64..text.length]) {
+                                    |byte_text|::ParsedU64::Invalid -> |byte_text|::ParsedU64::Invalid,
+                                    |byte_text|::ParsedU64::Ok { value as ms_frac } ->
+                                        |byte_text|::ParsedU64::Ok {
+                                            value: |page_arena|::checked_add_u64(safe_mul_u64(ms_whole, 1000u64), ms_frac)
+                                        }
+                                }
+                        }
+                }
+
+                machine skip_leading_spaces(
+                    bytes: @[u8],
+                    position: u64
+                ) -> u64
+                    requires position <= bytes.length
+                    ensures result <= bytes.length
+                    terminates by bytes.length - position
+                    reaches none {
+                    transition position >= bytes.length || bytes[position] != 32u8 {
+                        true -> position,
+                        false -> skip_leading_spaces(bytes, position + 1u64)
+                    }
+                }
+            }
+
+            machine find_subslice(
+                haystack: @[u8],
+                needle: @[u8],
+                position: u64
+            ) -> u64
+                requires position <= haystack.length
+                ensures result <= haystack.length
+                terminates by haystack.length - position
+                reaches none {
+                transition needle.length == 0u64 || haystack.length < needle.length || position > haystack.length - needle.length {
+                    true -> haystack.length,
+                    false ->
+                        match |byte_text|::starts_with(@haystack[position..haystack.length], needle) {
+                            true -> position,
+                            false -> find_subslice(haystack, needle, position + 1u64)
+                        }
+                }
+            }
+
+            machine update_human_counters_line(
+                rest: @[u8],
+                collection: StageSampleCollection
+            ) -> StageSampleCollection
+                reaches none {
+                walk_pairs(rest, 0u64, move collection)
+
+                machine walk_pairs(
+                    text: @[u8],
+                    position: u64,
+                    collection: StageSampleCollection
+                ) -> StageSampleCollection
+                    requires position <= text.length
+                    terminates by text.length - position
+                    reaches none {
+                    transition position >= text.length {
+                        true -> move collection,
+                        false -> {
+                            let space: u64 = |byte_text|::find_byte(text, 32u8, position);
+                            let token: @[u8] = @text[position..space];
+                            let next_position: u64 = match space < text.length {
+                                true -> space + 1u64,
+                                false -> text.length
+                            };
+                            let updated: StageSampleCollection = apply_token_pair(token, move collection);
+                            walk_pairs(text, next_position, move updated)
+                        }
+                    }
+                }
+
+                machine apply_token_pair(
+                    token: @[u8],
+                    collection: StageSampleCollection
+                ) -> StageSampleCollection
+                    reaches none {
+                    transition token.length == 0u64 {
+                        true -> move collection,
+                        false -> {
+                            let eq_pos: u64 = |byte_text|::find_byte(token, 61u8, 0u64);
+                            transition eq_pos < token.length {
+                                false -> move collection,
+                                true -> apply_counter_pair(@token[0..eq_pos], @token[eq_pos + 1u64..token.length], move collection)
+                            }
+                        }
+                    }
+                }
+
+                machine apply_counter_pair(
+                    counter_key: @[u8],
+                    value_slice: @[u8],
+                    collection: StageSampleCollection
+                ) -> StageSampleCollection
+                    reaches none {
+                    let parsed: u64 = match |byte_text|::parse_u64_decimal(value_slice) {
+                        |byte_text|::ParsedU64::Ok { value } -> value,
+                        |byte_text|::ParsedU64::Invalid -> 0u64
+                    };
+                    let StageSampleCollection {
+                        stage_count,
+                        runs_recorded,
+                        stage_names,
+                        stage_tails,
+                        elapsed_matrix,
+                        counters
+                    } = move collection;
+                    let StageWorkCounters {
+                        kernel_verifications,
+                        join_prepares,
+                        join_plan_discards,
+                        result_summary_evals,
+                        compile_time_judgments,
+                        lowered_machines
+                    } = counters;
+                    StageSampleCollection {
+                        stage_count: stage_count,
+                        runs_recorded: runs_recorded,
+                        stage_names: move stage_names,
+                        stage_tails: move stage_tails,
+                        elapsed_matrix: move elapsed_matrix,
+                        counters: StageWorkCounters {
+                            kernel_verifications: match |byte_text|::bytes_equal(counter_key, "kernel_verifications") {
+                                true -> parsed,
+                                false -> kernel_verifications
+                            },
+                            join_prepares: match |byte_text|::bytes_equal(counter_key, "join_prepares") {
+                                true -> parsed,
+                                false -> join_prepares
+                            },
+                            join_plan_discards: match |byte_text|::bytes_equal(counter_key, "join_plan_discards") {
+                                true -> parsed,
+                                false -> join_plan_discards
+                            },
+                            result_summary_evals: match |byte_text|::bytes_equal(counter_key, "result_summary_evals") {
+                                true -> parsed,
+                                false -> result_summary_evals
+                            },
+                            compile_time_judgments: match |byte_text|::bytes_equal(counter_key, "compile_time_judgments") {
+                                true -> parsed,
+                                false -> compile_time_judgments
+                            },
+                            lowered_machines: match |byte_text|::bytes_equal(counter_key, "lowered_machines") {
+                                true -> parsed,
+                                false -> lowered_machines
+                            }
+                        }
+                    }
+                }
+            }
+
+            machine apply_human_stage_line(
+                line: @[u8],
+                run_index: u64,
+                stage_runs: u64,
+                stage_cursor: u64,
+                collection: StageSampleCollection
+            ) -> StageLineOutcome
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort {
+                let ms_pos: u64 = find_subslice(line, " ms  ", 0u64);
+                let after_ms: u64 = match line.length >= 5u64 && ms_pos <= line.length - 5u64 {
+                    true -> ms_pos + 5u64,
+                    false -> line.length
+                };
+                let slash_pos: u64 = find_subslice(line, " / ", after_ms);
+                let after_slash: u64 = match line.length >= 3u64 && slash_pos <= line.length - 3u64 {
+                    true -> slash_pos + 3u64,
+                    false -> line.length
+                };
+                let n_pos: u64 = find_subslice(line, "  [n=", after_slash);
+                transition ms_pos < line.length && slash_pos < line.length && n_pos < line.length && after_ms <= slash_pos && after_slash <= n_pos {
+                    false -> StageLineOutcome::Next { next_cursor: stage_cursor, collection: move collection },
+                    true ->
+                        match parse_ms_to_us(@line[0..ms_pos]) {
+                            |byte_text|::ParsedU64::Invalid -> StageLineOutcome::Next { next_cursor: stage_cursor, collection: move collection },
+                            |byte_text|::ParsedU64::Ok { value as elapsed_us } -> {
+                                let scope_slice: @[u8] = @line[after_ms..slash_pos];
+                                let stage_slice: @[u8] = @line[after_slash..n_pos];
+                                let StageSampleCollection {
+                                    stage_count,
+                                    runs_recorded,
+                                    stage_names,
+                                    stage_tails,
+                                    elapsed_matrix,
+                                    counters
+                                } = move collection;
+                                match run_index == 0u64 {
+                                    true ->
+                                        match |page_arena|::open_arena(|page_arena|::checked_add_u64(
+                                                scope_slice.length,
+                                                |page_arena|::checked_add_u64(stage_slice.length, 4u64)
+                                            )) {
+                                            |page_arena|::ArenaOpenOutcome::Failed -> {
+                                                |page_arena|::text_list_close(move stage_names);
+                                                |page_arena|::text_list_close(move stage_tails);
+                                                |page_arena|::arena_close(move elapsed_matrix);
+                                                StageLineOutcome::Failed
+                                            },
+                                            |page_arena|::ArenaOpenOutcome::Ready { arena as name_buf } -> {
+                                                let built_name: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
+                                                    |arithmetic|::push_arena_slice_checked(|page_arena|::arena_push_slice(move name_buf, scope_slice), "\t"),
+                                                    stage_slice
+                                                );
+                                                match built_name {
+                                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                                                        |page_arena|::arena_close(move kept);
+                                                        |page_arena|::text_list_close(move stage_names);
+                                                        |page_arena|::text_list_close(move stage_tails);
+                                                        |page_arena|::arena_close(move elapsed_matrix);
+                                                        StageLineOutcome::Failed
+                                                    },
+                                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_name } -> {
+                                                        let pushed_name: |page_arena|::TextListOutcome = |page_arena|::text_list_push(
+                                                            move stage_names,
+                                                            arena_slice(@ready_name)
+                                                        );
+                                                        |page_arena|::arena_close(move ready_name);
+                                                        match pushed_name {
+                                                            |page_arena|::TextListOutcome::Failed { list as kept_names } -> {
+                                                                |page_arena|::text_list_close(move kept_names);
+                                                                |page_arena|::text_list_close(move stage_tails);
+                                                                |page_arena|::arena_close(move elapsed_matrix);
+                                                                StageLineOutcome::Failed
+                                                            },
+                                                            |page_arena|::TextListOutcome::Ready { list as ready_names } ->
+                                                                match |page_arena|::text_list_push(move stage_tails, "1\t-\t-\t-\t-") {
+                                                                    |page_arena|::TextListOutcome::Failed { list as kept_tails } -> {
+                                                                        |page_arena|::text_list_close(move ready_names);
+                                                                        |page_arena|::text_list_close(move kept_tails);
+                                                                        |page_arena|::arena_close(move elapsed_matrix);
+                                                                        StageLineOutcome::Failed
+                                                                    },
+                                                                    |page_arena|::TextListOutcome::Ready { list as ready_tails } -> {
+                                                                        mutable updated_matrix: |page_arena|::PageArena = move elapsed_matrix;
+                                                                        let slot_offset: u64 = safe_mul_u64(
+                                                                            safe_mul_u64(stage_cursor, stage_runs) +% run_index,
+                                                                            8u64
+                                                                        );
+                                                                        write_matrix_word(@mutable updated_matrix, slot_offset, elapsed_us);
+                                                                        StageLineOutcome::Next {
+                                                                            next_cursor: stage_cursor +% 1u64,
+                                                                            collection: StageSampleCollection {
+                                                                                stage_count: stage_count +% 1u64,
+                                                                                runs_recorded: runs_recorded,
+                                                                                stage_names: move ready_names,
+                                                                                stage_tails: move ready_tails,
+                                                                                elapsed_matrix: move updated_matrix,
+                                                                                counters: counters
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    false -> {
+                                        mutable updated_matrix: |page_arena|::PageArena = move elapsed_matrix;
+                                        let slot_offset: u64 = safe_mul_u64(safe_mul_u64(stage_cursor, stage_runs) +% run_index, 8u64);
+                                        write_matrix_word_if(stage_cursor < stage_count, @mutable updated_matrix, slot_offset, elapsed_us);
+                                        StageLineOutcome::Next {
+                                            next_cursor: stage_cursor +% 1u64,
+                                            collection: StageSampleCollection {
+                                                stage_count: stage_count,
+                                                runs_recorded: runs_recorded,
+                                                stage_names: move stage_names,
+                                                stage_tails: move stage_tails,
+                                                elapsed_matrix: move updated_matrix,
+                                                counters: counters
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                 }
             }
 
@@ -4765,7 +5094,7 @@ public machine run_apps_benchmark(
                             };
                             let with_mode: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move args, mode_arg);
                             let with_timings: |page_arena|::TextListOutcome = match timings_tsv {
-                                true -> |arithmetic|::push_list_step(move with_mode, "--timings-tsv"),
+                                true -> |arithmetic|::push_list_step(move with_mode, "--timings"),
                                 false -> move with_mode
                             };
                             let with_build_dir: |page_arena|::TextListOutcome = match |byte_text|::bytes_equal(mode_text, "build") {

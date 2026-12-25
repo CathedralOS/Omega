@@ -135,12 +135,7 @@ const BUILD_INPUTS: &[&str] = &[
 ];
 
 fn run(project: &TemporaryDirectory) -> (Output, String) {
-    let outputs = project.path().join("psi");
-    let arguments = [
-        &["run", "--outputs", outputs.to_str().unwrap()][..],
-        BUILD_INPUTS,
-    ]
-    .concat();
+    let arguments = [&["run"][..], BUILD_INPUTS].concat();
     let output = project::omega(&project.path().join("app"), &arguments);
     let report = format!(
         "{}{}",
@@ -156,10 +151,7 @@ fn changing_only_the_interpreter_selection_changes_the_final_product() {
         return;
     };
     for source in [ProviderSource::Dependency, ProviderSource::Local] {
-        for (provider, psi_termination, native_trap) in [
-            ("Seventeen", "psi\treturn", false),
-            ("TwentyThree", "psi\tcrash\tTrap", true),
-        ] {
+        for (provider, native_trap) in [("Seventeen", false), ("TwentyThree", true)] {
             let fixture = project(
                 host.target_name(),
                 Some(provider),
@@ -168,10 +160,19 @@ fn changing_only_the_interpreter_selection_changes_the_final_product() {
                 ProductEntries::Separate,
             );
             let (output, report) = run(&fixture);
-            assert!(output.status.success(), "{provider}: {report}");
-            let termination =
-                fs::read_to_string(fixture.path().join("psi/termination.tsv")).unwrap();
-            assert_eq!(termination.trim_end(), psi_termination, "{provider}");
+            if native_trap {
+                assert_eq!(output.status.code(), Some(203), "{provider}: {report}");
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains("Psi crash: Trap"),
+                    "{provider}: {report}"
+                );
+            } else {
+                assert!(output.status.success(), "{provider}: {report}");
+                assert!(
+                    output.stdout.is_empty() && output.stderr.is_empty(),
+                    "{provider}: {report}"
+                );
+            }
 
             let compiled = project::build_and_run(&fixture.path().join("app"), BUILD_INPUTS);
             if native_trap {

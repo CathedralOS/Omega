@@ -497,13 +497,29 @@ impl<'a> ProductStage<'a> {
         assumptions: Vec<InstallationEnvironmentAssumption>,
         grant: Option<provider_admission::IsolatedExecutionGrant>,
     ) -> Result<Program<'_>, Vec<Diagnostic>> {
+        self.program_for_deployment_consent(profile, deployment, assumptions, grant, true)
+    }
+
+    pub(super) fn program_for_deployment_consent(
+        &self,
+        profile: TargetProfile,
+        deployment: CheckedDeployment,
+        assumptions: Vec<InstallationEnvironmentAssumption>,
+        grant: Option<provider_admission::IsolatedExecutionGrant>,
+        require_runtime_consent: bool,
+    ) -> Result<Program<'_>, Vec<Diagnostic>> {
         let mut target = self.native_target(profile, assumptions)?;
         target.isolated_execution_grant = grant;
+        let runtime_consent = if require_runtime_consent {
+            self.runtime_consent(profile)?
+        } else {
+            self.optional_runtime_consent(profile)?
+        };
         Ok(Program::SideTableCheckedSource {
             compiled: deployment.compiled,
             subject: deployment.subject,
             suppliers: self,
-            runtime_consent: self.runtime_consent(profile)?,
+            runtime_consent,
             target,
         })
     }
@@ -820,6 +836,26 @@ impl<'a> ProductStage<'a> {
             runtime_consent: self.runtime_consent(profile)?,
             target: self.native_target(profile, installation_assumptions)?,
         })
+    }
+
+    pub(super) fn optional_runtime_consent(
+        &self,
+        profile: TargetProfile,
+    ) -> Result<
+        Option<&review_evidence::permission_acceptance::TerminalPermissionAcceptance>,
+        Vec<Diagnostic>,
+    > {
+        self.product
+            .runtime_consents
+            .as_ref()
+            .and_then(|consents| {
+                consents.iter().find_map(|row| match row {
+                    Ok(consent) if consent.target == profile => Some(Ok(consent)),
+                    Err((target, errors)) if *target == profile => Some(Err(errors.clone())),
+                    _ => None,
+                })
+            })
+            .transpose()
     }
 
     pub(super) fn runtime_consent(

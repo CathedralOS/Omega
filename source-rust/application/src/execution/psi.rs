@@ -9,7 +9,6 @@ pub(super) enum Output {
     Stream,
     CaptureStreams,
     Capture,
-    Profile,
 }
 
 pub(super) fn execute(
@@ -77,8 +76,5 @@ pub(super) fn execute(
             terminal_runtime::retained_image::execute_outputs(request, program.image)
         }
         Output::Capture => terminal_runtime::retained_image::execute(request, program.image),
-        Output::Profile => {
-            terminal_runtime::retained_image::execute_profiled(request, program.image)
-        }
     }
 }

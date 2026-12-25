@@ -283,10 +283,12 @@ machine launch() crashes Trap { crash Trap; }",
     let root = scratch.path();
     let generator = support::repository_root().join("source-rust/subsystems/compiler/tests/fixtures/build/pass/captured_source_generated_constant/build.omg");
     std::fs::copy(generator, root.join("vendor/build.omg")).unwrap();
-    let output = project::omega(root, &["run", "--outputs", "observed", "build.omg"]);
+    let output = project::omega(root, &["run", "build.omg"]);
     assert!(output.status.success(), "{output:?}");
-    let result = std::fs::read_to_string(root.join("observed/termination.tsv")).unwrap();
-    assert_eq!(result, "psi\treturn\n");
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{output:?}"
+    );
     let compiled = project::build_and_run(root, &["build.omg"]);
     assert!(compiled.status.success(), "{compiled:?}");
 }

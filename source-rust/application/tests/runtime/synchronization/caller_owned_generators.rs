@@ -81,30 +81,16 @@ fn interleaved_producers_keep_their_publications_locals_and_cleanup() {
     assert_psi_exit(scratch.path(), &artifact, &replay, expected);
 }
 
-fn assert_psi_exit(directory: &Path, program: &Path, outputs: &Path, expected: i32) {
+fn assert_psi_exit(directory: &Path, program: &Path, _outputs: &Path, expected: i32) {
     let output = project::omega(
         directory,
-        &[
-            "run",
-            "--target",
-            "linux_x86_64",
-            "--outputs",
-            outputs.to_str().unwrap(),
-            program.to_str().unwrap(),
-        ],
+        &["run", "--target", "linux_x86_64", program.to_str().unwrap()],
     );
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        std::fs::read_to_string(outputs.join("termination.tsv")).unwrap(),
-        format!("psi\texit\t{expected}\n")
+    assert_eq!(output.status.code(), Some(expected), "{output:?}");
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "unexpected output from {program:?}: {output:?}"
     );
-    for stream in ["stdout", "stderr"] {
-        let bytes = std::fs::read(outputs.join(stream)).unwrap();
-        assert!(
-            bytes.is_empty(),
-            "unexpected {stream} from {program:?} was {bytes:?}"
-        );
-    }
 }
 
 #[test]

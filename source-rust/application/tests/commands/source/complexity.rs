@@ -1,6 +1,6 @@
 // We test `omega source complexity` reports, interpreter schedule-1 work-meter
 // agreement, `--compare` review gating, v2 external measurement verification, and
-// `--stats` native memory readback.
+// `Optimizations::emit_report` native memory readback.
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::{
     fs,
@@ -243,34 +243,106 @@ fn compare(body: &str, exact: bool) -> u64 {
     measure(root, body, exact)
 }
 
-fn measure(root: &Path, body: &str, exact: bool) -> u64 {
-    fs::create_dir(root.join("inputs")).unwrap();
-    fs::write(root.join("inputs/one.stdin"), []).unwrap();
-    let report = omega(root, &["source", "complexity"]);
-    let ordinary = omega(root, &["run", "--inputs", "inputs", "--outputs", "results"]);
-    assert!(!ordinary.contains("Advisory Psi"));
-    let usage = fs::read_to_string(root.join("results/one.psi.work.tsv")).unwrap();
-    assert!(
-        fs::read_to_string(root.join("results/results.tsv"))
-            .unwrap()
-            .contains("one\treturn")
+fn profile_psi(root: &Path) -> terminal_runtime::TerminalRuntimeObservation {
+    omega(
+        root,
+        &[
+            "build",
+            "--emit-psi",
+            "program.psi",
+            "--target",
+            "linux_x86_64",
+        ],
     );
-    assert!(usage.contains("program_fingerprint\t"));
-    if body == "outer(4);" {
-        assert!(usage.contains("branch\t"), "{usage}");
-    }
-    assert!(usage.contains("WorkScheduleIdentity(1)") && report.contains("schedule 1"));
-    let measured: u64 = usage
-        .lines()
-        .find_map(|row| row.strip_prefix("work_used\t"))
-        .unwrap()
-        .parse()
+    let bytes = fs::read(root.join("program.psi")).unwrap();
+    let contained = psi_authorization::admit_contained_interpretation(std::sync::Arc::new(
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap(),
+    ))
+    .unwrap();
+    let measurement = build_model::contracts::EvaluationMeasurementIdentity::TerminalPsi {
+        work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
+        storage_schedule: build_model::contracts::TerminalStorageScheduleIdentity::CURRENT,
+    };
+    let limits = build_model::contracts::BuildEvaluationSponsorLimits::new(
+        u64::MAX,
+        1,
+        1,
+        1,
+        1 << 22,
+        256 << 20,
+        1 << 22,
+        256 << 20,
+    )
+    .unwrap();
+    let sponsor =
+        build_model::accounting::BuildEvaluationSponsor::new_with_measurement(limits, measurement)
+            .unwrap();
+    let account = sponsor
+        .begin_invocation(sponsor.measurement(), u64::MAX)
         .unwrap();
+    let target = "linux_x86_64";
+    terminal_runtime::retained_image::execute_profiled(
+        terminal_runtime::TerminalRuntimeRequest {
+            entry: None,
+            filesystem: terminal_runtime::TerminalFilesystemDelegation::StandardStreamsOnly,
+            native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
+            native_provider: None,
+            x86_flags: None,
+            cpu_features: None,
+            memory_ordering:
+                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
+            provider_proposal: None,
+            artifact: contained.artifact(),
+            target: Some(target),
+            provisions: None,
+            work_budget: u64::MAX,
+            domain_exit: terminal_runtime::TerminalDomainExitDelegation::IsolatedContainingDomain,
+            output_limits: Some(terminal_runtime::TerminalOutputLimits {
+                stdout_bytes: 16 << 20,
+                stderr_bytes: 16 << 20,
+                combined_bytes: 32 << 20,
+            }),
+            standard_input: None,
+            clock: Some(terminal_runtime::TerminalClockEnvironment::HostWithin {
+                remaining_wait_nanoseconds: 60_000_000_000,
+            }),
+            program_launch: terminal_runtime::TerminalProgramLaunchDelegation::Unprovided,
+            guest_arguments: Vec::new(),
+            containment: Some(terminal_runtime::TerminalRuntimeContainment {
+                artifact: &contained,
+                account: &account,
+            }),
+        },
+        None,
+    )
+    .unwrap()
+}
+
+fn measure(root: &Path, body: &str, exact: bool) -> u64 {
+    let report = omega(root, &["source", "complexity"]);
+    let ordinary = omega(root, &["run"]);
+    assert!(!ordinary.contains("Advisory Psi"));
+    let observation = profile_psi(root);
+    assert!(
+        matches!(
+            observation.status,
+            terminal_runtime::TerminalExecutionStatus::Complete(
+                terminal_runtime::TerminalExecutionResult::Unit
+            )
+        ),
+        "{body}: {:?}",
+        observation.status
+    );
+    if body == "outer(4);" {
+        assert!(!observation.branches.is_empty(), "{body}: no branch counts");
+    }
+    assert!(observation.work_usage.schedule().marker() == 1 && report.contains("schedule 1"));
+    let measured = observation.work_usage.total_units();
     let maximum = ceiling(&report);
     eprintln!("{body} observed {measured}, ceiling {maximum}");
     assert!(
         measured <= maximum && (!exact || measured == maximum),
-        "{body} {usage} {report}"
+        "{body} observed {measured}, ceiling {maximum}\n{report}"
     );
     measured
 }
@@ -1149,13 +1221,23 @@ fn deep_shared_calls_keep_a_single_budget_and_a_hard_nesting_limit() {
 #[test]
 fn native_readback_is_opt_in_and_target_scoped() {
     let scratch = TemporaryDirectory::create("memory-stats", false).unwrap();
-    let build = |target: &str, flags: &[&str]| {
+    let project = scratch.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let fixture = Path::new(FIXTURE);
+    let base_build = fs::read_to_string(fixture.join("build.omg")).unwrap();
+    let report_build = base_build.replace(
+        "Build::bind(builder, windows_x86_64::ProgramEntry",
+        "Optimizations::emit_report(@mutable builder.optimizations);\n    Build::bind(builder, windows_x86_64::ProgramEntry",
+    );
+    fs::write(project.join("build.omg"), &base_build).unwrap();
+    fs::write(project.join("build_report.omg"), &report_build).unwrap();
+    fs::copy(fixture.join("main.omg"), project.join("main.omg")).unwrap();
+    let build = |target: &str, manifest: &str| {
         let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(FIXTURE)
+            .current_dir(&project)
             .args(["build", "--target", target, "--build-dir"])
-            .arg(scratch.path().join(target))
-            .args(flags)
-            .arg("build.omg")
+            .arg(scratch.path().join(format!("{target}-{manifest}")))
+            .arg(manifest)
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -1163,8 +1245,8 @@ fn native_readback_is_opt_in_and_target_scoped() {
         assert!(output.status.success(), "{text}");
         text
     };
-    assert!(!build("macos_arm64", &[]).contains("native-memory"));
-    let text = build("macos_arm64", &["--stats"]);
+    assert!(!build("macos_arm64", "build.omg").contains("native-memory"));
+    let text = build("macos_arm64", "build_report.omg");
     for marker in [
         "native-memory artifact=",
         "entry-stack known_bytes=",
@@ -1175,7 +1257,7 @@ fn native_readback_is_opt_in_and_target_scoped() {
     ] {
         assert!(text.contains(marker), "{marker} absent in {text}");
     }
-    let other = build("linux_x86_64", &["--stats"]);
+    let other = build("linux_x86_64", "build_report.omg");
     assert!(
         other.contains("transfer widths unavailable") && !other.contains("store_count="),
         "{other}"
@@ -1193,15 +1275,13 @@ fn branch_counts_are_local_to_the_executing_machine() {
     }
     source.push_str("machine main() { first(2); second(3); }\n");
     fs::write(root.join("main.omg"), source).unwrap();
-    fs::create_dir(root.join("inputs")).unwrap();
-    fs::write(root.join("inputs/one.stdin"), []).unwrap();
-    omega(root, &["run", "--inputs", "inputs", "--outputs", "results"]);
-    let work = fs::read_to_string(root.join("results/one.psi.work.tsv")).unwrap();
-    let mut counts = work
-        .lines()
-        .filter(|l| l.starts_with("branch\t"))
-        .map(|l| l.rsplit_once('\t').unwrap().1.parse::<u64>().unwrap())
+    let observation = profile_psi(root);
+    let mut counts = observation
+        .branches
+        .iter()
+        .filter(|branch| branch.executions > 0)
+        .map(|branch| branch.executions)
         .collect::<Vec<_>>();
     counts.sort_unstable();
-    assert_eq!(counts, [1, 1, 2, 3], "{work}");
+    assert_eq!(counts, [1, 1, 2, 3], "{:?}", observation.branches);
 }

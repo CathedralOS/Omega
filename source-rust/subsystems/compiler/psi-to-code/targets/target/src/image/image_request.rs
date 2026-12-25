@@ -1,8 +1,8 @@
 // Represents executable and foreign shared-library image emission requests and reconciles them with application metadata.
 
 use crate::{
-    ApplicationIdentifier, HostedApplicationIntent, NativeTarget, NormalizedElfInterpreterPlan,
-    ObjectFormat,
+    ApplicationIdentifier, HostedApplicationIntent, MachoPlatform, NativeTarget,
+    NormalizedElfInterpreterPlan, ObjectFormat, TargetProfile,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +97,7 @@ pub enum ImageApplicationMetadataError {
     SubsystemMismatch,
     IdentifierMismatch,
     MissingGuiIdentifier,
+    MissingIosIdentifier,
 }
 
 impl std::fmt::Display for ImageApplicationMetadataError {
@@ -109,6 +110,9 @@ impl std::fmt::Display for ImageApplicationMetadataError {
             Self::MissingGuiIdentifier => {
                 "signed macOS GUI image emission requires an application identifier"
             }
+            Self::MissingIosIdentifier => {
+                "iOS application emission requires a code signature identifier"
+            }
         })
     }
 }
@@ -116,6 +120,25 @@ impl std::fmt::Display for ImageApplicationMetadataError {
 impl std::error::Error for ImageApplicationMetadataError {}
 
 impl ExecutableImageEmissionRequest {
+    /// Settle application metadata for an explicit target profile. iOS
+    /// applications always require a code signature identifier regardless of
+    /// whether their intent is `Console` or `Gui`.
+    pub fn settle_application_metadata_for_profile(
+        &mut self,
+        profile: TargetProfile,
+        intent: Option<HostedApplicationIntent>,
+        subsystem: u16,
+        identifier: Option<&ApplicationIdentifier>,
+    ) -> Result<(), ImageApplicationMetadataError> {
+        self.settle_application_metadata(profile.native_target(), intent, subsystem, identifier)?;
+        if profile.macho_platform().is_some_and(MachoPlatform::is_ios)
+            && self.code_signature_identifier().is_none()
+        {
+            return Err(ImageApplicationMetadataError::MissingIosIdentifier);
+        }
+        Ok(())
+    }
+
     pub fn settle_application_metadata(
         &mut self,
         target: NativeTarget,
@@ -150,5 +173,50 @@ impl ExecutableImageEmissionRequest {
             return Err(ImageApplicationMetadataError::MissingGuiIdentifier);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ios_console_image_requires_application_identifier() {
+        let mut request = ExecutableImageEmissionRequest::direct(3);
+        let error = request
+            .settle_application_metadata_for_profile(
+                TargetProfile::IosArm64,
+                Some(HostedApplicationIntent::Console),
+                3,
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(error, ImageApplicationMetadataError::MissingIosIdentifier);
+
+        let identifier = ApplicationIdentifier::new(b"com.omega.console-ios").unwrap();
+        let mut signed = ExecutableImageEmissionRequest::direct(3);
+        signed
+            .settle_application_metadata_for_profile(
+                TargetProfile::IosArm64,
+                Some(HostedApplicationIntent::Console),
+                3,
+                Some(&identifier),
+            )
+            .unwrap();
+        assert_eq!(
+            signed.code_signature_identifier(),
+            Some("com.omega.console-ios")
+        );
+
+        let mut macos_console = ExecutableImageEmissionRequest::direct(3);
+        macos_console
+            .settle_application_metadata_for_profile(
+                TargetProfile::MacosArm64,
+                Some(HostedApplicationIntent::Console),
+                3,
+                None,
+            )
+            .unwrap();
+        assert_eq!(macos_console.code_signature_identifier(), None);
     }
 }

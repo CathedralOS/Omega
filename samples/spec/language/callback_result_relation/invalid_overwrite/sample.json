@@ -3,6 +3,6 @@
   "entry": "main.omg",
   "rejection_contains": [
     "cannot prove ensures contract for exit from forward",
-    "ensures(x, result)"
+    "ensures(first_value, result)"
   ]
 }

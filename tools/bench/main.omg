@@ -1029,7 +1029,7 @@ machine invoke_omega(
             true -> {
                 let args: [@[u8]; 7] = [
                     mode_flag,
-                    "--timings-tsv",
+                    "--timings",
                     "--target",
                     target,
                     "--build-dir",
@@ -1071,7 +1071,7 @@ machine invoke_omega(
             true -> {
                 let args: [@[u8]; 5] = [
                     mode_flag,
-                    "--timings-tsv",
+                    "--timings",
                     "--build-dir",
                     "build_out",
                     workload_path

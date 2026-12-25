@@ -1,4 +1,4 @@
-// Verifies machine-readable `--timings-tsv` and human `--timings` stage telemetry, unit continuity across Psi and native stages, spill trial reporting, and standalone side-table execution.
+// Verifies `--timings` stage telemetry, unit continuity across Psi and native stages, spill trial reporting, and standalone side-table execution.
 
 use super::support;
 use std::path::PathBuf;
@@ -6,17 +6,16 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const FIXTURE: &str = "tests/fixtures/calls/run/indexed_case_discriminator/build.omg";
-const TSV_HEADER: &str = "# omega-timings-tsv/1\tscope\tstage\telapsed_us\tmeasurements\tinput_units\tinput_kind\toutput_units\toutput_kind";
 
 #[derive(Debug)]
-struct TsvRow {
+struct TimingRow {
     scope: String,
     stage: String,
     elapsed_us: u128,
-    measurements: u64,        // Always >= 1; enforced when parsing TSV rows.
-    input_units: Option<u64>, // Paired with `input_kind`: both `Some` or both `None` ("-").
+    measurements: u64,        // Always >= 1; enforced when parsing timing rows.
+    input_units: Option<u64>, // Paired with `input_kind`: both `Some` or both `None`.
     input_kind: Option<String>,
-    output_units: Option<u64>, // Paired with `output_kind`: both `Some` or both `None` ("-").
+    output_units: Option<u64>, // Paired with `output_kind`: both `Some` or both `None`.
     output_kind: Option<String>,
 }
 
@@ -26,66 +25,78 @@ fn scratch_dir(label: &str) -> PathBuf {
         .expect("system clock")
         .as_nanos();
     let dir = std::env::temp_dir().join(format!(
-        "omega-timings-tsv-{label}-{}-{nonce}",
+        "omega-timings-{label}-{}-{nonce}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     dir
 }
 
-fn parse_optional_units(units: &str, kind: &str, line: &str) -> (Option<u64>, Option<String>) {
-    match (units, kind) {
-        ("-", "-") => (None, None),
-        (u, k) if u != "-" && k != "-" => {
-            let parsed = u
-                .parse::<u64>()
-                .unwrap_or_else(|error| panic!("invalid unit count `{u}` in `{line}`: {error}"));
-            (Some(parsed), Some(k.to_owned()))
-        }
-        _ => panic!("mismatched unit/kind pair (`{units}`, `{kind}`) in `{line}`"),
-    }
+fn parse_unit_pair(text: &str, line: &str) -> (u64, String) {
+    let (count, kind) = text
+        .trim()
+        .split_once(' ')
+        .unwrap_or_else(|| panic!("invalid unit pair `{text}` in `{line}`"));
+    let parsed = count
+        .parse::<u64>()
+        .unwrap_or_else(|error| panic!("invalid unit count `{count}` in `{line}`: {error}"));
+    (parsed, kind.trim().to_owned())
 }
 
-fn parse_tsv_rows(stderr: &str) -> Vec<TsvRow> {
-    assert!(
-        stderr.lines().any(|line| line == TSV_HEADER),
-        "missing `{TSV_HEADER}` header in stderr:\n{stderr}"
-    );
+fn parse_timing_rows(stderr: &str) -> Vec<TimingRow> {
     assert!(
         stderr
             .lines()
-            .any(|line| line.starts_with("# omega-timings-counters/1\t")),
-        "missing `# omega-timings-counters/1` summary row in stderr:\n{stderr}"
+            .any(|line| line.starts_with("Work counters:")),
+        "missing `Work counters:` summary row in stderr:\n{stderr}"
     );
     let mut rows = Vec::new();
-    let mut in_table = false;
     for line in stderr.lines() {
-        if line == TSV_HEADER {
-            in_table = true;
+        let Some((ms_part, rest)) = line.split_once(" ms  ") else {
             continue;
-        }
-        if !in_table || line.starts_with('#') || !line.contains('\t') {
+        };
+        let Ok(elapsed_ms) = ms_part.trim().parse::<f64>() else {
             continue;
-        }
-        let columns: Vec<_> = line.split('\t').collect();
-        assert_eq!(
-            columns.len(),
-            8,
-            "expected 8 TSV columns in `{line}`:\n{stderr}"
-        );
-        let elapsed_us = columns[2]
-            .parse::<u128>()
-            .unwrap_or_else(|error| panic!("invalid elapsed_us in `{line}`: {error}"));
-        let measurements = columns[3]
+        };
+        let Some((scope, after_scope)) = rest.split_once(" / ") else {
+            continue;
+        };
+        let Some((stage, bracket_tail)) = after_scope.split_once("  [n=") else {
+            continue;
+        };
+        let Some(inside) = bracket_tail.strip_suffix(']') else {
+            continue;
+        };
+        let (measurements_str, units_part) = match inside.split_once(", ") {
+            Some((n, rest)) => (n, Some(rest)),
+            None => (inside, None),
+        };
+        let measurements = measurements_str
             .parse::<u64>()
             .unwrap_or_else(|error| panic!("invalid measurements in `{line}`: {error}"));
         assert!(measurements >= 1, "zero measurements in `{line}`");
-        let (input_units, input_kind) = parse_optional_units(columns[4], columns[5], line);
-        let (output_units, output_kind) = parse_optional_units(columns[6], columns[7], line);
-        rows.push(TsvRow {
-            scope: columns[0].to_owned(),
-            stage: columns[1].to_owned(),
-            elapsed_us,
+        let (input_units, input_kind, output_units, output_kind) = match units_part {
+            None => (None, None, None, None),
+            Some(units) => {
+                if let Some((lhs, rhs)) = units.split_once(" -> ") {
+                    let (in_u, in_k) = parse_unit_pair(lhs, line);
+                    let (out_u, out_k) = parse_unit_pair(rhs, line);
+                    (Some(in_u), Some(in_k), Some(out_u), Some(out_k))
+                } else if let Some(lhs) = units.strip_prefix("in ") {
+                    let (in_u, in_k) = parse_unit_pair(lhs, line);
+                    (Some(in_u), Some(in_k), None, None)
+                } else if let Some(rhs) = units.strip_prefix("out ") {
+                    let (out_u, out_k) = parse_unit_pair(rhs, line);
+                    (None, None, Some(out_u), Some(out_k))
+                } else {
+                    (None, None, None, None)
+                }
+            }
+        };
+        rows.push(TimingRow {
+            scope: scope.trim().to_owned(),
+            stage: stage.trim().to_owned(),
+            elapsed_us: (elapsed_ms * 1000.0).round() as u128,
             measurements,
             input_units,
             input_kind,
@@ -93,15 +104,15 @@ fn parse_tsv_rows(stderr: &str) -> Vec<TsvRow> {
             output_kind,
         });
     }
-    assert!(!rows.is_empty(), "expected TSV phase rows in:\n{stderr}");
+    assert!(!rows.is_empty(), "expected timing phase rows in:\n{stderr}");
     rows
 }
 
-fn find_row<'a>(rows: &'a [TsvRow], scope_prefix: &str, stage: &str) -> &'a TsvRow {
+fn find_row<'a>(rows: &'a [TimingRow], scope_prefix: &str, stage: &str) -> &'a TimingRow {
     find_row_any(rows, scope_prefix, &[stage])
 }
 
-fn find_row_any<'a>(rows: &'a [TsvRow], scope_prefix: &str, stages: &[&str]) -> &'a TsvRow {
+fn find_row_any<'a>(rows: &'a [TimingRow], scope_prefix: &str, stages: &[&str]) -> &'a TimingRow {
     rows.iter()
         .find(|row| {
             row.scope.starts_with(scope_prefix) && stages.iter().any(|stage| row.stage == *stage)
@@ -111,7 +122,7 @@ fn find_row_any<'a>(rows: &'a [TsvRow], scope_prefix: &str, stages: &[&str]) -> 
         })
 }
 
-fn assert_nonzero_counts(row: &TsvRow, expected_input_kind: &str, expected_output_kind: &str) {
+fn assert_nonzero_counts(row: &TimingRow, expected_input_kind: &str, expected_output_kind: &str) {
     assert_eq!(
         row.input_kind.as_deref(),
         Some(expected_input_kind),
@@ -145,18 +156,18 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
     let fixture = support::repository_root().join(FIXTURE);
 
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--check", "--timings-tsv", "--target", "linux_x86_64"])
+        .args(["--check", "--timings", "--target", "linux_x86_64"])
         .arg(&fixture)
         .env("OMEGA_CACHE_DIR", &cache)
         .stdin(Stdio::null())
         .output()
-        .expect("run omega --check --timings-tsv");
+        .expect("run omega --check --timings");
     let _ = std::fs::remove_dir_all(&scratch);
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "omega --check failed:\n{stderr}");
 
-    let rows = parse_tsv_rows(&stderr);
+    let rows = parse_timing_rows(&stderr);
     let load = find_row(
         &rows,
         "Build",
@@ -287,7 +298,7 @@ fn spill_trials_have_separate_timings_and_one_published_image() {
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
             "build",
-            "--timings-tsv",
+            "--timings",
             "--target",
             "linux_x86_64",
             "--build-dir",
@@ -302,7 +313,7 @@ fn spill_trials_have_separate_timings_and_one_published_image() {
     let _ = std::fs::remove_dir_all(&scratch);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    let rows = parse_tsv_rows(&stderr);
+    let rows = parse_timing_rows(&stderr);
     let scope = "Product (linux_x86_64)";
     let ordinary = find_row(
         &rows,
@@ -351,21 +362,6 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
     std::fs::create_dir_all(&build_human).expect("create build_human dir");
     let fixture = support::repository_root().join(FIXTURE);
 
-    let tsv_output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args([
-            "build",
-            "--timings-tsv",
-            "--target",
-            "linux_x86_64",
-            "--build-dir",
-        ])
-        .arg(&build_tsv)
-        .arg(&fixture)
-        .env("OMEGA_CACHE_DIR", &cache)
-        .stdin(Stdio::null())
-        .output()
-        .expect("run omega build --timings-tsv");
-
     let human_output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
             "build",
@@ -383,12 +379,12 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
 
     let _ = std::fs::remove_dir_all(&scratch);
 
-    let tsv_stderr = String::from_utf8_lossy(&tsv_output.stderr);
+    let human_stderr = String::from_utf8_lossy(&human_output.stderr);
     assert!(
-        tsv_output.status.success(),
-        "omega build --timings-tsv failed:\n{tsv_stderr}"
+        human_output.status.success(),
+        "omega build --timings failed:\n{human_stderr}"
     );
-    let rows = parse_tsv_rows(&tsv_stderr);
+    let rows = parse_timing_rows(&human_stderr);
     assert!(
         !rows
             .iter()
@@ -558,18 +554,18 @@ fn standalone_check_and_run_execute_via_side_tables_and_refuse_invalid_contract(
     .expect("write positive standalone program");
 
     let check_output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--check", "--timings-tsv"])
+        .args(["--check", "--timings"])
         .arg(&positive_path)
         .env("OMEGA_CACHE_DIR", &cache)
         .stdin(Stdio::null())
         .output()
-        .expect("run omega --check --timings-tsv");
+        .expect("run omega --check --timings");
     let check_stderr = String::from_utf8_lossy(&check_output.stderr);
     assert!(
         check_output.status.success(),
         "omega --check failed on valid standalone program:\n{check_stderr}"
     );
-    let rows = parse_tsv_rows(&check_stderr);
+    let rows = parse_timing_rows(&check_stderr);
     let resolve = find_row_any(
         &rows,
         "Product (source)",

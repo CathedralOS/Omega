@@ -42,14 +42,19 @@ pub(super) fn classify_fast_parameter(
             StructuralTypeShape::ElementView { .. } => {
                 Some(BorrowedParamKind::OwnedElementView { is_affine })
             }
-            StructuralTypeShape::Opaque
-            | StructuralTypeShape::BorrowingOpaque { .. }
-            | StructuralTypeShape::Record { .. }
+            StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. } => {
+                Some(BorrowedParamKind::OwnedPlain { is_affine })
+            }
+            // Owned unrestricted composites are passed by value and must mint a
+            // detached `opaque_identity` via `stage_owned_value_arguments` so
+            // callee mutations, `ReleaseReference`, or return cleanup cannot
+            // alias or prune the caller's live storage.
+            StructuralTypeShape::Record { .. }
             | StructuralTypeShape::FixedArray { .. }
             | StructuralTypeShape::Sum { .. }
             | StructuralTypeShape::Mixed { .. }
             | StructuralTypeShape::TargetSum { .. } => {
-                Some(BorrowedParamKind::OwnedPlain { is_affine })
+                is_affine.then_some(BorrowedParamKind::OwnedPlain { is_affine: true })
             }
         };
     }
@@ -1313,7 +1318,9 @@ pub(super) fn compile_op(
                     && is_plain_inline_value_type(types, expected_source_type, 0)
                     && let Some(source_mult) = source_multiplicity
                     && source_mult != StructuralMultiplicity::Linear
-                    && dest_info.is_some()
+                    && let Some((destination_is_affine, _is_local)) = dest_info
+                    && !(*disposition == terminal_psi::StructuralStoreDisposition::Vacant
+                        && destination_is_affine)
                     && package_sites.is_some_and(|sites| {
                         sites.projected_field(machine.id, operation.id).is_none()
                             && sites.stored_type(machine.id, operation.id).is_none()

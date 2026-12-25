@@ -26,28 +26,48 @@ fn refuse_change(source: &str, original: &str, replacement: &str, expected: &str
     assert!(report.contains(expected), "{report}");
 }
 
+const DISABLE_ALL_BUILD: &str = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "proof_boundaries" };
+    Optimizations::disable_all(@mutable builder.optimizations);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+
 pub(super) fn checked_image(source: &str, optimize: bool) -> Vec<u8> {
-    let scratch = project::stage("proof-boundaries", &[("main.omg", source)]);
-    let directory = scratch.path();
-    let psi = project::omega(directory, &["run", "--outputs", "observed", "main.omg"]);
-    assert!(psi.status.success(), "{psi:?}");
-    let observed = directory.join("observed");
-    assert_eq!(
-        fs::read(observed.join("termination.tsv")).unwrap(),
-        b"psi\treturn\n"
+    let scratch = project::stage(
+        "proof-boundaries",
+        &[
+            ("main.omg", source),
+            ("build_disabled.omg", DISABLE_ALL_BUILD),
+        ],
     );
-    let mut arguments = vec![
+    let directory = scratch.path();
+    let psi = project::omega(directory, &["run", "main.omg"]);
+    assert!(psi.status.success(), "{psi:?}");
+    assert!(
+        psi.stdout.is_empty() && psi.stderr.is_empty(),
+        "unexpected Psi output: {psi:?}"
+    );
+    let manifest = if optimize {
+        "main.omg"
+    } else {
+        "build_disabled.omg"
+    };
+    let arguments = [
         "build",
         "--every-validator",
         "--build-dir",
         "product",
         "--report-file",
         "report",
+        manifest,
     ];
-    if !optimize {
-        arguments.push("--no-opt");
-    }
-    arguments.push("main.omg");
     let build = project::omega(directory, &arguments);
     assert!(build.status.success(), "{build:?}");
     let report = fs::read_to_string(directory.join("report")).unwrap();
@@ -62,11 +82,8 @@ pub(super) fn checked_image(source: &str, optimize: bool) -> Vec<u8> {
         .output()
         .unwrap();
     assert_eq!(native.status.code(), Some(0), "{native:?}");
-    for (stream, bytes) in [("stdout", native.stdout), ("stderr", native.stderr)] {
-        let expected = fs::read(observed.join(stream)).unwrap();
-        assert!(expected.is_empty(), "unexpected Psi {stream}: {expected:?}");
-        assert_eq!(bytes, expected, "native {stream}");
-    }
+    assert_eq!(native.stdout, psi.stdout, "native stdout");
+    assert_eq!(native.stderr, psi.stderr, "native stderr");
     fs::read(executable).unwrap()
 }
 

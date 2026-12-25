@@ -1,26 +1,38 @@
-// We verify that batch Psi execution compiles one product and runs directory or
-// explicit stdin cases independently with isolated binary streams and work budgets.
+// We verify that `omega run` preserves binary stdin/stdout/stderr, reports Psi crashes
+// (203) and exhausted work budgets (202), runs `--tests`, and rejects removed batch flags.
 #[path = "../../support/mod.rs"]
 mod support;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::{
     fs,
+    io::Write,
     path::Path,
     process::{Command, Output, Stdio},
 };
 
-fn batch(project: &Path, options: &[&str], directory: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_omega"))
+fn run_with_stdin(project: &Path, options: &[&str], stdin_bytes: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(project)
         .arg("run")
         .args(options)
-        .arg("--outputs")
-        .arg(directory)
         .arg("build.omg")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            let result = stdin.write_all(stdin_bytes);
+            drop(stdin);
+            result
+        });
+        let observed = child.wait_with_output().unwrap();
+        writer.join().unwrap().unwrap();
+        observed
+    })
 }
 
 fn project() -> TemporaryDirectory {
@@ -30,35 +42,30 @@ fn project() -> TemporaryDirectory {
     for file in ["build.omg", "main.omg"] {
         fs::copy(fixture.join(file), scratch.path().join(file)).unwrap();
     }
-    let inputs = scratch.path().join("inputs");
-    fs::create_dir(&inputs).unwrap();
-    for (name, bytes) in [
-        ("z.stdin", &b"Z\0"[..]),
-        ("short.stdin", b"X"),
-        ("a.stdin", b"\xffB"),
-    ] {
-        fs::write(inputs.join(name), bytes).unwrap();
-    }
     scratch
 }
 
 #[test]
 fn directory_cases_keep_finite_binary_streams_and_guest_termination_in_name_order() {
     let scratch = project();
-    let directory = scratch.path().join("observations");
-    let execution = batch(
-        scratch.path(),
-        &["--target", "linux_x86_64", "--inputs", "inputs"],
-        &directory,
-    );
+    for bytes in [&b"\xffB"[..], b"Z\0"] {
+        let execution = run_with_stdin(scratch.path(), &["--target", "linux_x86_64"], bytes);
+        assert_eq!(
+            execution.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&execution.stderr)
+        );
+        assert_eq!(execution.stdout, bytes);
+        assert_eq!(execution.stderr, b"!");
+    }
+    let short = run_with_stdin(scratch.path(), &["--target", "linux_x86_64"], b"X");
+    assert_eq!(short.status.code(), Some(203), "{short:?}");
     assert!(
-        execution.status.success(),
+        String::from_utf8_lossy(&short.stderr).contains("Psi crash: Trap"),
         "{}",
-        String::from_utf8_lossy(&execution.stderr)
+        String::from_utf8_lossy(&short.stderr)
     );
-    let report = String::from_utf8_lossy(&execution.stderr);
-    assert!(report.contains("case a:"), "{report}");
-    assert!(!report.contains("Checks::ready"), "{report}");
     let registered = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(scratch.path())
         .args(["run", "--tests", "--target", "linux_x86_64", "build.omg"])
@@ -77,24 +84,16 @@ fn directory_cases_keep_finite_binary_streams_and_guest_termination_in_name_orde
             "{report}"
         );
     }
-    let table = fs::read_to_string(directory.join("results.tsv")).unwrap();
-    assert_eq!(
-        table,
-        "case\ttermination\tdetail\na\treturn\t\nshort\tcrash\tTrap\nz\treturn\t\n"
-    );
-    for (name, bytes) in [("a", &b"\xffB"[..]), ("z", b"Z\0")] {
-        assert_eq!(
-            fs::read(directory.join(format!("{name}.stdout"))).unwrap(),
-            bytes
-        );
-        assert_eq!(
-            fs::read(directory.join(format!("{name}.stderr"))).unwrap(),
-            b"!"
-        );
+    for flag in ["--inputs", "--input", "--outputs"] {
+        let rejected = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(scratch.path())
+            .args(["run", flag, "ignored", "build.omg"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
         assert!(
-            fs::read_to_string(directory.join(format!("{name}.psi.work.tsv")))
-                .unwrap()
-                .contains("work_used\t")
+            !rejected.status.success(),
+            "{flag} must be rejected as an unknown CLI option"
         );
     }
 }
@@ -102,37 +101,15 @@ fn directory_cases_keep_finite_binary_streams_and_guest_termination_in_name_orde
 #[test]
 fn explicit_cases_record_each_exhausted_allowance_in_argument_order() {
     let scratch = project();
-    let directory = scratch.path().join("limited");
-    let execution = batch(
-        scratch.path(),
-        &[
-            "--target",
-            "linux_x86_64",
-            "--psi-work-budget",
-            "1",
-            "--input",
-            "inputs/z.stdin",
-            "--input",
-            "inputs/a.stdin",
-        ],
-        &directory,
-    );
-    assert_eq!(
-        execution.status.code(),
-        Some(200),
-        "{}",
-        String::from_utf8_lossy(&execution.stderr)
-    );
-    let table = fs::read_to_string(directory.join("results.tsv")).unwrap();
-    let rows: Vec<_> = table.lines().skip(1).collect();
-    assert_eq!(rows.len(), 2, "{table}");
-    for (row, name) in rows.iter().zip(["z", "a"]) {
-        assert!(row.starts_with(&format!("{name}\tincomplete\t")), "{table}");
-        assert!(
-            fs::read_to_string(directory.join(format!("{name}.psi.work.tsv")))
-                .unwrap()
-                .starts_with("work_budget\t1\n")
+    for bytes in [&b"Z\0"[..], b"\xffB"] {
+        let execution = run_with_stdin(
+            scratch.path(),
+            &["--target", "linux_x86_64", "--psi-work-budget", "1"],
+            bytes,
         );
+        let stderr = String::from_utf8_lossy(&execution.stderr);
+        assert_eq!(execution.status.code(), Some(200), "{stderr}");
+        assert!(stderr.contains("Work budget exhausted"), "{stderr}");
     }
 }
 

@@ -5,7 +5,7 @@
 // (`project::stage`) or repository fixtures (`support::repository_root()`), asserting exit
 // codes, stderr diagnostics, and published artifacts. We cover target-specific checks,
 // workspace member selection, spec-required refusals, unreachable branch/statement warnings,
-// `--timings-tsv` stage counts, and four-way agreement between Psi, host native execution,
+// `--timings` stage counts, and four-way agreement between Psi, host native execution,
 // the Alpha reference interpreter, and stamped Alpha seeds.
 //
 // Shared fixtures live under `tests/fixtures/` and `source-rust/application/tests/fixtures/`.

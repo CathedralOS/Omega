@@ -1,7 +1,7 @@
 //! Maximum-pain pattern-matching, exhaustiveness, guard, and affine-move torture suite.
 //!
 //! Every positive case verifies:
-//! - Psi interpretation (`omega run --outputs observed`) returns cleanly,
+//! - Psi interpretation (`omega run`) returns cleanly,
 //! - Native compilation with `--every-validator` (`omega build --every-validator`) passes every
 //!   applicable stage validator and executes cleanly, and
 //! - Native stdout/stderr/termination agree identically with Psi.
@@ -20,22 +20,16 @@ use std::process::Command;
 
 fn assert_native_matches_psi_with_every_validator(case: &str, source: &str) {
     let psi_scratch = project::stage(case, &[("main.omg", source)]);
-    let (psi_output, psi_report) = observations::run(
-        &psi_scratch,
-        &["run", "--outputs", "observed"],
-        &["main.omg"],
-    );
+    let (psi_output, psi_report) = observations::run(&psi_scratch, &["run"], &["main.omg"]);
     assert!(
         psi_output.status.success(),
         "{case}: Psi run failed:\n{psi_report}"
     );
-    let observed_dir = psi_scratch.path().join("observed");
-    let psi_stdout = std::fs::read(observed_dir.join("stdout")).unwrap();
-    let psi_stderr = std::fs::read(observed_dir.join("stderr")).unwrap();
-    let termination = std::fs::read_to_string(observed_dir.join("termination.tsv")).unwrap();
-    assert_eq!(
-        termination, "psi\treturn\n",
-        "{case}: unexpected Psi termination:\n{psi_report}"
+    let psi_stdout = psi_output.stdout;
+    let psi_stderr = psi_output.stderr;
+    assert!(
+        psi_stdout.is_empty() && psi_stderr.is_empty(),
+        "{case}: unexpected Psi output:\n{psi_report}"
     );
 
     let native_scratch = project::stage(case, &[("main.omg", source)]);

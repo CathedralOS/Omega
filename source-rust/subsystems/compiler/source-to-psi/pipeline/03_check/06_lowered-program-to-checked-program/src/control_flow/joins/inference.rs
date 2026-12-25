@@ -589,6 +589,8 @@ pub(crate) fn fit_inferred_predicate(
         if trial.proposition(&choice, 0).is_ok() {
             budget = trial;
             kept.push(choice);
+        } else if let Some(trimmed) = trim_disjunction_to_budget(choice, &mut budget) {
+            kept.push(trimmed);
         }
     }
     // Verify exact final size and depth after wrapping in `Conjunction`.
@@ -600,6 +602,177 @@ pub(crate) fn fit_inferred_predicate(
         kept.pop();
     }
     Proposition::Truth
+}
+
+/// Weakens an oversized `Disjunction` to fit within `budget` by stripping
+/// nested `Disjunction` conjuncts (and, if still over budget, the heaviest
+/// scalar conjuncts) from `Conjunction` arms while keeping every arm non-empty.
+/// Replacing any arm `A && B` with `A` strictly weakens `(A && B) || C` to
+/// `A || C`, so every arrival that proved the original disjunction still proves
+/// the trimmed disjunction. Never turns an arm into `Truth`.
+fn trim_disjunction_to_budget(
+    mut choice: Proposition,
+    budget: &mut proof_admission::PredicateBudget,
+) -> Option<Proposition> {
+    let Proposition::Disjunction(ref mut arms) = choice else {
+        return None;
+    };
+    let arms = std::mem::take(arms);
+    if !arms
+        .iter()
+        .any(|arm| matches!(arm, Proposition::Conjunction(_)))
+    {
+        return None;
+    }
+
+    let mut trimmed_arms: Vec<Vec<Proposition>> = Vec::with_capacity(arms.len());
+    let mut stripped_any = false;
+    for mut arm in arms {
+        match &mut arm {
+            Proposition::Conjunction(parts) => {
+                let parts = std::mem::take(parts);
+                let mut kept = Vec::with_capacity(parts.len());
+                for part in parts {
+                    if matches!(part, Proposition::Disjunction(_)) {
+                        stripped_any = true;
+                    } else {
+                        kept.push(part);
+                    }
+                }
+                if kept.is_empty() {
+                    return None;
+                }
+                trimmed_arms.push(kept);
+            }
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {
+                trimmed_arms.push(vec![arm]);
+            }
+        }
+    }
+
+    let rebuild = |arm_lists: &[Vec<Proposition>]| -> Proposition {
+        let rebuilt: Vec<Proposition> = arm_lists
+            .iter()
+            .map(|parts| connective(parts.clone(), true))
+            .collect();
+        connective(rebuilt, false)
+    };
+
+    if stripped_any {
+        let candidate = rebuild(&trimmed_arms);
+        if candidate != Proposition::Truth {
+            let mut trial = *budget;
+            if trial.proposition(&candidate, 0).is_ok() {
+                *budget = trial;
+                return Some(candidate);
+            }
+        }
+    }
+
+    fn proposition_node_count(proposition: &Proposition) -> usize {
+        let mut nodes = 1usize;
+        match proposition {
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                for part in parts {
+                    nodes = nodes.saturating_add(proposition_node_count(part));
+                }
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                nodes = nodes
+                    .saturating_add(proposition_node_count(premise))
+                    .saturating_add(proposition_node_count(conclusion));
+            }
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {}
+        }
+        nodes
+    }
+
+    fn proposition_weight(proposition: &Proposition) -> usize {
+        let mut weight = proposition_node_count(proposition);
+        proposition.visit_scalar_terms(|_| {
+            weight = weight.saturating_add(1);
+        });
+        weight
+    }
+
+    for arm in &mut trimmed_arms {
+        if arm.len() > 1 {
+            arm.sort_by_key(proposition_weight);
+        }
+    }
+
+    while let Some((arm_index, _)) = trimmed_arms
+        .iter()
+        .enumerate()
+        .filter(|(_, arm)| arm.len() > 1)
+        .max_by_key(|(_, arm)| (arm.last().map_or(0, proposition_weight), arm.len()))
+    {
+        let arm = &mut trimmed_arms[arm_index];
+        let drop_count = if arm.len() > 32 { arm.len() / 2 } else { 1 };
+        let new_len = arm.len().saturating_sub(drop_count).max(1);
+        arm.truncate(new_len);
+
+        let candidate = rebuild(&trimmed_arms);
+        if candidate != Proposition::Truth {
+            let mut trial = *budget;
+            if trial.proposition(&candidate, 0).is_ok() {
+                *budget = trial;
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 mod arrival_goals;

@@ -92,6 +92,32 @@ fn applied_alias_extent_preserves_nested_overflow() {
 }
 
 #[test]
+fn collection_measure_accepts_length_and_refuses_legacy_len() {
+    let source = "
+        machine measure_slice(items: @[u8]) -> u64 { items.length }
+        machine measure_array(items: [u8; 4]) -> u64 { items.length }
+        machine measure_str(text: str) -> u64 { text.length }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    for bad in [
+        "machine measure_slice(items: @[u8]) -> u64 { items.len }",
+        "machine measure_array(items: [u8; 4]) -> u64 { items.len }",
+        "machine measure_str(text: str) -> u64 { text.len }",
+    ] {
+        let wrong = parse_resolve_and_type(bad);
+        assert!(
+            wrong
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField),
+            "{bad}: {:?}",
+            wrong.refusals()
+        );
+    }
+}
+
+#[test]
 fn saved_payload_fields_keep_their_pattern_owner() {
     let source = "
         data Pair [copy] { left: u64; right: u64; }

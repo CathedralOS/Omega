@@ -230,7 +230,7 @@ fn execute_provider_fixture(fixture: Fixture) {
     // "Standalone interpretation"), so the custom `.so` import is refused before
     // guest effects.
     let interpreted = omega_command(&directory, &root)
-        .args(["run", "--keep", "build.omg"])
+        .args(["run", "build.omg"])
         .output()
         .unwrap();
     let report = String::from_utf8(interpreted.stderr).unwrap();

@@ -498,10 +498,7 @@ machine is_forbidden_cli_flag(
         || |byte_text|::bytes_equal(flag_name, "--target") || |byte_text|::bytes_equal(flag_name, "--check") || |byte_text|::bytes_equal(
         flag_name,
         "--build-dir"
-    ) || |byte_text|::bytes_equal(flag_name, "--report-file") || |byte_text|::bytes_equal(flag_name, "--outputs") || |byte_text|::bytes_equal(
-        flag_name,
-        "--inputs"
-    ) || |byte_text|::bytes_equal(flag_name, "--input") || |byte_text|::bytes_equal(flag_name, "--build-input") || |byte_text|::bytes_equal(
+    ) || |byte_text|::bytes_equal(flag_name, "--report-file") || |byte_text|::bytes_equal(flag_name, "--build-input") || |byte_text|::bytes_equal(
         flag_name,
         "--optional-build-input"
     ) || |byte_text|::bytes_equal(flag_name, "--psi-work-budget") || |byte_text|::bytes_equal(flag_name, "--project") || |byte_text|::bytes_equal(
@@ -595,106 +592,79 @@ machine inspect_cli_flag(
                                         forbids_check_role: false
                                     },
                                 false ->
-                                    match |byte_text|::bytes_equal(flag_name, "--bootstrap-assumptions") || |byte_text|::bytes_equal(
-                                            flag_name,
-                                            "--interrupt-delivery-assumptions"
-                                        ) {
-                                        true -> FlagMatch {
+                                    match |byte_text|::bytes_equal(flag_name, "--offline") {
+                                        true ->
+                                            FlagMatch {
                                                 known: true,
-                                                arity: 1u64,
-                                                allowed: is_build,
+                                                arity: 0u64,
+                                                allowed: is_check || is_build || is_update,
                                                 requires_check_role: false,
-                                                forbids_check_role: true
+                                                forbids_check_role: false
                                             },
                                         false ->
-                                            match |byte_text|::bytes_equal(flag_name, "--offline") {
+                                            match |byte_text|::bytes_equal(flag_name, "--timings") {
                                                 true ->
                                                     FlagMatch {
                                                         known: true,
                                                         arity: 0u64,
-                                                        allowed: is_check || is_build || is_update,
+                                                        allowed: is_check || is_build,
                                                         requires_check_role: false,
                                                         forbids_check_role: false
                                                     },
                                                 false ->
-                                                    match |byte_text|::bytes_equal(flag_name, "--timings") || |byte_text|::bytes_equal(
-                                                            flag_name,
-                                                            "--timings-tsv"
-                                                        ) {
+                                                    match |byte_text|::bytes_equal(flag_name, "--verbose") {
                                                         true ->
                                                             FlagMatch {
                                                                 known: true,
                                                                 arity: 0u64,
-                                                                allowed: is_check || is_build,
+                                                                allowed: true,
                                                                 requires_check_role: false,
                                                                 forbids_check_role: false
                                                             },
                                                         false ->
-                                                            match |byte_text|::bytes_equal(flag_name, "--verbose") {
+                                                            match |byte_text|::bytes_equal(flag_name, "--validator") || |byte_text|::bytes_equal(
+                                                                    flag_name,
+                                                                    "--disable-optimization"
+                                                                ) {
                                                                 true ->
                                                                     FlagMatch {
                                                                         known: true,
-                                                                        arity: 0u64,
-                                                                        allowed: true,
+                                                                        arity: 1u64,
+                                                                        allowed: is_check || is_build,
                                                                         requires_check_role: false,
                                                                         forbids_check_role: false
                                                                     },
                                                                 false ->
-                                                                    match |byte_text|::bytes_equal(flag_name, "--validator") || |byte_text|::bytes_equal(
-                                                                            flag_name,
-                                                                            "--disable-optimization"
-                                                                        ) {
+                                                                    match |byte_text|::bytes_equal(flag_name, "--build-directories-readonly")
+                                                                            || |byte_text|::bytes_equal(flag_name, "--build-directories-readwrite") {
                                                                         true ->
                                                                             FlagMatch {
                                                                                 known: true,
                                                                                 arity: 1u64,
-                                                                                allowed: is_check || is_build,
+                                                                                allowed: (is_check || is_build || is_run) && !is_saved,
                                                                                 requires_check_role: false,
                                                                                 forbids_check_role: false
                                                                             },
                                                                         false ->
-                                                                            match |byte_text|::bytes_equal(flag_name, "--build-directories-readonly")
-                                                                                    || |byte_text|::bytes_equal(flag_name, "--build-directories-readwrite") {
+                                                                            match |byte_text|::bytes_equal(flag_name, "--run-allow") || |byte_text|::bytes_equal(
+                                                                                    flag_name,
+                                                                                    "--run-directories-readonly"
+                                                                                ) || |byte_text|::bytes_equal(flag_name, "--run-directories-readwrite") {
                                                                                 true ->
                                                                                     FlagMatch {
                                                                                         known: true,
                                                                                         arity: 1u64,
-                                                                                        allowed: (is_check || is_build || is_run) && !is_saved,
+                                                                                        allowed: is_run,
                                                                                         requires_check_role: false,
-                                                                                        forbids_check_role: false
+                                                                                        forbids_check_role: true
                                                                                     },
                                                                                 false ->
-                                                                                    match |byte_text|::bytes_equal(flag_name, "--run-allow") || |byte_text|::bytes_equal(
-                                                                                            flag_name,
-                                                                                            "--run-directories-readonly"
-                                                                                        ) || |byte_text|::bytes_equal(flag_name, "--run-directories-readwrite") {
-                                                                                        true ->
-                                                                                            FlagMatch {
-                                                                                                known: true,
-                                                                                                arity: 1u64,
-                                                                                                allowed: is_run,
-                                                                                                requires_check_role: false,
-                                                                                                forbids_check_role: true
-                                                                                            },
-                                                                                        false ->
-                                                                                            match |byte_text|::bytes_equal(flag_name, "--keep") {
-                                                                                                true ->
-                                                                                                    FlagMatch {
-                                                                                                        known: true,
-                                                                                                        arity: 0u64,
-                                                                                                        allowed: is_run,
-                                                                                                        requires_check_role: false,
-                                                                                                        forbids_check_role: true
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    FlagMatch {
-                                                                                                        known: false,
-                                                                                                        arity: 0u64,
-                                                                                                        allowed: false,
-                                                                                                        requires_check_role: false,
-                                                                                                        forbids_check_role: false
-                                                                                                    }
-                                                                                            }
+                                                                                    FlagMatch {
+                                                                                        known: false,
+                                                                                        arity: 0u64,
+                                                                                        allowed: false,
+                                                                                        requires_check_role: false,
+                                                                                        forbids_check_role: false
                                                                                     }
                                                                             }
                                                                     }
@@ -4961,46 +4931,56 @@ public machine compare_observations_agreement(
                 },
             true -> {
                 let code: i32 = psi_observation.exit_code;
-                match native_observation.signed_native_zero && code != 0i32 {
-                    true -> mismatch_outcome("native signed exit status 0 differs from Psi exit"),
+                match |byte_text|::bytes_equal(arena_slice(@psi_observation.termination), "direct-zero") {
+                    true ->
+                        match native_observation.has_exit && native_observation.exit_code == 0i32 && !(native_observation.has_trap && native_observation.trap_is_true) {
+                            true -> ObservationAgreementOutcome::Ok,
+                            false -> mismatch_outcome("native termination differs from Psi exit 0")
+                        },
                     false ->
-                        match native_observation.explicit_native_exit {
-                            true ->
-                                match !psi_observation.returned_unit && native_observation.has_exit && native_observation.exit_code == code {
-                                    true -> ObservationAgreementOutcome::Ok,
-                                    false -> mismatch_outcome("native explicit exit differs from Psi termination")
-                                },
+                        match native_observation.signed_native_zero && code != 0i32 {
+                            true -> mismatch_outcome("native signed exit status 0 differs from Psi exit"),
                             false ->
-                                match psi_observation.returned_unit && !native_observation.returned_unit && native_observation.has_exit && native_observation.exit_code == 0i32 {
+                                match native_observation.explicit_native_exit {
                                     true ->
-                                        mismatch_outcome("unavailable: the native program can exit the process; wait status 0 cannot establish a unit return"),
+                                        match !psi_observation.returned_unit && native_observation.has_exit && native_observation.exit_code == code {
+                                            true -> ObservationAgreementOutcome::Ok,
+                                            false -> mismatch_outcome("native explicit exit differs from Psi termination")
+                                        },
                                     false ->
-                                        match !psi_observation.returned_unit && native_observation.returned_unit {
-                                            true -> mismatch_outcome("native returned unit vs explicit Psi exit"),
-                                            false -> {
-                                                let low_byte: i32 = ((code as i64) & 255i64) as i32;
-                                                match is_unix_host && !native_observation.signed_native_zero && !psi_observation.returned_unit
-                                                        && native_observation.has_exit && native_observation.exit_code == low_byte {
-                                                    true ->
-                                                        mismatch_with_limitation(
-                                                            "unavailable: native wait status exposes only the low byte of the process exit",
-                                                            limitation_slice
-                                                        ),
-                                                    false ->
-                                                        match !psi_observation.returned_unit && code == 0i32 && native_observation.has_exit && native_observation.exit_code == 0i32 {
+                                        match psi_observation.returned_unit && !native_observation.returned_unit && native_observation.has_exit
+                                                && native_observation.exit_code == 0i32 {
+                                            true ->
+                                                mismatch_outcome("unavailable: the native program can exit the process; wait status 0 cannot establish a unit return"),
+                                            false ->
+                                                match !psi_observation.returned_unit && native_observation.returned_unit {
+                                                    true -> mismatch_outcome("native returned unit vs explicit Psi exit"),
+                                                    false -> {
+                                                        let low_byte: i32 = ((code as i64) & 255i64) as i32;
+                                                        match is_unix_host && !native_observation.signed_native_zero && !psi_observation.returned_unit
+                                                                && native_observation.has_exit && native_observation.exit_code == low_byte {
                                                             true ->
                                                                 mismatch_with_limitation(
-                                                                    "unavailable: native wait status 0 cannot distinguish explicit exit 0 from a unit return",
+                                                                    "unavailable: native wait status exposes only the low byte of the process exit",
                                                                     limitation_slice
                                                                 ),
                                                             false ->
-                                                                match native_observation.has_exit && native_observation.exit_code == code {
-                                                                    true -> ObservationAgreementOutcome::Ok,
-                                                                    false -> mismatch_outcome("native termination differs from Psi exit")
+                                                                match !psi_observation.returned_unit && code == 0i32 && native_observation.has_exit
+                                                                        && native_observation.exit_code == 0i32 {
+                                                                    true ->
+                                                                        mismatch_with_limitation(
+                                                                            "unavailable: native wait status 0 cannot distinguish explicit exit 0 from a unit return",
+                                                                            limitation_slice
+                                                                        ),
+                                                                    false ->
+                                                                        match native_observation.has_exit && native_observation.exit_code == code {
+                                                                            true -> ObservationAgreementOutcome::Ok,
+                                                                            false -> mismatch_outcome("native termination differs from Psi exit")
+                                                                        }
                                                                 }
                                                         }
+                                                    }
                                                 }
-                                            }
                                         }
                                 }
                         }
@@ -9894,20 +9874,22 @@ machine append_verbatim_list(
 }
 
 machine join_library_names(
-    paths: @|page_arena|::TextList
+    paths: @|page_arena|::TextList,
+    separator: u8
 ) -> |page_arena|::ArenaOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     transition |page_arena|::open_arena(256u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-        |page_arena|::ArenaOpenOutcome::Ready { arena } -> loop_names(paths, 0u64, |page_arena|::text_list_count(paths), move arena)
+        |page_arena|::ArenaOpenOutcome::Ready { arena } -> loop_names(paths, 0u64, |page_arena|::text_list_count(paths), separator, move arena)
     }
 
     machine loop_names(
         paths: @|page_arena|::TextList,
         position: u64,
         total: u64,
+        separator: u8,
         accumulated: |page_arena|::PageArena
     ) -> |page_arena|::ArenaOpenOutcome
         requires position <= total
@@ -9938,7 +9920,7 @@ machine join_library_names(
                     false -> path_slice
                 };
                 let step_state: |page_arena|::ArenaGrowOutcome = match position > 0u64 {
-                    true -> grow_slice(|page_arena|::arena_push_byte(move accumulated, 44u8), name),
+                    true -> grow_slice(|page_arena|::arena_push_byte(move accumulated, separator), name),
                     false -> |page_arena|::arena_push_slice(move accumulated, name)
                 };
                 match step_state {
@@ -9946,7 +9928,8 @@ machine join_library_names(
                         |page_arena|::arena_close(move kept);
                         |page_arena|::ArenaOpenOutcome::Failed
                     },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_accumulated } -> loop_names(paths, position + 1u64, total, move next_accumulated)
+                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_accumulated } ->
+                        loop_names(paths, position + 1u64, total, separator, move next_accumulated)
                 }
             }
         }
@@ -9957,15 +9940,20 @@ machine build_fixture_psi_argv(
     entry_absolute: @[u8],
     output_directory: @[u8],
     fixture_reference: @|foreign_fixture|::PreparedFixture,
-    manifest: @SampleManifest
+    manifest: @SampleManifest,
+    is_windows: bool8
 ) -> FixturePsiArgvOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
+    let separator: u8 = match is_windows {
+        true -> 59u8,
+        false -> 58u8
+    };
     transition has_cli_arguments_for_command(@manifest.cli_arguments, CliCommand::Run) {
         true -> FixturePsiArgvOutcome::UnsupportedRunOptions,
         false ->
-            match join_library_names(@fixture_reference.library_paths) {
+            match join_library_names(@fixture_reference.library_paths, separator) {
                 |page_arena|::ArenaOpenOutcome::Failed -> FixturePsiArgvOutcome::AllocationFailed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as lib_names_arena } ->
                     match |page_arena|::text_list_open() {
@@ -12413,7 +12401,11 @@ machine compare_native_and_psi(
                                                         arena_slice(@entry_absolute),
                                                         arena_slice(@output_directory),
                                                         fixture_reference,
-                                                        manifest
+                                                        manifest,
+                                                        |byte_text|::bytes_equal(target_name, "windows_x86_64") || |byte_text|::bytes_equal(
+                                                            target_name,
+                                                            "windows_arm64"
+                                                        )
                                                     ),
                                                 false ->
                                                     build_omega_psi_argv_outcome(
@@ -12467,60 +12459,75 @@ machine compare_native_and_psi(
                                                     |page_arena|::text_list_close(move argv);
                                                     |page_arena|::text_list_close(move final_environment);
                                                     |page_arena|::arena_close(move entry_absolute);
-                                                    let run_succeeded: bool8 = |process_runner|::command_capture_succeeded(@run_capture);
-                                                    match run_succeeded {
-                                                        true -> {
-                                                            |process_runner|::command_capture_close(move run_capture);
-                                                            let observation_outcome: ParsedObservationOutcome = blocks? parse_termination_tsv_directory(
-                                                                arena_slice(@output_directory),
-                                                                "psi"
-                                                            );
-                                                            let collected_outcome: ParsedObservationOutcome = blocks? collect_observation_outputs(
+                                                    match has_fixture {
+                                                        false -> {
+                                                            let direct_outcome: ParsedObservationOutcome = blocks? build_direct_psi_observation(
+                                                                move run_capture,
                                                                 arena_slice(@scratch_directory),
                                                                 arena_slice(@output_directory),
-                                                                manifest,
-                                                                move observation_outcome
+                                                                manifest
                                                             );
                                                             |page_arena|::arena_close(move scratch_directory);
                                                             |page_arena|::arena_close(move output_directory);
-                                                            move collected_outcome
+                                                            move direct_outcome
                                                         },
-                                                        false -> {
-                                                            |page_arena|::arena_close(move scratch_directory);
-                                                            let tsv_probe: ParsedObservationOutcome = blocks? parse_termination_tsv_directory(
-                                                                arena_slice(@output_directory),
-                                                                "psi"
-                                                            );
-                                                            |page_arena|::arena_close(move output_directory);
-                                                            let tsv_error_arena: |page_arena|::ArenaOpenOutcome = match tsv_probe {
-                                                                ParsedObservationOutcome::AllocationFailed -> copy_bytes_arena(""),
-                                                                ParsedObservationOutcome::Ready { observation as probed_observation } -> {
-                                                                    let copied: |page_arena|::ArenaOpenOutcome = match probed_observation.is_error {
-                                                                        true -> copy_bytes_arena(arena_slice(@probed_observation.error_message)),
-                                                                        false -> copy_bytes_arena("")
-                                                                    };
-                                                                    parsed_observation_close(move probed_observation);
-                                                                    move copied
-                                                                }
-                                                            };
-                                                            let failure_outcome: ParsedObservationOutcome = match run_capture {
-                                                                |process_runner|::CommandCapture::Failed { kind as _ignored_kind } ->
-                                                                    make_error_observation("failed running Psi command"),
-                                                                |process_runner|::CommandCapture::Completed { result } -> {
-                                                                    let detail_outcome: ParsedObservationOutcome = format_psi_failure_observation(
-                                                                        result.timed_out,
-                                                                        result.exited,
-                                                                        result.exit_code,
-                                                                        |process_runner|::completed_capture_stderr_slice(@result),
-                                                                        @tsv_error_arena
+                                                        true -> {
+                                                            let run_succeeded: bool8 = |process_runner|::command_capture_succeeded(@run_capture);
+                                                            match run_succeeded {
+                                                                true -> {
+                                                                    |process_runner|::command_capture_close(move run_capture);
+                                                                    let observation_outcome: ParsedObservationOutcome = blocks? parse_termination_tsv_directory(
+                                                                        arena_slice(@output_directory),
+                                                                        "psi"
                                                                     );
-                                                                    |page_arena|::arena_close(move result.stdout_arena);
-                                                                    |page_arena|::arena_close(move result.stderr_arena);
-                                                                    move detail_outcome
+                                                                    let collected_outcome: ParsedObservationOutcome = blocks? collect_observation_outputs(
+                                                                        arena_slice(@scratch_directory),
+                                                                        arena_slice(@output_directory),
+                                                                        manifest,
+                                                                        move observation_outcome
+                                                                    );
+                                                                    |page_arena|::arena_close(move scratch_directory);
+                                                                    |page_arena|::arena_close(move output_directory);
+                                                                    move collected_outcome
+                                                                },
+                                                                false -> {
+                                                                    |page_arena|::arena_close(move scratch_directory);
+                                                                    let tsv_probe: ParsedObservationOutcome = blocks? parse_termination_tsv_directory(
+                                                                        arena_slice(@output_directory),
+                                                                        "psi"
+                                                                    );
+                                                                    |page_arena|::arena_close(move output_directory);
+                                                                    let tsv_error_arena: |page_arena|::ArenaOpenOutcome = match tsv_probe {
+                                                                        ParsedObservationOutcome::AllocationFailed -> copy_bytes_arena(""),
+                                                                        ParsedObservationOutcome::Ready { observation as probed_observation } -> {
+                                                                            let copied: |page_arena|::ArenaOpenOutcome = match probed_observation.is_error {
+                                                                                true -> copy_bytes_arena(arena_slice(@probed_observation.error_message)),
+                                                                                false -> copy_bytes_arena("")
+                                                                            };
+                                                                            parsed_observation_close(move probed_observation);
+                                                                            move copied
+                                                                        }
+                                                                    };
+                                                                    let failure_outcome: ParsedObservationOutcome = match run_capture {
+                                                                        |process_runner|::CommandCapture::Failed { kind as _ignored_kind } ->
+                                                                            make_error_observation("failed running Psi command"),
+                                                                        |process_runner|::CommandCapture::Completed { result } -> {
+                                                                            let detail_outcome: ParsedObservationOutcome = format_psi_failure_observation(
+                                                                                result.timed_out,
+                                                                                result.exited,
+                                                                                result.exit_code,
+                                                                                |process_runner|::completed_capture_stderr_slice(@result),
+                                                                                @tsv_error_arena
+                                                                            );
+                                                                            |page_arena|::arena_close(move result.stdout_arena);
+                                                                            |page_arena|::arena_close(move result.stderr_arena);
+                                                                            move detail_outcome
+                                                                        }
+                                                                    };
+                                                                    close_arena_outcome(move tsv_error_arena);
+                                                                    move failure_outcome
                                                                 }
-                                                            };
-                                                            close_arena_outcome(move tsv_error_arena);
-                                                            move failure_outcome
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -12531,6 +12538,285 @@ machine compare_native_and_psi(
                             }
                         }
                     }
+            }
+        }
+
+        machine build_direct_psi_observation(
+            run_capture: |process_runner|::CommandCapture,
+            scratch_directory: @[u8],
+            output_directory: @[u8],
+            manifest: @SampleManifest
+        ) -> ParsedObservationOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition move run_capture {
+                |process_runner|::CommandCapture::Failed { kind as _ignored_kind } -> make_error_observation("failed running Psi command"),
+                |process_runner|::CommandCapture::Completed { result } -> {
+                    let |process_runner|::CompletedCapture {
+                        timed_out,
+                        exited,
+                        signaled as _signaled,
+                        exit_code,
+                        signal_number as _signal_number,
+                        error_kind as _error_kind,
+                        stdout_arena,
+                        stderr_arena
+                    } = move result;
+                    let is_cli_error: bool8 = timed_out || !exited || exit_code == 200u32 || exit_code == 202u32;
+                    match is_cli_error {
+                        true -> {
+                            let empty_tsv_error: |page_arena|::ArenaOpenOutcome = copy_bytes_arena("");
+                            let detail_outcome: ParsedObservationOutcome = format_psi_failure_observation(
+                                timed_out,
+                                exited,
+                                exit_code,
+                                arena_slice(@stderr_arena),
+                                @empty_tsv_error
+                            );
+                            close_arena_outcome(move empty_tsv_error);
+                            |page_arena|::arena_close(move stdout_arena);
+                            |page_arena|::arena_close(move stderr_arena);
+                            move detail_outcome
+                        },
+                        false -> {
+                            let built_obs: ParsedObservationOutcome = build_direct_psi_observation(exit_code, @stdout_arena, @stderr_arena);
+                            |page_arena|::arena_close(move stdout_arena);
+                            |page_arena|::arena_close(move stderr_arena);
+                            blocks? collect_observation_outputs(scratch_directory, output_directory, manifest, move built_obs)
+                        }
+                    }
+                }
+            }
+
+            machine build_direct_psi_observation(
+                exit_code: u32,
+                stdout_arena: @|page_arena|::PageArena,
+                stderr_arena: @|page_arena|::PageArena
+            ) -> ParsedObservationOutcome
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort {
+                let is_crash: bool8 = exit_code == 203u32;
+                let stderr_full: @[u8] = arena_slice(stderr_arena);
+                let crash_marker: u64 = match is_crash {
+                    true -> find_last_psi_crash_marker(stderr_full, 0u64, stderr_full.length),
+                    false -> stderr_full.length
+                };
+                let guest_stderr_start: u64 = skip_leading_compiler_warnings(@stderr_full[0..crash_marker], 0u64);
+                let guest_stderr_slice: @[u8] = @stderr_full[guest_stderr_start..crash_marker];
+                let crash_is_trap: bool8 = is_crash && crash_marker < stderr_full.length && |byte_text|::starts_with(
+                    @stderr_full[crash_marker..stderr_full.length],
+                    "Psi crash: Trap"
+                );
+                let term_text: @[u8] = match is_crash {
+                    true ->
+                        match crash_is_trap {
+                            true -> "crash\tTrap",
+                            false -> "crash\tother"
+                        },
+                    false ->
+                        match exit_code == 0u32 {
+                            true -> "direct-zero",
+                            false -> "exit"
+                        }
+                };
+                let exit_code_i32: i32 = match exit_code <= 2147483647u32 {
+                    true -> exit_code as i32,
+                    false -> 1i32
+                };
+                let stdout_slice: @[u8] = arena_slice(stdout_arena);
+                assemble_direct_observation(term_text, !is_crash, exit_code_i32, true, crash_is_trap, stdout_slice, guest_stderr_slice)
+            }
+
+            machine find_last_psi_crash_marker(
+                text: @[u8],
+                position: u64,
+                found: u64
+            ) -> u64
+                requires position <= text.length && found <= text.length
+                ensures result <= text.length
+                terminates by text.length - position
+                reaches none {
+                transition text.length < 11u64 || position > text.length - 11u64 {
+                    true -> found,
+                    false -> {
+                        let at_line_start: bool8 = position == 0u64 || text[position - 1u64] == 10u8;
+                        let matched: bool8 = at_line_start && |byte_text|::starts_with(@text[position..text.length], "Psi crash: ");
+                        let next_found: u64 = match matched {
+                            true -> position,
+                            false -> found
+                        };
+                        find_last_psi_crash_marker(text, position + 1u64, next_found)
+                    }
+                }
+            }
+
+            machine skip_leading_compiler_warnings(
+                text: @[u8],
+                position: u64
+            ) -> u64
+                requires position <= text.length
+                ensures result <= text.length
+                terminates by text.length - position
+                reaches none {
+                transition position >= text.length {
+                    true -> position,
+                    false -> {
+                        let remaining: @[u8] = @text[position..text.length];
+                        match |byte_text|::starts_with(remaining, "warning: ") {
+                            false -> position,
+                            true -> {
+                                let line_end: u64 = |byte_text|::find_byte(text, 10u8, position);
+                                transition line_end >= text.length {
+                                    true -> position,
+                                    false -> {
+                                        let next_line: u64 = line_end + 1u64;
+                                        let next_slice: @[u8] = @text[next_line..text.length];
+                                        let has_location: bool8 = |byte_text|::starts_with(next_slice, "    at ") || |byte_text|::starts_with(
+                                            next_slice,
+                                            "    in "
+                                        );
+                                        match has_location {
+                                            false -> position,
+                                            true -> {
+                                                let after_details: u64 = skip_indented_diagnostic_lines(text, next_line);
+                                                transition after_details > position {
+                                                    true -> skip_leading_compiler_warnings(text, after_details),
+                                                    false -> position
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            machine skip_indented_diagnostic_lines(
+                text: @[u8],
+                position: u64
+            ) -> u64
+                requires position <= text.length
+                ensures result <= text.length
+                terminates by text.length - position
+                reaches none {
+                transition position >= text.length {
+                    true -> position,
+                    false ->
+                        match |byte_text|::starts_with(@text[position..text.length], "    ") {
+                            false -> position,
+                            true -> {
+                                let line_end: u64 = |byte_text|::find_byte(text, 10u8, position);
+                                let next_position: u64 = match line_end < text.length {
+                                    true -> line_end + 1u64,
+                                    false -> text.length
+                                };
+                                transition next_position > position {
+                                    true -> skip_indented_diagnostic_lines(text, next_position),
+                                    false -> position
+                                }
+                            }
+                        }
+                }
+            }
+
+            machine assemble_direct_observation(
+                termination_label: @[u8],
+                has_exit: bool8,
+                exit_code: i32,
+                has_trap: bool8,
+                trap_is_true: bool8,
+                stdout_slice: @[u8],
+                stderr_slice: @[u8]
+            ) -> ParsedObservationOutcome
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort {
+                transition open_observation_record(false, "") {
+                    ParsedObservationOutcome::AllocationFailed -> ParsedObservationOutcome::AllocationFailed,
+                    ParsedObservationOutcome::Ready { observation } -> {
+                        let ParsedObservation {
+                            is_error,
+                            error_message,
+                            termination,
+                            returned_unit as _,
+                            explicit_native_exit,
+                            signed_native_zero,
+                            has_exit as _,
+                            exit_code as _,
+                            has_trap as _,
+                            trap_is_true as _,
+                            exit_limitation,
+                            stdout,
+                            stderr,
+                            output_paths,
+                            output_present
+                        } = move observation;
+                        match |page_arena|::arena_push_slice(move termination, termination_label) {
+                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept_term } -> {
+                                |page_arena|::arena_close(move error_message);
+                                |page_arena|::arena_close(move kept_term);
+                                |page_arena|::arena_close(move exit_limitation);
+                                |page_arena|::arena_close(move stdout);
+                                |page_arena|::arena_close(move stderr);
+                                |page_arena|::text_list_close(move output_paths);
+                                |page_arena|::text_list_close(move output_present);
+                                ParsedObservationOutcome::AllocationFailed
+                            },
+                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready_term } ->
+                                match |page_arena|::arena_push_slice(move stdout, stdout_slice) {
+                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept_out } -> {
+                                        |page_arena|::arena_close(move error_message);
+                                        |page_arena|::arena_close(move ready_term);
+                                        |page_arena|::arena_close(move exit_limitation);
+                                        |page_arena|::arena_close(move kept_out);
+                                        |page_arena|::arena_close(move stderr);
+                                        |page_arena|::text_list_close(move output_paths);
+                                        |page_arena|::text_list_close(move output_present);
+                                        ParsedObservationOutcome::AllocationFailed
+                                    },
+                                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_out } ->
+                                        match |page_arena|::arena_push_slice(move stderr, stderr_slice) {
+                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept_err } -> {
+                                                |page_arena|::arena_close(move error_message);
+                                                |page_arena|::arena_close(move ready_term);
+                                                |page_arena|::arena_close(move exit_limitation);
+                                                |page_arena|::arena_close(move ready_out);
+                                                |page_arena|::arena_close(move kept_err);
+                                                |page_arena|::text_list_close(move output_paths);
+                                                |page_arena|::text_list_close(move output_present);
+                                                ParsedObservationOutcome::AllocationFailed
+                                            },
+                                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready_err } ->
+                                                ParsedObservationOutcome::Ready {
+                                                    observation: ParsedObservation {
+                                                        is_error: is_error,
+                                                        error_message: move error_message,
+                                                        termination: move ready_term,
+                                                        returned_unit: false,
+                                                        explicit_native_exit: explicit_native_exit,
+                                                        signed_native_zero: signed_native_zero,
+                                                        has_exit: has_exit,
+                                                        exit_code: exit_code,
+                                                        has_trap: has_trap,
+                                                        trap_is_true: trap_is_true,
+                                                        exit_limitation: move exit_limitation,
+                                                        stdout: move ready_out,
+                                                        stderr: move ready_err,
+                                                        output_paths: move output_paths,
+                                                        output_present: move output_present
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
             }
         }
 
@@ -12641,9 +12927,8 @@ machine compare_native_and_psi(
                     let argv_step_run: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move initial_arguments, "run");
                     let argv_step_target_flag: |page_arena|::TextListOutcome = list_push_step(move argv_step_run, "--target");
                     let argv_step_target_value: |page_arena|::TextListOutcome = list_push_step(move argv_step_target_flag, target_name);
-                    let argv_step_outputs_flag: |page_arena|::TextListOutcome = list_push_step(move argv_step_target_value, "--outputs");
-                    let argv_step_outputs_value: |page_arena|::TextListOutcome = list_push_step(move argv_step_outputs_flag, output_directory);
-                    let argv_step_budget: |page_arena|::TextListOutcome = append_psi_work_budget(move argv_step_outputs_value, manifest);
+                    let _unused_output_dir: @[u8] = output_directory;
+                    let argv_step_budget: |page_arena|::TextListOutcome = append_psi_work_budget(move argv_step_target_value, manifest);
                     match is_saved {
                         true -> {
                             let argv_step_cli_arguments: |page_arena|::TextListOutcome = list_append_filtered_cli_arguments(
@@ -14150,15 +14435,7 @@ public machine verify_fixture_host_fail_closed_paths(
                 detected
             }
         };
-        let keep_ok: bool8 = match build_one_item_list("--keep") {
-            |page_arena|::TextListOpenOutcome::Failed -> false,
-            |page_arena|::TextListOpenOutcome::Ready { list } -> {
-                let detected: bool8 = has_cli_arguments_for_command(@list, CliCommand::Run);
-                |page_arena|::text_list_close(move list);
-                detected
-            }
-        };
-        non_run_ok && run_allow_ok && keep_ok
+        non_run_ok && run_allow_ok
     }
 
     machine check_fixture_argv_refusal(
@@ -14201,12 +14478,8 @@ public machine verify_fixture_host_fail_closed_paths(
                             |page_arena|::TextListOpenOutcome::Failed -> false,
                             |page_arena|::TextListOpenOutcome::Ready { list } -> verify_argv_with_cli_arguments(@prepared_fixture, move list, false)
                         };
-                        let keep_refused: bool8 = match build_one_item_list("--keep") {
-                            |page_arena|::TextListOpenOutcome::Failed -> false,
-                            |page_arena|::TextListOpenOutcome::Ready { list } -> verify_argv_with_cli_arguments(@prepared_fixture, move list, false)
-                        };
                         |foreign_fixture|::prepared_fixture_close(move prepared_fixture);
-                        empty_ok && non_run_ok && run_allow_refused && keep_refused
+                        empty_ok && non_run_ok && run_allow_refused
                     }
                 }
         }
@@ -14227,7 +14500,7 @@ public machine verify_fixture_host_fail_closed_paths(
                 false
             },
             ManifestLoadOutcome::Ready { manifest } -> {
-                let outcome: FixturePsiArgvOutcome = build_fixture_psi_argv("/tmp/main.omg", "/tmp/out", fixture_reference, @manifest);
+                let outcome: FixturePsiArgvOutcome = build_fixture_psi_argv("/tmp/main.omg", "/tmp/out", fixture_reference, @manifest, false);
                 sample_manifest_close(move manifest);
                 match outcome {
                     FixturePsiArgvOutcome::AllocationFailed -> false,

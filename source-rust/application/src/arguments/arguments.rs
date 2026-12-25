@@ -17,7 +17,7 @@
 //
 // A path read by `option_value` can start with a single dash. `take_value` and
 // its UTF-8 adapter `take_text` reject any leading dash. All three reject a
-// long option in the value position, so `--input --keep` reports the missing
+// long option in the value position, so `--target --help` reports the missing
 // path.
 
 // Why `USAGE_ERROR_EXIT` is 64:
@@ -91,7 +91,6 @@ pub(crate) enum Invocation {
     },
     AuditSource(SourceArguments),
     AuditPackages(PackageInspectionOptions),
-    PackageGraph(packages::GraphArguments),
     Help(&'static str),
     RewriteHelp,
     Version,
@@ -334,11 +333,6 @@ fn parse_packages_subsystem(arguments: &mut Arguments) -> Result<Invocation, Str
                 },
             )
         }
-        Some("graph") => finish_subcommand(
-            packages::parse_graph_arguments(arguments),
-            packages::GRAPH_USAGE,
-            Invocation::PackageGraph,
-        ),
         Some("--help") => Ok(Invocation::Help(packages::USAGE)),
         _ => {
             let name = action.to_string_lossy();
@@ -647,7 +641,6 @@ mod tests {
             &["packages", "install", "--help"],
             &["packages", "update", "--help"],
             &["packages", "audit", "--help"],
-            &["packages", "graph", "--help"],
             &["source", "--help"],
             &["source", "parse", "--help"],
             &["source", "format", "--help"],
@@ -1364,7 +1357,7 @@ mod tests {
             &["main.omg"][..],
             &["path/to/build.omg"],
             &["--target", "linux_x86_64", "main.omg"],
-            &["main.omg", "--stats"],
+            &["main.omg", "--timings"],
         ] {
             let error = parse_slice(args).err().expect("missing build command");
             assert!(
@@ -1425,7 +1418,7 @@ mod tests {
         for invocation in [
             &["--floor-only", "--help"][..],
             &["--verify", "--help"][..],
-            &["run", "--inputs", "cases", "--help"][..],
+            &["run", "--target", "linux_x86_64", "--help"][..],
             &[
                 "packages",
                 "install",

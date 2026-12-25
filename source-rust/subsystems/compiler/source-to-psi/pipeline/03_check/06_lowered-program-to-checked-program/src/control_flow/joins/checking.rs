@@ -561,9 +561,13 @@ pub(crate) fn check<'a>(
                     .propositions
                     .get(required)
                     .expect("required predicate interned in this check");
-                direct_arrival_fallback(&current, &required).or_else(|| {
-                    single_arrival_identity_fallback(machine, target, &current, &required)
-                })
+                direct_arrival_fallback(&current, &required)
+                    .or_else(|| {
+                        single_arrival_identity_fallback(machine, target, &current, &required)
+                    })
+                    .or_else(|| {
+                        multi_arrival_parameter_fallback(machine, target, &current, &required)
+                    })
             });
             let id = fallback.map_or(required, |fallback| tables.propositions.intern(fallback));
             if predicate != id {
@@ -820,4 +824,182 @@ fn single_arrival_identity_fallback(
     }
     let fallback = super::scope::connective(kept, true);
     (fallback != *current && fallback != *required).then_some(fallback)
+}
+
+/// When a multi-arrival join fails its inferred predicate even after nested
+/// disjunctions are stripped, keep each arrival arm's direct facts about this
+/// join's own parameters and scalar literal guards (`flag == true` / `false`)
+/// instead of dropping the entire join predicate to `required`. Every arrival
+/// is re-checked against the weaker fallback on the next wave.
+fn multi_arrival_parameter_fallback(
+    machine: &Machine<'_, '_>,
+    target: BlockId,
+    current: &Proposition,
+    required: &Proposition,
+) -> Option<Proposition> {
+    use super::scope::connective;
+    use semantic_vocabulary::ScalarTerm;
+
+    let candidate = machine
+        .plan
+        .candidates
+        .iter()
+        .find(|candidate| machine.lowered.blocks[candidate.position].id == target)?;
+    let incoming = &machine.plan.incoming[candidate.edges.clone()];
+    if incoming.len() < 2 {
+        return None;
+    }
+    let join = &machine.lowered.blocks[candidate.position];
+    if join.parameters.is_empty() {
+        return None;
+    }
+    let mentions_join_param = |proposition: &Proposition| {
+        proposition.any_value_id(|value| join.parameters.iter().any(|formal| formal.id == value))
+    };
+    let is_literal_guard = |proposition: &Proposition| {
+        matches!(
+            proposition,
+            Proposition::Equal(
+                ScalarTerm::Value { .. },
+                ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. }
+            ) | Proposition::Equal(
+                ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. },
+                ScalarTerm::Value { .. }
+            )
+        )
+    };
+    let top_clauses: &[Proposition] = match current {
+        Proposition::Conjunction(parts) => parts,
+        other @ Proposition::Truth
+        | other @ Proposition::Falsehood
+        | other @ Proposition::Atom(_)
+        | other @ Proposition::CpuSupports(_)
+        | other @ Proposition::Equal(..)
+        | other @ Proposition::LessThan(..)
+        | other @ Proposition::LessOrEqual(..)
+        | other @ Proposition::IntegerMathEqual(..)
+        | other @ Proposition::IntegerMathLessThan(..)
+        | other @ Proposition::IntegerMathLessOrEqual(..)
+        | other @ Proposition::IeeeFloatComparison { .. }
+        | other @ Proposition::ScalarIeeeFloatComparison { .. }
+        | other @ Proposition::StructuralCaseMembership { .. }
+        | other @ Proposition::Disjunction(_)
+        | other @ Proposition::Implication { .. }
+        | other @ Proposition::ContentConservation(_)
+        | other @ Proposition::FloatIntegerConversion(_)
+        | other @ Proposition::IeeeFloatIntegerExact { .. }
+        | other @ Proposition::IntegerIeeeFloatExact { .. }
+        | other @ Proposition::DeclarationIdentity(_)
+        | other @ Proposition::IsMere(_)
+        | other @ Proposition::Squash(_)
+        | other @ Proposition::Boxed(_)
+        | other @ Proposition::Universal { .. }
+        | other @ Proposition::PortWritten { .. }
+        | other @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(other),
+    };
+    let required_clauses: &[Proposition] = match required {
+        Proposition::Conjunction(parts) => parts,
+        other @ Proposition::Truth
+        | other @ Proposition::Falsehood
+        | other @ Proposition::Atom(_)
+        | other @ Proposition::CpuSupports(_)
+        | other @ Proposition::Equal(..)
+        | other @ Proposition::LessThan(..)
+        | other @ Proposition::LessOrEqual(..)
+        | other @ Proposition::IntegerMathEqual(..)
+        | other @ Proposition::IntegerMathLessThan(..)
+        | other @ Proposition::IntegerMathLessOrEqual(..)
+        | other @ Proposition::IeeeFloatComparison { .. }
+        | other @ Proposition::ScalarIeeeFloatComparison { .. }
+        | other @ Proposition::StructuralCaseMembership { .. }
+        | other @ Proposition::Disjunction(_)
+        | other @ Proposition::Implication { .. }
+        | other @ Proposition::ContentConservation(_)
+        | other @ Proposition::FloatIntegerConversion(_)
+        | other @ Proposition::IeeeFloatIntegerExact { .. }
+        | other @ Proposition::IntegerIeeeFloatExact { .. }
+        | other @ Proposition::DeclarationIdentity(_)
+        | other @ Proposition::IsMere(_)
+        | other @ Proposition::Squash(_)
+        | other @ Proposition::Boxed(_)
+        | other @ Proposition::Universal { .. }
+        | other @ Proposition::PortWritten { .. }
+        | other @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(other),
+    };
+    let mut kept_clauses = Vec::new();
+    let mut weakened_any = false;
+    for clause in top_clauses {
+        if required_clauses.contains(clause) {
+            kept_clauses.push(clause.clone());
+            continue;
+        }
+        let Proposition::Disjunction(arms) = clause else {
+            if mentions_join_param(clause) {
+                kept_clauses.push(clause.clone());
+            } else {
+                weakened_any = true;
+            }
+            continue;
+        };
+        let mut kept_arms = Vec::with_capacity(arms.len());
+        let mut arm_emptied = false;
+        for arm in arms {
+            let arm_parts: &[Proposition] = match arm {
+                Proposition::Conjunction(parts) => parts,
+                other @ Proposition::Truth
+                | other @ Proposition::Falsehood
+                | other @ Proposition::Atom(_)
+                | other @ Proposition::CpuSupports(_)
+                | other @ Proposition::Equal(..)
+                | other @ Proposition::LessThan(..)
+                | other @ Proposition::LessOrEqual(..)
+                | other @ Proposition::IntegerMathEqual(..)
+                | other @ Proposition::IntegerMathLessThan(..)
+                | other @ Proposition::IntegerMathLessOrEqual(..)
+                | other @ Proposition::IeeeFloatComparison { .. }
+                | other @ Proposition::ScalarIeeeFloatComparison { .. }
+                | other @ Proposition::StructuralCaseMembership { .. }
+                | other @ Proposition::Disjunction(_)
+                | other @ Proposition::Implication { .. }
+                | other @ Proposition::ContentConservation(_)
+                | other @ Proposition::FloatIntegerConversion(_)
+                | other @ Proposition::IeeeFloatIntegerExact { .. }
+                | other @ Proposition::IntegerIeeeFloatExact { .. }
+                | other @ Proposition::DeclarationIdentity(_)
+                | other @ Proposition::IsMere(_)
+                | other @ Proposition::Squash(_)
+                | other @ Proposition::Boxed(_)
+                | other @ Proposition::Universal { .. }
+                | other @ Proposition::PortWritten { .. }
+                | other @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(other),
+            };
+            let mut kept_parts = Vec::new();
+            for part in arm_parts {
+                if mentions_join_param(part) || is_literal_guard(part) {
+                    kept_parts.push(part.clone());
+                } else {
+                    weakened_any = true;
+                }
+            }
+            if kept_parts.is_empty() {
+                arm_emptied = true;
+                break;
+            }
+            kept_arms.push(connective(kept_parts, true));
+        }
+        if arm_emptied {
+            weakened_any = true;
+        } else {
+            kept_clauses.push(connective(kept_arms, false));
+        }
+    }
+    if !weakened_any {
+        return None;
+    }
+    if *required != Proposition::Truth {
+        kept_clauses.push(required.clone());
+    }
+    let fallback = connective(kept_clauses, true);
+    (fallback != *current && fallback != *required && fallback != Proposition::Truth)
+        .then_some(fallback)
 }

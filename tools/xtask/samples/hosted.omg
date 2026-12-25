@@ -597,8 +597,7 @@ public machine build_hosted_compiler(
                     },
                     |page_arena|::TextListOpenOutcome::Ready { list as environment_list } -> {
                         let argument_build: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move arguments, "build");
-                        let argument_no_opt: |page_arena|::TextListOutcome = push_list_step(move argument_build, "--no-opt");
-                        let argument_target_flag: |page_arena|::TextListOutcome = push_list_step(move argument_no_opt, "--target");
+                        let argument_target_flag: |page_arena|::TextListOutcome = push_list_step(move argument_build, "--target");
                         let argument_target_value: |page_arena|::TextListOutcome = push_list_step(move argument_target_flag, target_name);
                         let argument_directory_flag: |page_arena|::TextListOutcome = push_list_step(move argument_target_value, "--build-dir");
                         let argument_directory_value: |page_arena|::TextListOutcome = push_list_step(

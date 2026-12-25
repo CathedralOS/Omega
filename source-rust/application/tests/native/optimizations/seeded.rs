@@ -212,24 +212,32 @@ fn verify(seed: u64, build: &str, declaration: &str) {
         "seed {seed} Psi\n{source}"
     );
     assert!(psi.stderr.is_empty(), "seed {seed}: {psi:?}");
-    project::write(root, &[("build.omg", build)]);
-    for (mode, options) in [("no-opt", &["--no-opt"][..]), ("full-opt", &[])] {
+    let disabled_build = reference.replace(
+        "    Build::bind(",
+        "    Optimizations::disable_all(@mutable builder.optimizations);\n    Build::bind(",
+    );
+    project::write(
+        root,
+        &[
+            ("build_disabled.omg", &disabled_build),
+            ("build.omg", build),
+        ],
+    );
+    for (mode, manifest) in [
+        ("disable-all", "build_disabled.omg"),
+        ("full-opt", "build.omg"),
+    ] {
         let built = project::build_and_run_command(
             Command::new(env!("CARGO_BIN_EXE_omega"))
-                .arg("build")
-                .args(options)
-                .args(["--every-validator", "build.omg"])
+                .args(["build", "--every-validator", manifest])
                 .current_dir(root)
                 .stdin(Stdio::null()),
         );
         verify_status(seed, &format!("{mode} build"), &built.compiler, 0);
         let native = built.execution.unwrap();
         verify_status(seed, &format!("{mode} execution"), &native, 0);
-        assert_eq!(
-            native.stdout, psi.stdout,
-            "seed {seed} {options:?}\n{source}"
-        );
-        assert_eq!(native.stderr, psi.stderr, "seed {seed} {options:?}");
+        assert_eq!(native.stdout, psi.stdout, "seed {seed} {mode}\n{source}");
+        assert_eq!(native.stderr, psi.stderr, "seed {seed} {mode}");
     }
 
     assert_eq!(source.matches(&program.valid_call).count(), 1);

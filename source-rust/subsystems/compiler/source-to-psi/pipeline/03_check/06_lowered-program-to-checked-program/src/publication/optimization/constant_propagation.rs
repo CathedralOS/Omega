@@ -1157,7 +1157,11 @@ pub(super) fn propagate_constants(
                 continue;
             };
             match values.get(result.id).map(|state| state.fact) {
-                Some(Fact::Boolean(value)) => {
+                Some(Fact::Boolean(value))
+                    if result.qualifications == ScalarQualificationSetId::ZERO
+                        && !protected.contains(result.id)
+                        && is_dead_eliminable_pure_scalar(&operation.kind) =>
+                {
                     // Keep operation and result IDs intact so uses, source sites,
                     // and operation-local proof rows remain valid.
                     operation.kind = OperationKind::BooleanConstant { value };

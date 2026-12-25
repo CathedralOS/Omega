@@ -61,9 +61,9 @@ impl OptimizationRollback {
         Self::new(requested_disabled)
     }
 
-    /// Request rollback of every optimization in the closed catalog (`--no-opt`).
+    /// Request rollback of every optimization in the closed catalog.
     pub fn disable_all() -> Self {
-        // Cache the canonical full-catalog selection once; `--no-opt` always disables the same fixed set.
+        // Cache the canonical full-catalog selection once; full rollback always disables the same fixed set.
         static ALL: std::sync::OnceLock<OptimizationSelections> = std::sync::OnceLock::new();
         let requested_disabled = ALL
             .get_or_init(|| {

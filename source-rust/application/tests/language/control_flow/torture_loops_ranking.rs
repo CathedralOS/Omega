@@ -3,8 +3,8 @@
 // states, and state transfers carrying mutable views + aggregates.
 //
 // Every positive case asserts:
-//   1. Psi interpreter (`omega run --outputs`) returns cleanly with exact
-//      termination (`psi\treturn\n`) and empty stdout/stderr.
+//   1. Psi interpreter (`omega run`) returns cleanly with exact
+//      exit status 0 and empty stdout/stderr.
 //   2. Native compilation with `--every-validator` (`omega build --every-validator`)
 //      succeeds and the built native binary agrees with Psi on exit status,
 //      stdout, and stderr.
@@ -25,26 +25,16 @@ use std::process::Command;
 fn assert_positive_native_eq_psi_every_validator(case_name: &str, source: &str) {
     // 1. Psi interpreter run.
     let psi_scratch = project::stage(case_name, &[("main.omg", source)]);
-    let (psi_output, psi_report) = observations::run(
-        &psi_scratch,
-        &["run", "--outputs", "observed"],
-        &["main.omg"],
-    );
+    let (psi_output, psi_report) = observations::run(&psi_scratch, &["run"], &["main.omg"]);
     assert!(
         psi_output.status.success(),
         "[{case_name}] Psi run failed:\n{psi_report}"
     );
-    let observed_dir = psi_scratch.path().join("observed");
-    let psi_stdout = std::fs::read(observed_dir.join("stdout")).unwrap();
-    let psi_stderr = std::fs::read(observed_dir.join("stderr")).unwrap();
+    let psi_stdout = psi_output.stdout;
+    let psi_stderr = psi_output.stderr;
     assert!(
         psi_stdout.is_empty() && psi_stderr.is_empty(),
         "[{case_name}] expected silent Psi run, got stdout={psi_stdout:?} stderr={psi_stderr:?}"
-    );
-    let termination = std::fs::read_to_string(observed_dir.join("termination.tsv")).unwrap();
-    assert_eq!(
-        termination, "psi\treturn\n",
-        "[{case_name}] unexpected Psi termination:\n{psi_report}"
     );
 
     // 2. Native build with --every-validator + native execution.

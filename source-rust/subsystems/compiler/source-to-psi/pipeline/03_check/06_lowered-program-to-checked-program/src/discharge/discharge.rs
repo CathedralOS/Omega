@@ -2301,9 +2301,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             let pass2_hints_ref = reuse_ref
                 .and_then(|reuse| reuse.machine_hints.get(machine_slot))
                 .and_then(Option::as_ref);
-            let used_settled_joins = pass2_hints_ref.is_some_and(|hints| {
-                hints.settled_joins.is_some() || hints.settled_preserving.is_some()
-            });
             let machine_proof_hints = if let Some(sink) = local_hint_sink.as_ref() {
                 Some(MachineProofHints::Capture(sink))
             } else if let Some(hints) = pass2_hints_ref {
@@ -2450,27 +2447,15 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     *slot = Some(saved);
                 }
             }
-            if used_settled_joins {
+            if reuse_ref.is_some() {
                 let proposed_ok = result.verdicts.values().all(Result::is_ok)
                     && result.uses.iter().all(|used| used.verdict.is_ok())
                     && result.windows.iter().all(|window| window.verdict.is_ok())
                     && result.conflicts.is_empty();
                 if !proposed_ok {
                     // Fail-closed completeness retry: re-check this machine from
-                    // scratch with full Pass 2 join inference.
+                    // scratch without Pass 1 join, storage, loan, or seal shortcuts.
                     tables.knowledge = Default::default();
-                    let pass1_seals = reuse_ref
-                        .and_then(|reuse| reuse.machine_seals.get(machine_slot))
-                        .map_or(&[][..], Vec::as_slice);
-                    let allow_collection_seal_reuse = reuse_ref.is_some_and(|reuse| {
-                        reuse.changed_cfg_or_non_scalar.get(machine_slot).copied() == Some(false)
-                    });
-                    let retry_hints = pass2_hints_ref.map(|hints| MachineProofHints::Reuse {
-                        hints,
-                        pass1_seals,
-                        allow_collection_seal_reuse,
-                        use_settled_joins: false,
-                    });
                     result = machine(
                         formed,
                         None,
@@ -2491,7 +2476,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                         borrow_ends,
                         retention,
                         !parallel_machine_batch,
-                        retry_hints,
+                        None,
                         None,
                         None,
                         false,

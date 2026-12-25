@@ -17,7 +17,6 @@ mod origins;
 mod summary;
 
 pub use origins::inspect_source_with_origins;
-pub(crate) use summary::format_entry;
 pub use summary::terminal_summary;
 
 use diagnostics::Diagnostic;

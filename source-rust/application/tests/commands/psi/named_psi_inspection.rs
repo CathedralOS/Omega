@@ -604,7 +604,7 @@ fn publish_fixture(
     let output = Command::new(compiler)
         .current_dir(&root)
         .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
-        .args(["--no-opt", "--target", target, "--emit-psi"])
+        .args(["--target", target, "--emit-psi"])
         .arg(&artifact)
         .arg(&entry)
         .stdin(Stdio::null())

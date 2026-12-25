@@ -173,10 +173,11 @@ impl CalleeInlineFacts {
         callee: &AbstractFunction,
         lowering_facts: &AdmittedLoweringFacts,
         excluded_machines: &DenseIdMap<MachineId, ()>,
+        structural_types: &[StructuralTypeDeclaration],
     ) -> bool {
         *self.sound.get_or_insert_with(|| {
             !excluded_machines.contains_key(&callee.machine)
-                && callee_is_sound_to_inline(callee, lowering_facts)
+                && callee_is_sound_to_inline(callee, lowering_facts, structural_types)
         })
     }
 }
@@ -415,7 +416,7 @@ pub(crate) fn inline_acyclic_calls(
         let has_loop = function_has_cfg_loop(caller);
         let local_bytes = callee_non_vector_local_bytes(caller);
         let sound = !excluded_machines.contains_key(&caller.machine)
-            && callee_is_sound_to_inline(caller, lowering_facts);
+            && callee_is_sound_to_inline(caller, lowering_facts, structural_types);
         let frame_bytes = callee_local_frame_bytes(caller);
         Some(CalleeInlineFacts {
             op_count: Some(ops),
@@ -462,7 +463,12 @@ pub(crate) fn inline_acyclic_calls(
                         facts.is_simd_or_bitop(callee);
                         facts.has_cfg_loop(callee);
                         facts.local_bytes(callee);
-                        facts.is_sound(callee, lowering_facts, &excluded_machines);
+                        facts.is_sound(
+                            callee,
+                            lowering_facts,
+                            &excluded_machines,
+                            structural_types,
+                        );
                     }
                 }
             }

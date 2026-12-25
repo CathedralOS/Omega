@@ -122,8 +122,6 @@ machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
             root,
             &[
                 "run",
-                "--outputs",
-                "observation",
                 "--target",
                 "linux_x86_64",
                 "--build-input",
@@ -137,10 +135,7 @@ machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert_eq!(result.status.success(), permitted, "{stdout}{stderr}");
         if permitted {
-            assert_eq!(
-                std::fs::read_to_string(root.join("observation/termination.tsv")).unwrap(),
-                "psi\treturn\n"
-            );
+            assert!(stdout.is_empty() && stderr.is_empty(), "{stdout}{stderr}");
         } else {
             let normalized = stderr.replace("\\\\", "/").replace('\\', "/");
             assert!(

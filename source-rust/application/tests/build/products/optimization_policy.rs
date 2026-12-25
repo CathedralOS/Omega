@@ -58,20 +58,23 @@ fn invalid_rollback_precedes_discovery_and_auxiliary_output() {
 
 #[test]
 fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
+    let base_build = include_str!("../../fixtures/build/optimization/rollback/build.omg");
+    let report_build = base_build.replace(
+        "Build::bind(",
+        "Optimizations::emit_report(@mutable builder.optimizations);\n    Build::bind(",
+    );
     let directory = stage(
         "psi-rollback",
         &[
-            (
-                "build.omg",
-                include_str!("../../fixtures/build/optimization/rollback/build.omg"),
-            ),
+            ("build.omg", base_build),
+            ("build_report.omg", &report_build),
             (
                 "main.omg",
                 include_str!("../../fixtures/build/optimization/rollback/main.omg"),
             ),
         ],
     );
-    let compile = |extra: &[&str]| {
+    let compile = |manifest: &str, extra: &[&str]| {
         let result = omega(
             directory.path(),
             &[
@@ -85,7 +88,7 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
                     "report.txt",
                 ][..],
                 extra,
-                &["build.omg"],
+                &[manifest],
             ]
             .concat(),
         );
@@ -95,20 +98,10 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
             String::from_utf8_lossy(&result.stderr)
         );
         let diagnostics = String::from_utf8_lossy(&result.stderr);
-        let requests = diagnostics.split_whitespace().find_map(|field| {
-            field
-                .strip_prefix("allocation_requests=")?
-                .parse::<usize>()
-                .ok()
-        });
-        if cfg!(feature = "allocation-stats") && extra.contains(&"--stats") {
-            assert!(requests.is_some_and(|count| count > 0), "{diagnostics}");
-        } else {
-            assert!(
-                !diagnostics.contains("allocation_requests="),
-                "{diagnostics}"
-            );
-        }
+        assert!(
+            !diagnostics.contains("allocation_requests="),
+            "{diagnostics}"
+        );
         let stdout = String::from_utf8(result.stdout).unwrap();
         let report = std::fs::read_to_string(directory.path().join("report.txt")).unwrap();
         let bytes = std::fs::read(directory.path().join("out.psi")).unwrap();
@@ -116,12 +109,14 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
         std::fs::remove_file(directory.path().join("report.txt")).unwrap();
         (stdout, report, bytes)
     };
-    let (stdout, report, enabled) = compile(&[]);
+    let (stdout, report, enabled) = compile("build.omg", &[]);
     assert!(!stdout.contains("optimizer rollback"));
     assert!(!report.contains("optimizer rollback"));
     assert!(!report.contains("optimizer:"));
-    let (stdout, report, unchanged) =
-        compile(&["--stats", "--disable-optimization", "CopyPropagation"]);
+    let (stdout, report, unchanged) = compile(
+        "build_report.omg",
+        &["--disable-optimization", "CopyPropagation"],
+    );
     assert!(
         report.contains("optimizer: psi_passes=1 psi_rules=[ControlFlowCleanup]"),
         "{report}"
@@ -130,28 +125,43 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
     assert!(stdout.contains(receipt), "{stdout}");
     assert!(report.contains(receipt), "{report}");
     assert!(enabled == unchanged);
-    let (stdout, report, disabled) = compile(&["--disable-optimization", "ControlFlowCleanup"]);
+    let (stdout, report, disabled) = compile(
+        "build.omg",
+        &["--disable-optimization", "ControlFlowCleanup"],
+    );
     let receipt = "optimizer rollback: requested=[ControlFlowCleanup]; applied=[ControlFlowCleanup]; effective=[]";
     assert!(stdout.contains(receipt), "{stdout}");
     assert!(report.contains(receipt), "{report}");
     assert!(enabled != disabled);
-    let (_, report, all_disabled) = compile(&["--no-opt", "--stats"]);
+    let (_, report, all_disabled) = compile(
+        "build_report.omg",
+        &["--disable-optimization", "ControlFlowCleanup"],
+    );
     assert!(
         report.contains("optimizer: psi_passes=0 psi_rules=[] psi_changed=false"),
         "{report}"
     );
     assert!(disabled == all_disabled);
+    for removed in ["--no-opt", "--stats"] {
+        let rejected = omega(directory.path(), &["build", removed, "build.omg"]);
+        assert!(
+            !rejected.status.success(),
+            "{removed} must be rejected as an unknown CLI option"
+        );
+    }
 }
 
 #[test]
 fn profile_arguments_select_rules_before_compiler_rollback() {
+    let profile_build = include_str!("../../fixtures/build/optimization/rollback/profile.omg")
+        .replace(
+            "Build::bind(",
+            "Optimizations::emit_report(@mutable builder.optimizations);\n    Build::bind(",
+        );
     let directory = stage(
         "profile-rollback",
         &[
-            (
-                "build.omg",
-                include_str!("../../fixtures/build/optimization/rollback/profile.omg"),
-            ),
+            ("build.omg", &profile_build),
             (
                 "main.omg",
                 include_str!("../../fixtures/build/optimization/rollback/main.omg"),
@@ -162,14 +172,7 @@ fn profile_arguments_select_rules_before_compiler_rollback() {
         let result = omega(
             directory.path(),
             &[
-                &[
-                    "build",
-                    "--stats",
-                    "--emit-psi",
-                    "out.psi",
-                    "--target",
-                    "linux_x86_64",
-                ][..],
+                &["build", "--emit-psi", "out.psi", "--target", "linux_x86_64"][..],
                 options,
                 &["build.omg", "--"],
                 arguments,

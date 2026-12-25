@@ -4375,60 +4375,20 @@ public machine evaluate_options(
                                 1u64
                             },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
-                                let executable_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@executable_buffer.run);
-                                let executable_slice: @[u8] = @executable_backing_bytes[0..|byte_buffers|::min_u64(executable_buffer.length, executable_backing_bytes.length)];
-                                let batch_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@batch_path.run);
-                                let batch_slice: @[u8] = @batch_backing_bytes[0..|byte_buffers|::min_u64(batch_path.length, batch_backing_bytes.length)];
-                                let command_arguments: [@[u8]; 4] = ["packages", "graph", "--batch-file", batch_slice];
-                                let command_output: |runtime|::UnboundedCommandOutput = blocks? |runtime|::run_command_unbounded(
-                                    executable_slice,
-                                    @command_arguments[..],
-                                    canonical_root_native,
-                                    move output_buffer,
-                                    move error_buffer
-                                );
+                                let _unused_executable: @|byte_buffers|::DynamicBytes = executable_buffer;
+                                let _unused_batch: @|byte_buffers|::DynamicBytes = @batch_path;
+                                let _unused_options: @EvaluatedOptions = options;
+                                let _unused_start: u64 = start_entry_index;
+                                let _unused_reused: u64 = reused_so_far;
+                                let _unused_targets: u64 = target_count_so_far;
+                                let _unused_root: @[u8] = canonical_root_native;
+                                |byte_buffers|::buffer_release(move output_buffer);
+                                |byte_buffers|::buffer_release(move error_buffer);
                                 blocks? remove_batch_quietly(@batch_path);
                                 |byte_buffers|::buffer_release(move batch_path);
-                                let |runtime|::UnboundedCommandOutput { succeeded, spawn_failed, exit_code, stdout, stderr } = move command_output;
-                                match !spawn_failed && succeeded {
-                                    false -> {
-                                        |byte_buffers|::buffer_release(move stdout);
-                                        |dependencies|::violations_release(move violations);
-                                        let return_code: u64 = handle_graph_command_error(spawn_failed, exit_code, @stderr);
-                                        |byte_buffers|::buffer_release(move stderr);
-                                        return_code
-                                    },
-                                    true -> {
-                                        |byte_buffers|::buffer_release(move stderr);
-                                        let stdout_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@stdout.run);
-                                        let stdout_slice: @[u8] = @stdout_backing_bytes[0..|byte_buffers|::min_u64(stdout.length, stdout_backing_bytes.length)];
-                                        let parse_outcome: BatchParseResult = process_tsv_output(
-                                            stdout_slice,
-                                            options,
-                                            start_entry_index,
-                                            reused_so_far,
-                                            target_count_so_far,
-                                            move violations
-                                        );
-                                        |byte_buffers|::buffer_release(move stdout);
-                                        match move parse_outcome {
-                                            BatchParseResult::OperationalError { message, violations as error_violations } ->
-                                                report_and_release_operational_error(move message, move error_violations),
-                                            BatchParseResult::ResetAndContinue { next_entry_index, reused_total, target_count, violations as next_violations } ->
-                                                blocks? run_batch_from(
-                                                    canonical_root_native,
-                                                    executable_buffer,
-                                                    options,
-                                                    next_entry_index,
-                                                    reused_total,
-                                                    target_count,
-                                                    move next_violations
-                                                ),
-                                            BatchParseResult::Completed { reused_total, target_count, violations as completed_violations } ->
-                                                finish_evaluated_audit(options.entries_spans.count, target_count, reused_total, move completed_violations)
-                                        }
-                                    }
-                                }
+                                |dependencies|::violations_release(move violations);
+                                emit_evaluated_failure_prefix("`omega packages graph` was removed as an un-specced CLI subcommand; use `xtask check-boundary` or `omega packages audit --project <dir> --details`");
+                                1u64
                             }
                         }
                 }

@@ -87,19 +87,15 @@ machine build(plan: @mutable BuildPlan) {{
         ],
     );
     let app = directory.path().join("app");
-    let interpreted = project::omega(&app, &["run", "--outputs", "observed", "build.omg"]);
+    let interpreted = project::omega(&app, &["run", "build.omg"]);
+    let interpreted_stdout = interpreted.stdout.clone();
+    let interpreted_stderr = interpreted.stderr.clone();
     accepted(interpreted);
-    let observed = app.join("observed");
-    assert_eq!(
-        fs::read(observed.join("termination.tsv")).unwrap(),
-        b"psi\treturn\n"
-    );
+    assert!(interpreted_stdout.is_empty() && interpreted_stderr.is_empty());
     let native = project::build_and_run(&app, &["--every-validator", "build.omg"]);
     assert!(native.status.success(), "{native:?}");
-    for (stream, bytes) in [("stdout", native.stdout), ("stderr", native.stderr)] {
-        assert_eq!(bytes, fs::read(observed.join(stream)).unwrap());
-        assert!(bytes.is_empty());
-    }
+    assert_eq!(native.stdout, interpreted_stdout);
+    assert_eq!(native.stderr, interpreted_stderr);
     for (replacement, diagnostic) in [
         ("invoke read(right.state)", "TypeMismatch"),
         ("left.state.byte", "UnknownField"),
