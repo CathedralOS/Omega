@@ -54,18 +54,20 @@ public machine copy_range<Element [copy]>(
     }
 }
 
-// Copy bytes between disjoint slices using unaligned 64-bit word moves (16 B
-// and 8 B steps) with a single upfront extent check and a byte tail.
+// Copy bytes between disjoint slices using unaligned 64-bit word moves (32 B,
+// 8 B, and 4 B steps) with a single upfront extent check and a byte tail.
 public machine copy_bytes_range(
     input: @[u8],
     output: @mutable [u8],
     first: u64,
     destination: u64,
     count: u64
-) -> bool8 {
+) -> bool8
+    reaches none {
     transition {
         first > input.length || count > input.length - first -> false,
         destination > output.length || count > output.length - destination -> false,
+        count == 0u64 -> true,
         _ -> {
             copy_words(@input[first..first + count], @mutable output[destination..destination + count], 0u64);
             true
@@ -78,30 +80,136 @@ public machine copy_bytes_range(
         index: u64
     )
         requires index <= source.length && source.length == target.length
+        reaches none
         terminates by source.length - index {
-        transition source.length >= 16u64 && index <= source.length - 16u64 {
-            true -> {
+        transition {
+            source.length >= 32u64 && index <= source.length - 32u64 -> {
                 |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
                 |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
-                copy_words(source, target, index + 16u64)
+                |byte_obs|::store_u64_le(target, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
+                |byte_obs|::store_u64_le(target, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+                copy_words(source, target, index + 32u64)
             },
-            false -> {
-                transition source.length >= 8u64 && index <= source.length - 8u64 {
-                    true -> {
-                        |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
-                        copy_words(source, target, index + 8u64)
-                    },
-                    false -> {
-                        transition index < source.length {
-                            true -> {
-                                target [index] = source[index];
-                                copy_words(source, target, index + 1u64)
-                            },
-                            false -> {}
+            source.length >= 8u64 && index <= source.length - 8u64 -> {
+                |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
+                copy_words(source, target, index + 8u64)
+            },
+            source.length >= 4u64 && index <= source.length - 4u64 -> {
+                |byte_obs|::store_u32_le(target, index, |byte_obs|::load_u32_le(source, index));
+                copy_words(source, target, index + 4u64)
+            },
+            index < source.length -> {
+                target [index] = source[index];
+                copy_words(source, target, index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Compare two byte slices for equality using unaligned 64-bit and 32-bit word
+// loads with a byte tail.
+public machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8
+    reaches none {
+    transition left.length != right.length {
+        true -> false,
+        false -> equal_step(left, right, 0u64)
+    }
+
+    machine equal_step(
+        left: @[u8],
+        right: @[u8],
+        offset: u64
+    ) -> bool8
+        requires left.length == right.length && offset <= left.length
+        reaches none
+        terminates by left.length - offset {
+        transition {
+            left.length - offset >= 8u64 ->
+                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
+                    true -> equal_step(left, right, offset + 8u64),
+                    false -> false
+                },
+            left.length - offset >= 4u64 ->
+                match |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) {
+                    true -> equal_step(left, right, offset + 4u64),
+                    false -> false
+                },
+            offset < left.length ->
+                match left[offset] == right[offset] {
+                    true -> equal_step(left, right, offset + 1u64),
+                    false -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Lexicographic unsigned byte-slice comparison returning -1, 0, or 1. Skips
+// matching 64-bit and 32-bit word prefixes before resolving the first differing
+// byte in at most 8 iterations.
+public machine bytes_compare(
+    left: @[u8],
+    right: @[u8]
+) -> i8
+    reaches none {
+    let shared_len: u64 = match left.length <= right.length {
+        true -> left.length,
+        false -> right.length
+    };
+    compare_prefix(@left[0..shared_len], @right[0..shared_len], 0u64, left.length, right.length)
+
+    machine compare_tail_bytes(
+        left: @[u8],
+        right: @[u8],
+        offset: u64,
+        left_total: u64,
+        right_total: u64
+    ) -> i8
+        requires left.length == right.length && offset <= left.length
+        reaches none
+        terminates by left.length - offset {
+        transition offset < left.length {
+            true -> {
+                let left_byte: u8 = left[offset];
+                let right_byte: u8 = right[offset];
+                match left_byte < right_byte {
+                    true -> -1i8,
+                    false ->
+                        match left_byte > right_byte {
+                            true -> 1i8,
+                            false -> compare_tail_bytes(left, right, offset + 1u64, left_total, right_total)
                         }
-                    }
                 }
-            }
+            },
+            false ->
+                match {
+                    left_total < right_total -> -1i8,
+                    left_total > right_total -> 1i8,
+                    _ -> 0i8
+                }
+        }
+    }
+
+    machine compare_prefix(
+        left: @[u8],
+        right: @[u8],
+        offset: u64,
+        left_total: u64,
+        right_total: u64
+    ) -> i8
+        requires left.length == right.length && offset <= left.length
+        reaches none
+        terminates by left.length - offset {
+        transition {
+            left.length - offset >= 8u64 && |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) ->
+                compare_prefix(left, right, offset + 8u64, left_total, right_total),
+            left.length - offset >= 4u64 && |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) ->
+                compare_prefix(left, right, offset + 4u64, left_total, right_total),
+            _ -> compare_tail_bytes(left, right, offset, left_total, right_total)
         }
     }
 }

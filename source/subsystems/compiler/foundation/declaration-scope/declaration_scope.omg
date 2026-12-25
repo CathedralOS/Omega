@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 // Direct package permissions and custody rules for selecting declarations during compilation.
 // Mirrors `source-rust/subsystems/compiler/foundation/declaration-scope/{declaration_scope,custody}.rs`
 // and `semantic-records/src/source/compiler_evaluation.rs::declaration_authority_request` 1:1.
@@ -1038,15 +1039,8 @@ machine copy_name_bytes_slice(
     source: @[u8],
     byte_index: u64
 )
-    requires base_offset <= bytes.length && source.length <= bytes.length - base_offset && byte_index <= source.length
-    terminates by source.length - byte_index {
-    transition byte_index < source.length {
-        true -> {
-            bytes[base_offset + byte_index] = source[byte_index];
-            copy_name_bytes_slice(bytes, base_offset, source, byte_index + 1u64)
-        },
-        false -> {}
-    }
+    requires base_offset <= bytes.length && source.length <= bytes.length - base_offset && byte_index <= source.length {
+    _ = |slice_ops|::copy_bytes_range(source, bytes, byte_index, base_offset + byte_index, source.length - byte_index);
 }
 
 public machine name_table_append_unsorted_slice(

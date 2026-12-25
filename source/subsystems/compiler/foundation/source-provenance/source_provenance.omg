@@ -1,6 +1,8 @@
 // Source provenance, canonical identity encoding, and entry contract digest.
 // Mirrors `source-rust/subsystems/compiler/foundation/source-provenance/{source_provenance,entry_contract}.rs` 1:1.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
 
@@ -57,47 +59,21 @@ public machine package_key_zero(
 public machine package_key_is_valid(
     key: PackageKeyIdentity
 ) -> bool8 {
-    any_nonzero(key.digest, 0u64)
-
-    machine any_nonzero(
-        digest_bytes: [u8; 32],
-        byte_index: u64
-    ) -> bool8
-        requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
-            true ->
-                match digest_bytes[byte_index] != 0u8 {
-                    true -> true,
-                    false -> any_nonzero(digest_bytes, byte_index + 1u64)
-                },
-            false -> false
-        }
-    }
+    let bytes: @[u8] = @key.digest[..];
+    (|byte_obs|::load_u64_le(bytes, 0u64) | |byte_obs|::load_u64_le(bytes, 8u64) | |byte_obs|::load_u64_le(bytes, 16u64) | |byte_obs|::load_u64_le(bytes, 24u64)) != 0u64
 }
 
 public machine package_key_eq(
     first: PackageKeyIdentity,
     second: PackageKeyIdentity
 ) -> bool8 {
-    cmp_loop(first.digest, second.digest, 0u64)
-
-    machine cmp_loop(
-        left: [u8; 32],
-        right: [u8; 32],
-        byte_index: u64
-    ) -> bool8
-        requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
-            true ->
-                match left[byte_index] == right[byte_index] {
-                    true -> cmp_loop(left, right, byte_index + 1u64),
-                    false -> false
-                },
-            false -> true
-        }
-    }
+    let left: @[u8] = @first.digest[..];
+    let right: @[u8] = @second.digest[..];
+    |byte_obs|::load_u64_le(left, 0u64) == |byte_obs|::load_u64_le(right, 0u64) && |byte_obs|::load_u64_le(left, 8u64) == |byte_obs|::load_u64_le(right, 8u64)
+        && |byte_obs|::load_u64_le(left, 16u64) == |byte_obs|::load_u64_le(right, 16u64) && |byte_obs|::load_u64_le(left, 24u64) == |byte_obs|::load_u64_le(
+        right,
+        24u64
+    )
 }
 
 // Returns -1 if a < b, 0 if a == b, 1 if a > b (lexicographic byte order).
@@ -105,28 +81,7 @@ public machine package_key_cmp(
     first: PackageKeyIdentity,
     second: PackageKeyIdentity
 ) -> i8 {
-    cmp_loop(first.digest, second.digest, 0u64)
-
-    machine cmp_loop(
-        left: [u8; 32],
-        right: [u8; 32],
-        byte_index: u64
-    ) -> i8
-        requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
-            true ->
-                match left[byte_index] < right[byte_index] {
-                    true -> -1i8,
-                    false ->
-                        match left[byte_index] > right[byte_index] {
-                            true -> 1i8,
-                            false -> cmp_loop(left, right, byte_index + 1u64)
-                        }
-                },
-            false -> 0i8
-        }
-    }
+    |slice_ops|::bytes_compare(@first.digest[..], @second.digest[..])
 }
 
 public machine canonical_component_valid(

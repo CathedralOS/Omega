@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/builtin_function.rs`.
 // Closed 126-slot append-only inventory of compiler-installed builtin functions.
 
@@ -141,25 +142,7 @@ machine bytes_eq(
     bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition left_slice.length != bytes.length {
-        true -> false,
-        false -> cmp(left_slice, bytes, 0u64)
-    }
-
-    machine cmp(
-        left_slice: @[u8],
-        bytes: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires left_slice.length == bytes.length, byte_index <= left_slice.length
-        reaches none
-        terminates by left_slice.length - byte_index {
-        transition {
-            byte_index >= left_slice.length -> true,
-            left_slice[byte_index] != bytes[byte_index] -> false,
-            _ -> cmp(left_slice, bytes, byte_index + 1u64)
-        }
-    }
+    |slice_ops|::bytes_equal(left_slice, bytes)
 }
 
 machine match_fn(

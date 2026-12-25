@@ -11,6 +11,7 @@
 //   `fnv_table_insert` returns `FNV_STATUS_NEED_GROW` so the caller can supply
 //   a larger power-of-two table and rehash in O(dirty) via `fnv_table_rehash_into`.
 
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {wire}/hashes/fnv1a.omg as fnv;
 
 public const FNV_EMPTY_VALUE: u32 = 0u32;
@@ -83,25 +84,8 @@ machine span_bytes_equal(
         true ->
             match left_start == right_start {
                 true -> true,
-                false -> compare_bytes(@source_pool[left_start..left_start + left_len], @source_pool[right_start..right_start + right_len], 0u64)
+                false -> |slice_ops|::bytes_equal(@source_pool[left_start..left_start + left_len], @source_pool[right_start..right_start + right_len])
             }
-    }
-
-    machine compare_bytes(
-        left: @[u8],
-        right: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires left.length == right.length && byte_index <= left.length
-        terminates by left.length - byte_index {
-        transition byte_index < left.length {
-            false -> true,
-            true ->
-                match left[byte_index] == right[byte_index] {
-                    true -> compare_bytes(left, right, byte_index + 1u64),
-                    false -> false
-                }
-        }
     }
 }
 

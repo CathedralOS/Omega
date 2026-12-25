@@ -907,7 +907,7 @@ public machine stamp_alpha_seed(
         crashes? Trap
         crashes? Abort {
         let args: [@[u8]; 4] = ["-f", "-s", "-", output_path];
-        let res: ProcessResult = blocks? execute_process("codesign", @args[..], "", 0u64);
+        let res: ProcessResult = blocks? execute_process("/usr/bin/codesign", @args[..], "", 0u64);
         let ok: bool8 = res.ok && res.exit_code == 0u32;
         release_process_result(move res);
         ok

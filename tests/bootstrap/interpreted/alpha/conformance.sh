@@ -127,7 +127,7 @@ fi
 if [ "$capacity_ok" = 1 ]; then
   [ "$(wc -c < "$TMP/exact-capacity.framed" | tr -d ' ')" -eq "$ALPHA_SEED_HOLE_SIZE" ] || capacity_ok=0
   [ "$(od -An -tu4 -N4 "$TMP/exact-capacity.framed" | tr -dc 0-9)" -eq "$ALPHA_MAX_RAW_TAPE_SIZE" ] || capacity_ok=0
-  dd if="$TMP/exact-capacity.framed" of="$TMP/exact-capacity.extracted" bs=1 skip=4 status=none
+  tail -c +5 "$TMP/exact-capacity.framed" > "$TMP/exact-capacity.extracted"
   cmp -s "$TMP/exact-capacity.tape" "$TMP/exact-capacity.extracted" || capacity_ok=0
 fi
 if [ "$capacity_ok" = 1 ]; then
@@ -146,7 +146,7 @@ cmp -s "$TMP/adjacent-capacity.before" "$TMP/adjacent-capacity.exe" || capacity_
 
 # A stale V1-sized container must fail before copy, and extraction must not trust
 # an embedded length outside the selected profile even when the file is large.
-dd if="$SEED" of="$TMP/stale-seed" bs=1 count=$((HOLE_OFF + ALPHA_SEED_HOLE_SIZE - 1)) status=none
+head -c $((HOLE_OFF + ALPHA_SEED_HOLE_SIZE - 1)) "$SEED" > "$TMP/stale-seed"
 printf 'preserve-stale-refusal' > "$TMP/stale-destination"
 cp "$TMP/stale-destination" "$TMP/stale-destination.before"
 if stamp_seed "$TMP/exact-capacity.tape" "$TMP/stale-seed" "$TMP/stale-destination" >/dev/null 2>&1; then

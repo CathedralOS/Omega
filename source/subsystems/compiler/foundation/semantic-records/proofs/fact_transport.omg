@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 // Target-neutral semantic fact identity, transformation history,
 // anti-escape-hatch boundary dispositions, and canonical stage-boundary
 // accounting reports shared across source checking, Psi publication, native
@@ -671,27 +672,7 @@ public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
-        true -> cmp_loop(left, right, 0u64),
-        false -> false
-    }
-
-    machine cmp_loop(
-        lhs: @[u8],
-        rhs: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires byte_index <= lhs.length && lhs.length == rhs.length
-        terminates by lhs.length - byte_index {
-        transition byte_index < lhs.length {
-            true ->
-                match lhs[byte_index] == rhs[byte_index] {
-                    true -> cmp_loop(lhs, rhs, byte_index + 1u64),
-                    false -> false
-                },
-            false -> true
-        }
-    }
+    |slice_ops|::bytes_equal(left, right)
 }
 
 public machine evidence_has_valid_witness(
