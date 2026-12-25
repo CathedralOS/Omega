@@ -1022,7 +1022,6 @@
 60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/rewrites/installed_interrupts.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/callable_namespace.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/callables_and_abis/callables.omg
-104 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/formations_and_static.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/signature_data_definitions/named_data.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/signature_families_and_functions/functions.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/signature_families_and_functions/indexed_families.omg
@@ -1156,11 +1155,9 @@
 88 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/owned_cleanup.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/bindings/bindings_and_entry.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/bitset.omg
-104 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/leaves.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/lifecycle/cleanup.omg
 104 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/lifecycle/owned_cleanup.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/lineage.omg
-104 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans/ancestry.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans/loans_verification.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans/sources_and_formation.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/log/transfers_and_packages.omg
