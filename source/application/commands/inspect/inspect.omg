@@ -775,15 +775,16 @@ machine inspect_build_with_library_bytes(
                 @mutable slabs.child,
                 @mutable slabs.query,
                 @mutable scratch.bound,
-                @mutable build_buffers
+                @mutable build_buffers,
+                slabs.bound_checked
             );
             |project|::release_build_buffers(move build_buffers);
             transition ready {
                 false -> false,
                 true ->
                     blocks? publish_and_inspect_checked(
-                        @scratch.bound.checked,
-                        |publication_api|::bound_request(@scratch.bound.checked, target),
+                        slabs.bound_checked,
+                        |publication_api|::bound_request(slabs.bound_checked, target),
                         machine_name,
                         request,
                         @mutable scratch.publication_workspace,
@@ -900,13 +901,44 @@ machine compile_and_inspect_source(
                         |page_slabs|::ProjectAllocation::Failed -> false,
                         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
-                            mutable page_loan: |page_slabs|::ProjectLoan = |page_slabs|::ProjectLoan::Idle;
-                            |page_slabs|::borrow_project(@mutable owned_pages, @mutable page_loan);
-                            mutable slabs: |page_slabs|::ProjectSlabs = match page_loan {
-                                |page_slabs|::ProjectLoan::Active { pages as table } -> move table,
-                                |page_slabs|::ProjectLoan::Idle -> {
-                                    crash Trap;
-                                }
+                            mutable slabs: |page_slabs|::ProjectSlabs = |page_slabs|::ProjectSlabs {
+                                root: |page_slabs|::PageSlabs {
+                                    additional: @mutable owned_pages.root.additional,
+                                    additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.root.additional_bindings),
+                                    typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.root.typed_pages),
+                                    prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.root.prepared_pages),
+                                    scratch: @mutable owned_pages.root.scratch,
+                                    product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.product_pool),
+                                    successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.successor_pool),
+                                    original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.original_pool),
+                                    bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.bound_pool),
+                                    dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.root.dec_scratch)
+                                },
+                                child: |page_slabs|::PageSlabs {
+                                    additional: @mutable owned_pages.child.additional,
+                                    additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.child.additional_bindings),
+                                    typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.child.typed_pages),
+                                    prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.child.prepared_pages),
+                                    scratch: @mutable owned_pages.child.scratch,
+                                    product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.product_pool),
+                                    successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.successor_pool),
+                                    original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.original_pool),
+                                    bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.bound_pool),
+                                    dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.child.dec_scratch)
+                                },
+                                query: |page_slabs|::PageSlabs {
+                                    additional: @mutable owned_pages.query.additional,
+                                    additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.query.additional_bindings),
+                                    typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.query.typed_pages),
+                                    prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.query.prepared_pages),
+                                    scratch: @mutable owned_pages.query.scratch,
+                                    product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.product_pool),
+                                    successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.successor_pool),
+                                    original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.original_pool),
+                                    bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.bound_pool),
+                                    dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.query.dec_scratch)
+                                },
+                                bound_checked: @mutable owned_pages.bound_checked
                             };
                             let ok: bool8 = blocks? inspect_build_with_slabs(
                                 command,
@@ -938,13 +970,17 @@ machine compile_and_inspect_source(
                         |page_slabs|::Allocation::Failed -> false,
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
-                            mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
-                            |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
-                            mutable slabs: |page_slabs|::PageSlabs = match page_loan {
-                                |page_slabs|::Loan::Active { pages as table } -> move table,
-                                |page_slabs|::Loan::Idle -> {
-                                    crash Trap;
-                                }
+                            mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
+                                additional: @mutable owned_pages.additional,
+                                additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.additional_bindings),
+                                typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.typed_pages),
+                                prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.prepared_pages),
+                                scratch: @mutable owned_pages.scratch,
+                                product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.product_pool),
+                                successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.successor_pool),
+                                original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.original_pool),
+                                bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.bound_pool),
+                                dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.dec_scratch)
                             };
                             let check: |project_plan|::SourceCheck = blocks? |project|::check_product(
                                 |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
@@ -1003,7 +1039,7 @@ machine inspect_source_with_workspaces(
     artifact_bytes: @mutable [u8],
     obs_buf: @mutable [u8],
     report_buf: @mutable [u8],
-    workspaces: @mutable [|frontend|::Stage06Workspace]
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -1011,10 +1047,9 @@ machine inspect_source_with_workspaces(
     crashes? Trap
     crashes? Abort {
     let target: u8 = |target_option|::resolve(request.has_target, request.target_arg_index, request.verbose);
-    transition target == |targets|::PROFILE_NONE || workspaces.length == 0u64 {
+    transition target == |targets|::PROFILE_NONE {
         true -> false,
         false -> {
-            let frontend_workspace: @mutable |frontend|::Stage06Workspace = @mutable workspaces[0u64];
             mutable root_path_buf: [u8; 4096];
             mutable machine_name_buf: [u8; 4096];
             match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable root_path_buf[..]) {
@@ -1117,13 +1152,13 @@ machine inspect_source_in_slots(
     transition slots.length == 0u64 {
         true -> false,
         false -> {
-            transition |page_slabs|::allocate_stage06() {
-                |page_slabs|::Stage06Allocation::Failed -> {
+            transition |frontend|::stage06_workspace_create() {
+                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                     |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
                     false
                 },
-                |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
-                    mutable stage06: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned_stage06;
+                |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
+                    mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
                     let ok: bool8 = blocks? inspect_source_with_workspaces(
                         inventory,
                         request,
@@ -1131,9 +1166,9 @@ machine inspect_source_in_slots(
                         artifact_bytes,
                         obs_buf,
                         report_buf,
-                        |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06)
+                        @mutable stage06
                     );
-                    |page_slabs|::release_stage06(move stage06);
+                    |frontend|::stage06_workspace_release(move stage06);
                     ok
                 }
             }

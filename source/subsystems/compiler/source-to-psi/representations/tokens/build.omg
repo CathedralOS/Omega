@@ -1,3 +1,5 @@
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use compact_test.omg;
 use tokens_test.omg as ttest;
 
@@ -5,6 +7,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_tokens" };
+    let mem_services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @mem_services[..]);
     _ = builder.tests.group::<|compact_test|::CompactTests::run, |compact_test|::with_compact_bufs>();
     _ = builder.tests.group::<|ttest|::TokensTests::run, |ttest|::with_tokens_bufs>();
 }

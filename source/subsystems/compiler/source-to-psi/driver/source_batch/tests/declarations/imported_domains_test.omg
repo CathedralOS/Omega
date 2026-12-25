@@ -1,3 +1,5 @@
+use source-syntax/source_syntax.omg as syntax;
+use driver/source_batch/support/packed_syntax.omg as packed;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
@@ -58,12 +60,23 @@ machine check_private_cast(
     let files: [|custody|::SourceFile; 2] = [file(0, 0, split), declaring];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    mutable pages: [|batch|::ParsedSource; 2];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable first: |resolve_batch|::ResolvedPage;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    transition split <= bytes.length {
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    match split <= bytes.length {
         false -> {
             crash Trap;
         },
@@ -71,9 +84,9 @@ machine check_private_cast(
             let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_headers(
                 @bytes[..split],
                 files[0],
-                @pages[0].parsed.roots,
+                @pages_entry.roots,
                 bytes,
-                @pages[1..],
+                |packed|::tail(|packed|::view(@pages)),
                 |sources|::SourceRoots { .. },
                 @imports[..],
                 @mutable first,
@@ -91,7 +104,16 @@ machine check_private_cast(
                     }
             }
         }
-    }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 machine check_domain(
@@ -119,27 +141,35 @@ machine check_domain(
             declaration_source_id: 2
         }
     ];
-    mutable pages: [|batch|::ParsedSource; 3];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
+                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
     mutable first: |resolve_batch|::ResolvedPage;
-    mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    let result: |resolve_batch|::ModuleResult = match split <= bytes.length {
-        false -> |resolve_batch|::ModuleResult::InvalidPage { index: 0 },
-        true ->
-            |resolve_batch|::resolve_imported_with_entry(
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    check(split <= bytes.length);
+    let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
                 @bytes[..split],
                 files[0],
-                @pages[0].parsed.roots,
+                @pages_entry.roots,
                 bytes,
-                @pages[1..],
+                |packed|::tail(|packed|::view(@pages)),
                 |sources|::SourceRoots { .. },
                 @imports[..],
                 @mutable first,
                 @mutable bindings[..],
                 @mutable symbols
-            )
-    };
+            );
     match refusal_at == 0 {
         true -> {
             check(result in |resolve_batch|::ModuleResult::Complete);
@@ -149,7 +179,7 @@ machine check_domain(
                 _ -> first.module_scope
             };
             check(owner != 0 && bindings[0].module_scope != bindings[1].module_scope);
-            check(symbols.domain_count == 1 && symbols.domains[0].owner_scope == owner);
+            check(symbols.domain_count == 1 && |side|::domain_at(@symbols, 0).owner_scope == owner);
         },
         false ->
             match result {
@@ -160,7 +190,16 @@ machine check_domain(
                     crash Trap;
                 }
             }
-    }
+    };
+            |side|::resolved_syntax_side_table_release(move symbols);
+        }
+    };
+                    |syntax|::parsed_text_release(move pages_entry);
+                }
+            };
+            |packed|::block_release(move pages);
+        }
+    };
 }
 
 public machine test_unqualified_domains_require_their_selected_carrier()

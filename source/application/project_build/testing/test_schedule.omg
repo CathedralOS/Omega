@@ -15,12 +15,13 @@ use {build_entry}/activation/returned_groups.omg as registrations;
 use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {application_test_groups}/admission/product_pages.omg;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Registration ordinals refer to captured files. Every consumer sees
 // the same retained bytes and the same checked page tables.
@@ -28,7 +29,7 @@ public machine sources<'a>(
     pages: @'a |build_sources|::Workspace,
     pages_pool: @'a [u8],
     product: @|bound|::Workspace,
-    additional: @'a [|batch|::ParsedSource],
+    additional: |packed|::View<'a>,
     bindings: @'a [|resolver|::ResolvedPage],
     typed_pages: @'a [|typing|::TypedPage],
     prepared_pages: @'a [|preparation|::PreparedPage]
@@ -44,7 +45,7 @@ public machine captured_pages<'a>(
     pages: @'a |build_sources|::Workspace,
     pages_pool: @'a [u8],
     product: @|bound|::Workspace,
-    additional: @'a [|batch|::ParsedSource],
+    additional: |packed|::View<'a>,
     bindings: @'a [|resolver|::ResolvedPage],
     typed_pages: @'a [|typing|::TypedPage],
     prepared_pages: @'a [|preparation|::PreparedPage]
@@ -94,13 +95,14 @@ public machine candidates<'a>(
     pages: @|build_sources|::Workspace,
     pages_pool: @'a [u8],
     product: @|bound|::Workspace,
-    additional: @'a [|batch|::ParsedSource],
+    product_checked: @|frontend|::Stage06Workspace,
+    additional: |packed|::View<'a>,
     bindings: @'a [|resolver|::ResolvedPage],
     typed_pages: @'a [|typing|::TypedPage],
     prepared_pages: @'a [|preparation|::PreparedPage],
-    parsed_scratch: @mutable [|syntax|::ParsedText]
+    parsed_scratch: @mutable |syntax|::ParsedText
 ) -> |test_entries|::DiscoveryOutcome
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap {
     mutable indices: [u64; 512];
     match typed_pages.length == 0 || product.imports.count != execution.dependencies.groups.count || !file_indices(@product.imports, @mutable indices[..], 0) {
@@ -118,7 +120,7 @@ public machine candidates<'a>(
                 @build_workspace.typed,
                 pages_pool,
                 @pages.files[0],
-                @product.checked,
+                product_checked,
                 @pages.entry_binding,
                 @typed_pages[0],
                 sources(pages, pages_pool, product, additional, bindings, typed_pages, prepared_pages),
@@ -134,7 +136,7 @@ public machine report(
     route: |preflight|::Route,
     target: u8,
     execution: @|activation|::InterpreterWorkspace,
-    product: @|bound|::Workspace
+    product_checked: @|frontend|::Stage06Workspace
 ) -> |test_entries|::DiscoveryOutcome
     reaches |process|::StandardError
     crashes? Trap {
@@ -144,7 +146,7 @@ public machine report(
             mutable unmatched: [bool8; 512];
             let groups: @|registrations|::Executed = @execution.dependencies.groups;
             let name: @[u8] = |targets|::profile_target_name(target);
-            transition write_groups(plan, @mutable unmatched[..], groups, @product.checked, route, name, 0, 0) {
+            transition write_groups(plan, @mutable unmatched[..], groups, product_checked, route, name, 0, 0) {
                 false -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
                 true -> {
                     let compare: bool8 = match route {

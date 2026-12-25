@@ -16,6 +16,9 @@ use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as look
 use {stage02_declaration_lowering}/auxiliary_declarations.omg as auxiliary;
 use {stage02_top_level_declarations}/machine_satisfaction_and_origins.omg as origins;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 
 public machine index_generic_parameters(
     source: @[u8],
@@ -27,11 +30,11 @@ public machine index_generic_parameters(
     match owner_symbol > 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS {
         true -> {
             |rside|::mark_cold(resolved, |rside|::COLD_GENERIC_BINDERS, (owner_symbol - 1) as u64);
-            resolved.generic_binders[(owner_symbol - 1) as u64] = |rside|::GenericBinders {
+            |rside|::generic_binders_set(resolved, (owner_symbol - 1) as u64, |rside|::GenericBinders {
                 plain_types: true,
                 bounded: false,
                 lifetimes: generics.lifetime_parameters.count
-            };
+            });
         },
         false -> {}
     };
@@ -45,13 +48,13 @@ public machine index_generic_parameters(
                     match owner_symbol > 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS {
                         true -> {
                             |rside|::mark_cold(resolved, |rside|::COLD_TYPE_PARAMETERS, (owner_symbol - 1) as u64);
-                            resolved.type_parameters[(owner_symbol - 1) as u64] = type_span;
+                            |rside|::type_parameters_set(resolved, (owner_symbol - 1) as u64, type_span);
                         },
                         false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
                     walk_type_params(source, tables, start_slot, 0u64, count, owner_symbol, resolved);
                     // A bound can refer to a later parameter. Wait for the whole scope.
-                    match |primitives|::is_ok(resolved) && owner_symbol != 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS && !resolved.generic_binders[(owner_symbol - 1) as u64].plain_types {
+                    match |primitives|::is_ok(resolved) && owner_symbol != 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS && !|rside|::generic_binders_get(resolved, (owner_symbol - 1) as u64).plain_types {
                         true -> index_bounds(source, tables, owner_symbol, type_span.start.arena_index -| 1, type_span.count, resolved),
                         false -> {}
                     }
@@ -76,7 +79,7 @@ machine index_bounds(
     transition {
         remaining == 0 || slot >= tables.generics.types.length || !|primitives|::is_ok(resolved) -> {},
         _ -> {
-            match tables.generics.types[slot].kind {
+            match |decl|::gen_types_get(@tables.generics, slot).kind {
                 |decl|::TypeParameterKind::Const { type_reference } -> {
                     let binder: u32 = |rside|::formal_binder(resolved, owner, remaining - 1);
                     |implementations|::index(source, tables, binder, type_reference, resolved)
@@ -106,26 +109,30 @@ machine walk_type_params(
     terminates by count - offset {
     transition offset < count && |primitives|::is_ok(resolved) {
         true -> {
-            let param: |decl|::TypeParameter = tables.generics.types[start_slot + offset];
+            let param: |decl|::TypeParameter = |decl|::gen_types_get(@tables.generics, start_slot + offset);
             match owner_symbol > 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS {
                 true -> {
                     let owner: u64 = (owner_symbol - 1) as u64;
                     match (!(param.kind in |decl|::TypeParameterKind::Type)) {
                         true -> {
                             |rside|::mark_cold(resolved, |rside|::COLD_GENERIC_BINDERS, owner);
-                            resolved.generic_binders[owner].plain_types = false;
+                            mutable gb_row: |rside|::GenericBinders = |rside|::generic_binders_get(resolved, owner);
+                            gb_row.plain_types = false;
+                            |rside|::generic_binders_set(resolved, owner, gb_row);
                         },
                         false ->
                             match (param.bounds.multiplicity != |semantics|::MULTIPLICITY_AFFINE) {
                                 true -> {
                                     |rside|::mark_cold(resolved, |rside|::COLD_GENERIC_BINDERS, owner);
-                                    resolved.generic_binders[owner].bounded = true;
-                                    match resolved.symbol_kind[owner] != |rside|::KIND_MACHINE {
+                                    mutable gb_row2: |rside|::GenericBinders = |rside|::generic_binders_get(resolved, owner);
+                                    gb_row2.bounded = true;
+                                    match |rside|::symbol_kind_get(resolved, owner) != |rside|::KIND_MACHINE {
                                         true -> {
-                                            resolved.generic_binders[owner].plain_types = false;
+                                            gb_row2.plain_types = false;
                                         },
                                         false -> {}
                                     };
+                                    |rside|::generic_binders_set(resolved, owner, gb_row2);
                                 },
                                 false -> {}
                             }
@@ -153,16 +160,16 @@ machine walk_type_params(
                     );
                     match binder != 0 && (binder as u64) <= resolved.multiplicity.length {
                         true -> {
-                            resolved.multiplicity[(binder - 1) as u64] = param.bounds.multiplicity;
+                            |rside|::multiplicity_set(resolved, (binder - 1) as u64, param.bounds.multiplicity);
                             |rside|::mark_cold(resolved, |rside|::COLD_PARAMETER_ROLE, (binder - 1) as u64);
-                            resolved.parameter_role[(binder - 1) as u64] = match param.kind {
+                            |rside|::parameter_role_set(resolved, (binder - 1) as u64, match param.kind {
                                 |decl|::TypeParameterKind::SomeType -> |rside|::PARAMETER_WITNESS,
                                 |decl|::TypeParameterKind::Const { .. } -> |rside|::PARAMETER_VALUE,
                                 |decl|::TypeParameterKind::Value { .. } -> |rside|::PARAMETER_VALUE,
                                 _ -> |rside|::PARAMETER_TYPE
-                            };
+                            });
                             match (param.kind in |decl|::TypeParameterKind::Value) && owner_symbol > 0 && (owner_symbol as u64) <= |primitives|::MAX_SYMBOLS
-                                    && resolved.symbol_kind[(owner_symbol - 1) as u64] == |rside|::KIND_DATA {
+                                    && |rside|::symbol_kind_get(resolved, (owner_symbol - 1) as u64) == |rside|::KIND_DATA {
                                 true ->
                                     match |rside|::record_non_inheritable_data_value_param(resolved, binder) {
                                         true -> {},
@@ -239,14 +246,14 @@ machine index_field(
                     match symbol > 0 && (symbol as u64) <= resolved.stored_view_owner.length {
                         true -> {
                             |rside|::mark_cold(resolved, |rside|::COLD_ERASED_FIELD, (symbol - 1) as u64);
-                            resolved.erased_field[(symbol - 1) as u64] = value.is_erased;
+                            |rside|::erased_field_set(resolved, (symbol - 1) as u64, value.is_erased);
                             match |stored_view|::uses_binder(source, @tables.type_references, value, scope.binder) {
                                 true -> {
                                     |rside|::mark_cold(resolved, |rside|::COLD_STORED_VIEW_OWNER, (symbol - 1) as u64);
-                                    resolved.stored_view_owner[(symbol - 1) as u64] = scope.data_symbol;
+                                    |rside|::stored_view_owner_set(resolved, (symbol - 1) as u64, scope.data_symbol);
                                 },
                                 false -> {
-                                    resolved.stored_view_owner[(symbol - 1) as u64] = |rside|::SYMBOL_NONE;
+                                    |rside|::stored_view_owner_set(resolved, (symbol - 1) as u64, |rside|::SYMBOL_NONE);
                                 }
                             };
                         },
@@ -292,7 +299,7 @@ machine index_payload(
             false -> {},
             true -> {
                 let slot: u64 = base + offset;
-                index_field(source, tables, scope, tables.payload_fields[slot], slot as u32, resolved);
+                index_field(source, tables, scope, |trees|::tables_payload_fields_get(tables, slot), slot as u32, resolved);
                 index_fields(source, tables, scope, base, offset + 1, count, resolved)
             }
         }
@@ -328,8 +335,8 @@ public machine index_data_definition(
                     match (data_sym as u64) <= resolved.data_lifetime_count.length {
                         true -> {
                             |rside|::mark_cold(resolved, |rside|::COLD_DATA_LIFETIME_COUNT, (data_sym - 1) as u64);
-                            resolved.data_lifetime_count[(data_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
-                            resolved.multiplicity[(data_sym - 1) as u64] = definition.properties.multiplicity;
+                            |rside|::data_lifetime_count_set(resolved, (data_sym - 1) as u64, definition.generics.lifetime_parameters.count);
+                            |rside|::multiplicity_set(resolved, (data_sym - 1) as u64, definition.properties.multiplicity);
                         },
                         false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, data_sym, 0)
                     };
@@ -381,7 +388,7 @@ machine walk_members(
     terminates by count - offset {
     transition offset < count && |primitives|::is_ok(resolved) {
         true -> {
-            let member: |decl|::DataMember = tables.data_members[start_slot + offset];
+            let member: |decl|::DataMember = |trees|::tables_data_members_get(tables, start_slot + offset);
             match member {
                 |decl|::DataMember::Field { value } -> {
                     index_field(
@@ -472,7 +479,7 @@ machine index_inline_data(
     transition slot < tables.inline_data_count && slot < tables.inline_data_defs.length {
         false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_data_sym, inline_data),
         true -> {
-            let definition: |decl|::DataDefinition = tables.inline_data_defs[slot];
+            let definition: |decl|::DataDefinition = |trees|::tables_inline_data_defs_get(tables, slot);
             let name_id: u32 = |primitives|::intern_type_binder(source, @tables.type_references.generated_names, definition.name, resolved);
             transition name_id != 0u32 && |primitives|::is_ok(resolved) {
                 false -> {},
@@ -494,8 +501,8 @@ machine index_inline_data(
                             match (inline_sym as u64) <= resolved.data_lifetime_count.length {
                                 true -> {
                                     |rside|::mark_cold(resolved, |rside|::COLD_DATA_LIFETIME_COUNT, (inline_sym - 1) as u64);
-                                    resolved.data_lifetime_count[(inline_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
-                                    resolved.multiplicity[(inline_sym - 1) as u64] = definition.properties.multiplicity;
+                                    |rside|::data_lifetime_count_set(resolved, (inline_sym - 1) as u64, definition.generics.lifetime_parameters.count);
+                                    |rside|::multiplicity_set(resolved, (inline_sym - 1) as u64, definition.properties.multiplicity);
                                 },
                                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, inline_sym, 0)
                             };
@@ -532,7 +539,7 @@ machine walk_inline_members(
     terminates by count - offset {
     transition offset < count && |primitives|::is_ok(resolved) {
         true -> {
-            let member: |decl|::DataMember = tables.inline_data_members[start_slot + offset];
+            let member: |decl|::DataMember = |trees|::tables_inline_data_members_get(tables, start_slot + offset);
             match member {
                 |decl|::DataMember::Field { value } ->
                     index_field(
@@ -623,11 +630,11 @@ public machine index_type_alias(
                                 |rside|::COLD_ALIAS_TARGETS | |rside|::COLD_CALLABLE_ALIAS | |rside|::COLD_DATA_LIFETIME_COUNT,
                                 (alias_sym - 1) as u64
                             );
-                            resolved.alias_targets[(alias_sym - 1) as u64] = target;
+                            |rside|::alias_targets_set(resolved, (alias_sym - 1) as u64, target);
                             let expansion: u64 = definition.expansion.arena_index as u64;
-                            resolved.callable_alias[(alias_sym - 1) as u64] = expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
-                                && tables.type_references.nodes[expansion - 1] in |types|::TypeReferenceNode::Callable;
-                            resolved.data_lifetime_count[(alias_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
+                            |rside|::callable_alias_set(resolved, (alias_sym - 1) as u64, expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
+                                && |types|::tref_nodes_get(@tables.type_references, expansion - 1) in |types|::TypeReferenceNode::Callable);
+                            |rside|::data_lifetime_count_set(resolved, (alias_sym - 1) as u64, definition.generics.lifetime_parameters.count);
                         },
                         false -> {}
                     };
@@ -713,18 +720,8 @@ public machine index_domain_declaration(
             transition sym != |primitives|::SYMBOL_NONE && |primitives|::is_ok(resolved) {
                 false -> |primitives|::SYMBOL_NONE,
                 true -> {
-                    let slot: u64 = resolved.domain_count;
-                    match {
-                        slot >= resolved.domains.length ->
-                            |primitives|::record_refusal(
-                                resolved,
-                                |primitives|::REFUSAL_CAPACITY,
-                                span.start as u64,
-                                span.end as u64,
-                                |primitives|::SYMBOL_NONE,
-                                |primitives|::SYMBOL_NONE
-                            ),
-                        span.start < span.end && span.end <= source.length -> {
+                    match span.start < span.end && span.end <= source.length {
+                        true -> {
                             let leaf: u32 = |primitives|::intern_name(@mutable resolved.names, @source[(span.start as u64)..(span.end as u64)]);
                             let owner: |declarations|::ImportedMember = match declaration.carrier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
                                 true -> |declarations|::domain_carrier(source, tables, declaration.target_type, resolved),
@@ -732,7 +729,7 @@ public machine index_domain_declaration(
                             };
                             let byte_slice: bool8 = |declarations|::direct_byte_domain(@resolved.names, name_id, leaf) && declaration.generics.type_parameters.count == 0
                                 && declaration.index_arguments.count == 0 && |declarations|::is_byte_slice(source, tables, declaration.target_type, resolved);
-                            resolved.domains[slot] = |rside|::MembershipDomain {
+                            let entry: |rside|::MembershipDomain = |rside|::MembershipDomain {
                                 symbol: sym,
                                 owner_name: owner.name,
                                 owner_scope: owner.file.scope,
@@ -741,10 +738,20 @@ public machine index_domain_declaration(
                                 has_predicate: declaration.requires_facts.count != 0,
                                 byte_slice: byte_slice
                             };
-                            resolved.domain_count = slot + 1;
-                            let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner.file.scope, owner.name, |rside|::KIND_DATA);
-                            let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, leaf, |primitives|::KIND_VARIANT);
-                            match (leaf == 0) {
+                            match |rside|::domain_push(resolved, entry) {
+                                false ->
+                                    |primitives|::record_refusal(
+                                        resolved,
+                                        |primitives|::REFUSAL_CAPACITY,
+                                        span.start as u64,
+                                        span.end as u64,
+                                        |primitives|::SYMBOL_NONE,
+                                        |primitives|::SYMBOL_NONE
+                                    ),
+                                true -> {
+                                    let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner.file.scope, owner.name, |rside|::KIND_DATA);
+                                    let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, leaf, |primitives|::KIND_VARIANT);
+                                    match (leaf == 0) {
                                 true ->
                                     |primitives|::record_refusal(
                                         resolved,
@@ -767,6 +774,8 @@ public machine index_domain_declaration(
                                             ),
                                         false -> {}
                                     }
+                            };
+                                }
                             };
                         },
                         _ ->
@@ -841,7 +850,7 @@ public machine index_measure(
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             |primitives|::SYMBOL_NONE
         },
-        true -> publish(source, tables, @tables.expressions.path_members[start..end], declaration, decl_index, generation, resolved)
+        true -> publish(source, tables, @|exprs|::expr_path_members_slice(@tables.expressions)[start..end], declaration, decl_index, generation, resolved)
     }
 
     machine publish(
@@ -951,7 +960,7 @@ public machine index_mathematical_definition(
             entry_index == span.count || !|primitives|::is_ok(resolved) -> {},
             slot >= tables.mathematics.parameters.length -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
             _ -> {
-                let identifier: |ids|::Identifier = tables.mathematics.parameters[slot].name;
+                let identifier: |ids|::Identifier = |math|::math_parameters_get(@tables.mathematics, slot).name;
                 let name: u32 = |primitives|::intern_identifier(source, @tables.type_references.generated_names, identifier, resolved);
                 let at: |rel|::SyntaxSpan = identifier.source_span.span;
                 match name != 0 && |primitives|::is_ok(resolved) {
@@ -1079,7 +1088,7 @@ public machine supplied_requirement(
             let row: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_STATE);
             transition {
                 row == |primitives|::SYMBOL_NONE || (row as u64) > resolved.machine_overloads.length -> |primitives|::SYMBOL_NONE,
-                resolved.machine_overloads[(row - 1) as u64].has_body -> row,
+                |rside|::machine_overloads_get(resolved, (row - 1) as u64).has_body -> row,
                 |rside|::find_child_by_name_and_kind(resolved, provider, name, |rside|::KIND_REQUIREMENT_SELECTION) != |primitives|::SYMBOL_NONE -> row,
                 _ -> |primitives|::SYMBOL_NONE
             }
@@ -1118,7 +1127,7 @@ public machine index_trait_declaration(
                     match trait_sym > 0 && (trait_sym as u64) <= |primitives|::MAX_SYMBOLS {
                         true -> {
                             |rside|::mark_cold(resolved, |rside|::COLD_IS_BOUNDARY_TRAIT, (trait_sym - 1) as u64);
-                            resolved.symbol_is_boundary_trait[(trait_sym - 1) as u64] = declaration.is_boundary;
+                            |rside|::symbol_is_boundary_trait_set(resolved, (trait_sym - 1) as u64, declaration.is_boundary);
                         },
                         false -> {}
                     };
@@ -1153,7 +1162,7 @@ public machine index_trait_declaration(
                 let slot: u64 = id - 1;
                 transition slot < signatures.items.length {
                     true -> {
-                        let signature: |machines|::Machine = signatures.items[slot];
+                        let signature: |machines|::Machine = |machines|::mach_items_get(signatures, slot);
                         _ = index_single_machine(source, tables, members, owner, signature, slot as u32, true, resolved);
                         requirements(source, tables, signatures, members, owner, span, offset + 1, resolved)
                     },
@@ -1217,7 +1226,7 @@ public machine push_nested_machine_span(
         true -> {
             let start_slot: u64 = (nested_span.start.arena_index - 1u32) as u64;
             let count: u64 = nested_span.count as u64;
-            transition start_slot <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - start_slot {
+            transition start_slot <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - start_slot && start_slot <= 4294967294u64 && count <= 4294967294u64 - start_slot {
                 true -> enqueue(start_slot, count, parent_symbol, stack, resolved),
                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
@@ -1232,7 +1241,7 @@ public machine push_nested_machine_span(
         stack: @mutable |primitives|::MachineWorkStack,
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     )
-        requires start_slot <= |machines|::MACHINE_PAGE_CAPACITY && remaining <= |machines|::MACHINE_PAGE_CAPACITY - start_slot
+        requires start_slot <= 4294967294u64 && remaining <= 4294967294u64 - start_slot
         terminates by remaining {
         transition remaining > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
@@ -1319,7 +1328,7 @@ public machine resolve_machine_attachment(
                     let id: u32 = |primitives|::lookup_name_id(@resolved.names, @scratch.owned_bytes[..scratch.owned_len]);
                     let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, id, |rside|::KIND_DATA);
                     |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_ATTACHED_DATA, index - 1);
-                    resolved.machine_attached_data[index - 1] = data_sym;
+                    |rside|::machine_attached_data_set(resolved, index - 1, data_sym);
                     let entry: |ids|::Identifier = |machines|::entry_name(declaration.path, members);
                     let leaf: u32 = |primitives|::intern_identifier(source, @scratch, entry, resolved);
                     let defaults: bool8 = |rside|::name_equals(@resolved.names, leaf, "provider_defaults");
@@ -1327,7 +1336,7 @@ public machine resolve_machine_attachment(
                     // groups have already been skipped by the page driver.
                     match |origins|::is_data_owned_machine_refused(data_sym != |primitives|::SYMBOL_NONE, true, !declaration.bodyless, toolchain, defaults) {
                         true -> {
-                            let span: |rel|::SyntaxSpan = resolved.machine_name_spans[index - 1].span;
+                            let span: |rel|::SyntaxSpan = |rside|::machine_name_spans_get(resolved, index - 1).span;
                             |primitives|::record_refusal(resolved, |rside|::REFUSAL_DATA_OWNED_MACHINE, span.start as u64, span.end as u64, data_sym, symbol);
                         },
                         false -> {}
@@ -1393,9 +1402,9 @@ machine index_single_machine(
             let peer: bool8 = match {
                 prior == |primitives|::SYMBOL_NONE || (prior as u64) > |primitives|::MAX_SYMBOLS -> false,
                 is_nested && parent_symbol > 0 && (parent_symbol as u64) <= |primitives|::MAX_SYMBOLS ->
-                    resolved.symbol_kind[(parent_symbol - 1) as u64] == |rside|::KIND_TRAIT && resolved.symbol_kind[(prior - 1) as u64] == |rside|::KIND_STATE,
+                    |rside|::symbol_kind_get(resolved, (parent_symbol - 1) as u64) == |rside|::KIND_TRAIT && |rside|::symbol_kind_get(resolved, (prior - 1) as u64) == |rside|::KIND_STATE,
                 free ->
-                    resolved.machine_overloads[(prior - 1) as u64].free && resolved.machine_name_spans[(prior - 1) as u64].source_id == name.source_span.source_id,
+                    |rside|::machine_overloads_get(resolved, (prior - 1) as u64).free && |rside|::machine_name_spans_get(resolved, (prior - 1) as u64).source_id == name.source_span.source_id,
                 _ -> false
             };
             let machine_sym: u32 = match {
@@ -1428,19 +1437,21 @@ machine index_single_machine(
                     match machine_sym > 0 && (machine_sym as u64) <= |primitives|::MAX_SYMBOLS && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
                         true -> {
                             |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_NAME_SPANS | |rside|::COLD_MACHINE_OVERLOADS, (machine_sym - 1u32) as u64);
-                            resolved.machine_name_spans[(machine_sym - 1u32) as u64] = name.source_span;
-                            resolved.machine_overloads[(machine_sym - 1u32) as u64] = |rside|::MachineOverload {
+                            |rside|::machine_name_spans_set(resolved, (machine_sym - 1u32) as u64, name.source_span);
+                            |rside|::machine_overloads_set(resolved, (machine_sym - 1u32) as u64, |rside|::MachineOverload {
                                 free: free,
                                 has_body: !declaration.bodyless,
                                 spelling: declaration.spelling,
                                 group: prior,
                                 parameters: declaration.parameters.start.arena_index,
                                 parameter_count: declaration.parameters.count
-                            };
+                            });
                             match prior > 0 && (prior as u64) <= |primitives|::MAX_SYMBOLS {
                                 true -> {
                                     |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_OVERLOADS, (prior - 1) as u64);
-                                    resolved.machine_overloads[(prior - 1) as u64].group = prior;
+                                    mutable mo_row: |rside|::MachineOverload = |rside|::machine_overloads_get(resolved, (prior - 1) as u64);
+                                    mo_row.group = prior;
+                                    |rside|::machine_overloads_set(resolved, (prior - 1) as u64, mo_row);
                                 },
                                 false -> {}
                             };
@@ -1486,11 +1497,18 @@ public machine index_machine_declaration(
         nested: |rel|::PageHandleSpan,
         root_sym: u32,
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
-    ) {
-        mutable work: |primitives|::MachineWorkStack;
-        work.len = 0u64;
-        push_nested_machine_span(tables, nested, root_sym, @mutable work, resolved);
-        drain_nested(source, tables, members, @mutable work, |primitives|::WORKLIST_FUEL, resolved)
+    )
+        reaches |vm|::OsPageMemory {
+        transition |primitives|::machine_work_stack_create() {
+            |primitives|::MachineWorkStackCreateOutcome::Failed ->
+                |primitives|::record_refusal(resolved, |primitives|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+            |primitives|::MachineWorkStackCreateOutcome::Ok { stack as created } -> {
+                mutable work: |primitives|::MachineWorkStack = move created;
+                push_nested_machine_span(tables, nested, root_sym, @mutable work, resolved);
+                drain_nested(source, tables, members, @mutable work, |primitives|::WORKLIST_FUEL, resolved);
+                |primitives|::machine_work_stack_release(move work);
+            }
+        }
     }
 
     machine drain_nested(
@@ -1501,18 +1519,20 @@ public machine index_machine_declaration(
         fuel: u64,
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     )
+        reaches |vm|::OsPageMemory
         terminates by fuel {
         transition fuel > 0u64 && work.len > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let top_index: u64 = work.len - 1u64;
                 work.len = top_index;
-                transition top_index < |primitives|::WORKLIST_CAP {
+                let items_view: @[|primitives|::MachineWorkItem] = |dyn|::as_slice::<|primitives|::MachineWorkItem>(@work.items);
+                transition top_index < items_view.length {
                     true -> {
-                        let item: |primitives|::MachineWorkItem = work.items[top_index];
+                        let item: |primitives|::MachineWorkItem = items_view[top_index];
                         let slot: u64 = item.machine_slot as u64;
                         transition slot < tables.nested_machines.items.length {
                             true -> {
-                                let nested: |machines|::Machine = tables.nested_machines.items[slot];
+                                let nested: |machines|::Machine = |machines|::mach_items_get(@tables.nested_machines, slot);
                                 let nested_sym: u32 = index_single_machine(
                                     source,
                                     tables,
@@ -1555,7 +1575,7 @@ public machine index_operator(
     let key: u64 = spelling as u64;
     match key < resolved.operator_heads.length && symbol > 0 && symbol <= resolved.symbol_count && symbol as u64 <= resolved.operator_next.length {
         true -> {
-            resolved.operator_next[(symbol - 1) as u64] = resolved.operator_heads[key];
+            |rside|::operator_next_set(resolved, (symbol - 1) as u64, resolved.operator_heads[key]);
             resolved.operator_heads[key] = symbol;
         },
         false -> {}

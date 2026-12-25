@@ -41,7 +41,12 @@ public machine test_let_head_classification()
     crashes? Trap {
     // The same identifier can be a local name or the mutability modifier.
     let source: @[u8] = "let mutable name: T";
-    mutable stream: |cm|::CompactTokenStream;
+    match |cm|::compact_token_stream_create() {
+        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |cm|::CompactTokenStream = move stream_init;
     |cm|::stream_init(@mutable stream, 19u32);
     assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
     assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 3u32));
@@ -98,6 +103,9 @@ public machine test_let_head_classification()
     |cm|::stream_finish(@mutable stream);
     assert_true(classify("let(value/*gap*/;", @stream, 0u64, 4u64) == |dld|::LET_FORM_POSITIONAL_DESTRUCTURE);
     assert_true(classify("let(value/*gap*/;", @stream, 0u64, 5u64) == |dld|::LET_FORM_PROOF_OUTPUT_BINDING);
+            |cm|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_qualified_type_and_proof_output_lookahead()

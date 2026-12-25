@@ -18,7 +18,7 @@ machine symbol(
 ) -> u32 {
     let id: u64 = handle.arena_index as u64;
     match id > 0 && id <= table.type_syms.length {
-        true -> table.type_syms[id - 1],
+        true -> |symbols|::type_syms_get(table, id - 1),
         false -> 0
     }
 }
@@ -32,11 +32,11 @@ machine local_root(
     let id: u64 = selected as u64;
     transition {
         id == 0 || id > table.symbol_count as u64 || id > |symbols|::MAX_SYMBOLS -> |parser|::ROOT_ITEM_CAPACITY,
-        table.symbol_parent[id - 1] != table.active_module || table.symbol_kind[id - 1] != kind -> |parser|::ROOT_ITEM_CAPACITY,
+        |symbols|::symbol_parent_get(table, id - 1) != table.active_module || |symbols|::symbol_kind_get(table, id - 1) != kind -> |parser|::ROOT_ITEM_CAPACITY,
         _ -> {
             // A shared namespace can include multiple syntax pages. Only a
             // single-file check omits the binding from root index to symbol.
-            let index: u64 = table.symbol_decl_index[id - 1] as u64;
+            let index: u64 = |symbols|::symbol_decl_index_get(table, id - 1) as u64;
             match root_syms.length == 0 || (index < root_syms.length && root_syms[index] == selected) {
                 true -> index,
                 false -> |parser|::ROOT_ITEM_CAPACITY
@@ -66,7 +66,7 @@ public machine check(
     transition {
         owner >= roots.count || owner >= roots.items.length || id == 0 || id > roots.tables.type_references.nodes.length -> {},
         _ -> {
-            let node: |refs|::TypeReferenceNode = roots.tables.type_references.nodes[id - 1];
+            let node: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@roots.tables.type_references, id - 1);
             match node {
                 |refs|::TypeReferenceNode::Generic { arguments,.. } -> {
                     let trait_root: |parser|::Root = roots.items[owner];
@@ -123,11 +123,11 @@ machine arguments_match(
         left == 0 || left > roots.tables.type_references.arguments.length || position == 0 || position > roots.tables.generics.types.length ->
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
-            let actual: u32 = symbol(table, roots.tables.type_references.arguments[left -| 1]);
+            let actual: u32 = symbol(table, |refs|::tref_arguments_get(@roots.tables.type_references, left -| 1));
             let id: u64 = actual as u64;
-            match id > 0 && id <= table.symbol_kind.length && table.symbol_kind[id - 1] == |symbols|::KIND_CONFORMANCE {
+            match id > 0 && id <= table.symbol_kind.length && |symbols|::symbol_kind_get(table, id - 1) == |symbols|::KIND_CONFORMANCE {
                 true -> {
-                    let formal: |decl|::TypeParameter = roots.tables.generics.types[position -| 1];
+                    let formal: |decl|::TypeParameter = |decl|::gen_types_get(@roots.tables.generics, position -| 1);
                     let implementation: u64 = local_root(table, root_syms, actual, |symbols|::KIND_CONFORMANCE);
                     match {
                         implementation >= roots.count || implementation >= roots.items.length -> mismatch(typed, formal.name),
@@ -266,7 +266,7 @@ public machine supported_clauses(
         count == 0 -> true,
         generation == 0 || span.start.generation != generation -> false,
         used > page.items.length || first == 0 || first > used || count > used - first + 1 -> false,
-        _ -> clauses(@page.items[..used], first - 1, count)
+        _ -> clauses(@|machines|::clause_items_slice(page)[..used], first - 1, count)
     }
 }
 
@@ -309,8 +309,8 @@ machine compatible_signatures(
         required == 0 || supplied == 0 || required > typed.type_ref_types.length || supplied > typed.type_ref_types.length -> false,
         base.return_type.generation != generation || implementation.return_type.generation != generation -> false,
         _ -> {
-            let carrier: u32 = typed.type_ref_types[required - 1];
-            carrier == typed.type_ref_types[supplied - 1] && |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_INT && same_bounds(
+            let carrier: u32 = |types|::type_ref_types_get(typed, required - 1);
+            carrier == |types|::type_ref_types_get(typed, supplied - 1) && |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_INT && same_bounds(
                 roots,
                 table,
                 base.clauses,
@@ -346,7 +346,7 @@ machine result_bound(
         !(clause.kind in |machines|::ClauseKind::Ensures) || clause.facts.count != 1 || clause.facts.start.generation != generation -> missing,
         fact == 0 || fact > roots.clauses.fact_count || fact > roots.clauses.facts.length -> missing,
         _ -> {
-            let predicate: |machines|::ProofFact = roots.clauses.facts[fact - 1];
+            let predicate: |machines|::ProofFact = |machines|::clause_facts_get(@roots.clauses, fact - 1);
             let handle: |rel|::PageHandle = match predicate {
                 |machines|::ProofFact::Expression { value } -> value,
                 _ -> |rel|::PageHandle { .. }
@@ -355,7 +355,7 @@ machine result_bound(
             transition {
                 handle.generation != generation || index == 0 || index > roots.tables.expressions.count || index > roots.tables.expressions.nodes.length ->
                     missing,
-                _ -> comparison_bound(@roots.tables.expressions, table, roots.tables.expressions.nodes[index - 1], generation)
+                _ -> comparison_bound(@roots.tables.expressions, table, |expressions|::expr_nodes_get(@roots.tables.expressions, index - 1), generation)
             }
         }
     }
@@ -376,7 +376,7 @@ machine comparison_bound(
             transition {
                 expression.left.generation != generation || expression.right.generation != generation -> missing,
                 expression.left.arena_index == 0 || expression.right.arena_index == 0 -> missing,
-                left >= table.result_owner.length || table.result_owner[left] == 0 -> missing,
+                left >= table.result_owner.length || |symbols|::result_owner_get(table, left) == 0 -> missing,
                 !(operator in |expressions|::BinaryOperator::GreaterOrEqual || operator in |expressions|::BinaryOperator::LessOrEqual || operator in |expressions|::BinaryOperator::Equal) ->
                     missing,
                 _ -> literal_bound(page, right, |expressions|::binary_spelling(operator))
@@ -394,12 +394,12 @@ machine literal_bound(
     transition slot < page.count && slot < page.nodes.length {
         false -> ResultBound { .. },
         true -> {
-            let node: |expressions|::ExpressionNode = page.nodes[slot];
+            let node: |expressions|::ExpressionNode = |expressions|::expr_nodes_get(page, slot);
             transition node {
                 |expressions|::ExpressionNode::Integer { slot as int_slot } ->
                     match (int_slot as u64) < page.integer_expressions.length {
                         true -> {
-                            let entry: @|expressions|::TableIntegerExpression = @page.integer_expressions[int_slot as u64];
+                            let entry: |expressions|::TableIntegerExpression = |expressions|::expr_integer_expressions_get(page, int_slot as u64);
                             ResultBound {
                                 valid: !entry.value.is_large && !entry.value.negative && !entry.value.has_landing,
                                 comparison: comparison,
@@ -432,8 +432,8 @@ machine same_bounds(
         first == 0 || first > roots.clauses.used || first > roots.clauses.items.length || second == 0 || second > roots.clauses.used || second > roots.clauses.items.length ->
             false,
         _ -> {
-            let promise: ResultBound = result_bound(roots, table, roots.clauses.items[first - 1]);
-            let supplied: ResultBound = result_bound(roots, table, roots.clauses.items[second - 1]);
+            let promise: ResultBound = result_bound(roots, table, |machines|::clause_items_get(@roots.clauses, first - 1));
+            let supplied: ResultBound = result_bound(roots, table, |machines|::clause_items_get(@roots.clauses, second - 1));
             transition promise.valid && supplied.valid && promise.comparison == supplied.comparison && promise.magnitude == supplied.magnitude {
                 true -> same_bounds(roots, table, required, actual, remaining - 1),
                 false -> false
@@ -461,7 +461,7 @@ machine requirements(
         id == 0 || id > roots.signatures.items.length || id >(roots.signatures.used as u64) ->
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
-            let base: |machines|::Machine = roots.signatures.items[id - 1];
+            let base: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, id - 1);
             let at: u64 = base.path.start.arena_index as u64;
             transition {
                 at == 0 || at > roots.members.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -469,14 +469,14 @@ machine requirements(
                     let name: |ids|::Identifier = roots.members[at - 1];
                     let operation: u32 = |symbols|::find_child_by_decl_and_kind(table, base_symbol, (id - 1) as u32, |symbols|::KIND_STATE);
                     let key: u32 = match operation > 0 && (operation as u64) <= table.symbol_name.length {
-                        true -> table.symbol_name[(operation - 1) as u64],
+                        true -> |symbols|::symbol_name_get(table, (operation - 1) as u64),
                         false -> 0
                     };
                     let selected: u64 = member(source, @roots.conformances, table, members, key, members.count, 0);
                     match selected > 0 && selected <= roots.conformances.items.length {
                         false -> mismatch(typed, name),
                         true -> {
-                            let item: |machines|::ConformanceMember = roots.conformances.items[selected - 1];
+                            let item: |machines|::ConformanceMember = |machines|::conf_items_get(@roots.conformances, selected - 1);
                             match item {
                                 |machines|::ConformanceMember::Machine { declaration,.. } -> {
                                     let actual: Effects = Effects {
@@ -529,7 +529,7 @@ machine member(
         remaining == 0 -> found,
         key == 0 || id == 0 || id > page.items.length || id >(page.used as u64) -> 0,
         _ -> {
-            let item: |machines|::ConformanceMember = page.items[id - 1];
+            let item: |machines|::ConformanceMember = |machines|::conf_items_get(page, id - 1);
             let matches: bool8 = match item {
                 |machines|::ConformanceMember::Machine { entry,.. } -> name_id(source, table, entry) == key,
                 _ -> false
@@ -573,7 +573,7 @@ machine ceilings(
         remaining == 0 || !|types|::is_ok(typed) -> {},
         at == 0 || at > roots.signatures.items.length || at >(roots.signatures.used as u64) -> mismatch(typed, operation.name),
         _ -> {
-            let clause: |machines|::Machine = roots.signatures.items[at - 1];
+            let clause: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, at - 1);
             let path: u64 = clause.path.start.arena_index as u64;
             let key: u32 = match clause.path.count == 1 && path > 0 && path <= roots.members.length {
                 true -> name_id(source, table, roots.members[path - 1]),
@@ -614,7 +614,7 @@ machine check_axes(
         remaining == 0 || !|types|::is_ok(typed) -> {},
         id == 0 || id > page.items.length || id >(page.used as u64) -> mismatch(typed, operation.name),
         _ -> {
-            let kind: |machines|::ClauseKind = page.items[id - 1].kind;
+            let kind: |machines|::ClauseKind = |machines|::clause_items_get(page, id - 1).kind;
             let violation: u8 = match {
                 kind in |machines|::ClauseKind::Blocks && !|semantics|::modality_satisfies(actual.blocks, limit.blocks) ->
                     |types|::TYPE_REFUSAL_REFINED_BLOCKING,

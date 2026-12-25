@@ -234,8 +234,8 @@ public machine resolve(
             let slot: u64 = (symbol as u64) -| 1;
             transition {
                 name == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-                !resolved.symbol_is_public[slot] || !resolved.symbol_is_boundary_trait[slot] || resolved.symbol_parent[slot] != scope -> 0,
-                resolved.type_parameters[slot].count != 0 || resolved.generic_binders[slot].lifetimes != 0 -> 0,
+                !|symbols|::symbol_is_public_get(resolved, slot) || !|symbols|::symbol_is_boundary_trait_get(resolved, slot) || |symbols|::symbol_parent_get(resolved, slot) != scope -> 0,
+                |symbols|::type_parameters_get(resolved, slot).count != 0 || |symbols|::generic_binders_get(resolved, slot).lifetimes != 0 -> 0,
                 _ -> symbol
             }
         }

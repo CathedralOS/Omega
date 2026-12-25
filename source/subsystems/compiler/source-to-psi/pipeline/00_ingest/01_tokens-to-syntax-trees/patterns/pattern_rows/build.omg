@@ -1,14 +1,17 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use pattern_rows_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage01_pattern_rows" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../token_input" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/tokens" }));
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../token_input" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/tokens" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../patterns_and_membership" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../pattern_bindings" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../pattern_bindings" }), @vm_reach[..]);
     _ = builder.tests.group::<|test|::Stage01PatternRowsTests::run>();
 }

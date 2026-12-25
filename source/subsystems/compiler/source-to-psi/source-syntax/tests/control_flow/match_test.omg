@@ -20,7 +20,8 @@ public trait MatchTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -32,14 +33,17 @@ machine check(
 public machine test_match_captures_subject_once_and_keeps_guard_and_spans()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { match x { 1 if ok -> a /*gap*/, _ -> b, } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 6 && file.roots.tables.expressions.subject_count == 1);
     check(file.roots.tables.expressions.pattern_count == 1 && file.roots.tables.expressions.arm_count == 2);
-    let capture: |values|::MatchSubjectCapture = file.roots.tables.expressions.subjects[0];
+    let capture: |values|::MatchSubjectCapture = |values|::expr_subjects_get(@file.roots.tables.expressions, 0);
     check(capture.purpose in |values|::SubjectCapturePurpose::Match && capture.subject.arena_index == 1);
-    match file.roots.tables.expressions.nodes[5] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 5) {
         |values|::ExpressionNode::Match { value } -> {
             check(value.subjects.start.generation == 1 && value.subjects.start.arena_index == 1 && value.subjects.count == 1);
             check(value.arms.start.arena_index == 1 && value.arms.count == 2);
@@ -48,11 +52,11 @@ public machine test_match_captures_subject_once_and_keeps_guard_and_spans()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.spans[5].span.start == 14 && file.roots.tables.expressions.spans[5].span.end == 55);
-    let first: |values|::TableMatchArm = file.roots.tables.expressions.arms[0];
-    let last: |values|::TableMatchArm = file.roots.tables.expressions.arms[1];
+    check(|values|::expr_spans_get(@file.roots.tables.expressions, 5).span.start == 14 && |values|::expr_spans_get(@file.roots.tables.expressions, 5).span.end == 55);
+    let first: |values|::TableMatchArm = |values|::expr_arms_get(@file.roots.tables.expressions, 0);
+    let last: |values|::TableMatchArm = |values|::expr_arms_get(@file.roots.tables.expressions, 1);
     check(first.patterns.start.arena_index == 1 && first.patterns.count == 1);
-    match file.roots.tables.expressions.patterns[0] {
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 0) {
         |values|::MatchPattern::Value { value } -> {
             check(value.arena_index == 2);
         },
@@ -64,16 +68,22 @@ public machine test_match_captures_subject_once_and_keeps_guard_and_spans()
     check(first.source_span.span.start == 24 && first.source_span.span.end == 36);
     check(last.patterns.count == 0 && last.guard.arena_index == 0 && last.value.arena_index == 5);
     check(last.source_span.span.start == 46 && last.source_span.span.end == 52);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_nested_match_arms_remain_contiguous()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match choice { 0 -> other, _ -> match { ready -> first /* gap */, _ -> last } /* outside */ } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.arm_count == 4 && file.roots.tables.expressions.subject_count == 1);
-    match file.roots.tables.expressions.nodes[6] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 6) {
         |values|::ExpressionNode::Match { value } -> {
             check(value.subjects.count == 0 && value.arms.start.arena_index == 1 && value.arms.count == 2);
         },
@@ -81,7 +91,7 @@ public machine test_nested_match_arms_remain_contiguous()
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[7] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 7) {
         |values|::ExpressionNode::Match { value } -> {
             check(value.subjects.count == 1 && value.arms.start.arena_index == 3 && value.arms.count == 2);
         },
@@ -89,12 +99,12 @@ public machine test_nested_match_arms_remain_contiguous()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.spans[6].span.start == 51 && file.roots.tables.expressions.spans[6].span.end == 96);
-    check(file.roots.tables.expressions.spans[7].span.start == 19 && file.roots.tables.expressions.spans[7].span.end == 112);
-    let condition: |values|::TableMatchArm = file.roots.tables.expressions.arms[0];
-    let fallback: |values|::TableMatchArm = file.roots.tables.expressions.arms[1];
-    let zero: |values|::TableMatchArm = file.roots.tables.expressions.arms[2];
-    let nested: |values|::TableMatchArm = file.roots.tables.expressions.arms[3];
+    check(|values|::expr_spans_get(@file.roots.tables.expressions, 6).span.start == 51 && |values|::expr_spans_get(@file.roots.tables.expressions, 6).span.end == 96);
+    check(|values|::expr_spans_get(@file.roots.tables.expressions, 7).span.start == 19 && |values|::expr_spans_get(@file.roots.tables.expressions, 7).span.end == 112);
+    let condition: |values|::TableMatchArm = |values|::expr_arms_get(@file.roots.tables.expressions, 0);
+    let fallback: |values|::TableMatchArm = |values|::expr_arms_get(@file.roots.tables.expressions, 1);
+    let zero: |values|::TableMatchArm = |values|::expr_arms_get(@file.roots.tables.expressions, 2);
+    let nested: |values|::TableMatchArm = |values|::expr_arms_get(@file.roots.tables.expressions, 3);
     check(condition.guard.arena_index == 4 && condition.patterns.count == 0);
     check(fallback.guard.arena_index == 0 && fallback.value.arena_index == 6);
     check(zero.value.arena_index == 3 && nested.value.arena_index == 7);
@@ -105,48 +115,60 @@ public machine test_nested_match_arms_remain_contiguous()
     check(|syntax|::parse_text("machine f() { match x && y { true -> T { x: 1 }, _ -> T { x: 2 } }.x }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.field_count == 2);
     check(|syntax|::parse_text("machine f() { match !flag { true -> a, false -> b } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.subject_count == 1 && file.roots.tables.expressions.subjects[0].subject.arena_index == 2);
-    check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Unary);
+    check(file.roots.tables.expressions.subject_count == 1 && |values|::expr_subjects_get(@file.roots.tables.expressions, 0).subject.arena_index == 2);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Unary);
     // Unsupported operands must not turn into false missing-comma diagnostics.
     check(!(|syntax|::parse_text("machine f() { match x { true -> value as u32, _ -> 0u32 } }", @mutable file) in |syntax|::ParseResult::Parse));
     check(|syntax|::parse_text("machine choose() { match (left, right) { _ -> 0 } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() { g(match x { _ -> 1 }, match { a > b -> a, _ -> b }) }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.arm_count == 3 && file.roots.tables.expressions.handle_count == 2);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_nested_tuple_subjects_preserve_order_and_enclosing_arguments()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { collect(prefix, match (first, match (left, right) { _ -> middle }, last,) { _ if ready -> selected, _ -> fallback }, suffix) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.subject_count == 5 && table.arm_count == 3 && table.pattern_count == 0);
-    check(table.handle_count == 3 && table.expression_handles[0].arena_index == 2 && table.expression_handles[2].arena_index == 13);
-    check(table.expression_handles[1].arena_index == 12);
-    match file.roots.tables.expressions.nodes[11] {
+    check(table.handle_count == 3 && |values|::expr_expression_handles_get(table, 0).arena_index == 2 && |values|::expr_expression_handles_get(table, 2).arena_index == 13);
+    check(|values|::expr_expression_handles_get(table, 1).arena_index == 12);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 11) {
         |values|::ExpressionNode::Match { value } -> {
             check(value.subjects.start.arena_index == 3 && value.subjects.count == 3);
             check(value.arms.start.arena_index == 2 && value.arms.count == 2);
         },
         _ -> check(false)
     };
-    check(table.subjects[2].purpose in |values|::SubjectCapturePurpose::Match && table.subjects[2].subject.arena_index == 3);
-    check(table.subjects[3].subject.arena_index == 7 && table.subjects[4].subject.arena_index == 8);
-    match file.roots.tables.expressions.nodes[6] {
+    check(|values|::expr_subjects_get(table, 2).purpose in |values|::SubjectCapturePurpose::Match && |values|::expr_subjects_get(table, 2).subject.arena_index == 3);
+    check(|values|::expr_subjects_get(table, 3).subject.arena_index == 7 && |values|::expr_subjects_get(table, 4).subject.arena_index == 8);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 6) {
         |values|::ExpressionNode::Match { value } -> check(value.subjects.start.arena_index == 1 && value.subjects.count == 2),
         _ -> check(false)
     };
-    check(table.subjects[0].subject.arena_index == 4 && table.subjects[1].subject.arena_index == 5);
-    check(table.arms[1].guard.arena_index == 9 && table.arms[2].guard.arena_index == 0);
+    check(|values|::expr_subjects_get(table, 0).subject.arena_index == 4 && |values|::expr_subjects_get(table, 1).subject.arena_index == 5);
+    check(|values|::expr_arms_get(table, 1).guard.arena_index == 9 && |values|::expr_arms_get(table, 2).guard.arena_index == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_tuple_subject_delimiters_and_capture_capacity()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine choose() { match (packet,) { selected -> selected } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.subject_count == 1 && saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
+    check(file.roots.tables.expressions.subject_count == 1 && saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 3)) == 1);
     check(|syntax|::parse_text("machine choose() { match (left, right { _ -> 0 } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.subject_count == 0 && file.roots.tables.expressions.count == 0);
     let source: @[u8] = "match (left, right) { _ -> 0 }; }";
@@ -159,111 +181,138 @@ public machine test_tuple_subject_delimiters_and_capture_capacity()
     check(file.roots.tables.expressions.subject_count == capacity - 1u32 && file.roots.tables.expressions.count == 0);
     file.roots.tables.expressions.subject_count = capacity - 2u32;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
-    check(file.roots.tables.expressions.subject_count == capacity && file.roots.tables.expressions.arms[0].patterns.count == 0);
+    check(file.roots.tables.expressions.subject_count == capacity && |values|::expr_arms_get(@file.roots.tables.expressions, 0).patterns.count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_tuple_components_keep_value_wildcard_and_binding_slots()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match (packet, flag) { (0, _) -> 0, (selected, ready,) if ready -> selected, _ -> 1 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.subject_count == 2 && table.arm_count == 3 && table.pattern_count == 4);
-    check(table.arms[0].patterns.start.arena_index == 1 && table.arms[0].patterns.count == 2);
-    check(table.patterns[0] in |values|::MatchPattern::Value && table.patterns[1] in |values|::MatchPattern::Wildcard);
-    check(table.arms[1].patterns.start.arena_index == 3 && table.arms[1].patterns.count == 2);
-    check(table.patterns[2] in |values|::MatchPattern::Destructure && table.patterns[3] in |values|::MatchPattern::Destructure);
-    check(table.arms[1].guard.arena_index == 9 && saved_capture(table.nodes[8]) == 2);
-    check(table.arms[1].value.arena_index == 10 && saved_capture(table.nodes[9]) == 1);
-    check(table.arms[2].patterns.start.arena_index == 0 && table.arms[2].patterns.count == 0);
+    check(|values|::expr_arms_get(table, 0).patterns.start.arena_index == 1 && |values|::expr_arms_get(table, 0).patterns.count == 2);
+    check(|values|::expr_patterns_get(table, 0) in |values|::MatchPattern::Value && |values|::expr_patterns_get(table, 1) in |values|::MatchPattern::Wildcard);
+    check(|values|::expr_arms_get(table, 1).patterns.start.arena_index == 3 && |values|::expr_arms_get(table, 1).patterns.count == 2);
+    check(|values|::expr_patterns_get(table, 2) in |values|::MatchPattern::Destructure && |values|::expr_patterns_get(table, 3) in |values|::MatchPattern::Destructure);
+    check(|values|::expr_arms_get(table, 1).guard.arena_index == 9 && saved_capture(|values|::expr_nodes_get(table, 8)) == 2);
+    check(|values|::expr_arms_get(table, 1).value.arena_index == 10 && saved_capture(|values|::expr_nodes_get(table, 9)) == 1);
+    check(|values|::expr_arms_get(table, 2).patterns.start.arena_index == 0 && |values|::expr_arms_get(table, 2).patterns.count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_tuple_components_keep_nested_rows_and_enclosing_bindings()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match packet { selected -> match (left, right) { (selected, selected + 1) -> selected, (_, match flag { 0 -> 1, _ -> 2 }) -> selected } } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.subject_count == 4 && table.pattern_count == 6 && table.arm_count == 5);
-    check(table.arms[2].patterns.start.arena_index == 1 && table.arms[2].patterns.count == 2);
-    check(saved_capture(table.nodes[6]) == 1 && table.arms[2].value.arena_index == 11 && saved_capture(table.nodes[10]) == 2);
-    check(table.arms[3].patterns.start.arena_index == 3 && table.arms[3].patterns.count == 2);
-    check(table.arms[0].patterns.start.arena_index == 5 && table.patterns[2] in |values|::MatchPattern::Wildcard);
-    check(table.arms[3].value.arena_index == 17 && saved_capture(table.nodes[16]) == 1);
+    check(|values|::expr_arms_get(table, 2).patterns.start.arena_index == 1 && |values|::expr_arms_get(table, 2).patterns.count == 2);
+    check(saved_capture(|values|::expr_nodes_get(table, 6)) == 1 && |values|::expr_arms_get(table, 2).value.arena_index == 11 && saved_capture(|values|::expr_nodes_get(table, 10)) == 2);
+    check(|values|::expr_arms_get(table, 3).patterns.start.arena_index == 3 && |values|::expr_arms_get(table, 3).patterns.count == 2);
+    check(|values|::expr_arms_get(table, 0).patterns.start.arena_index == 5 && |values|::expr_patterns_get(table, 2) in |values|::MatchPattern::Wildcard);
+    check(|values|::expr_arms_get(table, 3).value.arena_index == 17 && saved_capture(|values|::expr_nodes_get(table, 16)) == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_tuple_record_fields_bind_after_sibling_tests()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match packet { selected -> match (left, right) { (Pair { payload as selected, ignored as _, .. }, Status::Ready { code: selected, valid }) if valid -> selected, _ -> selected } } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.subject_count == 3 && table.match_field_count == 4);
-    check(table.arms[0].patterns.count == 2 && table.arms[0].patterns.start.arena_index == 1);
-    match file.roots.tables.expressions.patterns[0] {
+    check(|values|::expr_arms_get(table, 0).patterns.count == 2 && |values|::expr_arms_get(table, 0).patterns.start.arena_index == 1);
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 0) {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(pattern.has_rest && pattern.fields.start.arena_index == 1 && pattern.fields.count == 2);
         },
         _ -> check(false)
     };
-    match file.roots.tables.expressions.patterns[1] {
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 1) {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(!pattern.has_rest && pattern.fields.start.arena_index == 3 && pattern.fields.count == 2);
             check(pattern.condition.arena_index == 12 && pattern.condition.generation == 1);
         },
         _ -> check(false)
     };
-    check(table.match_fields[1].action in |values|::MatchFieldAction::Waive);
-    match file.roots.tables.expressions.match_fields[2].action {
-        |values|::MatchFieldAction::Equal { value } -> check(value.arena_index == 8 && saved_capture(table.nodes[7]) == 1),
+    check(|values|::expr_match_fields_get(table, 1).action in |values|::MatchFieldAction::Waive);
+    match |values|::expr_match_fields_get(@file.roots.tables.expressions, 2).action {
+        |values|::MatchFieldAction::Equal { value } -> check(value.arena_index == 8 && saved_capture(|values|::expr_nodes_get(table, 7)) == 1),
         _ -> check(false)
     };
-    match file.roots.tables.expressions.nodes[8] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 8) {
         |values|::ExpressionNode::SavedSubject { value } -> check(value.capture.arena_index == 2 && value.pattern_head.arena_index == 6),
         _ -> check(false)
     };
-    match file.roots.tables.expressions.nodes[9] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 9) {
         |values|::ExpressionNode::SavedSubject { value } -> check(value.capture.arena_index == 3 && value.pattern_head.arena_index == 7),
         _ -> check(false)
     };
-    projection(table, table.nodes[10], 10, 133);
-    match file.roots.tables.expressions.nodes[11] {
+    projection(table, |values|::expr_nodes_get(table, 10), 10, 133);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 11) {
         |values|::ExpressionNode::Binary { expression } -> {
             check(expression.operator in |values|::BinaryOperator::Equal);
             check(expression.left.arena_index == 11 && expression.right.arena_index == 8);
         },
         _ -> check(false)
     };
-    check(table.arms[0].guard.arena_index == 13 && table.arms[0].value.arena_index == 14);
-    projection(table, table.nodes[12], 10, 149);
-    projection(table, table.nodes[13], 9, 76);
-    check(table.arms[1].value.arena_index == 15 && saved_capture(table.nodes[14]) == 1);
+    check(|values|::expr_arms_get(table, 0).guard.arena_index == 13 && |values|::expr_arms_get(table, 0).value.arena_index == 14);
+    projection(table, |values|::expr_nodes_get(table, 12), 10, 149);
+    projection(table, |values|::expr_nodes_get(table, 13), 9, 76);
+    check(|values|::expr_arms_get(table, 1).value.arena_index == 15 && saved_capture(|values|::expr_nodes_get(table, 14)) == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_positional_match_projections_keep_their_subject_and_position()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match (left, right) { ((_, payload, ..), (ready,)) if ready -> payload, _ -> payload } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.subject_count == 2 && table.match_field_count == 4 && table.pattern_count == 2);
-    check(table.arms[0].patterns.count == 2 && table.arms[1].patterns.count == 0);
-    match file.roots.tables.expressions.patterns[0] {
+    check(|values|::expr_arms_get(table, 0).patterns.count == 2 && |values|::expr_arms_get(table, 1).patterns.count == 0);
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 0) {
         |values|::MatchPattern::Destructure { pattern } -> check(pattern.has_rest && pattern.fields.count == 3 && pattern.fields.start.arena_index == 1),
         _ -> check(false)
     };
-    match file.roots.tables.expressions.patterns[1] {
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 1) {
         |values|::MatchPattern::Destructure { pattern } -> check(!pattern.has_rest && pattern.fields.count == 1 && pattern.fields.start.arena_index == 4),
         _ -> check(false)
     };
-    check(table.match_fields[2].selector.tag == |semantics|::PATTERN_SELECTOR_REST);
-    positional_projection(table, table.arms[0].guard.arena_index, 2u32, 0u32);
-    positional_projection(table, table.arms[0].value.arena_index, 1u32, 1u32);
-    check(expression_node(table, table.arms[1].value.arena_index) in |values|::ExpressionNode::Name);
+    check(|values|::expr_match_fields_get(table, 2).selector.tag == |semantics|::PATTERN_SELECTOR_REST);
+    positional_projection(table, |values|::expr_arms_get(table, 0).guard.arena_index, 2u32, 0u32);
+    positional_projection(table, |values|::expr_arms_get(table, 0).value.arena_index, 1u32, 1u32);
+    check(expression_node(table, |values|::expr_arms_get(table, 1).value.arena_index) in |values|::ExpressionNode::Name);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 machine expression_node(
@@ -273,7 +322,7 @@ machine expression_node(
     crashes? Trap {
     let index: u64 = arena_index as u64;
     transition index > 0 && index <= table.count && index <= table.nodes.length {
-        true -> table.nodes[index - 1],
+        true -> |values|::expr_nodes_get(table, index - 1),
         false -> {
             crash Trap;
         }
@@ -305,28 +354,37 @@ machine positional_projection(
 public machine test_positional_single_subject_keeps_empty_and_grouped_patterns_distinct()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match input { () -> 1, (item, _) -> item, (..) -> 2, (limit) -> 3, _ -> 4 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.pattern_count == 4 && table.match_field_count == 3 && table.arm_count == 5);
-    check(table.arms[0].patterns.count == 1 && table.arms[4].patterns.count == 0);
-    match file.roots.tables.expressions.patterns[0] {
+    check(|values|::expr_arms_get(table, 0).patterns.count == 1 && |values|::expr_arms_get(table, 4).patterns.count == 0);
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 0) {
         |values|::MatchPattern::Destructure { pattern } -> check(pattern.fields.count == 0 && pattern.head.arena_index == 0 && !pattern.has_rest),
         _ -> check(false)
     };
-    positional_projection(table, table.arms[1].value.arena_index, 1u32, 0u32);
-    match file.roots.tables.expressions.patterns[2] {
+    positional_projection(table, |values|::expr_arms_get(table, 1).value.arena_index, 1u32, 0u32);
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 2) {
         |values|::MatchPattern::Destructure { pattern } -> check(pattern.has_rest && pattern.fields.count == 1),
         _ -> check(false)
     };
-    check(table.patterns[3] in |values|::MatchPattern::Value);
+    check(|values|::expr_patterns_get(table, 3) in |values|::MatchPattern::Value);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_tuple_components_diagnose_arity_and_duplicates()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     rejected(@mutable file, "machine choose() { match (left, right) { (1) -> 0 } }", "pattern arity 1 does not match subject arity 2");
     rejected(@mutable file, "machine choose() { match (left, right) { (1, _, 2) -> 0 } }", "pattern has more than the 2 components its subjects require");
     rejected(
@@ -380,6 +438,9 @@ public machine test_tuple_components_diagnose_arity_and_duplicates()
         "machine choose() { match (left, right) { (Success { ; selected }, _) -> 0 } }",
         "outcome proof selectors are only allowed on a single exact result-case arm"
     );
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 machine rejected(
@@ -403,7 +464,10 @@ machine rejected(
 public machine test_tuple_components_require_a_complete_pattern_span()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "match (left, right) { (1, _) -> 0 }; }";
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
     check(scan.status == |lexer|::OK);
@@ -414,13 +478,19 @@ public machine test_tuple_components_require_a_complete_pattern_span()
     check(file.roots.tables.expressions.pattern_count == capacity - 1u32 && file.roots.tables.expressions.subject_count == 0);
     file.roots.tables.expressions.pattern_count = capacity - 2u32;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
-    check(file.roots.tables.expressions.pattern_count == capacity && file.roots.tables.expressions.arms[0].patterns.count == 2);
+    check(file.roots.tables.expressions.pattern_count == capacity && |values|::expr_arms_get(@file.roots.tables.expressions, 0).patterns.count == 2);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_match_errors_rewind_nested_pages()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     match |syntax|::parse_text("machine f() { match x { _ -> v,, } }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == 31 && error.end == 32);
@@ -445,19 +515,25 @@ public machine test_match_errors_rewind_nested_pages()
     check(|syntax|::parse_text("machine f() { match x { 1 if -> a, _ -> b } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { match x { true -> 1, false -> 2 } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.pattern_count == 2 && file.roots.tables.expressions.arm_count == 2);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_block_tail_is_not_a_second_statement_in_either_body()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine a() { pre(); match x { _ -> { y = 1; y } }; post(); } machine b() { z }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 6 && file.roots.tables.statements.handle_count == 4);
-    check(file.roots.tables.statements.handles[0].arena_index == 1 && file.roots.tables.statements.handles[1].arena_index == 4);
-    check(file.roots.tables.statements.handles[2].arena_index == 5 && file.roots.tables.statements.handles[3].arena_index == 6);
-    check(file.roots.tables.statements.block_count == 1 && file.roots.tables.statements.block_statements[0].arena_index == 2);
-    check(file.roots.tables.statements.statements[1] in |flow|::StatementNode::Assignment);
+    check(|flow|::stmt_handles_get(@file.roots.tables.statements, 0).arena_index == 1 && |flow|::stmt_handles_get(@file.roots.tables.statements, 1).arena_index == 4);
+    check(|flow|::stmt_handles_get(@file.roots.tables.statements, 2).arena_index == 5 && |flow|::stmt_handles_get(@file.roots.tables.statements, 3).arena_index == 6);
+    check(file.roots.tables.statements.block_count == 1 && |flow|::stmt_block_statements_get(@file.roots.tables.statements, 0).arena_index == 2);
+    check(|flow|::stmt_statements_get(@file.roots.tables.statements, 1) in |flow|::StatementNode::Assignment);
     match file.roots.items[1] {
         |parser|::Root::Machine { declaration } -> {
             check(declaration.statements.start.arena_index == 4 && declaration.statements.count == 1);
@@ -466,9 +542,9 @@ public machine test_block_tail_is_not_a_second_statement_in_either_body()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.arms[0].value.arena_index == 7);
-    check(file.roots.tables.expressions.spans[6].span.start == 36 && file.roots.tables.expressions.spans[6].span.end == 48);
-    match file.roots.tables.expressions.nodes[6] {
+    check(|values|::expr_arms_get(@file.roots.tables.expressions, 0).value.arena_index == 7);
+    check(|values|::expr_spans_get(@file.roots.tables.expressions, 6).span.start == 36 && |values|::expr_spans_get(@file.roots.tables.expressions, 6).span.end == 48);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 6) {
         |values|::ExpressionNode::Block { value } -> {
             check(value.statements.start.arena_index == 1 && value.statements.count == 1);
             check(value.tail.arena_index == 6 && value.tail.generation == 1);
@@ -476,39 +552,51 @@ public machine test_block_tail_is_not_a_second_statement_in_either_body()
         _ -> {
             crash Trap;
         }
-    }
+    };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_nested_blocks_resume_initializers_and_pending_arguments()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { g(a, match x { _ -> { a(); let v: T = match y { _ -> { b(); y } }; v } }, z) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.handle_count == 3 && file.roots.tables.expressions.arm_count == 2);
-    check(file.roots.tables.statements.handle_count == 1 && file.roots.tables.statements.handles[0].arena_index == 6);
+    check(file.roots.tables.statements.handle_count == 1 && |flow|::stmt_handles_get(@file.roots.tables.statements, 0).arena_index == 6);
     check(file.roots.tables.statements.block_count == 3);
-    check(file.roots.tables.statements.block_statements[0].arena_index == 2);
-    check(file.roots.tables.statements.block_statements[1].arena_index == 1 && file.roots.tables.statements.block_statements[2].arena_index == 4);
-    check(file.roots.tables.statements.statements[3] in |flow|::StatementNode::LocalData);
+    check(|flow|::stmt_block_statements_get(@file.roots.tables.statements, 0).arena_index == 2);
+    check(|flow|::stmt_block_statements_get(@file.roots.tables.statements, 1).arena_index == 1 && |flow|::stmt_block_statements_get(@file.roots.tables.statements, 2).arena_index == 4);
+    check(|flow|::stmt_statements_get(@file.roots.tables.statements, 3) in |flow|::StatementNode::LocalData);
     check(|syntax|::parse_text("machine f() { let a: u32 = match x as u32 { _ -> { y as u32 } } as u32; a }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 4);
     check(|syntax|::parse_text("machine f() { match { ok -> {}, _ -> { crash Trap; } } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.block_count == 1 && file.roots.tables.statements.block_statements[0].arena_index == 1);
-    match file.roots.tables.expressions.nodes[1] {
+    check(file.roots.tables.statements.block_count == 1 && |flow|::stmt_block_statements_get(@file.roots.tables.statements, 0).arena_index == 1);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Block { value } -> {
             check(value.statements.count == 0 && value.tail.arena_index == 0);
         },
         _ -> {
             crash Trap;
         }
-    }
+    };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_block_refusals_restore_pages_and_point_to_the_statement()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     match |syntax|::parse_text("machine f() { match x { _ -> { let (v; proof: p) = f(); } } }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == 31 && error.end == 34);
@@ -532,6 +620,9 @@ public machine test_block_refusals_restore_pages_and_point_to_the_statement()
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.arm_count == 0);
     check(|syntax|::parse_text("machine f() { x = match y { _ -> { t(); a + b } }; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.block_count == 1 && file.roots.tables.statements.handle_count == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 machine saved_capture(
@@ -552,151 +643,202 @@ machine saved_capture(
 public machine test_bare_pattern_binds_one_saved_subject_for_guard_and_body()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { match x { item if item -> item, _ -> item } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.subject_count == 1 && file.roots.tables.expressions.subjects[0].subject.arena_index == 1);
+    check(file.roots.tables.expressions.subject_count == 1 && |values|::expr_subjects_get(@file.roots.tables.expressions, 0).subject.arena_index == 1);
     check(file.roots.tables.expressions.pattern_count == 1);
-    match file.roots.tables.expressions.patterns[0] {
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 0) {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(pattern.has_rest && pattern.fields.count == 0 && pattern.head.arena_index == 0);
-            check(pattern.subject_binding.arena_index == 2 && file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Name);
+            check(pattern.subject_binding.arena_index == 2 && |values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Name);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(saved_capture(file.roots.tables.expressions.nodes[2]) == 1 && file.roots.tables.expressions.spans[2].span.start == 20);
-    check(file.roots.tables.expressions.arms[0].guard.arena_index == 4 && file.roots.tables.expressions.arms[0].value.arena_index == 5);
-    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1 && file.roots.tables.expressions.spans[3].span.start == 32);
-    check(saved_capture(file.roots.tables.expressions.nodes[4]) == 1 && file.roots.tables.expressions.spans[4].span.start == 40);
-    check(file.roots.tables.expressions.arms[1].value.arena_index == 6 && file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 2)) == 1 && |values|::expr_spans_get(@file.roots.tables.expressions, 2).span.start == 20);
+    check(|values|::expr_arms_get(@file.roots.tables.expressions, 0).guard.arena_index == 4 && |values|::expr_arms_get(@file.roots.tables.expressions, 0).value.arena_index == 5);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 3)) == 1 && |values|::expr_spans_get(@file.roots.tables.expressions, 3).span.start == 32);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 4)) == 1 && |values|::expr_spans_get(@file.roots.tables.expressions, 4).span.start == 40);
+    check(|values|::expr_arms_get(@file.roots.tables.expressions, 1).value.arena_index == 6 && |values|::expr_nodes_get(@file.roots.tables.expressions, 5) in |values|::ExpressionNode::Name);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_rewritten_match_rows_survive_a_nested_arm_between_changes()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match packet { selected -> match category { 0 -> 0, selected + 1 -> selected, 2 -> match flag { selected + 2 -> selected, _ -> 3 }, _ -> selected } } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.subject_count == 3 && table.arm_count == 7 && table.pattern_count == 5);
-    check(table.arms[0].value.arena_index == 16 && saved_capture(table.nodes[15]) == 1);
-    check(table.arms[1].value.arena_index == 17 && table.nodes[16] in |values|::ExpressionNode::Integer);
-    check(table.arms[2].value.arena_index == 6 && table.nodes[5] in |values|::ExpressionNode::Integer);
-    check(table.arms[3].value.arena_index == 10 && saved_capture(table.nodes[9]) == 1);
-    check(table.arms[4].value.arena_index == 18 && table.nodes[17] in |values|::ExpressionNode::Match);
-    check(table.arms[5].value.arena_index == 19 && saved_capture(table.nodes[18]) == 1);
-    check(table.arms[6].value.arena_index == 20 && table.nodes[19] in |values|::ExpressionNode::Match);
-    check(table.arms[3].patterns.count == 1 && table.arms[0].patterns.count == 1);
-    check(saved_capture(table.nodes[6]) == 1 && saved_capture(table.nodes[12]) == 1);
+    check(|values|::expr_arms_get(table, 0).value.arena_index == 16 && saved_capture(|values|::expr_nodes_get(table, 15)) == 1);
+    check(|values|::expr_arms_get(table, 1).value.arena_index == 17 && |values|::expr_nodes_get(table, 16) in |values|::ExpressionNode::Integer);
+    check(|values|::expr_arms_get(table, 2).value.arena_index == 6 && |values|::expr_nodes_get(table, 5) in |values|::ExpressionNode::Integer);
+    check(|values|::expr_arms_get(table, 3).value.arena_index == 10 && saved_capture(|values|::expr_nodes_get(table, 9)) == 1);
+    check(|values|::expr_arms_get(table, 4).value.arena_index == 18 && |values|::expr_nodes_get(table, 17) in |values|::ExpressionNode::Match);
+    check(|values|::expr_arms_get(table, 5).value.arena_index == 19 && saved_capture(|values|::expr_nodes_get(table, 18)) == 1);
+    check(|values|::expr_arms_get(table, 6).value.arena_index == 20 && |values|::expr_nodes_get(table, 19) in |values|::ExpressionNode::Match);
+    check(|values|::expr_arms_get(table, 3).patterns.count == 1 && |values|::expr_arms_get(table, 0).patterns.count == 1);
+    check(saved_capture(|values|::expr_nodes_get(table, 6)) == 1 && saved_capture(|values|::expr_nodes_get(table, 12)) == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_nested_match_restores_each_enclosing_capture()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match packet { selected -> match selected { payload -> [match payload { item -> item }, payload, selected] } } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.subject_count == 3 && table.arm_count == 3 && table.handle_count == 3);
-    check(table.subjects[1].subject.arena_index == 4 && saved_capture(table.nodes[3]) == 1);
-    check(table.subjects[2].subject.arena_index == 7 && saved_capture(table.nodes[6]) == 2);
-    check(table.arms[0].value.arena_index == 10 && saved_capture(table.nodes[9]) == 3);
-    check(table.expression_handles[0].arena_index == 11 && table.nodes[10] in |values|::ExpressionNode::Match);
-    check(table.expression_handles[1].arena_index == 12 && saved_capture(table.nodes[11]) == 2);
-    check(table.expression_handles[2].arena_index == 13 && saved_capture(table.nodes[12]) == 1);
+    check(|values|::expr_subjects_get(table, 1).subject.arena_index == 4 && saved_capture(|values|::expr_nodes_get(table, 3)) == 1);
+    check(|values|::expr_subjects_get(table, 2).subject.arena_index == 7 && saved_capture(|values|::expr_nodes_get(table, 6)) == 2);
+    check(|values|::expr_arms_get(table, 0).value.arena_index == 10 && saved_capture(|values|::expr_nodes_get(table, 9)) == 3);
+    check(|values|::expr_expression_handles_get(table, 0).arena_index == 11 && |values|::expr_nodes_get(table, 10) in |values|::ExpressionNode::Match);
+    check(|values|::expr_expression_handles_get(table, 1).arena_index == 12 && saved_capture(|values|::expr_nodes_get(table, 11)) == 2);
+    check(|values|::expr_expression_handles_get(table, 2).arena_index == 13 && saved_capture(|values|::expr_nodes_get(table, 12)) == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_shadowed_binding_keeps_the_original_nested_match()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match packet { selected -> match other { selected -> selected, _ -> 0 } } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.subject_count == 2 && table.arm_count == 3 && table.count == 10);
-    check(table.subjects[1].subject.arena_index == 4 && table.nodes[3] in |values|::ExpressionNode::Name);
-    check(table.arms[0].value.arena_index == 7 && saved_capture(table.nodes[6]) == 2);
-    check(table.arms[1].value.arena_index == 8 && table.nodes[7] in |values|::ExpressionNode::Integer);
-    check(table.arms[2].value.arena_index == 9 && table.nodes[8] in |values|::ExpressionNode::Match);
-    check(table.nodes[9] in |values|::ExpressionNode::Match);
+    check(|values|::expr_subjects_get(table, 1).subject.arena_index == 4 && |values|::expr_nodes_get(table, 3) in |values|::ExpressionNode::Name);
+    check(|values|::expr_arms_get(table, 0).value.arena_index == 7 && saved_capture(|values|::expr_nodes_get(table, 6)) == 2);
+    check(|values|::expr_arms_get(table, 1).value.arena_index == 8 && |values|::expr_nodes_get(table, 7) in |values|::ExpressionNode::Integer);
+    check(|values|::expr_arms_get(table, 2).value.arena_index == 9 && |values|::expr_nodes_get(table, 8) in |values|::ExpressionNode::Match);
+    check(|values|::expr_nodes_get(table, 9) in |values|::ExpressionNode::Match);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_nested_arm_and_local_shadowing_restore_the_outer_binding()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { match x { v -> match v { v -> v, _ -> v } } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.subject_count == 2 && file.roots.tables.expressions.subjects[1].subject.arena_index == 4);
-    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
-    check(saved_capture(file.roots.tables.expressions.nodes[6]) == 2);
-    check(saved_capture(file.roots.tables.expressions.nodes[7]) == 1);
+    check(file.roots.tables.expressions.subject_count == 2 && |values|::expr_subjects_get(@file.roots.tables.expressions, 1).subject.arena_index == 4);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 3)) == 1);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 6)) == 2);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 7)) == 1);
     check(|syntax|::parse_text("machine f() { match x { v -> { let v: T = v; v } } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
-    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 3)) == 1);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 4) in |values|::ExpressionNode::Name);
     check(|syntax|::parse_text("machine f() { match x { v -> { match y { _ -> { let v: T = z; v } }; v } } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
-    check(saved_capture(file.roots.tables.expressions.nodes[8]) == 1);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 5) in |values|::ExpressionNode::Name);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 8)) == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_bare_pattern_excludes_values_and_rewinds_failed_guards()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { match get() { v if v -> v + , _ -> 1 } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.subject_count == 0 && file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.count == 0);
     check(|syntax|::parse_text("machine f() { match x { true -> yes, T::A -> a, v + 1 -> v, _ -> b } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.pattern_count == 3);
-    check(file.roots.tables.expressions.patterns[0] in |values|::MatchPattern::Value);
-    check(file.roots.tables.expressions.patterns[1] in |values|::MatchPattern::Value);
-    check(file.roots.tables.expressions.patterns[2] in |values|::MatchPattern::Value);
+    check(|values|::expr_patterns_get(@file.roots.tables.expressions, 0) in |values|::MatchPattern::Value);
+    check(|values|::expr_patterns_get(@file.roots.tables.expressions, 1) in |values|::MatchPattern::Value);
+    check(|values|::expr_patterns_get(@file.roots.tables.expressions, 2) in |values|::MatchPattern::Value);
     check(|syntax|::parse_text("machine f() { match { v -> v } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.pattern_count == 0 && file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Name);
+    check(file.roots.tables.expressions.pattern_count == 0 && |values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Name);
     check(|syntax|::parse_text("machine f() { match get() { v -> pair(v, v) } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.subject_count == 1 && file.roots.tables.expressions.subjects[0].subject.arena_index == 2);
-    check(saved_capture(file.roots.tables.expressions.nodes[5]) == 1 && saved_capture(file.roots.tables.expressions.nodes[6]) == 1);
+    check(file.roots.tables.expressions.subject_count == 1 && |values|::expr_subjects_get(@file.roots.tables.expressions, 0).subject.arena_index == 2);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 5)) == 1 && saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 6)) == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_bound_subject_excludes_qualified_and_applied_names()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { match x { v -> [v, v::Z, v::<T>, v.field] } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
-    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
-    check(file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
-    check(saved_capture(file.roots.tables.expressions.nodes[6]) == 1);
-    check(file.roots.tables.expressions.nodes[7] in |values|::ExpressionNode::Member);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 3)) == 1);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 4) in |values|::ExpressionNode::Name);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 5) in |values|::ExpressionNode::Name);
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 6)) == 1);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 7) in |values|::ExpressionNode::Member);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_bound_values_keep_nested_fields_and_operands_contiguous()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine pack() { match packet { selected -> Envelope { prefix: selected, payload: Pair { tag: 0, content: combine(selected, [selected, 1], selected), .. }, suffix: selected } } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.field_count == 5 && table.handle_count == 5 && table.subject_count == 1);
-    check(table.fields[0].value.arena_index == 5 && table.nodes[4] in |values|::ExpressionNode::Integer);
-    check(table.fields[1].value.arena_index == 12 && table.nodes[11] in |values|::ExpressionNode::Call);
-    check(table.fields[2].value.arena_index == 4 && saved_capture(table.nodes[3]) == 1);
-    check(table.fields[3].value.arena_index == 13 && table.nodes[12] in |values|::ExpressionNode::StructLiteral);
-    check(table.fields[4].value.arena_index == 14 && saved_capture(table.nodes[13]) == 1);
-    check(table.expression_handles[0].arena_index == 8 && saved_capture(table.nodes[7]) == 1);
-    check(table.expression_handles[1].arena_index == 9 && table.nodes[8] in |values|::ExpressionNode::Integer);
-    check(table.expression_handles[2].arena_index == 7 && saved_capture(table.nodes[6]) == 1);
-    check(table.expression_handles[3].arena_index == 10 && table.nodes[9] in |values|::ExpressionNode::ArrayLiteral);
-    check(table.expression_handles[4].arena_index == 11 && saved_capture(table.nodes[10]) == 1);
+    check(|values|::expr_fields_get(table, 0).value.arena_index == 5 && |values|::expr_nodes_get(table, 4) in |values|::ExpressionNode::Integer);
+    check(|values|::expr_fields_get(table, 1).value.arena_index == 12 && |values|::expr_nodes_get(table, 11) in |values|::ExpressionNode::Call);
+    check(|values|::expr_fields_get(table, 2).value.arena_index == 4 && saved_capture(|values|::expr_nodes_get(table, 3)) == 1);
+    check(|values|::expr_fields_get(table, 3).value.arena_index == 13 && |values|::expr_nodes_get(table, 12) in |values|::ExpressionNode::StructLiteral);
+    check(|values|::expr_fields_get(table, 4).value.arena_index == 14 && saved_capture(|values|::expr_nodes_get(table, 13)) == 1);
+    check(|values|::expr_expression_handles_get(table, 0).arena_index == 8 && saved_capture(|values|::expr_nodes_get(table, 7)) == 1);
+    check(|values|::expr_expression_handles_get(table, 1).arena_index == 9 && |values|::expr_nodes_get(table, 8) in |values|::ExpressionNode::Integer);
+    check(|values|::expr_expression_handles_get(table, 2).arena_index == 7 && saved_capture(|values|::expr_nodes_get(table, 6)) == 1);
+    check(|values|::expr_expression_handles_get(table, 3).arena_index == 10 && |values|::expr_nodes_get(table, 9) in |values|::ExpressionNode::ArrayLiteral);
+    check(|values|::expr_expression_handles_get(table, 4).arena_index == 11 && saved_capture(|values|::expr_nodes_get(table, 10)) == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_bound_call_keeps_the_written_static_target()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { match x { v -> v() } }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
-    match file.roots.tables.expressions.nodes[4] {
+    check(saved_capture(|values|::expr_nodes_get(@file.roots.tables.expressions, 3)) == 1);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 4) {
         |values|::ExpressionNode::Call { slot as call_slot } -> {
             let value: |values|::TableCallExpression = |values|::call_at(@file.roots.tables.expressions, call_slot);
             check(value.target_is_static && value.callee.arena_index == 4);
@@ -705,7 +847,10 @@ public machine test_bound_call_keeps_the_written_static_target()
         _ -> {
             crash Trap;
         }
-    }
+    };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 machine projection(
@@ -730,23 +875,29 @@ machine projection(
 public machine test_match_outcome_proof_selectors()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine inspect() { match result { Outcome::Success { payload; selected: local, shorthand, } if local -> payload, Outcome::Failure { ; selected } -> selected, Outcome::Empty { ; } -> 0 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let page: @|flow|::DispatchPage = @file.roots.tables.statements.dispatches;
     check(page.used.outcome_proof_selectors == 3 && page.used.arms == 0);
-    check(page.outcome_proof_selectors[0].output_field.source_span.span.start == 63);
-    check(page.outcome_proof_selectors[0].binding.source_span.span.start == 73);
-    check(page.outcome_proof_selectors[1].binding.source_span.span.start == 80);
-    check(page.outcome_proof_selectors[2].binding.source_span.span.start == 135);
+    check(|flow|::disp_outcome_proof_selectors_get(page, 0).output_field.source_span.span.start == 63);
+    check(|flow|::disp_outcome_proof_selectors_get(page, 0).binding.source_span.span.start == 73);
+    check(|flow|::disp_outcome_proof_selectors_get(page, 1).binding.source_span.span.start == 80);
+    check(|flow|::disp_outcome_proof_selectors_get(page, 2).binding.source_span.span.start == 135);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.arm_count == 3 && table.pattern_count == 3);
-    check_selectors(table.patterns[0], 1u32, 2u32);
-    check_selectors(table.patterns[1], 3u32, 1u32);
-    check_selectors(table.patterns[2], 0u32, 0u32);
-    check(table.nodes[3] in |values|::ExpressionNode::Name);
-    projection(table, table.nodes[4], 3, 54);
+    check_selectors(|values|::expr_patterns_get(table, 0), 1u32, 2u32);
+    check_selectors(|values|::expr_patterns_get(table, 1), 3u32, 1u32);
+    check_selectors(|values|::expr_patterns_get(table, 2), 0u32, 0u32);
+    check(|values|::expr_nodes_get(table, 3) in |values|::ExpressionNode::Name);
+    projection(table, |values|::expr_nodes_get(table, 4), 3, 54);
 
+            |syntax|::parsed_text_release(move file);
+        }
+    };
     machine check_selectors(
         component: |values|::MatchPattern,
         first: u32,
@@ -767,7 +918,10 @@ public machine test_match_outcome_proof_selectors()
 public machine test_nested_arm_checks_fields_before_proof_aliases()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: original, checked: verified } if original -> verified, _ -> original } } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.match_field_count == 9 && file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 2);
@@ -786,12 +940,18 @@ public machine test_nested_arm_checks_fields_before_proof_aliases()
         "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: payload, checked: source } if original -> verified, _ -> original } } }",
         "pattern binding `source` is introduced more than once in this arm"
     );
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_rejected_match_operand_preserves_prior_selectors()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine inspect() { match result { Success { ; selected } -> selected } }", @mutable file) in |syntax|::ParseResult::Complete);
     let before: u64 = file.roots.tables.expressions.count;
     check(file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 1);
@@ -815,16 +975,22 @@ public machine test_rejected_match_operand_preserves_prior_selectors()
     };
     check(file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 1);
     check(file.roots.tables.expressions.count == before && file.roots.tables.expressions.pattern_count == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_named_arm_projects_renamed_fields_from_one_capture()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { match x { A::B { a, b as item, c as _, .. } if item -> a + item, _ -> item } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.match_field_count == 3);
-    match file.roots.tables.expressions.patterns[0] {
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 0) {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(pattern.has_rest && pattern.fields.start.arena_index == 1 && pattern.fields.count == 3);
             check(pattern.head.arena_index == 2 && pattern.subject_binding.arena_index == 0);
@@ -833,8 +999,8 @@ public machine test_named_arm_projects_renamed_fields_from_one_capture()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.match_fields[2].action in |values|::MatchFieldAction::Waive);
-    match file.roots.tables.expressions.nodes[2] {
+    check(|values|::expr_match_fields_get(@file.roots.tables.expressions, 2).action in |values|::MatchFieldAction::Waive);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
         |values|::ExpressionNode::SavedSubject { value } -> {
             check(value.capture.arena_index == 1 && value.pattern_head.arena_index == 2);
         },
@@ -842,44 +1008,62 @@ public machine test_named_arm_projects_renamed_fields_from_one_capture()
             crash Trap;
         }
     };
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[3], 3, 34);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[4], 3, 31);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[5], 3, 34);
-    check(file.roots.tables.expressions.nodes[7] in |values|::ExpressionNode::Name);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 3), 3, 34);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 4), 3, 31);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 5), 3, 34);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 7) in |values|::ExpressionNode::Name);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_nested_arm_bindings_restore_the_enclosing_scope_before_each_fallback()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine inspect() { match packet { Packet { payload, valid } if valid -> match payload { Entry { payload } if payload -> payload, _ -> payload }, _ -> payload } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.arm_count == 4 && file.roots.tables.expressions.subject_count == 2);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[3], 3, 53);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[4], 3, 44);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[7], 7, 97);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[8], 7, 97);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[9], 3, 44);
-    check(file.roots.tables.expressions.nodes[11] in |values|::ExpressionNode::Name);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 3), 3, 53);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 4), 3, 44);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 7), 7, 97);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 8), 7, 97);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 9), 3, 44);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 11) in |values|::ExpressionNode::Name);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_named_arm_shadows_only_inside_the_matching_arm()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { match x { T { x } -> match z { V { x } -> x, _ -> x } } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.match_field_count == 2);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[6], 6, 49);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[7], 3, 28);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 6), 6, 49);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 7), 3, 28);
     check(|syntax|::parse_text("machine f() { match x { T { x } -> { let x: T = x; x } } }", @mutable file) in |syntax|::ParseResult::Complete);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[3], 3, 28);
-    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 3), 3, 28);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 4) in |values|::ExpressionNode::Name);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_named_arm_rewinds_rejected_bindings_and_preserves_value_paths()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     match |syntax|::parse_text("machine f() { match x { A::B { a as x, b as x } -> x } }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == 24 && error.end == 25);
@@ -891,76 +1075,94 @@ public machine test_named_arm_rewinds_rejected_bindings_and_preserves_value_path
     check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.expressions.subject_count == 0 && file.roots.tables.expressions.path_count == 0);
     check(|syntax|::parse_text("machine f() { match x { A::B { .., .. } -> a, T { x as _, .., y, } -> x, U::V -> z } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.match_field_count == 2);
-    check(file.roots.tables.expressions.patterns[2] in |values|::MatchPattern::Value);
-    check(file.roots.tables.expressions.nodes[6] in |values|::ExpressionNode::Name);
+    check(|values|::expr_patterns_get(@file.roots.tables.expressions, 2) in |values|::MatchPattern::Value);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 6) in |values|::ExpressionNode::Name);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_match_field_values_precede_arm_bindings()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { match x { T { a, b: a + 1, c as _, .. } if a -> a } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.match_field_count == 3);
     // The equality expression reads the outer a. Only the guard and arm
     // result project a from the saved subject.
-    check(file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Name);
-    check(file.roots.tables.expressions.spans[2].span.start == 34);
-    match file.roots.tables.expressions.match_fields[1].action {
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 2) in |values|::ExpressionNode::Name);
+    check(|values|::expr_spans_get(@file.roots.tables.expressions, 2).span.start == 34);
+    match |values|::expr_match_fields_get(@file.roots.tables.expressions, 1).action {
         |values|::MatchFieldAction::Equal { value } -> {
             check(value.arena_index == 5 && value.generation == 1);
-            check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Binary);
+            check(|values|::expr_nodes_get(@file.roots.tables.expressions, 4) in |values|::ExpressionNode::Binary);
         },
         _ -> check(false)
     };
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[6], 6, 31);
-    match file.roots.tables.expressions.nodes[7] {
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 6), 6, 31);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 7) {
         |values|::ExpressionNode::Binary { expression } -> {
             check(expression.operator in |values|::BinaryOperator::Equal);
             check(expression.left.arena_index == 7 && expression.right.arena_index == 5);
         },
         _ -> check(false)
     };
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[8], 6, 28);
-    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[9], 6, 28);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 8), 6, 28);
+    projection(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 9), 6, 28);
     check(|syntax|::parse_text("machine f() { match x { T { a, b: } -> a } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.expressions.count == 0);
     check(|syntax|::parse_text("machine f() { match x { T { key: 1 } -> key } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.match_field_count == 1);
-    check(file.roots.tables.expressions.nodes[6] in |values|::ExpressionNode::Name);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 6) in |values|::ExpressionNode::Name);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_nested_match_in_field_keeps_each_list_contiguous()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine inspect() { match packet { Packet { header, body: match entry { Entry { payload } -> payload }, checksum: expected, tail, .. } -> tail, Empty { } -> 0 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
     check(table.match_field_count == 5);
-    check(table.match_fields[0].member.source_span.span.start == 80);
-    check(table.match_fields[1].member.source_span.span.start == 44);
-    check(table.match_fields[2].member.source_span.span.start == 52 && table.match_fields[2].action in |values|::MatchFieldAction::Equal);
-    check(table.match_fields[3].member.source_span.span.start == 104 && table.match_fields[3].action in |values|::MatchFieldAction::Equal);
-    check(table.match_fields[4].member.source_span.span.start == 124);
-    match file.roots.tables.expressions.patterns[1] {
+    check(|values|::expr_match_fields_get(table, 0).member.source_span.span.start == 80);
+    check(|values|::expr_match_fields_get(table, 1).member.source_span.span.start == 44);
+    check(|values|::expr_match_fields_get(table, 2).member.source_span.span.start == 52 && |values|::expr_match_fields_get(table, 2).action in |values|::MatchFieldAction::Equal);
+    check(|values|::expr_match_fields_get(table, 3).member.source_span.span.start == 104 && |values|::expr_match_fields_get(table, 3).action in |values|::MatchFieldAction::Equal);
+    check(|values|::expr_match_fields_get(table, 4).member.source_span.span.start == 124);
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 1) {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(pattern.has_rest && pattern.fields.start.arena_index == 2 && pattern.fields.count == 4);
         },
         _ -> check(false)
     };
-    match file.roots.tables.expressions.patterns[2] {
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 2) {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(!pattern.has_rest && pattern.fields.count == 0 && pattern.fields.start.arena_index == 0);
         },
         _ -> check(false)
-    }
+    };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_retired_field_test_points_to_the_member()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     match |syntax|::parse_text("machine inspect() { match packet { Packet { case: expected } -> 0 } }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> check(error.start == 44 && error.end == 48),
         _ -> check(false)
@@ -968,13 +1170,19 @@ public machine test_retired_field_test_points_to_the_member()
     match |syntax|::parse_text("machine inspect() { match packet { Packet { case as } -> 0 } }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> check(error.start == 52 && error.end == 53),
         _ -> check(false)
-    }
+    };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_match_arms_and_patterns_rewind_independently_at_capacity()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { match x { _ -> x } }", @mutable file) in |syntax|::ParseResult::Complete);
     let before: u64 = file.roots.tables.expressions.count;
     let capacity: u32 = |values|::MATCH_ARM_CAPACITY as u32;
@@ -999,15 +1207,21 @@ public machine test_match_arms_and_patterns_rewind_independently_at_capacity()
     file.roots.tables.expressions.arm_count = capacity - 2u32;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
     check(file.roots.tables.expressions.pattern_count == capacity && file.roots.tables.expressions.arm_count == capacity);
-    check(file.roots.tables.expressions.subject_count == 2 && file.roots.tables.expressions.arms[0].patterns.count == 0);
-    check(file.roots.tables.expressions.arms[|values|::MATCH_ARM_CAPACITY - 2].patterns.start.arena_index == capacity - 1u32);
-    check(file.roots.tables.expressions.arms[|values|::MATCH_ARM_CAPACITY - 1].patterns.start.arena_index == capacity);
+    check(file.roots.tables.expressions.subject_count == 2 && |values|::expr_arms_get(@file.roots.tables.expressions, 0).patterns.count == 0);
+    check(|values|::expr_arms_get(@file.roots.tables.expressions, |values|::MATCH_ARM_CAPACITY - 2).patterns.start.arena_index == capacity - 1u32);
+    check(|values|::expr_arms_get(@file.roots.tables.expressions, |values|::MATCH_ARM_CAPACITY - 1).patterns.start.arena_index == capacity);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_nested_match_arms_fill_the_last_slots_in_source_order()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() {}", @mutable file) in |syntax|::ParseResult::Complete);
     let source: @[u8] = "match x { 1 -> a, 2 -> match y { 3 -> b, 4 -> c }, 5 -> d }; }";
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
@@ -1026,21 +1240,27 @@ public machine test_nested_match_arms_fill_the_last_slots_in_source_order()
     check(table.pending_arms == 0);
     check((table.arm_count as u64) == capacity && table.pattern_count == 5);
     // The inner pair closes while the first outer arm is still pending.
-    check(table.arms[capacity - 5].patterns.start.arena_index == 2);
-    check(table.arms[capacity - 4].patterns.start.arena_index == 3);
-    check(table.arms[capacity - 3].patterns.start.arena_index == 1);
-    check(table.arms[capacity - 2].patterns.start.arena_index == 4);
-    check(table.arms[capacity - 1].patterns.start.arena_index == 5);
+    check(|values|::expr_arms_get(table, capacity - 5).patterns.start.arena_index == 2);
+    check(|values|::expr_arms_get(table, capacity - 4).patterns.start.arena_index == 3);
+    check(|values|::expr_arms_get(table, capacity - 3).patterns.start.arena_index == 1);
+    check(|values|::expr_arms_get(table, capacity - 2).patterns.start.arena_index == 4);
+    check(|values|::expr_arms_get(table, capacity - 1).patterns.start.arena_index == 5);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_applied_match_head_keeps_selected_members_and_carrier()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine inspect(input: T) -> u8 { match input { Envelope::<u32>::Body::<bool8>::Value { item } -> item, _ -> 0 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.pattern_count == 1 && file.roots.tables.expressions.arm_count == 2);
-    let carrier: u64 = match file.roots.tables.expressions.patterns[0] {
+    let carrier: u64 = match |values|::expr_patterns_get(@file.roots.tables.expressions, 0) {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(pattern.head.arena_index == 2 && pattern.fields.count == 1 && pattern.application_type.generation == 1);
             pattern.application_type.arena_index as u64
@@ -1049,8 +1269,8 @@ public machine test_applied_match_head_keeps_selected_members_and_carrier()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.spans[1].span.start == 48 && file.roots.tables.expressions.spans[1].span.end == 85);
-    let first: u64 = match file.roots.tables.expressions.nodes[1] {
+    check(|values|::expr_spans_get(@file.roots.tables.expressions, 1).span.start == 48 && |values|::expr_spans_get(@file.roots.tables.expressions, 1).span.end == 85);
+    let first: u64 = match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Name { members, extra } -> {
             let application: |values|::StaticSymbolApplication = |values|::name_application(@file.roots.tables.expressions, extra);
             check(|values|::name_identifier(@file.roots.tables.expressions, members, extra).source_span.span.start == 48 && |values|::name_identifier(
@@ -1065,38 +1285,44 @@ public machine test_applied_match_head_keeps_selected_members_and_carrier()
             crash Trap;
         }
     };
-    transition first > 0 && first + 1 < file.roots.tables.expressions.path_members.length && carrier > 0 && carrier <= file.roots.tables.type_references.nodes.length {
+    match first > 0 && first + 1 < file.roots.tables.expressions.path_members.length && carrier > 0 && carrier <= file.roots.tables.type_references.nodes.length {
         false -> {
             crash Trap;
         },
         true -> {
-            check(file.roots.tables.expressions.path_members[first - 1].source_span.span.start == 48);
-            check(file.roots.tables.expressions.path_members[first].source_span.span.start == 65);
-            check(file.roots.tables.expressions.path_members[first + 1].source_span.span.start == 80);
-            match file.roots.tables.type_references.nodes[carrier - 1] {
+            check(|values|::expr_path_members_get(@file.roots.tables.expressions, first - 1).source_span.span.start == 48);
+            check(|values|::expr_path_members_get(@file.roots.tables.expressions, first).source_span.span.start == 65);
+            check(|values|::expr_path_members_get(@file.roots.tables.expressions, first + 1).source_span.span.start == 80);
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, carrier - 1) {
                 |types|::TypeReferenceNode::ConstructorCarrier { selection } -> check(|values|::has_static_name(@file.roots.tables.expressions, selection, 1)),
                 _ -> {
                     crash Trap;
                 }
             };
         }
-    }
+    };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_applied_match_heads_stay_in_their_tuple_slots()
     satisfies MatchTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine choose() { match (left, right) { (Box::<u32> { item }, Status::<bool8>::Ready { valid }) if valid -> item, _ -> 0 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.pattern_count == 2);
-    match file.roots.tables.expressions.patterns[0] {
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 0) {
         |values|::MatchPattern::Destructure { pattern } -> check(pattern.application_type.arena_index == 1 && pattern.fields.count == 1),
         _ -> {
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.patterns[1] {
+    match |values|::expr_patterns_get(@file.roots.tables.expressions, 1) {
         |values|::MatchPattern::Destructure { pattern } -> check(pattern.application_type.arena_index == 2 && pattern.fields.count == 1),
         _ -> {
             crash Trap;
@@ -1104,8 +1330,11 @@ public machine test_applied_match_heads_stay_in_their_tuple_slots()
     };
     let subject: @[u8] = "machine choose() { match current::<u8> { Status::<bool8>::Ready -> 1, _ -> 0 } }";
     check(|syntax|::parse_text(subject, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.patterns[0] in |values|::MatchPattern::Value);
+    check(file.roots.tables.type_references.count == 0 && |values|::expr_patterns_get(@file.roots.tables.expressions, 0) in |values|::MatchPattern::Value);
     let broken: @[u8] = "machine choose() { match input { Box::<u32> { item: } -> 0 } }";
     check(|syntax|::parse_text(broken, @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }

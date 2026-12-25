@@ -7,20 +7,23 @@ use source-syntax/source_syntax.omg as syntax;
 
 use driver/source_batch/stages/parse_scalar_source_batch.omg as scalar_batch;
 use driver/source_batch/support/packed_syntax.omg as packed;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data ParsedSource = |scalar_batch|::ParsedSource;
 public data BatchResult = |scalar_batch|::BatchResult;
 
-// The caller retains the byte pool and owns the output pages. Only Complete
-// publishes a prefix. All selected files participate, including files whose
-// bodies are not part of a Build subject request.
+// The caller retains the byte pool and owns the packed output arena. Only
+// Complete publishes a prefix. All selected files participate, including files
+// whose bodies are not part of a Build subject request.
 public machine parse_selected(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     selection: @|sources|::SourceSelection,
     first_page: u32,
-    pages: @mutable [ParsedSource]
+    pages: @mutable ParsedSource
 ) -> BatchResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let explicit: bool8 = selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len == files.length && files.length <= |sources|::SRC_MAX_FILES;
     transition {
@@ -28,8 +31,26 @@ public machine parse_selected(
         first_page == 0u32 -> BatchResult::PageCapacity,
         !explicit && !|paging|::page_directory_fits(first_page as u64, files.length) -> BatchResult::PageCapacity,
         _ -> {
-            mutable parse_scratch: |syntax|::ParseScratch;
-            scan(files, bytes, selection, first_page, pages, @mutable parse_scratch, 0, 0, BatchResult::Complete { count: 0 })
+            |packed|::block_clear(pages);
+            transition |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> BatchResult::PageCapacity,
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+                    mutable scratch: |syntax|::ParsedText = move created_scratch;
+                    transition |parser|::parse_scratch_create() {
+                        |parser|::ParseScratchCreateOutcome::Failed -> {
+                            |syntax|::parsed_text_release(move scratch);
+                            BatchResult::PageCapacity
+                        },
+                        |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
+                            mutable parse_scratch: |syntax|::ParseScratch = move created;
+                            let result: BatchResult = scan(files, bytes, selection, first_page, pages, @mutable scratch, @mutable parse_scratch, 0, 0, BatchResult::Complete { count: 0 });
+                            |parser|::parse_scratch_release(move parse_scratch);
+                            |syntax|::parsed_text_release(move scratch);
+                            result
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -38,20 +59,22 @@ public machine parse_selected(
         bytes: @[u8],
         selection: @|sources|::SourceSelection,
         first: u32,
-        pages: @mutable [ParsedSource],
+        pages: @mutable ParsedSource,
+        scratch: @mutable |syntax|::ParsedText,
         parse_scratch: @mutable |syntax|::ParseScratch,
         index: u64,
         used: u64,
         prior: BatchResult
     ) -> BatchResult
+        reaches |vm|::OsPageMemory
         crashes? Trap
         requires index <= files.length
         terminates by files.length - index {
         transition {
             index == files.length -> prior,
             index > 4294967295u64 || files[index].source_id.index != index -> BatchResult::InvalidSource,
-            !|sources|::source_selection_includes(selection, index as u32) -> scan(files, bytes, selection, first, pages, parse_scratch, index + 1, used, prior),
-            used >= pages.length || used >= |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
+            !|sources|::source_selection_includes(selection, index as u32) -> scan(files, bytes, selection, first, pages, scratch, parse_scratch, index + 1, used, prior),
+            used >= |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
             _ -> {
                 let file: |custody|::SourceFile = files[index];
                 let start: u64 = file.source.start;
@@ -61,12 +84,11 @@ public machine parse_selected(
                     generation > |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
                     start > bytes.length || byte_length > bytes.length - start -> BatchResult::InvalidSource,
                     _ -> {
-                        pages[used].file = file;
                         let result: |syntax|::ParseResult = |syntax|::parse_page_reusing(
                             @bytes[start..start + byte_length],
                             index as u32,
                             generation as u32,
-                            @mutable pages[used].parsed,
+                            scratch,
                             parse_scratch
                         );
                         let failure: BatchResult = BatchResult::Refused { source_id: index, error: result };
@@ -74,13 +96,14 @@ public machine parse_selected(
                         // error. Equal-priority failures stay in capture order.
                         transition {
                             result in |syntax|::ParseResult::Lex || result in |syntax|::ParseResult::TokenCapacity -> failure,
+                            result in |syntax|::ParseResult::Complete && !|packed|::append(pages, used, file, scratch) -> BatchResult::PageCapacity,
                             _ -> {
                                 let next: BatchResult = match {
                                     prior in BatchResult::Refused -> prior,
                                     result in |syntax|::ParseResult::Complete -> BatchResult::Complete { count: used + 1 },
                                     _ -> failure
                                 };
-                                scan(files, bytes, selection, first, pages, parse_scratch, index + 1, used + 1, next)
+                                scan(files, bytes, selection, first, pages, scratch, parse_scratch, index + 1, used + 1, next)
                             }
                         }
                     }
@@ -106,11 +129,19 @@ public machine parse_range(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     first: u64,
-    blocks: @mutable [ParsedSource]
+    blocks: @mutable ParsedSource
 ) -> BatchResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable scratch: |syntax|::ParsedText;
-    parse_range_with_scratch(files, bytes, first, blocks, @mutable scratch)
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> BatchResult::PageCapacity,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            let result: BatchResult = parse_range_with_scratch(files, bytes, first, blocks, @mutable scratch);
+            |syntax|::parsed_text_release(move scratch);
+            result
+        }
+    }
 }
 
 // Each parse clears the page before use, so the caller can keep one page for
@@ -119,16 +150,24 @@ public machine parse_range_with_scratch(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     first: u64,
-    blocks: @mutable [ParsedSource],
+    blocks: @mutable ParsedSource,
     scratch: @mutable |syntax|::ParsedText
 ) -> BatchResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition {
         first == 0 || first > files.length -> BatchResult::InvalidSource,
         files.length > |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
         _ -> {
-            mutable parse_scratch: |syntax|::ParseScratch;
-            scan(files, bytes, first, blocks, scratch, @mutable parse_scratch, BatchResult::Complete { count: 0 })
+            transition |parser|::parse_scratch_create() {
+                |parser|::ParseScratchCreateOutcome::Failed -> BatchResult::PageCapacity,
+                |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
+                    mutable parse_scratch: |syntax|::ParseScratch = move created;
+                    let result: BatchResult = scan(files, bytes, first, blocks, scratch, @mutable parse_scratch, BatchResult::Complete { count: 0 });
+                    |parser|::parse_scratch_release(move parse_scratch);
+                    result
+                }
+            }
         }
     }
 
@@ -136,11 +175,12 @@ public machine parse_range_with_scratch(
         files: @[|custody|::SourceFile],
         bytes: @[u8],
         index: u64,
-        blocks: @mutable [ParsedSource],
+        blocks: @mutable ParsedSource,
         scratch: @mutable |syntax|::ParsedText,
         parse_scratch: @mutable |syntax|::ParseScratch,
         prior: BatchResult
     ) -> BatchResult
+        reaches |vm|::OsPageMemory
         crashes? Trap
         requires index > 0 && index <= files.length
         terminates by files.length - index {

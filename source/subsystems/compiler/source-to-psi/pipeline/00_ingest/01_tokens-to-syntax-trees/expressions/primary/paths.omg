@@ -64,9 +64,9 @@ public machine parse_path_handle_span(
     // Contiguous 5-token fast path for `|alias|::item` (not followed by `::`),
     // avoiding checkpoint/rewind and recursive member dispatch on the hottest path form.
     let start_pos: u64 = (start.pos as u64);
-    transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < start.end && start.end <= stream.kinds.length && stream.kinds[start_pos] == |input|::PUNCT_PIPE
-            && stream.kinds[start_pos + 1u64] == |tokens|::KIND_IDENTIFIER && stream.kinds[start_pos + 2u64] == |input|::PUNCT_PIPE && stream.kinds[start_pos + 3u64] == SEPARATOR
-            && |tokens|::compact_is_identifier_for_parser(stream.kinds[start_pos + 4u64]) && !(requested in PathSpelling::Head) && !(requested in PathSpelling::StaticArgument) {
+    transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < start.end && start.end <= |tokens|::stream_kinds_len(stream) && |tokens|::stream_kind(stream, start_pos) == |input|::PUNCT_PIPE
+            && |tokens|::stream_kind(stream, start_pos + 1u64) == |tokens|::KIND_IDENTIFIER && |tokens|::stream_kind(stream, start_pos + 2u64) == |input|::PUNCT_PIPE && |tokens|::stream_kind(stream, start_pos + 3u64) == SEPARATOR
+            && |tokens|::compact_is_identifier_for_parser(|tokens|::stream_kind(stream, start_pos + 4u64)) && !(requested in PathSpelling::Head) && !(requested in PathSpelling::StaticArgument) {
         true -> {
             mutable item_cursor: |input|::ParserCursor = start;
             item_cursor.pos = (start_pos + 4u64) as u32;
@@ -82,17 +82,17 @@ public machine parse_path_handle_span(
                             let pipe_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos);
                             let alias_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos + 1u64);
                             let item_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos + 4u64);
-                            table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
+                            |values|::expr_qualifiers_set(table, qual_slot, |values|::ExpressionQualifier {
                                 offset: pipe_span.start as u64,
                                 alias: |rel|::SyntaxSpan { start: alias_span.start as u32, end: alias_span.end as u32 }
-                            };
+                            });
                             table.qualifier_count = qual_slot + 1u64;
                             let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                 source_id: start.source_id as u32,
                                 span: |rel|::SyntaxSpan { start: pipe_span.start as u32, end: item_span.end as u32 }
                             };
                             let part: |ids|::Identifier = |ids|::ident_source_backed(generation, full_loc);
-                            table.path_members[path_slot as u64] = part;
+                            |values|::expr_path_members_set(table, path_slot as u64, part);
                             table.path_count = path_slot + 1u32;
                             PathResult::Parsed {
                                 name: part,
@@ -313,7 +313,7 @@ machine append_members(
                     },
                 slot >= 4294967295u32 || (slot as u64) >= table.path_members.length -> PathResult::Full,
                 _ -> {
-                    table.path_members[slot as u64] = part;
+                    |values|::expr_path_members_set(table, slot as u64, part);
                     table.path_count = slot + 1u32;
                     transition |input|::at_path_member(stream, rest) {
                         true -> {
@@ -342,7 +342,7 @@ machine append_members(
                         },
                         false -> {
                             let extra: u64 = (slot - base) as u64;
-                            let head: |ids|::Identifier = table.path_members[base as u64];
+                            let head: |ids|::Identifier = |values|::expr_path_members_get(table, base as u64);
                             let name: |ids|::Identifier = match {
                                 slot == base || !(requested in PathSpelling::FullName) -> part,
                                 head.kind == |ids|::IDENT_KIND_OWNED ->

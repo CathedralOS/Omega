@@ -10,6 +10,8 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {source_lexer_literals}/quoted_bytes.omg as quoted;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as tables;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const OK: u8 = |quoted|::QUOTED_OK;
 public const OUTSIDE_LEXICAL_PROFILE: u8 = |quoted|::QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE;
@@ -38,7 +40,8 @@ public machine first_token_offset(
 public machine finish_lexing(
     tokens: @mutable |tokens_ir|::CompactTokenStream,
     result: LexResult
-) -> LexResult {
+) -> LexResult
+    reaches |vm|::OsPageMemory {
     match result.status == OK {
         true -> {
             |tokens_ir|::stream_finish(tokens);
@@ -55,7 +58,8 @@ public machine finish_lexing(
 public machine lex_unit_scalar(
     source: @[u8],
     tokens: @mutable |tokens_ir|::CompactTokenStream
-) -> LexResult {
+) -> LexResult
+    reaches |vm|::OsPageMemory {
     transition source.length > 4294967295u64 {
         true -> {
             |tokens_ir|::stream_init(tokens, 0u32);
@@ -77,6 +81,7 @@ public machine lex_unit_scalar(
         position: u64,
         tokens: @mutable |tokens_ir|::CompactTokenStream
     ) -> LexResult
+        reaches |vm|::OsPageMemory
         requires position <= source.length, source.length <= 4294967295u64
         terminates by source.length - position {
         transition position < source.length {
@@ -114,7 +119,8 @@ public machine push(
     start: u64,
     end: u64
 ) -> LexResult
-    requires start <= 4294967295u64 {
+    requires start <= 4294967295u64
+    reaches |vm|::OsPageMemory {
     let ok: bool8 = |tokens_ir|::stream_push_raw(tokens, code, start as u32);
     LexResult {
         status: match ok {
@@ -131,7 +137,8 @@ machine scalar_token(
     start: u64,
     tokens: @mutable |tokens_ir|::CompactTokenStream
 ) -> LexResult
-    requires start < source.length, source.length <= 4294967295u64 {
+    requires start < source.length, source.length <= 4294967295u64
+    reaches |vm|::OsPageMemory {
     let first: u8 = source[start];
     let position: u64 = start + 1u64;
     transition {
@@ -163,7 +170,8 @@ public machine push_block(
     after: u64,
     length: u64
 ) -> LexResult
-    requires start <= 4294967295u64 {
+    requires start <= 4294967295u64
+    reaches |vm|::OsPageMemory {
     transition after == 0u64 {
         true -> LexResult {
                 status: UNTERMINATED_BLOCK_COMMENT,
@@ -179,30 +187,38 @@ public machine ordinary_token(
     start: u64,
     tokens: @mutable |tokens_ir|::CompactTokenStream
 ) -> LexResult
-    requires start < source.length, source.length <= 4294967295u64 {
+    requires start < source.length, source.length <= 4294967295u64
+    reaches |vm|::OsPageMemory {
     let first: u8 = source[start];
     let byte_class: u8 = |tables|::BYTE_CLASS[first as u64];
     let position: u64 = start + 1u64;
     transition {
         first == 34u8 -> {
             let base: u64 = tokens.decoded_byte_len;
-            transition base <= |tokens_ir|::COMPACT_MAX_LITERAL_BYTES {
+            transition base <= 4294967295u64 && source.length - start <= 4294967295u64 - base
+                    && |tokens_ir|::stream_reserve_literal_bytes(tokens, base + (source.length - start)) {
                 false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
                 true -> {
-                    let literal: |quoted|::ScannedQuotedLiteral = |quoted|::scan_quoted(source, start, @mutable tokens.decoded_bytes[base..]);
-                    transition {
-                        literal.status != OK -> LexResult {
-                                status: literal.status,
-                                span_start: literal.span_start,
-                                span_end: literal.span_end
-                            },
-                        |tokens_ir|::stream_finish_string_literal(tokens, start as u32, literal.decoded_len) ->
-                            LexResult { status: OK, span_start: start, span_end: literal.span_end },
-                        _ -> LexResult {
-                                status: STREAM_FULL,
-                                span_start: start,
-                                span_end: literal.span_end
+                    let dec_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.decoded_bytes);
+                    transition base <= dec_mut.length {
+                        false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
+                        true -> {
+                            let literal: |quoted|::ScannedQuotedLiteral = |quoted|::scan_quoted(source, start, @mutable dec_mut[base..]);
+                            transition {
+                                literal.status != OK -> LexResult {
+                                        status: literal.status,
+                                        span_start: literal.span_start,
+                                        span_end: literal.span_end
+                                    },
+                                |tokens_ir|::stream_finish_string_literal(tokens, start as u32, literal.decoded_len) ->
+                                    LexResult { status: OK, span_start: start, span_end: literal.span_end },
+                                _ -> LexResult {
+                                        status: STREAM_FULL,
+                                        span_start: start,
+                                        span_end: literal.span_end
+                                    }
                             }
+                        }
                     }
                 }
             }

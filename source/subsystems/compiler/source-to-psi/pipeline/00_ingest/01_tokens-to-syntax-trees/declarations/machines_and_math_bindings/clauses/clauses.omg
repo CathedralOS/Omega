@@ -10,6 +10,8 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/token_stream.omg as text;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as syntax;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
@@ -229,7 +231,7 @@ machine parse_machine_clauses_with_pending(
                         (slot as u64) >= page.realizations.length || slot == 4294967295u32 -> Result::Incomplete,
                         _ -> {
                             mutable realized: |syntax|::Machine = item;
-                            page.realizations[slot as u64] = binding;
+                            |syntax|::clause_realizations_set(page, slot as u64, binding);
                             page.realization_count = slot + 1u32;
                             realized.satisfies_clause = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
                             scan_without_services(source, stream, rest, realized, page, table, stack, context, context.first)
@@ -304,9 +306,24 @@ machine continue_with_services_wide(
             transition !stream.finished {
                 true -> continue_with_services_wide(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
                 false -> {
-                    mutable handles: |args|::HandleList;
-                    mutable state: |services|::ServiceState;
-                    scan(source, stream, cursor, declaration, page, table, stack, context, index, @mutable handles.arguments[..], @mutable state)
+                    transition |args|::handle_list_create() {
+                        |args|::HandleListCreateOutcome::Failed -> Result::Incomplete,
+                        |args|::HandleListCreateOutcome::Ok { handles as mut_handles_init } -> {
+                            mutable handles: |args|::HandleList = move mut_handles_init;
+                            mutable state: |services|::ServiceState;
+                            transition |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable handles.arguments, |types|::TYPE_NODE_CAPACITY) {
+                                false -> {
+                                    |args|::handle_list_release(move handles);
+                                    Result::Incomplete
+                                },
+                                true -> {
+                                    let res: Result = scan(source, stream, cursor, declaration, page, table, stack, context, index, |args|::arguments_mut_slice(@mutable handles), @mutable state);
+                                    |args|::handle_list_release(move handles);
+                                    res
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -445,13 +462,13 @@ machine scan_without_services(
                                                 issue: Issue::NamedFactCount,
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
-                                        named && has_selector(source, @page.items[..], first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
+                                        named && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
                                             Result::Invalid {
                                                 issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
                                         _ -> {
-                                            page.items[index as u64] = |syntax|::OperationalClause {
+                                            |syntax|::clause_items_set(page, index as u64, |syntax|::OperationalClause {
                                                 kind: kind,
                                                 binding: label.binding,
                                                 facts: rows,
@@ -459,7 +476,7 @@ machine scan_without_services(
                                                     source_id: cursor.source_id as u32,
                                                     span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                                                 }
-                                            };
+                                            });
                                             page.used = index + 1u32;
                                             let following: ClauseContext = after_clause(context, kind, cursor);
                                             scan_without_services(source, stream, next, item, page, table, stack, following, index + 1u32)
@@ -623,13 +640,13 @@ machine scan(
                                                 issue: Issue::NamedFactCount,
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
-                                        named && has_selector(source, @page.items[..], first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
+                                        named && has_selector(source, |syntax|::clause_items_slice(page), first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
                                             Result::Invalid {
                                                 issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
                                         _ -> {
-                                            page.items[index as u64] = |syntax|::OperationalClause {
+                                            |syntax|::clause_items_set(page, index as u64, |syntax|::OperationalClause {
                                                 kind: kind,
                                                 binding: label.binding,
                                                 facts: rows,
@@ -637,7 +654,7 @@ machine scan(
                                                     source_id: cursor.source_id as u32,
                                                     span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                                                 }
-                                            };
+                                            });
                                             page.used = index + 1u32;
                                             let following: ClauseContext = after_clause(context, kind, cursor);
                                             scan(source, stream, next, item, page, table, stack, following, index + 1u32, handles, state)
@@ -994,7 +1011,7 @@ machine parse_delegated_binders(
                 |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword_cursor.pos as u64));
-                    page.items[index as u64] = |syntax|::OperationalClause {
+                    |syntax|::clause_items_set(page, index as u64, |syntax|::OperationalClause {
                         kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: false },
                         binding: member,
                         facts: |spans|::PageHandleSpan { .. },
@@ -1002,7 +1019,7 @@ machine parse_delegated_binders(
                             source_id: keyword_cursor.source_id as u32,
                             span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                         }
-                    };
+                    });
                     let next_index: u32 = index + 1u32;
                     page.used = next_index;
                     transition |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS {
@@ -1044,14 +1061,18 @@ machine parse_delegation_args(
                 |expr_state|::ExpressionResult::Expected { code, site } -> |facts|::Result::Expected { code: code, site: site },
                 |expr_state|::ExpressionResult::Refused { error, site } -> |facts|::Result::Expression { error: error, site: site },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
-                    let slot: u64 = page.fact_count as u64;
+                    let current_fact_count: u32 = page.fact_count;
+                    let slot: u64 = current_fact_count as u64;
                     let start_tok: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
-                    page.facts[slot] = |syntax|::ProofFact::Expression { value: handle };
-                    page.fact_spans[slot] = |spans|::SyntaxSourceSpan {
+                    transition current_fact_count < 4294967295u32 {
+                        false -> |facts|::Result::Incomplete,
+                        true -> {
+                    |syntax|::clause_facts_set(page, slot, |syntax|::ProofFact::Expression { value: handle });
+                    |syntax|::clause_fact_spans_set(page, slot, |spans|::SyntaxSourceSpan {
                         source_id: cursor.source_id as u32,
                         span: |spans|::SyntaxSpan { start: start_tok.start as u32, end: start_tok.end as u32 }
-                    };
-                    page.fact_count = page.fact_count + 1u32;
+                    });
+                    page.fact_count = current_fact_count + 1u32;
                     let next_code: u8 = |input|::cursor_code(stream, rest);
                     transition {
                         next_code == |input|::PUNCT_COMMA ->
@@ -1062,6 +1083,8 @@ machine parse_delegation_args(
                                 site: rest,
                                 code: |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN
                             }
+                    }
+                        }
                     }
                 }
             }
@@ -1145,7 +1168,7 @@ machine take_crash(
                                                 false -> |spans|::PageHandleSpan { .. }
                                             };
                                             let kw_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword_cursor.pos as u64));
-                                            page.items[index as u64] = |syntax|::OperationalClause {
+                                            |syntax|::clause_items_set(page, index as u64, |syntax|::OperationalClause {
                                                 kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: has_parens },
                                                 binding: member,
                                                 facts: rows,
@@ -1153,7 +1176,7 @@ machine take_crash(
                                                     source_id: keyword_cursor.source_id as u32,
                                                     span: |spans|::SyntaxSpan { start: kw_span.start as u32, end: kw_span.end as u32 }
                                                 }
-                                            };
+                                            });
                                             let next_index: u32 = index + 1u32;
                                             page.used = next_index;
                                             Step::Delegated {

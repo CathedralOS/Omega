@@ -42,11 +42,11 @@ machine inspect(
         page.generation == 0 || roots.tables.text.count != 1 || page.generation != roots.tables.text.sources[0].generation -> absent,
         _ -> {
             let slot: u64 = (selected - 1) as u64;
-            let index: u64 = resolved.symbol_decl_index[slot] as u64;
+            let index: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;
             transition {
-                resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE || index >= roots.count || index >= roots.items.length || index >= page.root_syms.length ->
+                |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_MACHINE || index >= roots.count || index >= roots.items.length || index >= page.root_syms.length ->
                     absent,
-                page.root_syms[index] != selected || resolved.machine_name_spans[slot].source_id != page.source_id -> absent,
+                page.root_syms[index] != selected || |symbols|::machine_name_spans_get(resolved, slot).source_id != page.source_id -> absent,
                 _ ->
                     match roots.items[index] {
                         |parser|::Root::Machine { declaration } -> admit_machine(roots, page, resolved, info, selected, declaration),
@@ -63,7 +63,7 @@ machine parent_kind(
 ) -> u64 {
     transition parent > 0 && parent <= resolved.symbol_kind.length && parent <= (resolved.symbol_count as u64) {
         true -> {
-            let kind: u8 = resolved.symbol_kind[parent - 1];
+            let kind: u8 = |symbols|::symbol_kind_get(resolved, parent - 1);
             transition {
                 kind == |symbols|::KIND_ROOT -> |receiver|::SYMBOL_KIND_ROOT,
                 kind == |symbols|::KIND_MODULE -> |receiver|::SYMBOL_KIND_MODULE,
@@ -84,13 +84,13 @@ machine admit_machine(
 ) -> |receiver|::SourceReceiverOutcome
     requires symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
     let slot: u64 = (symbol - 1) as u64;
-    let parent: u32 = resolved.symbol_parent[slot];
+    let parent: u32 = |symbols|::symbol_parent_get(resolved, slot);
     let kind: u64 = parent_kind(resolved, parent as u64);
     mutable entry: |receiver|::SourceMachineEntry = |receiver|::SourceMachineEntry {
         symbol_id: symbol as u64,
         parent_valid: parent == page.module_scope && kind != |receiver|::SYMBOL_KIND_OTHER,
         parent_kind: kind,
-        has_attached_data: resolved.machine_attached_data[slot] != 0,
+        has_attached_data: |symbols|::machine_attached_data_get(resolved, slot) != 0,
         has_entry_state: !declaration.bodyless,
         entry_param_count: declaration.parameters.count as u64,
         ..
@@ -101,10 +101,10 @@ machine admit_machine(
             && declaration.parameters.start.generation == page.generation {
         false -> |receiver|::source_receiver(entry, @empty[..]),
         true -> {
-            let parameter: |machines|::StateParameterNode = roots.parameters.items[first - 1];
+            let parameter: |machines|::StateParameterNode = |machines|::param_items_get(@roots.parameters, first - 1);
             entry.param_is_const = parameter.is_const;
             entry.param_is_erased = parameter.is_erased;
-            let signature: u32 = info.sym_types[slot];
+            let signature: u32 = |typed|::sym_types_get(info, slot);
             let index: u64 = |typed|::type_data_a(@info.pool, signature) as u64;
             transition |typed|::type_kind(@info.pool, signature) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@info.pool, signature) == 1
                     && index < info.pool.args.length && index < (info.pool.args_count as u64) {
@@ -112,7 +112,7 @@ machine admit_machine(
                     validate_parameter(
                         entry,
                         @info.pool,
-                        info.pool.args[index],
+                        |typed|::pool_args_get(@info.pool, index),
                         resolved.build_plan,
                         names_plan(@roots.tables.type_references, parameter, page.generation)
                     ),
@@ -135,13 +135,13 @@ machine names_plan(
     transition {
         handle.generation != generation || handle.arena_index == 0 || index >= table.count || index >= table.nodes.length -> false,
         _ ->
-            match table.nodes[index] {
+            match |types|::tref_nodes_get(table, index) {
                 |types|::TypeReferenceNode::Named { .. } -> true,
                 |types|::TypeReferenceNode::Reference { referee,.. } -> {
                     let target: u64 = (referee.arena_index as u64) -| 1;
                     transition {
                         referee.generation != generation || referee.arena_index == 0 || target >= table.count || target >= table.nodes.length -> false,
-                        _ -> table.nodes[target] in |types|::TypeReferenceNode::Named
+                        _ -> |types|::tref_nodes_get(table, target) in |types|::TypeReferenceNode::Named
                     }
                 },
                 _ -> false

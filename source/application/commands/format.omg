@@ -39,7 +39,7 @@ const MAX_PENDING_DIRS: u64 = 2048u64;
 const MAX_PENDING_DIR_BYTES: u64 = 524288u64;
 
 public data FormatScratch {
-    parsed_text: |syntax|::ParsedText;
+    unused: u8;
 }
 
 data FormatLexBuffers [linear] {
@@ -630,13 +630,41 @@ machine format_text(
     scratch: @mutable FormatScratch,
     buffers: @mutable FormatBuffers
 ) -> Formatted
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    transition {
-        !|parsed|::valid_encoding(query, path, source) -> Formatted::Failed,
-        !|parsed|::parse_in_workspace(query, path, source, @mutable scratch.parsed_text) -> Formatted::Failed,
-        _ -> {
+    transition |parsed|::valid_encoding(query, path, source) {
+        false -> Formatted::Failed,
+        true -> {
+            transition |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |err|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
+                    Formatted::Failed
+                },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
+                    mutable parsed_text: |syntax|::ParsedText = move owned_parsed;
+                    let outcome: Formatted = format_text_in_parsed(query, path, source, buffers, @mutable parsed_text);
+                    |syntax|::parsed_text_release(move parsed_text);
+                    outcome
+                }
+            }
+        }
+    }
+}
+
+machine format_text_in_parsed(
+    query: |parsed|::Query,
+    path: @[u8],
+    source: @[u8],
+    buffers: @mutable FormatBuffers,
+    parsed_text: @mutable |syntax|::ParsedText
+) -> Formatted
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    transition |parsed|::parse_in_workspace(query, path, source, parsed_text) {
+        false -> Formatted::Failed,
+        true -> {
             let out_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable buffers.dir.out);
             let result: |fmt|::FormatResult = call_format_text_slices(source, @mutable buffers.lex, @mutable buffers.print, out_slice);
 
@@ -661,7 +689,7 @@ machine format_text(
                     |err|::ErrorConsole::write_line("omega: invalid formatted output length");
                     Formatted::Failed
                 },
-                result.changed && !|parsed|::parse_in_workspace(query, path, @out_slice[..result.out_len], @mutable scratch.parsed_text) -> Formatted::Failed,
+                result.changed && !|parsed|::parse_in_workspace(query, path, @out_slice[..result.out_len], parsed_text) -> Formatted::Failed,
                 _ -> Formatted::Ready { length: result.out_len, changed: result.changed }
             }
         }
@@ -676,7 +704,7 @@ machine format_source_bytes(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap {
@@ -712,7 +740,7 @@ machine format_stdin_bytes(
     scratch: @mutable FormatScratch,
     buffers: @mutable FormatBuffers
 ) -> bool8
-    reaches |process|::StandardOutput + |process|::StandardError
+    reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition format_text(|parsed|::Query::StandardInput, "<stdin>", source, scratch, buffers) {

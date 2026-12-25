@@ -105,24 +105,24 @@ public machine index_resolved_data_symbols_by_name(
         terminates by limit - symbol_index {
         transition {
             symbol_index >= limit -> |fnv|::FNV_INSERT_OK,
-            resolved.symbol_kind[symbol_index] != |rside|::KIND_DATA -> scan(resolved, header, entries, buckets, symbol_index + 1u64, limit),
+            |rside|::symbol_kind_get(resolved, symbol_index) != |rside|::KIND_DATA -> scan(resolved, header, entries, buckets, symbol_index + 1u64, limit),
             _ -> {
-                let name_id: u32 = resolved.symbol_name[symbol_index];
+                let name_id: u32 = |rside|::symbol_name_get(resolved, symbol_index);
                 transition name_id == 0u32 || name_id > resolved.names.count || (name_id as u64) > |rside|::MAX_NAMES {
                     true -> scan(resolved, header, entries, buckets, symbol_index + 1u64, limit),
                     false -> {
                         let name_slot: u64 = (name_id - 1u32) as u64;
-                        let text_start: u64 = resolved.names.starts[name_slot] as u64;
-                        let text_len: u64 = resolved.names.lengths[name_slot] as u64;
+                        let text_start: u64 = |rside|::name_starts_get(@resolved.names, name_slot) as u64;
+                        let text_len: u64 = |rside|::name_lengths_get(@resolved.names, name_slot) as u64;
                         let data_symbol: u64 = symbol_index + 1u64;
-                        let parent_module: u32 = resolved.symbol_parent[symbol_index];
+                        let parent_module: u32 = |rside|::symbol_parent_get(resolved, symbol_index);
                         let scoped_status: u8 = match parent_module != GLOBAL_SCOPE_ID {
                             true ->
                                 |fnv|::flat_fnv_bytes_insert(
                                     header,
                                     entries,
                                     buckets,
-                                    @resolved.names.bytes[..],
+                                    @|rside|::name_bytes_slice(@resolved.names)[..],
                                     parent_module,
                                     text_start,
                                     text_len,
@@ -133,7 +133,7 @@ public machine index_resolved_data_symbols_by_name(
                         transition scoped_status != |fnv|::FNV_INSERT_OK {
                             true -> scoped_status,
                             false -> {
-                                let has_global: bool8 = contains_global_name_bytes(header, entries, buckets, @resolved.names.bytes[..], text_start, text_len);
+                                let has_global: bool8 = contains_global_name_bytes(header, entries, buckets, |rside|::name_bytes_slice(@resolved.names), text_start, text_len);
                                 let global_status: u8 = match has_global {
                                     true -> |fnv|::FNV_INSERT_OK,
                                     false ->
@@ -141,7 +141,7 @@ public machine index_resolved_data_symbols_by_name(
                                             header,
                                             entries,
                                             buckets,
-                                            @resolved.names.bytes[..],
+                                            @|rside|::name_bytes_slice(@resolved.names)[..],
                                             GLOBAL_SCOPE_ID,
                                             text_start,
                                             text_len,
@@ -171,13 +171,13 @@ public machine lookup_indexed_data_symbol_by_name(
     target_name: @[u8]
 ) -> u32 {
     let active_hit: |fnv|::FlatFnvLookup = match resolved.active_module != GLOBAL_SCOPE_ID {
-        true -> |fnv|::flat_fnv_bytes_get(header, entries, buckets, @resolved.names.bytes[..], resolved.active_module, target_name),
+        true -> |fnv|::flat_fnv_bytes_get(header, entries, buckets, @|rside|::name_bytes_slice(@resolved.names)[..], resolved.active_module, target_name),
         false -> |fnv|::FlatFnvLookup { found: false, entry_index: 0u64, value: 0u64 }
     };
     transition active_hit.found && active_hit.value <= 4294967295u64 {
         true -> active_hit.value as u32,
         false -> {
-            let global_hit: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_bytes_get(header, entries, buckets, @resolved.names.bytes[..], GLOBAL_SCOPE_ID, target_name);
+            let global_hit: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_bytes_get(header, entries, buckets, @|rside|::name_bytes_slice(@resolved.names)[..], GLOBAL_SCOPE_ID, target_name);
             match global_hit.found && global_hit.value <= 4294967295u64 {
                 true -> global_hit.value as u32,
                 false -> |rside|::SYMBOL_NONE

@@ -30,7 +30,7 @@ machine collect(
     transition {
         remaining == 0 -> true,
         slot < table.match_fields.length && remaining > 0 -> {
-            let field: |values|::TableMatchField = table.match_fields[slot];
+            let field: |values|::TableMatchField = |values|::expr_match_fields_get(table, slot);
             let ok: bool8 = match field.action {
                 |values|::MatchFieldAction::Equal { value } -> append(table, saved, field, value, result),
     |values|::MatchFieldAction::Waive -> true,

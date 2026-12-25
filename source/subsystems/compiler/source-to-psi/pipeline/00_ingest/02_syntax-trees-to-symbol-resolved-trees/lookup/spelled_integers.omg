@@ -116,7 +116,7 @@ machine selection(
                 true -> count,
                 false -> count - 1
             };
-            names(source, @table.path_text, @table.path_members[(first - 1)..(first - 1 + used)], 0, resolved);
+            names(source, @table.path_text, @|values|::expr_path_members_slice(table)[(first - 1)..(first - 1 + used)], 0, resolved);
         },
         false -> {}
     }
@@ -156,7 +156,7 @@ public machine install_types_and_static_args(
 ) {
     let used: u64 = tables.type_references.used;
     match used <= tables.type_references.names.length {
-        true -> names(source, @tables.type_references.generated_names, @tables.type_references.names[0..used], 0, resolved),
+        true -> names(source, @tables.type_references.generated_names, @|types|::tref_names_slice(@tables.type_references)[0..used], 0, resolved),
         false -> |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, 0, 0, 0, 0)
     };
     let arg_count: u64 = tables.expressions.static_count as u64;
@@ -177,7 +177,7 @@ public machine install_types_and_static_args(
         terminates by limit - index {
         transition index < limit {
             true -> {
-                let keep_going: bool8 = match table.static_arguments[index] {
+                let keep_going: bool8 = match |values|::expr_static_arguments_get(table, index) {
                     |values|::StaticMachineArgument::Name { path,.. } -> {
                         selection(source, table, path, true, resolved);
                         |side|::is_ok(resolved)
@@ -203,7 +203,7 @@ public machine install(
 ) {
     let used: u64 = tables.type_references.used;
     match used <= tables.type_references.names.length {
-        true -> names(source, @tables.type_references.generated_names, @tables.type_references.names[0..used], 0, resolved),
+        true -> names(source, @tables.type_references.generated_names, @|types|::tref_names_slice(@tables.type_references)[0..used], 0, resolved),
         false -> |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, 0, 0, 0, 0)
     };
     let expr_limit: u64 = match tables.expressions.count < tables.expressions.nodes.length {
@@ -229,7 +229,7 @@ public machine install(
         terminates by limit - index {
         transition index < limit {
             true -> {
-                let keep_going: bool8 = match table.nodes[index] {
+                let keep_going: bool8 = match |values|::expr_nodes_get(table, index) {
                     |values|::ExpressionNode::Name { members, extra } -> {
                         let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                         let include_last: bool8 = |values|::has_application(application) || application.member.arena_index != 0;
@@ -295,7 +295,7 @@ public machine install(
         terminates by limit - index {
         transition index < limit {
             true -> {
-                let keep_going: bool8 = match table.static_arguments[index] {
+                let keep_going: bool8 = match |values|::expr_static_arguments_get(table, index) {
                     |values|::StaticMachineArgument::Name { path,.. } -> {
                         selection(source, table, path, true, resolved);
                         |side|::is_ok(resolved)
@@ -331,7 +331,7 @@ public machine literal_application(
             0,
         arguments.count != 1 || at == 0 || at > tables.type_references.argument_count || at > tables.type_references.arguments.length -> 0,
         _ -> {
-            let head: |ids|::Identifier = tables.type_references.names[first - 1];
+            let head: |ids|::Identifier = |types|::tref_names_get(@tables.type_references, first - 1);
             let start: u64 = head.source_span.span.start as u64;
             let end: u64 = head.source_span.span.end as u64;
             transition {
@@ -339,7 +339,7 @@ public machine literal_application(
                 _ -> {
                     let family: @[u8] = @source[start..end];
                     let integer: bool8 = family.length == 1 && (family[0] == 117 || family[0] == 105);
-                    let argument: |rel|::PageHandle = tables.type_references.arguments[at - 1];
+                    let argument: |rel|::PageHandle = |types|::tref_arguments_get(@tables.type_references, at - 1);
                     let width: u64 = literal_width(tables, argument);
                     transition {
                         width == 0 || (!integer && !|side|::spelling_equals(family, "bool")) -> 0,
@@ -370,14 +370,14 @@ public machine literal_application(
         transition index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
             false -> 0,
             true -> {
-                let node: |types|::TypeReferenceNode = tables.type_references.nodes[index - 1];
+                let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(@tables.type_references, index - 1);
                 transition node {
                     |types|::TypeReferenceNode::ConstExpression { expression } -> {
                         let slot: u64 = expression.arena_index as u64;
                         transition slot > 0 && slot <= tables.expressions.count && slot <= tables.expressions.nodes.length {
                             false -> 0,
                             true -> {
-                                let literal: |values|::ExpressionNode = tables.expressions.nodes[slot - 1];
+                                let literal: |values|::ExpressionNode = |values|::expr_nodes_get(@tables.expressions, slot - 1);
                                 match literal {
                                     |values|::ExpressionNode::Integer { slot as int_slot } -> {
                                         let value: |numbers|::IntegerLiteral = |values|::integer_at(@tables.expressions, int_slot).value;

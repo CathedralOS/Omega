@@ -12,7 +12,8 @@ public trait ConstantTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -24,7 +25,10 @@ machine check(
 public machine test_scoped_annotation_uses_the_file_type_table()
     satisfies ConstantTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "public const X::S: |p|::V = 7; use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 2 && file.roots.imports[0].qualifiers.count == 1);
@@ -39,34 +43,46 @@ public machine test_scoped_annotation_uses_the_file_type_table()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::Integer);
-    check(file.roots.tables.type_references.nodes[0] in |types|::TypeReferenceNode::Named);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 0) in |values|::ExpressionNode::Integer);
+    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::Named);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_typed_literals_name_the_type_of_each_initializer()
     satisfies ConstantTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "const A = (0xFFu8); const B = 3.5f32; const C = true;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 2 && file.roots.tables.type_references.used == 2);
-    check(file.roots.tables.type_references.names[0].kind == |ids|::IDENT_KIND_OWNED);
-    check(file.roots.tables.type_references.names[0].source_span.span.start == 10);
-    check(file.roots.tables.type_references.names[0].owned_len == 2);
-    check(file.roots.tables.type_references.names[1].owned_len == 3);
+    check(|types|::tref_names_get(@file.roots.tables.type_references, 0).kind == |ids|::IDENT_KIND_OWNED);
+    check(|types|::tref_names_get(@file.roots.tables.type_references, 0).source_span.span.start == 10);
+    check(|types|::tref_names_get(@file.roots.tables.type_references, 0).owned_len == 2);
+    check(|types|::tref_names_get(@file.roots.tables.type_references, 1).owned_len == 3);
     check(file.roots.tables.type_references.generated_names.owned_len == 5);
     check(file.roots.tables.type_references.generated_names.owned_bytes[0] == 117);
     check(file.roots.tables.type_references.generated_names.owned_bytes[1] == 56);
     check(file.roots.tables.type_references.generated_names.owned_bytes[3] == 51);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_operand_types_are_left_to_typing()
     satisfies ConstantTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("const A = 2u8 + 3; const B = A;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 0);
-    check(file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Binary);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 2) in |values|::ExpressionNode::Binary);
     match file.roots.items[1] {
         |parser|::Root::Constant { declaration } -> {
             check(!declaration.is_public && declaration.scope.kind == |ids|::IDENT_KIND_MISSING);
@@ -76,12 +92,18 @@ public machine test_operand_types_are_left_to_typing()
             crash Trap;
         }
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_anonymous_chain_reports_initializer_before_terminator_and_rewinds()
     satisfies ConstantTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "const A = true; const B = (1 + 2) * 3";
     match |syntax|::parse_text(source, @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
@@ -95,4 +117,7 @@ public machine test_anonymous_chain_reports_initializer_before_terminator_and_re
     check(file.roots.tables.type_references.generated_names.owned_len == 0);
     check(|syntax|::parse_text("const X = 2 +% 4;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("const X: u8 = 1; machine f() -> u8 { 2 +% 4 }", @mutable file) in |syntax|::ParseResult::Complete);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }

@@ -121,7 +121,7 @@ machine has_lifetimes(
     transition slot > 0 && slot <= table.nodes.length {
         false -> false,
         true -> {
-            transition table.nodes[slot - 1] {
+            transition |types|::tref_nodes_get(table, slot - 1) {
                 |types|::TypeReferenceNode::Generic { lifetime_arguments,.. } -> lifetime_arguments.count > 0,
                 _ -> false
             }

@@ -16,14 +16,21 @@ public data RetainedProgramTest = machine(work: @mutable |frontend|::Stage06Work
 // frames so each stays within the native backend's displacement range.
 public machine with_checked_source<const Test: RetainedProgramTest>()
     crashes? Trap {
-    mutable work: |frontend|::Stage06Workspace;
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |frontend|::Stage06Workspace = move work_init;
     Test(@mutable work);
+            |frontend|::stage06_workspace_release(move work);
+        }
+    };
 }
 
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {

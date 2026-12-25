@@ -11,7 +11,8 @@ public trait CompoundTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -23,19 +24,22 @@ machine check(
 public machine test_assignment_owns_a_distinct_read()
     satisfies CompoundTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { a.b[i.x] += 2 * 3; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 14 && file.roots.tables.statements.count == 1);
-    match file.roots.tables.statements.statements[0] {
+    match |flow|::stmt_statements_get(@file.roots.tables.statements, 0) {
         |flow|::StatementNode::Assignment { slot as stmt_slot } if (stmt_slot as u64) < file.roots.tables.statements.assignments.length -> {
-            let value: @|flow|::TableAssignment = @file.roots.tables.statements.assignments[stmt_slot as u64];
+            let value: |flow|::TableAssignment = |flow|::stmt_assignments_get(@file.roots.tables.statements, stmt_slot as u64);
             check(value.target.arena_index == 5 && value.value.arena_index == 14);
         },
         _ -> {
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[13] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 13) {
         |values|::ExpressionNode::Binary { expression } -> {
             check(expression.operator in |values|::BinaryOperator::Add);
             check(expression.policy == |domain|::ARITH_EXACT && !expression.negation);
@@ -45,9 +49,9 @@ public machine test_assignment_owns_a_distinct_read()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.spans[13].span.start == 23 && file.roots.tables.expressions.spans[13].span.end == 25);
-    check(file.roots.tables.expressions.spans[9].span.start == file.roots.tables.expressions.spans[4].span.start);
-    match file.roots.tables.expressions.nodes[9] {
+    check(|values|::expr_spans_get(@file.roots.tables.expressions, 13).span.start == 23 && |values|::expr_spans_get(@file.roots.tables.expressions, 13).span.end == 25);
+    check(|values|::expr_spans_get(@file.roots.tables.expressions, 9).span.start == |values|::expr_spans_get(@file.roots.tables.expressions, 4).span.start);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 9) {
         |values|::ExpressionNode::Indexed { expression } -> {
             check(expression.collection.arena_index == 7 && expression.index.arena_index == 9);
         },
@@ -55,7 +59,7 @@ public machine test_assignment_owns_a_distinct_read()
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[8] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 8) {
         |values|::ExpressionNode::Member { slot as member_slot } -> {
             let value: |values|::TableMemberExpression = |values|::member_at(@file.roots.tables.expressions, member_slot);
             check(value.receiver.arena_index == 8 && value.receiver.generation == 1);
@@ -64,12 +68,18 @@ public machine test_assignment_owns_a_distinct_read()
             crash Trap;
         }
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_compound_places_and_refusals()
     satisfies CompoundTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { a -= 2; a[0] *= x; a[b[1].i] /= 2; a[true] %= 4; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 4);
     check(|syntax|::parse_text("machine f() { a[b[c]] += 1; }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -81,4 +91,7 @@ public machine test_compound_places_and_refusals()
     check(|syntax|::parse_text("machine f() { a.x += b }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { a[0] += 1; b[1] *= ; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.statements.count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }

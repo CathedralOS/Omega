@@ -2,7 +2,6 @@
 // on a Product parameter belongs to the declaring file and its attachment.
 // Resolve each attachment in the parameter's file or its written import.
 use product/queries/query_nominal.omg as nominal_type;
-use {build_evaluation_result}/executed_bindings.omg as executed;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {source_admission}/custody.omg;
@@ -55,20 +54,20 @@ machine attached(
     terminates by remaining {
     let owner: u64 = (carrier as u64) -| 1;
     transition {
-        leaf == 0 || carrier == 0 || carrier > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS || product.symbol_kind[owner] != |symbols|::KIND_DATA ->
+        leaf == 0 || carrier == 0 || carrier > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_kind_get(product, owner) != |symbols|::KIND_DATA ->
             false,
         remaining == 0 -> found,
         remaining > product.domains.length -> false,
         _ -> {
-            let row: |symbols|::MembershipDomain = product.domains[remaining - 1];
+            let row: |symbols|::MembershipDomain = |symbols|::domains_get(product, remaining - 1);
             let slot: u64 = (row.symbol as u64) -| 1;
             transition {
                 row.symbol == 0 || row.symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-                row.leaf_name != leaf || product.symbol_parent[slot] != scope || row.owner_scope != product.symbol_parent[owner] || row.owner_name != product.symbol_name[owner] ->
+                row.leaf_name != leaf || |symbols|::symbol_parent_get(product, slot) != scope || row.owner_scope != |symbols|::symbol_parent_get(product, owner) || row.owner_name != |symbols|::symbol_name_get(product, owner) ->
                     attached(product, scope, carrier, leaf, found, remaining - 1),
-                found || row.generic || product.symbol_kind[slot] != |symbols|::KIND_DOMAIN || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION ->
+                found || row.generic || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_DOMAIN || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION ->
                     false,
-                product.type_parameters[slot].count != 0 || product.generic_binders[slot].lifetimes != 0 -> false,
+                |symbols|::type_parameters_get(product, slot).count != 0 || |symbols|::generic_binders_get(product, slot).lifetimes != 0 -> false,
                 _ -> attached(product, scope, carrier, leaf, true, remaining - 1)
             }
         }
@@ -172,14 +171,14 @@ machine select(
         path.count == 2 && (domain.name.qualifier.kind != |ids|::IDENT_KIND_MISSING || at >= table.used || at >= table.names.length) -> false,
         carrier == 0 || (carrier as u64) > product.symbol_name.length || count > product.file_aliases.length -> false,
         _ -> {
-            let owner_name: u32 = product.symbol_name[(carrier - 1) as u64];
+            let owner_name: u32 = |symbols|::symbol_name_get(product, (carrier - 1) as u64);
             let leaf: u32 = match path.count == 2 {
                 true ->
-                    match name(table.names[at - 1], generation, file, source, product) == owner_name {
-                        true -> name(table.names[at], generation, file, source, product),
+                    match name(|types|::tref_names_get(table, at - 1), generation, file, source, product) == owner_name {
+                        true -> name(|types|::tref_names_get(table, at), generation, file, source, product),
                         false -> 0
                     },
-                false -> name(table.names[at - 1], generation, file, source, product)
+                false -> name(|types|::tref_names_get(table, at - 1), generation, file, source, product)
             };
             // A local domain can attach to an imported carrier. Only an
             // absent qualifier selects this page. A rejected import stays rejected.
@@ -187,7 +186,7 @@ machine select(
                 true -> |symbols|::ROOT_SYMBOL,
                 false -> {
                     let alias: u32 = name(domain.name.qualifier, generation, file, source, product);
-                    module_scope(@product.file_aliases[..count], file.source_id.index, alias, 0, 0)
+                    module_scope(@|symbols|::file_aliases_slice(product)[..count], file.source_id.index, alias, 0, 0)
                 }
             };
             let filename: u32 = |nominal_type|::filename(file, product, scope);
@@ -196,9 +195,9 @@ machine select(
                 _ ->
                     encode(
                         file,
-                        |executed|::path(@product.names, filename),
-                        |executed|::path(@product.names, owner_name),
-                        |executed|::path(@product.names, leaf),
+                        |symbols|::name_path(@product.names, filename),
+                        |symbols|::name_path(@product.names, owner_name),
+                        |symbols|::name_path(@product.names, leaf),
                         qualified,
                         output,
                         writer
@@ -387,7 +386,7 @@ machine collect(
     transition {
         index == end -> true,
         index >= table.constraints.length -> false,
-        !select(file, source, product, table, generation, table.constraints[index], carrier, qualified, @mutable names.bytes[..], @mutable names.writer) ->
+        !select(file, source, product, table, generation, |types|::tref_constraints_get(table, index), carrier, qualified, @mutable names.bytes[..], @mutable names.writer) ->
             false,
         _ -> {
             let length: u64 = names.writer.length;

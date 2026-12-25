@@ -20,6 +20,8 @@ use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_domain_propositions_and_namespaces}/domain_propositions_and_namespaces.omg as domains;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Result [copy] {
     case Parsed(declaration: |decl|::DomainDefinition, rest: |input|::ParserCursor);
@@ -67,7 +69,7 @@ public machine parse_domain_definition(
                                 !bracket && (slot >= tables.type_references.used || slot >= tables.type_references.names.length) -> Result::Incomplete,
                                 _ -> {
                                     let target: |ids|::Identifier = match !bracket && slot < tables.type_references.names.length {
-                                        true -> tables.type_references.names[slot],
+                                        true -> |types|::tref_names_get(@tables.type_references, slot),
                                         false -> |ids|::ident_missing()
                                     };
                                     let carrier: |ids|::Identifier = match bracket {
@@ -112,7 +114,7 @@ machine type_parameter(
     transition offset < parameters.count && first > 0 && first - 1 + (offset as u64) < page.types.length {
         false -> false,
         true -> {
-            let parameter: |decl|::TypeParameter = page.types[first - 1 + (offset as u64)];
+            let parameter: |decl|::TypeParameter = |decl|::gen_types_get(page, first - 1 + (offset as u64));
             let name: |spans|::SyntaxSpan = parameter.name.source_span.span;
             transition {
                 parameter.kind in |decl|::TypeParameterKind::Type && target.start <= target.end && target.end <= source.length && name.start <= name.end && name.end <= source.length && |keywords|::lexeme_equals(@source[(target.start as u64)..(target.end as u64)], @source[(name.start as u64)..(name.end as u64)]) ->
@@ -160,7 +162,7 @@ machine segment(
                         false -> {
                             mutable complete: |decl|::DomainDefinition = declaration;
                             complete.index_arguments = arguments;
-                            complete.name = exposed_name(source, declaration, @tables.expressions.path_members[..0], member, @mutable tables.type_references);
+                            complete.name = exposed_name(source, declaration, @|values|::expr_path_members_slice(@tables.expressions)[..0], member, @mutable tables.type_references);
                             transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
                                 true -> Result::Incomplete,
                                 false -> classification(source, stream, tail, generation, complete, clauses, tables, stack)
@@ -176,8 +178,6 @@ machine segment(
 // Each parent contributes at least one byte and a :: to the exposed name.
 // Indices can contain expression paths of their own. Keep just the parent
 // token positions until all indices have finished writing to the path page.
-const MAX_PARENT_SEGMENTS: u64 = |ids|::IDENT_TEXT_CAP / 3u64;
-
 machine refinement(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -191,13 +191,28 @@ machine refinement(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable parents: [u32; MAX_PARENT_SEGMENTS];
     transition first_parent < |tokens|::COMPACT_MAX_TOKENS {
         false -> Result::Incomplete,
         true -> {
-            parents[0] = first_parent as u32;
-            next_segment(source, stream, cursor, generation, declaration, target, @mutable parents[..], 1, parent_arguments, clauses, tables, stack)
+            transition |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> Result::Incomplete,
+                |dyn|::CreateOutcome::Ok { buffer as parents_init } -> {
+                    mutable parents: |dyn|::DynamicBuffer<u32> = move parents_init;
+                    transition |dyn|::push_in_place::<u32>(@mutable parents, first_parent as u32) {
+                        false -> {
+                            |dyn|::release::<u32>(move parents);
+                            Result::Incomplete
+                        },
+                        true -> {
+                            let res: Result = next_segment(source, stream, cursor, generation, declaration, target, @mutable parents, 1u64, parent_arguments, clauses, tables, stack);
+                            |dyn|::release::<u32>(move parents);
+                            res
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -209,15 +224,15 @@ machine next_segment(
     generation: u32,
     declaration: |decl|::DomainDefinition,
     target: |ids|::Identifier,
-    parents: @mutable [u32],
+    parents: @mutable |dyn|::DynamicBuffer<u32>,
     count: u64,
     parent_arguments: |spans|::PageHandleSpan,
     clauses: @mutable |machine_decls|::ClausePage,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    requires count <= parents.length
-    terminates by parents.length - count
+    reaches |vm|::OsPageMemory
+    terminates by |tokens|::COMPACT_MAX_TOKENS -| count
     crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
@@ -230,26 +245,35 @@ machine next_segment(
                         |input|::cursor_code(stream, tail) != |input|::PUNCT_COLON_COLON -> {
                             mutable complete: |decl|::DomainDefinition = declaration;
                             complete.index_arguments = arguments;
-                            let path: |spans|::PageHandleSpan = parent_path(stream, cursor, generation, target, @parents[..count], @mutable tables.expressions);
-                            finish_refinement(source, stream, tail, generation, complete, member, path, count, parent_arguments, clauses, tables, stack)
+                            let parents_view: @[u32] = |dyn|::as_slice::<u32>(parents);
+                            transition count <= parents_view.length {
+                                false -> Result::Incomplete,
+                                true -> {
+                                    let path: |spans|::PageHandleSpan = parent_path(stream, cursor, generation, target, @parents_view[..count], @mutable tables.expressions);
+                                    finish_refinement(source, stream, tail, generation, complete, member, path, count, parent_arguments, clauses, tables, stack)
+                                }
+                            }
                         },
-                        count >= parents.length || cursor.pos >= |tokens|::COMPACT_MAX_TOKENS -> Result::Incomplete,
+                        cursor.pos >= |tokens|::COMPACT_MAX_TOKENS || count >= |tokens|::COMPACT_MAX_TOKENS -> Result::Incomplete,
                         _ -> {
-                            parents[count] = cursor.pos as u32;
-                            next_segment(
-                                source,
-                                stream,
-                                |input|::cursor_advance(stream, tail),
-                                generation,
-                                declaration,
-                                target,
-                                parents,
-                                count + 1,
-                                arguments,
-                                clauses,
-                                tables,
-                                stack
-                            )
+                            transition |dyn|::push_in_place::<u32>(parents, cursor.pos as u32) {
+                                false -> Result::Incomplete,
+                                true ->
+                                    next_segment(
+                                        source,
+                                        stream,
+                                        |input|::cursor_advance(stream, tail),
+                                        generation,
+                                        declaration,
+                                        target,
+                                        parents,
+                                        count + 1u64,
+                                        arguments,
+                                        clauses,
+                                        tables,
+                                        stack
+                                    )
+                            }
                         }
                     }
                 }
@@ -284,14 +308,14 @@ machine finish_refinement(
             complete.name = exposed_name(
                 source,
                 declaration,
-                @tables.expressions.path_members[end - ancestor_count..end],
+                @|values|::expr_path_members_slice(@tables.expressions)[end - ancestor_count..end],
                 member,
                 @mutable tables.type_references
             );
             transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
                 true -> Result::Incomplete,
                 false -> {
-                    let site: |spans|::SyntaxSourceSpan = tables.expressions.path_members[end - 1].source_span;
+                    let site: |spans|::SyntaxSourceSpan = |values|::expr_path_members_get(@tables.expressions, end - 1).source_span;
                     complete.requires_facts = parent_membership(generation, path, parent_arguments, site, clauses, @mutable tables.expressions);
                     transition complete.requires_facts.count == 0u32 {
                         true -> Result::Incomplete,
@@ -322,11 +346,12 @@ machine parent_path(
             let end: u64 = first + parents.length;
             match (base as u64) < first && (base as u64) < table.path_members.length {
                 true -> {
-                    table.path_members[base as u64] = target;
+                    |values|::expr_path_members_set(table, base as u64, target);
                 },
                 false -> {}
             };
-            transition copy_parents(stream, cursor, generation, parents, @mutable table.path_members[first..end], 0) {
+            let pm_dst: @mutable [|ids|::Identifier] = |values|::expr_path_members_mut_slice(table);
+            transition first <= end && end <= pm_dst.length && copy_parents(stream, cursor, generation, parents, @mutable pm_dst[first..end], 0) {
                 false -> |spans|::PageHandleSpan { .. },
                 true -> {
                     table.path_count = end as u32;
@@ -395,15 +420,15 @@ machine parent_membership(
                     transition value.arena_index == 0u32 {
                         true -> |spans|::PageHandleSpan { .. },
                         false -> {
-                            table.path_members[subject as u64] = name;
+                            |values|::expr_path_members_set(table, subject as u64, name);
                             table.path_count = subject + 1u32;
                             let test: |values|::TableMembershipExpression = |values|::TableMembershipExpression {
                                 value: value,
                                 domain: path,
                                 domain_arguments: arguments
                             };
-                            clauses.facts[slot] = |machine_decls|::ProofFact::Membership { test: test };
-                            clauses.fact_spans[slot] = site;
+                            |machine_decls|::clause_facts_set(clauses, slot, |machine_decls|::ProofFact::Membership { test: test });
+                            |machine_decls|::clause_fact_spans_set(clauses, slot, site);
                             clauses.fact_count = (slot + 1) as u32;
                             |facts|::row_span(slot as u32, clauses.fact_count, generation)
                         }
@@ -436,8 +461,8 @@ machine exposed_name(
                 carrier.kind == |ids|::IDENT_KIND_MISSING ->
                     type_reference_target_label(
                         source,
-                        @table.nodes[..node_count],
-                        @table.names[..name_count],
+                        @|dyn|::as_slice::<|types|::TypeReferenceNode>(@table.nodes)[..node_count],
+                        @|dyn|::as_slice::<|ids|::Identifier>(@table.names)[..name_count],
                         declaration.target_type,
                         0,
                         @mutable table.generated_names.owned_bytes[base..]
@@ -793,13 +818,13 @@ machine finish(
     let first: u64 = (cursor.pos as u64);
     let end: u64 = (cursor.end as u64);
     transition {
-        !stream.finished || first > end || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > stream.kinds.length ->
+        !stream.finished || first > end || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > |tokens|::stream_kinds_len(stream) ->
             Result::Incomplete,
         _ -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, first));
             let has_facts: bool8 = declaration.requires_facts.count > 0u32;
             let named: bool8 = has_facts && first < end && |items|::named_implementation_prefix(source, stream, first, end);
-            transition |rules|::classify_domain_access_policy(@stream.kinds[first..end], word, has_facts, named) {
+            transition |rules|::classify_domain_access_policy(|tokens|::stream_kinds_range(stream, first, end), word, has_facts, named) {
                 |rules|::DomainAccess::Semicolon -> Result::Parsed {
                         declaration: declaration,
                         rest: |input|::cursor_advance(stream, cursor)

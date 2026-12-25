@@ -33,13 +33,19 @@ public machine test_streaming_matches_batch_and_reuses_scratch()
     satisfies StreamSourceBatchTests::run
     crashes? Trap {
     let bytes: @[u8] = "data Pair [copy] { left: u64; right: u64; } machine m1(a: u64) -> u64 { let x: u64 = a +| 1u64; let y: u64 = x +| 2u64; y } machine m2(a: u64) -> u64 { let p: u64 = a +| 3u64; let q: u64 = p +| 4u64; m1(q) } machine m3(a: u64) -> u64 { let u: u64 = m2(a); let v: u64 = u +| 5u64; v } machine m4(a: u64) -> u64 { let k: u64 = m3(a); let w: u64 = k +| 6u64; w } machine entry(a: u64) -> u64 { let r: u64 = m4(a); r }";
-    mutable parsed: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
     check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
 
     // 1. Run whole-file batch pipeline as oracle.
     // The batch result owns its lowered rows. Reusing the side tables also
     // checks that streaming reinitializes an arena with prior contents.
-    mutable stream_scratch: |streaming|::StreamingScratchArena;
+    match |streaming|::streaming_scratch_arena_create() {
+        |streaming|::StreamingScratchArenaCreateOutcome::Failed -> { crash Trap; },
+        |streaming|::StreamingScratchArenaCreateOutcome::Ok { arena as stream_scratch_init } -> {
+            mutable stream_scratch: |streaming|::StreamingScratchArena = move stream_scratch_init;
     mutable batch_program: |ir|::LoweredProgram;
     |resolve_batch|::resolve_parsed_file(bytes, @parsed.roots, @mutable stream_scratch.resolved);
     check(|rside|::is_ok(@stream_scratch.resolved));
@@ -79,16 +85,28 @@ public machine test_streaming_matches_batch_and_reuses_scratch()
     check(stream_scratch.metrics.total_body_symbols >= 9u64);
     check(stream_scratch.metrics.peak_symbol_count < batch_symbol_count);
     check(stream_scratch.resolved.symbol_count == stream_scratch.metrics.header_symbol_count);
+            |syntax|::parsed_text_release(move parsed);
+            |streaming|::streaming_scratch_arena_release(move stream_scratch);
+        }
+    };
+        }
+    };
 }
 
 public machine test_streaming_retains_generic_machine_bodies()
     satisfies StreamSourceBatchTests::run
     crashes? Trap {
     let bytes: @[u8] = "machine identity<T>(value: T) -> T { let copy: T = value; copy } machine caller(x: u64) -> u64 { let a: u64 = x +| 1u64; let b: u64 = a +| 2u64; b }";
-    mutable parsed: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
     check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
 
-    mutable stream_scratch: |streaming|::StreamingScratchArena;
+    match |streaming|::streaming_scratch_arena_create() {
+        |streaming|::StreamingScratchArenaCreateOutcome::Failed -> { crash Trap; },
+        |streaming|::StreamingScratchArenaCreateOutcome::Ok { arena as stream_scratch_init } -> {
+            mutable stream_scratch: |streaming|::StreamingScratchArena = move stream_scratch_init;
     mutable stream_program: |ir|::LoweredProgram;
     let outcome: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
     check(outcome in |streaming|::StreamResult::Complete);
@@ -100,4 +118,10 @@ public machine test_streaming_retains_generic_machine_bodies()
     check(stream_scratch.metrics.machines_retained == 1u64);
     check(stream_scratch.metrics.scratch_resets == 1u64);
     check(stream_scratch.resolved.symbol_count > stream_scratch.metrics.header_symbol_count);
+            |syntax|::parsed_text_release(move parsed);
+            |streaming|::streaming_scratch_arena_release(move stream_scratch);
+        }
+    };
+        }
+    };
 }

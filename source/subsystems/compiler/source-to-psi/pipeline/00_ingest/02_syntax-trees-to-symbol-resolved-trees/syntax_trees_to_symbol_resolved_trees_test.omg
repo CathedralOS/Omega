@@ -91,9 +91,15 @@ public machine test_wired_all_stage02_entrypoints()
     require_ok(|stage02|::admit_stage02_resolve_closure(bad_spec).status == |stage02|::STAGE02_ERR_TABLES_AND_SLOTS);
 
     // resolve_syntax.omg (and its 7 helper modules)
-    mutable pool: |rside|::NamePool;
+    match |rside|::name_pool_create() {
+        |rside|::NamePoolCreateOutcome::Failed -> { crash Trap; },
+        |rside|::NamePoolCreateOutcome::Ok { pool as pool_init } -> {
+            mutable pool: |rside|::NamePool = move pool_init;
     let id1: u32 = |resolver|::intern_name(@mutable pool, "alpha");
     let id2: u32 = |resolver|::lookup_name_id(@pool, "alpha");
     let missing: u32 = |resolver|::lookup_name_id(@pool, "beta");
     require_ok(id1 != 0u32 && id1 == id2 && missing == 0u32);
+            |rside|::name_pool_release(move pool);
+        }
+    };
 }

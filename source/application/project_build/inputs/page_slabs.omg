@@ -5,6 +5,7 @@ use {system}/virtual_memory/pages.omg;
 // layout ceiling. Project commands share the same allocation policy.
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/inputs/slab_views.omg as views;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
@@ -17,12 +18,11 @@ use {compiler_facade_installed_entry}/entry_candidates.omg;
 // Keep each Run projection in the caller's loan. Its backing is the
 // mapped allocation, distinct from the descriptor stored in PageStorage.
 public data PageSlabs<'pages> {
-    additional: @'pages mutable [|batch|::ParsedSource];
+    additional: @'pages mutable |packed|::Block;
     additional_bindings: @'pages mutable [|resolver|::ResolvedPage];
     typed_pages: @'pages mutable [|typing|::TypedPage];
     prepared_pages: @'pages mutable [|preparation|::PreparedPage];
-    // Exactly one element. An empty table makes the stages refuse.
-    scratch: @'pages mutable [|views|::Scratch];
+    scratch: @'pages mutable |views|::Scratch;
     product_pool: @'pages mutable [u8];
     successor_pool: @'pages mutable [u8];
     original_pool: @'pages mutable [u8];
@@ -30,95 +30,47 @@ public data PageSlabs<'pages> {
     dec_scratch: @'pages mutable [u8];
 }
 
-public data Loan<'pages> {
-    case Idle;
-    case Active(pages: PageSlabs<'pages>);
+public machine borrow_resolved<'pages>(
+    buffer: @'pages mutable |pages|::PageBuffer<|resolver|::ResolvedPage>
+) -> @'pages mutable [|resolver|::ResolvedPage]
+    reaches none {
+    |pages|::as_mut_slice::<|resolver|::ResolvedPage>(buffer)
 }
 
-public machine borrow_pages<'pages>(
-    storage: @'pages mutable PageStorage,
-    loan: @mutable Loan<'pages>
-) {
-    $loan = Loan::Active {
-        pages: PageSlabs {
-            additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.additional),
-            additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.additional_bindings),
-            typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.typed_pages),
-            prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.prepared_pages),
-            scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.scratch),
-            product_pool: |pages|::as_mut_slice::<u8>(@mutable storage.product_pool),
-            successor_pool: |pages|::as_mut_slice::<u8>(@mutable storage.successor_pool),
-            original_pool: |pages|::as_mut_slice::<u8>(@mutable storage.original_pool),
-            bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.bound_pool),
-            dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.dec_scratch)
-        }
-    };
+public machine borrow_typed<'pages>(
+    buffer: @'pages mutable |pages|::PageBuffer<|typing|::TypedPage>
+) -> @'pages mutable [|typing|::TypedPage]
+    reaches none {
+    |pages|::as_mut_slice::<|typing|::TypedPage>(buffer)
+}
+
+public machine borrow_prepared<'pages>(
+    buffer: @'pages mutable |pages|::PageBuffer<|preparation|::PreparedPage>
+) -> @'pages mutable [|preparation|::PreparedPage]
+    reaches none {
+    |pages|::as_mut_slice::<|preparation|::PreparedPage>(buffer)
+}
+
+public machine borrow_bytes<'pages>(
+    buffer: @'pages mutable |pages|::PageBuffer<u8>
+) -> @'pages mutable [u8]
+    reaches none {
+    |pages|::as_mut_slice::<u8>(buffer)
 }
 
 public data ProjectSlabs<'pages> {
     root: PageSlabs<'pages>;
     child: PageSlabs<'pages>;
     query: PageSlabs<'pages>;
-}
-
-public data ProjectLoan<'pages> {
-    case Idle;
-    case Active(pages: ProjectSlabs<'pages>);
-}
-
-public machine borrow_project<'pages>(
-    storage: @'pages mutable ProjectStorage,
-    loan: @mutable ProjectLoan<'pages>
-)
-    crashes? Trap {
-    $loan = ProjectLoan::Active {
-        pages: ProjectSlabs {
-            root: PageSlabs {
-                additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.root.additional),
-                additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.root.additional_bindings),
-                typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.root.typed_pages),
-                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.root.prepared_pages),
-                scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.root.scratch),
-                product_pool: |pages|::as_mut_slice::<u8>(@mutable storage.root.product_pool),
-                successor_pool: |pages|::as_mut_slice::<u8>(@mutable storage.root.successor_pool),
-                original_pool: |pages|::as_mut_slice::<u8>(@mutable storage.root.original_pool),
-                bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.root.bound_pool),
-                dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.root.dec_scratch)
-            },
-            child: PageSlabs {
-                additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.child.additional),
-                additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.child.additional_bindings),
-                typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.child.typed_pages),
-                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.child.prepared_pages),
-                scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.child.scratch),
-                product_pool: |pages|::as_mut_slice::<u8>(@mutable storage.child.product_pool),
-                successor_pool: |pages|::as_mut_slice::<u8>(@mutable storage.child.successor_pool),
-                original_pool: |pages|::as_mut_slice::<u8>(@mutable storage.child.original_pool),
-                bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.child.bound_pool),
-                dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.child.dec_scratch)
-            },
-            query: PageSlabs {
-                additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.query.additional),
-                additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.query.additional_bindings),
-                typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.query.typed_pages),
-                prepared_pages: |pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable storage.query.prepared_pages),
-                scratch: |pages|::as_mut_slice::<|views|::Scratch>(@mutable storage.query.scratch),
-                product_pool: |pages|::as_mut_slice::<u8>(@mutable storage.query.product_pool),
-                successor_pool: |pages|::as_mut_slice::<u8>(@mutable storage.query.successor_pool),
-                original_pool: |pages|::as_mut_slice::<u8>(@mutable storage.query.original_pool),
-                bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.query.bound_pool),
-                dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.query.dec_scratch)
-            }
-        }
-    };
+    bound_checked: @'pages mutable |frontend|::Stage06Workspace;
 }
 
 public data PageStorage [linear] {
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>;
+    additional: |packed|::Block;
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>;
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>;
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>;
-    scratch: |pages|::PageBuffer<|views|::Scratch>;
+    scratch: |views|::Scratch;
     product_pool: |pages|::PageBuffer<u8>;
     successor_pool: |pages|::PageBuffer<u8>;
     original_pool: |pages|::PageBuffer<u8>;
@@ -135,6 +87,7 @@ public data ProjectStorage [linear] {
     root: PageStorage;
     child: PageStorage;
     query: PageStorage;
+    bound_checked: |frontend|::Stage06Workspace;
 }
 
 public data ProjectAllocation {
@@ -178,10 +131,11 @@ public machine release_project(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let { root, child, query } = move slabs;
+    let { root, child, query, bound_checked } = move slabs;
     release(move root);
     release(move child);
     release(move query);
+    |frontend|::stage06_workspace_release(move bound_checked);
 }
 
 public machine allocate(
@@ -202,15 +156,15 @@ machine allocate_with_parsed(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_parsed(|packed|::blocks_for(page_count)) {
-        ParsedAllocation::Failed -> Allocation::Failed,
-        ParsedAllocation::Ready { storage as additional } -> allocate_with_resolved(page_count, move additional)
+    transition |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> Allocation::Failed,
+        |packed|::BlockCreateOutcome::Ok { block as additional } -> allocate_with_resolved(page_count, move additional)
     }
 }
 
 machine allocate_with_resolved(
     page_count: u64,
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>
+    additional: |packed|::Block
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -226,7 +180,7 @@ machine allocate_with_resolved(
 
 machine allocate_with_typed(
     page_count: u64,
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>
 ) -> Allocation
     reaches |vm|::OsPageMemory
@@ -244,7 +198,7 @@ machine allocate_with_typed(
 
 machine allocate_with_prepared(
     page_count: u64,
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>
 ) -> Allocation
@@ -264,7 +218,7 @@ machine allocate_with_prepared(
 }
 
 machine allocate_with_scratch(
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>
@@ -272,16 +226,28 @@ machine allocate_with_scratch(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_scratch() {
-        ScratchAllocation::Failed -> {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
             release_parsed(move additional);
             release_resolved(move additional_bindings);
             release_typed(move typed_pages);
             release_prepared(move prepared_pages);
             Allocation::Failed
         },
-        ScratchAllocation::Ready { storage as scratch } ->
-            allocate_with_product_pool(move additional, move additional_bindings, move typed_pages, move prepared_pages, move scratch)
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed } ->
+            allocate_with_product_pool(
+                move additional,
+                move additional_bindings,
+                move typed_pages,
+                move prepared_pages,
+                |views|::Scratch {
+                    parsed: move parsed,
+                    types: zero_value::<|typing|::TypedPage>(),
+                    facts: zero_value::<|preparation|::PreparedPage>(),
+                    saved_types: zero_value::<|typing|::TypedPage>(),
+                    saved_facts: zero_value::<|preparation|::PreparedPage>()
+                }
+            )
     }
 }
 
@@ -312,11 +278,11 @@ machine allocate_bytes_pool(
 }
 
 machine allocate_with_product_pool(
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |pages|::PageBuffer<|views|::Scratch>
+    scratch: |views|::Scratch
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -336,11 +302,11 @@ machine allocate_with_product_pool(
 }
 
 machine allocate_with_successor_pool(
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |pages|::PageBuffer<|views|::Scratch>,
+    scratch: |views|::Scratch,
     product_pool: |pages|::PageBuffer<u8>
 ) -> Allocation
     reaches |vm|::OsPageMemory
@@ -370,11 +336,11 @@ machine allocate_with_successor_pool(
 }
 
 machine allocate_with_original_pool(
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |pages|::PageBuffer<|views|::Scratch>,
+    scratch: |views|::Scratch,
     product_pool: |pages|::PageBuffer<u8>,
     successor_pool: |pages|::PageBuffer<u8>
 ) -> Allocation
@@ -407,11 +373,11 @@ machine allocate_with_original_pool(
 }
 
 machine allocate_with_bound_pool(
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |pages|::PageBuffer<|views|::Scratch>,
+    scratch: |views|::Scratch,
     product_pool: |pages|::PageBuffer<u8>,
     successor_pool: |pages|::PageBuffer<u8>,
     original_pool: |pages|::PageBuffer<u8>
@@ -447,11 +413,11 @@ machine allocate_with_bound_pool(
 }
 
 machine allocate_with_dec_scratch(
-    additional: |pages|::PageBuffer<|batch|::ParsedSource>,
+    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |pages|::PageBuffer<|views|::Scratch>,
+    scratch: |views|::Scratch,
     product_pool: |pages|::PageBuffer<u8>,
     successor_pool: |pages|::PageBuffer<u8>,
     original_pool: |pages|::PageBuffer<u8>,
@@ -533,8 +499,23 @@ machine allocate_project_with_child(
             release(move child);
             ProjectAllocation::Failed
         },
-        Allocation::Ready { slabs as query } -> ProjectAllocation::Ready {
-                slabs: ProjectStorage { root: move root, child: move child, query: move query }
+        Allocation::Ready { slabs as query } ->
+            match |frontend|::stage06_workspace_create() {
+                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+                    release(move root);
+                    release(move child);
+                    release(move query);
+                    ProjectAllocation::Failed
+                },
+                |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as bound_checked } ->
+                    ProjectAllocation::Ready {
+                        slabs: ProjectStorage {
+                            root: move root,
+                            child: move child,
+                            query: move query,
+                            bound_checked: move bound_checked
+                        }
+                    }
             }
     }
 }
@@ -554,30 +535,11 @@ public machine next_product_capacity(
 
 // --- ParsedSource slab ------------------------------------------------------
 
-data ParsedAllocation {
-    case Ready(storage: |pages|::PageBuffer<|batch|::ParsedSource>);
-    case Failed;
-}
-
 machine release_parsed(
-    storage: |pages|::PageBuffer<|batch|::ParsedSource>
+    storage: |packed|::Block
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    |pages|::release_plain::<|batch|::ParsedSource>(move storage);
-}
-
-machine allocate_parsed(
-    needed: u64
-) -> ParsedAllocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition |pages|::allocate_zeroed::<|batch|::ParsedSource>(needed) {
-        |pages|::ZeroedAllocation::Failed -> ParsedAllocation::Failed,
-        |pages|::ZeroedAllocation::Ready { storage } -> ParsedAllocation::Ready { storage: move storage }
-    }
+    reaches |vm|::OsPageMemory {
+    |packed|::block_release(move storage);
 }
 
 // --- ResolvedPage slab ------------------------------------------------------
@@ -666,83 +628,12 @@ machine allocate_prepared(
 
 // --- |views|::Scratch slab -----------------------------------------------------------
 
-data ScratchAllocation {
-    case Ready(storage: |pages|::PageBuffer<|views|::Scratch>);
-    case Failed;
-}
-
 machine release_scratch(
-    storage: |pages|::PageBuffer<|views|::Scratch>
+    storage: |views|::Scratch
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    |pages|::release_plain::<|views|::Scratch>(move storage);
-}
-
-machine allocate_scratch(
-) -> ScratchAllocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition |pages|::allocate_zeroed::<|views|::Scratch>(2u64) {
-        |pages|::ZeroedAllocation::Failed -> ScratchAllocation::Failed,
-        |pages|::ZeroedAllocation::Ready { storage } -> ScratchAllocation::Ready { storage: move storage }
-    }
-}
-
-// --- Stage03Workspace slab --------------------------------------------------
-
-public data Stage03Allocation {
-    case Ready(storage: |pages|::PageBuffer<|frontend|::Stage03Workspace>);
-    case Failed;
-}
-
-public machine release_stage03(
-    storage: |pages|::PageBuffer<|frontend|::Stage03Workspace>
-)
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    |pages|::release_plain::<|frontend|::Stage03Workspace>(move storage);
-}
-
-public machine allocate_stage03(
-) -> Stage03Allocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition |pages|::allocate_zeroed::<|frontend|::Stage03Workspace>(1u64) {
-        |pages|::ZeroedAllocation::Failed -> Stage03Allocation::Failed,
-        |pages|::ZeroedAllocation::Ready { storage } -> Stage03Allocation::Ready { storage: move storage }
-    }
-}
-
-// --- Stage06Workspace slab --------------------------------------------------
-
-public data Stage06Allocation {
-    case Ready(storage: |pages|::PageBuffer<|frontend|::Stage06Workspace>);
-    case Failed;
-}
-
-public machine release_stage06(
-    storage: |pages|::PageBuffer<|frontend|::Stage06Workspace>
-)
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    |pages|::release_plain::<|frontend|::Stage06Workspace>(move storage);
-}
-
-public machine allocate_stage06(
-) -> Stage06Allocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition |pages|::allocate_zeroed::<|frontend|::Stage06Workspace>(1u64) {
-        |pages|::ZeroedAllocation::Failed -> Stage06Allocation::Failed,
-        |pages|::ZeroedAllocation::Ready { storage } -> Stage06Allocation::Ready { storage: move storage }
-    }
+    reaches |vm|::OsPageMemory {
+    let { parsed, .. } = move storage;
+    |syntax|::parsed_text_release(move parsed);
 }
 
 // --- frontend::Stage06Scratch slab -----------------------------------------
@@ -805,26 +696,23 @@ public machine allocate_emission(
 // --- entry_candidates::InstalledProjection slab -----------------------------
 
 public data InstalledPolicyAllocation {
-    case Ready(storage: |pages|::PageBuffer<|entry_candidates|::InstalledProjection>);
+    case Ready(storage: |entry_candidates|::InstalledProjection);
     case Failed;
 }
 
 public machine release_installed_policy(
-    storage: |pages|::PageBuffer<|entry_candidates|::InstalledProjection>
+    storage: |entry_candidates|::InstalledProjection
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    |pages|::release_plain::<|entry_candidates|::InstalledProjection>(move storage);
+    reaches |vm|::OsPageMemory {
+    |entry_candidates|::installed_projection_release(move storage);
 }
 
 public machine allocate_installed_policy(
 ) -> InstalledPolicyAllocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition |pages|::allocate_zeroed::<|entry_candidates|::InstalledProjection>(1u64) {
-        |pages|::ZeroedAllocation::Failed -> InstalledPolicyAllocation::Failed,
-        |pages|::ZeroedAllocation::Ready { storage } -> InstalledPolicyAllocation::Ready { storage: move storage }
+    reaches |vm|::OsPageMemory {
+    transition |entry_candidates|::installed_projection_create() {
+        |entry_candidates|::InstalledProjectionCreateOutcome::Failed -> InstalledPolicyAllocation::Failed,
+        |entry_candidates|::InstalledProjectionCreateOutcome::Ok { projection as storage } ->
+            InstalledPolicyAllocation::Ready { storage: move storage }
     }
 }

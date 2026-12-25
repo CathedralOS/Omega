@@ -14,6 +14,7 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as facts;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -44,7 +45,7 @@ public machine prepare_batch_page_entry0(
             let binding: @|resolution|::ResolvedPage = @scratch.inputs.entry_binding;
             let generation: u32 = binding.generation;
             let scope_slot: u64 = (binding.module_scope as u64) -| 1;
-            let scope_ok: bool8 = binding.module_scope == |symbols|::ROOT_SYMBOL && scope_slot < |symbols|::MAX_SYMBOLS && !product.resolved.module_in_build_scope[scope_slot];
+            let scope_ok: bool8 = binding.module_scope == |symbols|::ROOT_SYMBOL && scope_slot < |symbols|::MAX_SYMBOLS && !|symbols|::module_in_build_scope_get(@product.resolved, scope_slot);
             let selected: @|authored|::EntryImports = @scratch.selected;
             transition {
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> false,
@@ -72,7 +73,7 @@ public machine prepare_batch_page_entry0(
 
 public machine resolve_prepared_batch_entry0(
     row: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     build_file: |custody|::SourceFile,
     build_pool: @[u8],
     scratch: @mutable |query|::Workspace,
@@ -134,7 +135,7 @@ public machine prepare_batch_page(
             let generation: u32 = binding.generation;
             let scope_slot: u64 = (binding.module_scope as u64) -| 1;
             let scope_ok: bool8 = binding.module_scope != 0 && binding.module_scope <= product.resolved.symbol_count && scope_slot < |symbols|::MAX_SYMBOLS
-                && (binding.module_scope == |symbols|::ROOT_SYMBOL || product.resolved.symbol_kind[scope_slot] == |symbols|::KIND_MODULE) && !product.resolved.module_in_build_scope[scope_slot];
+                && (binding.module_scope == |symbols|::ROOT_SYMBOL || |symbols|::symbol_kind_get(@product.resolved, scope_slot) == |symbols|::KIND_MODULE) && !|symbols|::module_in_build_scope_get(@product.resolved, scope_slot);
             let selected: @|authored|::EntryImports = @scratch.selected;
             transition {
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> false,
@@ -162,7 +163,7 @@ public machine prepare_batch_page(
 
 public machine resolve_prepared_batch(
     row: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     source_id: u64,
     build_file: |custody|::SourceFile,
     build_pool: @[u8],
@@ -210,7 +211,7 @@ public machine resolve_prepared_batch(
 public machine resolve_in_batch_entry0(
     package: [u8; 32],
     row: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     build_file: |custody|::SourceFile,
     build_pool: @[u8],
     page: @|typing|::TypedPage,
@@ -231,7 +232,7 @@ public machine resolve_in_batch_entry0(
             let binding: @|resolution|::ResolvedPage = @scratch.inputs.entry_binding;
             let generation: u32 = binding.generation;
             let scope_slot: u64 = (binding.module_scope as u64) -| 1;
-            let scope_ok: bool8 = binding.module_scope == |symbols|::ROOT_SYMBOL && scope_slot < |symbols|::MAX_SYMBOLS && !product.resolved.module_in_build_scope[scope_slot];
+            let scope_ok: bool8 = binding.module_scope == |symbols|::ROOT_SYMBOL && scope_slot < |symbols|::MAX_SYMBOLS && !|symbols|::module_in_build_scope_get(@product.resolved, scope_slot);
             transition {
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> missing,
                 !scratch.inputs.captured.product || file.source.start != 0 || file.source.len > used -> missing,
@@ -279,7 +280,7 @@ public machine resolve_in_batch_entry0(
 public machine resolve_in_batch(
     package: [u8; 32],
     row: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     source_id: u64,
     build_file: |custody|::SourceFile,
     build_pool: @[u8],
@@ -303,7 +304,7 @@ public machine resolve_in_batch(
             let generation: u32 = binding.generation;
             let scope_slot: u64 = (binding.module_scope as u64) -| 1;
             let scope_ok: bool8 = binding.module_scope != 0 && binding.module_scope <= product.resolved.symbol_count && scope_slot < |symbols|::MAX_SYMBOLS
-                && (binding.module_scope == |symbols|::ROOT_SYMBOL || product.resolved.symbol_kind[scope_slot] == |symbols|::KIND_MODULE) && !product.resolved.module_in_build_scope[scope_slot];
+                && (binding.module_scope == |symbols|::ROOT_SYMBOL || |symbols|::symbol_kind_get(@product.resolved, scope_slot) == |symbols|::KIND_MODULE) && !|symbols|::module_in_build_scope_get(@product.resolved, scope_slot);
             transition {
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> missing,
                 !scratch.inputs.captured.product || file.source.start > used || file.source.len > used - file.source.start -> missing,
@@ -351,7 +352,7 @@ public machine resolve_in_batch(
 public machine resolve(
     package: [u8; 32],
     row: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     scratch: @mutable |query|::Workspace,
     scratch_slabs: @|hosted_pages|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
@@ -366,7 +367,7 @@ public machine resolve(
 machine resolve_with_typed_pages(
     package: [u8; 32],
     row: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     scratch: @mutable |query|::Workspace,
     product_pool: @[u8],
     typed_pages: @[|typing|::TypedPage],
@@ -402,7 +403,7 @@ machine resolve_with_typed_pages(
                 product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != generation -> missing,
                 (product.parsed.roots.tables.text.sources[0].text_len as u64) != length -> missing,
                 !|symbols|::is_ok(@product.resolved) || !|types|::is_ok(@product.typed) -> missing,
-                !product.resolved.has_file_selection || product.resolved.module_in_build_scope[0] -> missing,
+                !|symbols|::module_in_build_scope_get(@product.resolved, 0) -> missing,
                 _ -> {
                     let local: @[u8] = requirement(row.declaration, names, @scratch.selected, @product_pool[..captured], file, scratch.captured.files[1]);
                     let split: u64 = delimiter(local, 58, 0);
@@ -437,7 +438,7 @@ machine resolve_with_typed_pages(
 
 machine requirement_from_pools_prepared<'build_pool>(
     declaration: |sites|::Declaration,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     selected: @|authored|::EntryImports,
     build_pool: @'build_pool [u8],
     build: |custody|::SourceFile
@@ -486,7 +487,7 @@ machine requirement_from_pools_prepared<'build_pool>(
 
 machine requirement_from_pools<'build_pool>(
     declaration: |sites|::Declaration,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     selected: @|authored|::EntryImports,
     product_pool: @[u8],
     file: |custody|::SourceFile,
@@ -541,7 +542,7 @@ machine requirement_from_pools<'build_pool>(
 // using its local path. Applied operands require a checked application.
 machine requirement<'pool>(
     declaration: |sites|::Declaration,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     selected: @|authored|::EntryImports,
     pool: @'pool [u8],
     file: |custody|::SourceFile,
@@ -622,10 +623,10 @@ machine locate(
     let outer: u64 = (owner as u64) -| 1;
     transition {
         owner <= |symbols|::ROOT_SYMBOL || owner > resolved.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> missing,
-        resolved.symbol_name[outer] != trait_name || !resolved.symbol_is_boundary_trait[outer] -> missing,
-        resolved.type_parameters[outer].count != 0 || resolved.generic_binders[outer].lifetimes != 0 -> missing,
+        |symbols|::symbol_name_get(resolved, outer) != trait_name || !|symbols|::symbol_is_boundary_trait_get(resolved, outer) -> missing,
+        |symbols|::type_parameters_get(resolved, outer).count != 0 || |symbols|::generic_binders_get(resolved, outer).lifetimes != 0 -> missing,
         _ -> {
-            let root: u64 = resolved.symbol_decl_index[outer] as u64;
+            let root: u64 = |symbols|::symbol_decl_index_get(resolved, outer) as u64;
             let leaf: u32 = |symbols|::lookup_name_id(@resolved.names, name);
             let state: u32 = |symbols|::find_child_by_name_and_kind(resolved, owner, leaf, |symbols|::KIND_STATE);
             let slot: u64 = (state as u64) -| 1;
@@ -635,9 +636,9 @@ machine locate(
                 state == 0 || state > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> missing,
                 // Capture validates the binders against the frozen signature.
                 // A generic declaration cannot supply closed execution evidence.
-                applied && resolved.type_parameters[slot].count == 0 -> missing,
-                resolved.symbol_name[slot] != leaf || resolved.machine_overloads[slot].group != 0 || resolved.symbol_parent[slot] != owner -> missing,
-                |types|::type_kind(@typed.pool, typed.sym_types[slot]) != |types|::TY_KIND_MACHINE -> missing,
+                applied && |symbols|::type_parameters_get(resolved, slot).count == 0 -> missing,
+                |symbols|::symbol_name_get(resolved, slot) != leaf || |symbols|::machine_overloads_get(resolved, slot).group != 0 || |symbols|::symbol_parent_get(resolved, slot) != owner -> missing,
+                |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, slot)) != |types|::TY_KIND_MACHINE -> missing,
                 _ -> {
                     let item: |parser|::Root = roots.items[root];
                     match item {
@@ -674,17 +675,17 @@ machine signature(
     transition {
         slot >= |symbols|::MAX_SYMBOLS || used > roots.members.length -> missing,
         _ -> {
-            let at: u64 = resolved.symbol_decl_index[slot] as u64;
+            let at: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;
             transition {
                 at < base || at >= roots.signatures.items.length -> missing,
                 _ -> {
-                    let method: |machines|::Machine = roots.signatures.items[at];
+                    let method: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, at);
                     let index: u64 = (method.path.start.arena_index as u64) -| 1;
                     transition {
                         index >= used || index >= roots.members.length -> missing,
-                        resolved.machine_overloads[slot].parameters != method.parameters.start.arena_index || resolved.machine_overloads[slot].parameter_count != method.parameters.count ->
+                        |symbols|::machine_overloads_get(resolved, slot).parameters != method.parameters.start.arena_index || |symbols|::machine_overloads_get(resolved, slot).parameter_count != method.parameters.count ->
                             missing,
-                        !|syntax|::same_source_span(resolved.machine_name_spans[slot], roots.members[index].source_span) -> missing,
+                        !|syntax|::same_source_span(|symbols|::machine_name_spans_get(resolved, slot), roots.members[index].source_span) -> missing,
                         _ -> {
                             let evidence: |contracts|::Evidence = |contracts|::capture(
                                 file,

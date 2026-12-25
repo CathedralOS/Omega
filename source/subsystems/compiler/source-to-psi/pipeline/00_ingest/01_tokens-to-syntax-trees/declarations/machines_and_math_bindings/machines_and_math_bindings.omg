@@ -22,6 +22,7 @@ use clauses/effects.omg;
 use clauses/facts.omg;
 use clauses/ranking.omg;
 use machines.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const MACHINE_HEADER_OK: u32 = 0u32;
 public const MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES: u32 = 1u32;
@@ -228,9 +229,17 @@ public machine machines_math_parse_clauses(
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |clauses|::Result
-    crashes? Trap {
-    mutable stack: |refs|::Stack;
-    |clauses|::parse_machine_clauses(source, stream, cursor, declaration, owner, page, table, @mutable stack)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> |clauses|::Result::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: |clauses|::Result = |clauses|::parse_machine_clauses(source, stream, cursor, declaration, owner, page, table, @mutable stack);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine machines_math_parse_satisfies_traits(
@@ -239,9 +248,17 @@ public machine machines_math_parse_satisfies_traits(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
-) -> |conformance|::Result {
-    mutable stack: |refs|::Stack;
-    |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table, @mutable stack)
+) -> |conformance|::Result
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> |conformance|::Result::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: |conformance|::Result = |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table, @mutable stack);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine machines_math_publish_effects(
@@ -284,24 +301,32 @@ public machine machines_math_parse_machine_prefix(
     members: @mutable [|ids|::Identifier],
     used: u32
 ) -> |machines|::MachineResult
-    crashes? Trap {
-    mutable seq_stack: |body|::SequenceStack;
-    |machines|::parse_machine_prefix_reusing(
-        source,
-        page,
-        parameters,
-        table,
-        @mutable seq_stack,
-        stream,
-        cursor,
-        is_public,
-        boundary,
-        assembly_body,
-        trait_name,
-        generation,
-        members,
-        used
-    )
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    transition |body|::sequence_stack_create() {
+        |body|::SequenceStackCreateOutcome::Failed -> |machines|::MachineResult::Incomplete,
+        |body|::SequenceStackCreateOutcome::Ok { stack as created } -> {
+            mutable seq_stack: |body|::SequenceStack = move created;
+            let parsed: |machines|::MachineResult = |machines|::parse_machine_prefix_reusing(
+                source,
+                page,
+                parameters,
+                table,
+                @mutable seq_stack,
+                stream,
+                cursor,
+                is_public,
+                boundary,
+                assembly_body,
+                trait_name,
+                generation,
+                members,
+                used
+            );
+            |body|::sequence_stack_release(move seq_stack);
+            parsed
+        }
+    }
 }
 
 public machine machines_math_parse_ranked_subjects(
@@ -310,9 +335,17 @@ public machine machines_math_parse_ranked_subjects(
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables
-) -> |ranking|::Result {
-    mutable stack: |refs|::Stack;
-    |ranking|::parse_ranked_subjects(source, stream, cursor, item, table, @mutable stack)
+) -> |ranking|::Result
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> |ranking|::Result::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: |ranking|::Result = |ranking|::parse_ranked_subjects(source, stream, cursor, item, table, @mutable stack);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine machines_math_parse_bounds(
@@ -322,7 +355,15 @@ public machine machines_math_parse_bounds(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     bounds: @mutable |values|::TableRangeExpression
-) -> |ranking|::Result {
-    mutable stack: |refs|::Stack;
-    |ranking|::parse_bounds(source, stream, first, generation, table, @mutable stack, bounds)
+) -> |ranking|::Result
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> |ranking|::Result::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: |ranking|::Result = |ranking|::parse_bounds(source, stream, first, generation, table, @mutable stack, bounds);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }

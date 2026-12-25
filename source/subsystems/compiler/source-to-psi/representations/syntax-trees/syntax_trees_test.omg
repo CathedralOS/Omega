@@ -12,6 +12,7 @@ use expressions/values/display.omg;
 use storage/cold_spans.omg as cold;
 use storage/side_table.omg as side;
 use types/type_preparation_index.omg as prep_idx;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data SyntaxTreesTestBufs {
     arena: |id|::IdentifierTextArena;
@@ -21,12 +22,14 @@ public trait SyntaxTreesTests {
     machine run(
         bufs: @mutable SyntaxTreesTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data SyntaxTreesTestFn = machine(bufs: @mutable SyntaxTreesTestBufs) crashes? Trap;
+public data SyntaxTreesTestFn = machine(bufs: @mutable SyntaxTreesTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_syntax_trees_bufs<const Test: SyntaxTreesTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: SyntaxTreesTestBufs;
     Test(@mutable bufs);
@@ -63,6 +66,7 @@ public machine test_dispatch_arm_proof_selector_span(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let selectors: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
         start: |rel|::PageHandle { arena_index: 7u32, generation: 11u32 },
@@ -114,39 +118,53 @@ public machine test_captured_operand_belongs_to_the_live_generation(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable table: |values|::ExpressionTable;
-    let operand: |rel|::PageHandle = |rel|::PageHandle { arena_index: 2, generation: 7 };
-    let capture: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 7 };
-    table.subjects[0] = |values|::MatchSubjectCapture {
-        purpose: |values|::SubjectCapturePurpose::Match,
-        subject: operand
-    };
-    table.subject_count = 1;
-    table.count = 2;
-    require_true(|values|::expression_slot(@table, capture, 7) == 0);
-    require_true(|values|::expression_slot(@table, operand, 7) == 1);
-    require_true(|values|::expression_slot(@table, operand, 8) == table.nodes.length);
-    require_true(|values|::expression_slot(@table, |rel|::PageHandle { generation: 7,.. }, 7) == table.nodes.length);
-    require_true(|values|::expression_slot(@table, |rel|::PageHandle { arena_index: 1,.. }, 0) == table.nodes.length);
-    let read: |rel|::PageHandle = |values|::captured_subject(@table, capture, 7);
-    require_true(read.arena_index == 2 && read.generation == 7);
-    require_true(|values|::captured_subject(@table, capture, 8).arena_index == 0);
-    table.subjects[0].subject.generation = 8;
-    require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
-    table.subjects[0].subject = operand;
-    table.count = 1;
-    require_true(|values|::expression_slot(@table, operand, 7) == table.nodes.length);
-    require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
-    table.count = 2;
-    table.subject_count = 0;
-    require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+            let operand: |rel|::PageHandle = |rel|::PageHandle { arena_index: 2, generation: 7 };
+            let capture: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 7 };
+            |values|::expr_subjects_set(@mutable table, 0, |values|::MatchSubjectCapture {
+                purpose: |values|::SubjectCapturePurpose::Match,
+                subject: operand
+            });
+            table.subject_count = 1;
+            table.count = 2;
+            require_true(|values|::expression_slot(@table, capture, 7) == 0);
+            require_true(|values|::expression_slot(@table, operand, 7) == 1);
+            require_true(|values|::expression_slot(@table, operand, 8) == table.nodes.length);
+            require_true(|values|::expression_slot(@table, |rel|::PageHandle { generation: 7,.. }, 7) == table.nodes.length);
+            require_true(|values|::expression_slot(@table, |rel|::PageHandle { arena_index: 1,.. }, 0) == table.nodes.length);
+            let read: |rel|::PageHandle = |values|::captured_subject(@table, capture, 7);
+            require_true(read.arena_index == 2 && read.generation == 7);
+            require_true(|values|::captured_subject(@table, capture, 8).arena_index == 0);
+            |values|::expr_subjects_set(@mutable table, 0, |values|::MatchSubjectCapture {
+                purpose: |values|::SubjectCapturePurpose::Match,
+                subject: |rel|::PageHandle { arena_index: 2, generation: 8 }
+            });
+            require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
+            |values|::expr_subjects_set(@mutable table, 0, |values|::MatchSubjectCapture {
+                purpose: |values|::SubjectCapturePurpose::Match,
+                subject: operand
+            });
+            table.count = 1;
+            require_true(|values|::expression_slot(@table, operand, 7) == table.nodes.length);
+            require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
+            table.count = 2;
+            table.subject_count = 0;
+            require_true(|values|::captured_subject(@table, capture, 7).arena_index == 0);
+            |values|::expression_table_release(move table);
+        }
+    }
 }
 
 public machine test_transition_subject_capture_span(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable captures: [|values|::MatchSubjectCapture; 6];
     let subjects: [|rel|::PageHandle; 5] = [
@@ -174,42 +192,50 @@ public machine test_only_an_unconditional_final_crash_has_no_result(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable table: |control_flow|::StatementTable;
-    let first: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 1 };
-    mutable block: |values|::TableBlockExpression = |values|::TableBlockExpression {
-        statements: |rel|::PageHandleSpan { start: first, count: 2 },
-        ..
-    };
-    mutable exit: |control_flow|::TableTransition = |control_flow|::TableTransition {
-        guard: |control_flow|::TransitionGuardNode::Always,
-        exit: |control_flow|::TransitionExit::Crash { cause: 1 },
-        ..
-    };
-    table.block_count = 2;
-    table.block_statements[1] = first;
-    table.transitions[0] = exit;
-    table.transition_count = 1u32;
-    table.statements[0] = |control_flow|::StatementNode::Transition { slot: 0u32 };
-    table.count = 1;
-    require_true(|control_flow|::ends_in_crash(@table, block));
-    block.tail = first;
-    require_true(!|control_flow|::ends_in_crash(@table, block));
-    block.tail = |rel|::PageHandle { .. };
-    table.count = 0;
-    require_true(!|control_flow|::ends_in_crash(@table, block));
-    table.count = 1;
-    exit.guard = |control_flow|::TransitionGuardNode::When { condition: first };
-    table.transitions[0] = exit;
-    table.transition_count = 1u32;
-    table.statements[0] = |control_flow|::StatementNode::Transition { slot: 0u32 };
-    require_true(!|control_flow|::ends_in_crash(@table, block));
+    match |control_flow|::statement_table_create() {
+        |control_flow|::StatementTableCreateOutcome::Failed -> { crash Trap; },
+        |control_flow|::StatementTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |control_flow|::StatementTable = move table_init;
+            let first: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 1 };
+            mutable block: |values|::TableBlockExpression = |values|::TableBlockExpression {
+                statements: |rel|::PageHandleSpan { start: first, count: 2 },
+                ..
+            };
+            mutable exit: |control_flow|::TableTransition = |control_flow|::TableTransition {
+                guard: |control_flow|::TransitionGuardNode::Always,
+                exit: |control_flow|::TransitionExit::Crash { cause: 1 },
+                ..
+            };
+            table.block_count = 2;
+            |control_flow|::stmt_block_statements_set(@mutable table, 1, first);
+            |control_flow|::stmt_transitions_set(@mutable table, 0, exit);
+            table.transition_count = 1u32;
+            |control_flow|::stmt_statements_set(@mutable table, 0, |control_flow|::StatementNode::Transition { slot: 0u32 });
+            table.count = 1;
+            require_true(|control_flow|::ends_in_crash(@table, block));
+            block.tail = first;
+            require_true(!|control_flow|::ends_in_crash(@table, block));
+            block.tail = |rel|::PageHandle { .. };
+            table.count = 0;
+            require_true(!|control_flow|::ends_in_crash(@table, block));
+            table.count = 1;
+            exit.guard = |control_flow|::TransitionGuardNode::When { condition: first };
+            |control_flow|::stmt_transitions_set(@mutable table, 0, exit);
+            table.transition_count = 1u32;
+            |control_flow|::stmt_statements_set(@mutable table, 0, |control_flow|::StatementNode::Transition { slot: 0u32 });
+            require_true(!|control_flow|::ends_in_crash(@table, block));
+            |control_flow|::statement_table_release(move table);
+        }
+    }
 }
 
 public machine test_relocation_and_identifier_paths(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let relocation: |rel|::PageRelocation = |rel|::PageRelocation {
         from_generation: 7u32,
@@ -280,6 +306,7 @@ public machine test_owned_identifier_reserves_its_complete_suffix(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let authored: |rel|::SyntaxSourceSpan = source_member(14, 21).source_span;
     let start: u64 = |id|::IDENT_TEXT_CAP - 10;
@@ -297,6 +324,7 @@ public machine test_trailing_span_stays_within_the_authored_identifier(
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |id|::ident_text_arena_init(@mutable buffers.arena);
     let authored: |rel|::SyntaxSourceSpan = source_member(14, 18).source_span;
@@ -316,6 +344,7 @@ public machine test_static_paths_borrow_exact_spelling_and_keep_normalized_range
     buffers: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |id|::ident_text_arena_init(@mutable buffers.arena);
     let authored: @[u8] = "Map<catalog::Entry, catalog :: Entry>";
@@ -334,6 +363,7 @@ public machine test_only_exact_paths_reuse_source(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |id|::ident_text_arena_init(@mutable bufs.arena);
     let authored: @[u8] = "root::one..two";
@@ -396,6 +426,7 @@ public machine test_selected_path_across_arguments(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |id|::ident_text_arena_init(@mutable bufs.arena);
     let authored: @[u8] = "Envelope::<u32>::Body::<bool8>::Value";
@@ -430,6 +461,7 @@ public machine test_join_rejects_partial_names(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |id|::ident_text_arena_init(@mutable bufs.arena);
     let authored: @[u8] = "a";
@@ -456,33 +488,41 @@ public machine test_expression_page_keeps_last_node_and_span_together(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable table: |values|::ExpressionTable;
-    require_true(table.nodes.length == table.spans.length && table.nodes.length >= 256);
-    table.count = table.nodes.length - 1;
-    let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
-    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 7, span: |rel|::SyntaxSpan { start: 11, end: 15 } };
-    let node: |values|::ExpressionNode = |values|::ExpressionNode::Boolean { value: true };
-    let last: |rel|::PageHandle = |values|::insert(@mutable table, 3, location, node);
-    require_true(last.generation == 3 && (last.arena_index as u64) == table.nodes.length);
-    let extra: |rel|::PageHandle = |values|::insert(
-        @mutable table,
-        3,
-        |rel|::SyntaxSourceSpan { .. },
-        |values|::ExpressionNode::ArrayLiteral { elements: |rel|::PageHandleSpan { .. } }
-    );
-    require_true(extra.arena_index == 0 && table.count == table.nodes.length);
-    require_true(table.nodes[table.nodes.length - 1] in |values|::ExpressionNode::Boolean);
-    require_true(table.spans[table.spans.length - 1].span.start == 11);
-    |values|::rewind(@mutable table, before);
-    let again: |rel|::PageHandle = |values|::insert(@mutable table, 3, |rel|::SyntaxSourceSpan { .. }, node);
-    require_true(again.arena_index == last.arena_index && table.spans[table.spans.length - 1].span.start == 0);
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+            require_true(table.nodes.length == table.spans.length && table.nodes.length >= 256);
+            table.count = table.nodes.length -| 1;
+            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
+            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 7, span: |rel|::SyntaxSpan { start: 11, end: 15 } };
+            let node: |values|::ExpressionNode = |values|::ExpressionNode::Boolean { value: true };
+            let last: |rel|::PageHandle = |values|::insert(@mutable table, 3, location, node);
+            require_true(last.generation == 3 && (last.arena_index as u64) == table.nodes.length);
+            let extra: |rel|::PageHandle = |values|::insert(
+                @mutable table,
+                3,
+                |rel|::SyntaxSourceSpan { .. },
+                |values|::ExpressionNode::ArrayLiteral { elements: |rel|::PageHandleSpan { .. } }
+            );
+            require_true(extra.arena_index == 0 && table.count == table.nodes.length);
+            require_true(|values|::expr_nodes_get(@table, table.nodes.length -| 1) in |values|::ExpressionNode::Boolean);
+            require_true(|values|::expr_spans_get(@table, table.spans.length -| 1).span.start == 11);
+            |values|::rewind(@mutable table, before);
+            let again: |rel|::PageHandle = |values|::insert(@mutable table, 3, |rel|::SyntaxSourceSpan { .. }, node);
+            require_true(again.arena_index == last.arena_index && |values|::expr_spans_get(@table, table.spans.length -| 1).span.start == 0);
+            |values|::expression_table_release(move table);
+        }
+    }
 }
 
 public machine test_path_offsets_beyond_the_owned_text_capacity(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |id|::ident_text_arena_init(@mutable bufs.arena);
     mutable source: [u8; 2052];
@@ -503,11 +543,15 @@ public machine test_syntax_trees_entrypoints_wiring(
     bufs: @mutable SyntaxTreesTestBufs
 )
     satisfies SyntaxTreesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let _arena_ok: bool8 = bufs.arena.owned_len <= bufs.arena.owned_bytes.length;
     require_true(_arena_ok);
 
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let cp: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(@tables);
     let inserted: |rel|::PageHandle = |values|::insert(
@@ -557,4 +601,7 @@ public machine test_syntax_trees_entrypoints_wiring(
     require_true(|iq|::used_in_build(true, @desc_qual[..]));
     let code_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Code,.. }];
     require_true(|iq|::used_in_build(false, @code_qual[..]));
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    }
 }

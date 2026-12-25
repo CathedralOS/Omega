@@ -48,7 +48,7 @@ machine unspecialized_generic_data(
     receiver: u32
 ) -> bool8 {
     let data_symbol: u64 = |tside|::type_data_a(@typed.pool, receiver) as u64;
-    |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_DATA && data_symbol > 0 && data_symbol <= resolved.type_parameters.length && resolved.type_parameters[data_symbol - 1].count > 0
+    |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_DATA && data_symbol > 0 && data_symbol <= resolved.type_parameters.length && |rside|::type_parameters_get(resolved, data_symbol - 1).count > 0
 }
 
 // A dotted static argument can name a field of a runtime value.
@@ -69,10 +69,10 @@ machine type_argument_fields(
         remaining == 0 || first == 0 || arguments.start.generation != tables.text.sources[0].generation -> {},
         slot >= (tables.expressions.static_count as u64) || slot >= tables.expressions.static_arguments.length || slot >= resolved.static_syms.length || slot >= typed.static_fields.length || slot >= typed.static_types.length -> {},
         _ -> {
-            let argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[slot];
+            let argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, slot);
             match argument {
                 |exprs|::StaticMachineArgument::EvidenceProjection { member,.. } -> {
-                    let receiver: u32 = |type_declarations|::get_sym_type(typed, resolved.static_syms[slot]);
+                    let receiver: u32 = |type_declarations|::get_sym_type(typed, |rside|::static_syms_get(resolved, slot));
                     let kind: u8 = |tside|::type_kind(@typed.pool, receiver);
                     match kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
                         true -> {
@@ -82,8 +82,8 @@ machine type_argument_fields(
                             match field != 0 && name != 0 {
                                 true -> {
                                     let declared: u32 = field_type(resolved, typed, receiver, field);
-                                    typed.static_fields[slot] = field;
-                                    typed.static_types[slot] = declared;
+                                    |tside|::static_fields_set(typed, slot, field);
+                                    |tside|::static_types_set(typed, slot, declared);
                                 },
                                 false -> {}
                             };
@@ -163,7 +163,7 @@ machine check_field_coverage(
                 transition child_slot < limit {
                     false -> {},
                     true -> {
-                        let kind: u8 = resolved.symbol_kind[child_slot];
+                        let kind: u8 = |rside|::symbol_kind_get(resolved, child_slot);
                         transition {
                             kind == |rside|::KIND_VARIANT -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0),
                             kind == |rside|::KIND_FIELD && !|tside|::field_selected(@typed.selected_fields, child_slot) && !zero_omitted ->
@@ -191,11 +191,11 @@ machine check_field_coverage(
         transition slot < limit {
             false -> {},
             true -> {
-                let child: bool8 = resolved.symbol_parent[slot] == owner;
+                let child: bool8 = |rside|::symbol_parent_get(resolved, slot) == owner;
                 transition {
-                    child && resolved.symbol_kind[slot] == |rside|::KIND_VARIANT ->
+                    child && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_VARIANT ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0),
-                    child && resolved.symbol_kind[slot] == |rside|::KIND_FIELD && !|tside|::field_selected(@typed.selected_fields, slot) && !zero_omitted ->
+                    child && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_FIELD && !|tside|::field_selected(@typed.selected_fields, slot) && !zero_omitted ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, start, end, 0, 0),
                     _ -> scan(resolved, owner, zero_omitted, start, end, slot + 1, limit, typed)
                 }
@@ -214,7 +214,7 @@ machine needs_constructor_inference(
     transition (index == 0 || index > resolved.type_parameters.length || |tside|::type_kind(@typed.pool, receiver) != |tside|::TY_KIND_DATA) {
         true -> false,
         false -> {
-            transition (resolved.generic_binders[index - 1].plain_types) {
+            transition (|rside|::generic_binders_get(resolved, index - 1).plain_types) {
                 true -> false,
                 false -> true
             }
@@ -292,7 +292,7 @@ machine check_struct_literal_fields_plain_small(
         terminates by count - offset {
         transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
             true -> {
-                let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
+                let field_init: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, base + offset);
                 let field_sym: u32 = literal_field(source, tables, resolved, owner, field_init);
                 match !|tside|::select_field_once(@mutable typed.selected_fields, field_sym) || (field_init.qualifier.kind != |ids|::IDENT_KIND_MISSING
                         && |tside|::is_variant(typed, owner)) {
@@ -371,7 +371,7 @@ machine check_struct_literal_fields_full(
         terminates by count - offset {
         transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
             true -> {
-                let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
+                let field_init: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, base + offset);
                 let field_sym: u32 = literal_field(source, tables, resolved, owner, field_init);
                 match !|tside|::select_field_once(@mutable typed.selected_fields, field_sym) || (field_init.qualifier.kind != |ids|::IDENT_KIND_MISSING
                         && |tside|::is_variant(typed, owner)) {
@@ -411,12 +411,12 @@ machine check_fields(
     terminates by count - offset {
     transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
         true -> {
-            let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
+            let field_init: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, base + offset);
             let field_sym: u32 = fields[offset];
             let operand_id: u64 = field_init.value.arena_index as u64;
             match operand_id > 0 && operand_id <= typed.initializer_fields.length {
                 true -> {
-                    typed.initializer_fields[operand_id - 1] = field_sym;
+                    |tside|::initializer_fields_set(typed, operand_id - 1, field_sym);
                     typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_INITIALIZER_FIELDS;
                 },
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
@@ -503,11 +503,11 @@ machine record_destination(
     let arity: u32 = |tside|::type_data_c(@typed.pool, expected);
     transition {
         arity == 0 || !|tside|::valid_data_application(typed, expected) -> declared,
-        owner == 0 || owner > |rside|::MAX_SYMBOLS || resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA -> declared,
+        owner == 0 || owner > |rside|::MAX_SYMBOLS || |rside|::symbol_kind_get(resolved, owner - 1) != |rside|::KIND_DATA -> declared,
         owner != (symbol as u64) && !|tside|::case_matches_subject(typed, symbol, expected) -> declared,
-        resolved.generic_binders[owner - 1].plain_types -> expected,
+        |rside|::generic_binders_get(resolved, owner - 1).plain_types -> expected,
         _ -> {
-            let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let parameters: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, owner - 1);
             let first: u64 = |tside|::type_data_b(@typed.pool, expected) as u64;
             transition arguments_match(resolved, typed, owner as u32, parameters.start.arena_index as u64, parameters.count, first, first + (arity as u64)) {
                 true -> expected,
@@ -534,10 +534,10 @@ machine record_destination(
                 let parameter: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, (position - 1) as u32, |rside|::KIND_GENERIC_PARAM);
                 transition {
                     parameter == |rside|::SYMBOL_NONE || (parameter as u64) > resolved.parameter_role.length -> false,
-                    resolved.parameter_role[(parameter - 1) as u64] == |rside|::PARAMETER_WITNESS ->
+                    |rside|::parameter_role_get(resolved, (parameter - 1) as u64) == |rside|::PARAMETER_WITNESS ->
                         arguments_match(resolved, typed, owner, position + 1, remaining - 1, argument, end),
                     argument >= end || argument >= typed.pool.args.length -> false,
-                    !accepts_argument(resolved, typed, parameter, typed.pool.args[argument]) -> false,
+                    !accepts_argument(resolved, typed, parameter, |tside|::pool_args_get(@typed.pool, argument)) -> false,
                     _ -> arguments_match(resolved, typed, owner, position + 1, remaining - 1, argument + 1, end)
                 }
             }

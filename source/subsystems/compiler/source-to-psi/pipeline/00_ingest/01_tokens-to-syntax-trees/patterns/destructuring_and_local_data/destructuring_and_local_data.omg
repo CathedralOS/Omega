@@ -111,8 +111,8 @@ public machine classify_let_statement_head(
     end: u64
 ) -> u8
     requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-    let kinds: @[u8] = @stream.kinds[0u64..end];
-    let first: u64 = |cm|::next_semantic(kinds, start);
+    let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, end);
+    let first: u64 = |cm|::stream_next_semantic(stream, start, end);
     match |cm|::code_at(kinds, first) == KW_LET {
         false ->
             match is_binding_mutability(source, stream, kinds, first) {

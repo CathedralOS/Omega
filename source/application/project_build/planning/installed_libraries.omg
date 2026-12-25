@@ -64,8 +64,8 @@ machine bind_installed<'library>(
                         host,
                         parsed,
                         inputs,
-                        @mutable slabs.additional[..],
-                        @mutable slabs.scratch[..],
+                        slabs.additional,
+                        slabs.scratch,
                         @mutable slabs.product_pool[..]
                     )
             }

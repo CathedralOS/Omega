@@ -13,6 +13,7 @@ use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {psi_tokens}/keywords.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // These coordinates refer to the two retained syntax pages, never to a
 // terminal ABI identity. Other imports remain in LocalSurface.imports.
@@ -47,6 +48,7 @@ public machine bind(
     surface: @mutable |entry|::LocalSurface,
     page: @mutable |syntax|::ParsedText
 ) -> Binding
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let position: u64 = surface.import_count;
     let policy: |calling|::Policy = surface.policy;
@@ -179,12 +181,12 @@ machine check_interface(
         binder >= roots.tables.generics.type_count as u64 || binder >= roots.tables.generics.types.length -> false,
         method >= roots.signatures.used as u64 || method >= roots.signatures.items.length -> false,
         _ -> {
-            let parameter: |declarations|::TypeParameter = roots.tables.generics.types[binder];
+            let parameter: |declarations|::TypeParameter = |declarations|::gen_types_get(@roots.tables.generics, binder);
             let exact: bool8 = match parameter.kind {
                 |declarations|::TypeParameterKind::Const { type_reference } -> |calling|::qualified(source, roots, type_reference, "", "CallingPolicy"),
                 _ -> false
             };
-            let plan: |machines|::Machine = roots.signatures.items[method];
+            let plan: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, method);
             // A trait requirement names the machine itself. Its single
             // path component has no explicit entry-state suffix.
             let member: u64 = plan.path.start.arena_index as u64;
@@ -197,7 +199,7 @@ machine check_interface(
                     && slot <= roots.parameters.items.length {
                 false -> false,
                 true -> {
-                    let argument: |machines|::StateParameterNode = roots.parameters.items[slot - 1];
+                    let argument: |machines|::StateParameterNode = |machines|::param_items_get(@roots.parameters, slot - 1);
                     |vocabulary|::is_valid_calling_vocabulary_pair(|vocabulary|::CallingVocabularyCandidate {
                         same_source_file: marker.name.source_span.source_id == source_id && policy.name.source_span.source_id == source_id && name.source_span.source_id == source_id,
                         calling_is_boundary: marker.is_boundary,

@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -31,14 +33,83 @@ machine within_width(
 // Both operands precede their parent on a syntax page. Walk the reachable
 // interval down to mark dependencies, then up to evaluate each node once.
 // This also handles a shared operand without expanding it into a tree.
-data Evaluation {
+data Evaluation [linear] {
     carrier_id: u32;
     width: u32;
     // Only a landed operand selects computational division or remainder.
     // A destination alone cannot change anonymous arithmetic to integer math.
-    landed: [bool8; |exprs|::EXPRESSION_CAPACITY];
-    needed: [bool8; |exprs|::EXPRESSION_CAPACITY];
-    values: [u64; |exprs|::EXPRESSION_CAPACITY];
+    landed: |dyn|::DynamicBuffer<bool8>;
+    needed: |dyn|::DynamicBuffer<bool8>;
+    values: |dyn|::DynamicBuffer<u64>;
+}
+
+data EvaluationCreateOutcome {
+    case Ok(work: Evaluation);
+    case Failed;
+}
+
+machine evaluation_create(
+    carrier_id: u32,
+    width: u32,
+    len: u64
+) -> EvaluationCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(len) {
+        |dyn|::CreateOutcome::Failed -> EvaluationCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as landed_init } -> {
+            transition |dyn|::allocate::<bool8>(len) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move landed_init);
+                    EvaluationCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as needed_init } -> {
+                    transition |dyn|::allocate::<u64>(len) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<bool8>(move needed_init);
+                            |dyn|::release::<bool8>(move landed_init);
+                            EvaluationCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as values_init } -> {
+                            mutable landed: |dyn|::DynamicBuffer<bool8> = move landed_init;
+                            mutable needed: |dyn|::DynamicBuffer<bool8> = move needed_init;
+                            mutable values: |dyn|::DynamicBuffer<u64> = move values_init;
+                            let ok_l: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable landed, len);
+                            let ok_n: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable needed, len);
+                            let ok_v: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable values, len);
+                            transition ok_l && ok_n && ok_v {
+                                true ->
+                                    EvaluationCreateOutcome::Ok {
+                                        work: Evaluation {
+                                            carrier_id: carrier_id,
+                                            width: width,
+                                            landed: move landed,
+                                            needed: move needed,
+                                            values: move values
+                                        }
+                                    },
+                                false -> {
+                                    |dyn|::release::<u64>(move values);
+                                    |dyn|::release::<bool8>(move needed);
+                                    |dyn|::release::<bool8>(move landed);
+                                    EvaluationCreateOutcome::Failed
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine evaluation_release(
+    work: Evaluation
+)
+    reaches |vm|::OsPageMemory {
+    let { carrier_id as _, width as _, landed, needed, values } = move work;
+    |dyn|::release::<u64>(move values);
+    |dyn|::release::<bool8>(move needed);
+    |dyn|::release::<bool8>(move landed);
 }
 
 machine accepts(
@@ -55,7 +126,8 @@ public machine evaluate(
     page: @|exprs|::ExpressionTable,
     root: |rel|::PageHandle,
     types: @mutable [u32]
-) -> |tside|::IndexValue {
+) -> |tside|::IndexValue
+    reaches |vm|::OsPageMemory {
     evaluate_unsigned(page, root, types, |tside|::TYPE_U64, 64)
 }
 
@@ -67,7 +139,8 @@ public machine evaluate_unsigned(
     types: @mutable [u32],
     carrier_id: u32,
     width: u32
-) -> |tside|::IndexValue {
+) -> |tside|::IndexValue
+    reaches |vm|::OsPageMemory {
     let empty: [u32; 0] = [];
     let kinds: [u8; 0] = [];
     let values: [|tside|::IndexValue; 0] = [];
@@ -86,19 +159,23 @@ public machine evaluate_bound(
     kinds: @[u8],
     carriers: @[u32],
     values: @[|tside|::IndexValue]
-) -> |tside|::IndexValue {
+) -> |tside|::IndexValue
+    reaches |vm|::OsPageMemory {
     let id: u64 = root.arena_index as u64;
     transition {
         id == 0 || id > page.count || id > page.nodes.length -> |tside|::IndexValue::Unknown,
         !accepts(types, id - 1, carrier_id) -> |tside|::IndexValue::Unknown,
         _ ->
-            match page.nodes[id - 1] {
-                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < page.integer_expressions.length && fits(page.integer_expressions[int_slot as u64].value, width) ->
+            match |exprs|::expr_nodes_get(page, id - 1) {
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < page.integer_expressions.length && fits(|exprs|::expr_integer_expressions_get(page, int_slot as u64).value, width) ->
                     |tside|::IndexValue::Literal {
-                        value: page.integer_expressions[int_slot as u64].value.magnitude
+                        value: |exprs|::expr_integer_expressions_get(page, int_slot as u64).value.magnitude
                     },
                 |exprs|::ExpressionNode::Binary { .. } ->
-                    evaluate_binary(page, id, root.generation, types, carrier_id, width, bindings, kinds, carriers, values),
+                    match id <= |exprs|::EXPRESSION_CAPACITY {
+                        true -> evaluate_binary(page, id, root.generation, types, carrier_id, width, bindings, kinds, carriers, values),
+                        false -> |tside|::IndexValue::Unknown
+                    },
                 _ -> |tside|::IndexValue::Unknown
             }
     }
@@ -116,21 +193,52 @@ machine evaluate_binary(
     carriers: @[u32],
     values: @[|tside|::IndexValue]
 ) -> |tside|::IndexValue
+    reaches |vm|::OsPageMemory
     requires id > 0 && id <= |exprs|::EXPRESSION_CAPACITY {
-    mutable work: Evaluation;
-    work.carrier_id = carrier_id;
-    work.width = width;
-    work.needed[id - 1] = true;
-    let first: u64 = mark(page, bindings, kinds, carriers, values, generation, id, id, @mutable work);
-    transition {
-        first == 0 || first > id -> |tside|::IndexValue::Unknown,
-        !fold(page, types, first - 1, id, @mutable work) -> |tside|::IndexValue::Unknown,
-        _ -> {
-            match id <= types.length {
-                true -> record_operations(page, @work, first - 1, id, types),
-                false -> {}
-            };
-            |tside|::IndexValue::Literal { value: work.values[id - 1] }
+    transition evaluation_create(carrier_id, width, id) {
+        EvaluationCreateOutcome::Failed -> |tside|::IndexValue::Unknown,
+        EvaluationCreateOutcome::Ok { work as work_init } -> {
+            mutable work: Evaluation = move work_init;
+            let outcome: |tside|::IndexValue = run_eval_work(page, generation, id, types, carrier_id, width, bindings, kinds, carriers, values, @mutable work);
+            evaluation_release(move work);
+            outcome
+        }
+    }
+
+    machine run_eval_work(
+        page: @|exprs|::ExpressionTable,
+        generation: u32,
+        id: u64,
+        types: @mutable [u32],
+        carrier_id: u32,
+        width: u32,
+        bindings: @[u32],
+        kinds: @[u8],
+        carriers: @[u32],
+        values: @[|tside|::IndexValue],
+        work: @mutable Evaluation
+    ) -> |tside|::IndexValue
+        requires id > 0 && id <= |exprs|::EXPRESSION_CAPACITY {
+        let landed_s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable work.landed);
+        let needed_s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable work.needed);
+        let values_s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable work.values);
+        transition id <= landed_s.length && id <= needed_s.length && id <= values_s.length {
+            false -> |tside|::IndexValue::Unknown,
+            true -> {
+                needed_s[id - 1] = true;
+                let first: u64 = mark(page, bindings, kinds, carriers, values, generation, carrier_id, width, id, id, landed_s, needed_s, values_s);
+                transition {
+                    first == 0 || first > id -> |tside|::IndexValue::Unknown,
+                    !fold(page, types, carrier_id, width, first - 1, id, landed_s, needed_s, values_s) -> |tside|::IndexValue::Unknown,
+                    _ -> {
+                        match id <= types.length {
+                            true -> record_operations(page, carrier_id, @needed_s[..], first - 1, id, types),
+                            false -> {}
+                        };
+                        |tside|::IndexValue::Literal { value: values_s[id - 1] }
+                    }
+                }
+            }
         }
     }
 }
@@ -162,27 +270,31 @@ machine mark(
     carriers: @[u32],
     values: @[|tside|::IndexValue],
     generation: u32,
+    carrier_id: u32,
+    width: u32,
     id: u64,
     first: u64,
-    work: @mutable Evaluation
+    landed: @mutable [bool8],
+    needed: @mutable [bool8],
+    eval_values: @mutable [u64]
 ) -> u64
-    requires id <= |exprs|::EXPRESSION_CAPACITY
+    requires id <= |exprs|::EXPRESSION_CAPACITY && id <= landed.length && id <= needed.length && id <= eval_values.length
     terminates by id {
     transition {
         id == 0 || id < first -> first,
-        !work.needed[id - 1] -> mark(page, bindings, kinds, carriers, values, generation, id - 1, first, work),
+        !needed[id - 1] -> mark(page, bindings, kinds, carriers, values, generation, carrier_id, width, id - 1, first, landed, needed, eval_values),
         _ ->
-            match page.nodes[id - 1] {
+            match |exprs|::expr_nodes_get(page, id - 1) {
                 |exprs|::ExpressionNode::Binary { expression } -> {
                     let left: u64 = expression.left.arena_index as u64;
                     let right: u64 = expression.right.arena_index as u64;
-                    transition {
+                    match {
                         expression.negation || expression.policy != |numeric|::ARITH_EXACT -> 0,
                         expression.left.generation != generation || expression.right.generation != generation -> 0,
-                        left == 0 || left >= id || left > work.needed.length || right == 0 || right >= id || right > work.needed.length -> 0,
+                        left == 0 || left >= id || left > needed.length || right == 0 || right >= id || right > needed.length -> 0,
                         _ -> {
-                            work.needed[left - 1] = true;
-                            work.needed[right - 1] = true;
+                            needed[left - 1] = true;
+                            needed[right - 1] = true;
                             let lower: u64 = match left < right {
                                 true -> left,
                                 false -> right
@@ -194,12 +306,16 @@ machine mark(
                                 carriers,
                                 values,
                                 generation,
+                                carrier_id,
+                                width,
                                 id - 1,
                                 match lower < first {
                                     true -> lower,
                                     false -> first
                                 },
-                                work
+                                landed,
+                                needed,
+                                eval_values
                             )
                         }
                     }
@@ -207,23 +323,23 @@ machine mark(
                 |exprs|::ExpressionNode::Name { .. } if id <= bindings.length -> {
                     let symbol: u32 = bindings[id - 1];
                     let slot: u64 = (symbol as u64) -| 1;
-                    transition slot < carriers.length && carriers[slot] == work.carrier_id {
+                    transition slot < carriers.length && carriers[slot] == carrier_id {
                         false -> 0,
                         true ->
                             match constant_value(symbol, kinds, values) {
                                 |tside|::IndexValue::Literal { value } -> {
-                                    work.landed[id - 1] = true;
-                                    work.values[id - 1] = value;
-                                    mark(page, bindings, kinds, carriers, values, generation, id - 1, first, work)
+                                    landed[id - 1] = true;
+                                    eval_values[id - 1] = value;
+                                    mark(page, bindings, kinds, carriers, values, generation, carrier_id, width, id - 1, first, landed, needed, eval_values)
                                 },
                                 _ -> 0
                             }
                     }
                 },
-                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < page.integer_expressions.length && fits(page.integer_expressions[int_slot as u64].value, work.width) -> {
-                    work.landed[id - 1] = page.integer_expressions[int_slot as u64].value.has_landing;
-                    work.values[id - 1] = page.integer_expressions[int_slot as u64].value.magnitude;
-                    mark(page, bindings, kinds, carriers, values, generation, id - 1, first, work)
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < page.integer_expressions.length && fits(|exprs|::expr_integer_expressions_get(page, int_slot as u64).value, width) -> {
+                    landed[id - 1] = |exprs|::expr_integer_expressions_get(page, int_slot as u64).value.has_landing;
+                    eval_values[id - 1] = |exprs|::expr_integer_expressions_get(page, int_slot as u64).value.magnitude;
+                    mark(page, bindings, kinds, carriers, values, generation, carrier_id, width, id - 1, first, landed, needed, eval_values)
                 },
                 _ -> 0
             }
@@ -233,32 +349,36 @@ machine mark(
 machine fold(
     page: @|exprs|::ExpressionTable,
     types: @[u32],
+    carrier_id: u32,
+    width: u32,
     slot: u64,
     end: u64,
-    work: @mutable Evaluation
+    landed: @mutable [bool8],
+    needed: @mutable [bool8],
+    eval_values: @mutable [u64]
 ) -> bool8
-    requires slot <= end && end <= |exprs|::EXPRESSION_CAPACITY
+    requires slot <= end && end <= |exprs|::EXPRESSION_CAPACITY && end <= landed.length && end <= needed.length && end <= eval_values.length
     terminates by end - slot {
     transition {
         slot == end -> true,
-        !work.needed[slot] -> fold(page, types, slot + 1, end, work),
-        !accepts(types, slot, work.carrier_id) -> false,
+        !needed[slot] -> fold(page, types, carrier_id, width, slot + 1, end, landed, needed, eval_values),
+        !accepts(types, slot, carrier_id) -> false,
         _ ->
-            match page.nodes[slot] {
-                |exprs|::ExpressionNode::Name { .. } if within_width(work.values[slot], work.width) -> fold(page, types, slot + 1, end, work),
-                |exprs|::ExpressionNode::Integer { .. } -> fold(page, types, slot + 1, end, work),
+            match |exprs|::expr_nodes_get(page, slot) {
+                |exprs|::ExpressionNode::Name { .. } if within_width(eval_values[slot], width) -> fold(page, types, carrier_id, width, slot + 1, end, landed, needed, eval_values),
+                |exprs|::ExpressionNode::Integer { .. } -> fold(page, types, carrier_id, width, slot + 1, end, landed, needed, eval_values),
                 |exprs|::ExpressionNode::Binary { expression } -> {
                     let left: u64 = expression.left.arena_index as u64;
                     let right: u64 = expression.right.arena_index as u64;
-                    transition left > 0 && left <= slot && left <= work.values.length && right > 0 && right <= slot && right <= work.values.length {
+                    transition left > 0 && left <= slot && left <= eval_values.length && right > 0 && right <= slot && right <= eval_values.length {
                         false -> false,
                         true -> {
-                            let landed: bool8 = work.landed[left - 1] || work.landed[right - 1];
-                            match combine(expression.operator, work.values[left - 1], work.values[right - 1], work.landed[left - 1], landed, work.width) {
-                                |tside|::IndexValue::Literal { value } if within_width(value, work.width) -> {
-                                    work.landed[slot] = landed;
-                                    work.values[slot] = value;
-                                    fold(page, types, slot + 1, end, work)
+                            let is_landed: bool8 = landed[left - 1] || landed[right - 1];
+                            match combine(expression.operator, eval_values[left - 1], eval_values[right - 1], landed[left - 1], is_landed, width) {
+                                |tside|::IndexValue::Literal { value } if within_width(value, width) -> {
+                                    landed[slot] = is_landed;
+                                    eval_values[slot] = value;
+                                    fold(page, types, carrier_id, width, slot + 1, end, landed, needed, eval_values)
                                 },
                                 _ -> false
                             }
@@ -272,22 +392,23 @@ machine fold(
 
 machine record_operations(
     page: @|exprs|::ExpressionTable,
-    work: @Evaluation,
+    carrier_id: u32,
+    needed: @[bool8],
     slot: u64,
     end: u64,
     types: @mutable [u32]
 )
-    requires slot <= end && end <= |exprs|::EXPRESSION_CAPACITY && end <= types.length
+    requires slot <= end && end <= |exprs|::EXPRESSION_CAPACITY && end <= needed.length && end <= types.length
     terminates by end - slot {
     transition slot < end {
         true -> {
-            match work.needed[slot] && page.nodes[slot] in |exprs|::ExpressionNode::Binary {
+            match needed[slot] && |exprs|::expr_nodes_get(page, slot) in |exprs|::ExpressionNode::Binary {
                 true -> {
-                    types[slot] = work.carrier_id;
+                    types[slot] = carrier_id;
                 },
                 false -> {}
             };
-            record_operations(page, work, slot + 1, end, types)
+            record_operations(page, carrier_id, needed, slot + 1, end, types)
         },
         false -> {}
     }

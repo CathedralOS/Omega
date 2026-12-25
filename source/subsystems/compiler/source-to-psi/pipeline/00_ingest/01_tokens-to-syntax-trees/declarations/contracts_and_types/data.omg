@@ -328,7 +328,7 @@ machine has_some(
             let index: u64 = (start - 1) + (at as u64);
             transition {
                 index >= page.types.length -> false,
-                page.types[index].kind in |decl|::TypeParameterKind::SomeType -> true,
+                |decl|::gen_types_get(page, index).kind in |decl|::TypeParameterKind::SomeType -> true,
                 _ -> has_some(page, parameters, at + 1u32)
             }
         }
@@ -484,7 +484,7 @@ machine retire(
     transition slot < page.values.length {
         false -> false,
         true -> {
-            page.values[slot] = number;
+            |trees|::retired_values_set(page, slot, number);
             page.count = slot + 1;
             true
         }
@@ -565,7 +565,7 @@ machine parse_data_members(
                                     mutable next: |members|::Scope = |members|::record(storage, scope, identity, false, retired);
                                     next.fields = scope.fields || entry in |decl|::DataMember::Field;
                                     next.cases = scope.cases || entry in |decl|::DataMember::Variant;
-                                    storage.data_members[slot] = entry;
+                                    |trees|::tables_data_members_set(storage, slot, entry);
                                     storage.data_member_count = slot + 1;
                                     let after: |input|::ParserCursor = match |input|::cursor_code(stream, tail) == |input|::PUNCT_SEMICOLON {
                                         true -> |input|::cursor_advance(stream, tail),
@@ -756,7 +756,7 @@ machine payload_fields(
                                 slot >= table.payload_fields.length -> MemberResult::Incomplete,
                                 _ -> {
                                     let updated: |members|::Scope = |members|::record(table, scope, number, false, scope.retired);
-                                    table.payload_fields[slot] = field;
+                                    |trees|::tables_payload_fields_set(table, slot, field);
                                     table.payload_field_count = slot + 1;
                                     payload_fields(
                                         source,
@@ -801,7 +801,7 @@ machine check_retired_payload(
     transition slot < end && slot < table.retired_payload_fields.values.length {
         false -> scope,
         true -> {
-            let identity: |numbers|::OptU64 = |numbers|::OptU64 { some: true, value: table.retired_payload_fields.values[slot] };
+            let identity: |numbers|::OptU64 = |numbers|::OptU64 { some: true, value: |trees|::retired_values_get(@table.retired_payload_fields, slot) };
             let updated: |members|::Scope = |members|::record(table, scope, identity, true, slot);
             check_retired_payload(table, updated, slot + 1, end)
         }
@@ -982,7 +982,7 @@ machine parse_inline_data_field(
                                     };
                                     mutable stored_def: |decl|::DataDefinition = base_def;
                                     stored_def.members = |facts|::row_span(inline_m_start as u32, (inline_m_start + member_count) as u32, generation);
-                                    table.inline_data_defs[inline_idx] = stored_def;
+                                    |trees|::tables_inline_data_defs_set(table, inline_idx, stored_def);
                                     table.inline_data_count = inline_idx + 1u64;
                                     let single_name_cursor: |input|::ParserCursor = |input|::ParserCursor {
                                         pos: name_cursor.pos,
@@ -1048,8 +1048,13 @@ machine copy_inline_members(
     terminates by count - offset {
     transition offset < count {
         true -> {
-            table.inline_data_members[dest_start + offset] = table.data_members[source_start + offset];
-            copy_inline_members(table, source_start, dest_start, offset + 1u64, count)
+            let member: |decl|::DataMember = |trees|::tables_data_members_get(table, source_start + offset);
+            |trees|::tables_inline_data_members_set(table, dest_start + offset, member);
+            match source_start <= table.data_members.length && count <= table.data_members.length - source_start
+                    && dest_start <= table.inline_data_members.length && count <= table.inline_data_members.length - dest_start {
+                true -> copy_inline_members(table, source_start, dest_start, offset + 1u64, count),
+                false -> {}
+            }
         },
         false -> {}
     }
@@ -1158,7 +1163,7 @@ machine parse_inline_data_members(
                                     mutable next: |members|::Scope = |members|::record(storage, scope, identity, false, retired);
                                     next.fields = scope.fields || entry in |decl|::DataMember::Field;
                                     next.cases = scope.cases || entry in |decl|::DataMember::Variant;
-                                    storage.data_members[slot] = entry;
+                                    |trees|::tables_data_members_set(storage, slot, entry);
                                     storage.data_member_count = slot + 1;
                                     let after: |input|::ParserCursor = match |input|::cursor_code(stream, tail) == |input|::PUNCT_SEMICOLON {
                                         true -> |input|::cursor_advance(stream, tail),

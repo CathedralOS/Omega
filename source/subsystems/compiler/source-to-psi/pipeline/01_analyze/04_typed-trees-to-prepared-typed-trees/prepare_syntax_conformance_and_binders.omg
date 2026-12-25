@@ -42,11 +42,11 @@ public machine prepare_static_callback(
         owner == 0 || owner >(resolved.symbol_count as u64) || owner > resolved.type_parameters.length -> false,
         parameters.count != 1 || first == 0 || first > tables.generics.types.length || first >(tables.generics.type_count as u64) -> false,
         parameters.start.generation == 0 || parameters.start.generation != tables.text.sources[0].generation -> false,
-        resolved.type_parameters[owner - 1].count != 1 || resolved.type_parameters[owner - 1].start.arena_index != parameters.start.arena_index || resolved.type_parameters[owner - 1].start.generation != parameters.start.generation ->
+        |rside|::type_parameters_get(resolved, owner - 1).count != 1 || |rside|::type_parameters_get(resolved, owner - 1).start.arena_index != parameters.start.arena_index || |rside|::type_parameters_get(resolved, owner - 1).start.generation != parameters.start.generation ->
             false,
         |pside|::find_monomorphic_spec(@prepared.specs, callback) == |pside|::SPEC_NONE -> false,
         _ -> {
-            let kind: |decl|::TypeParameterKind = tables.generics.types[first - 1].kind;
+            let kind: |decl|::TypeParameterKind = |decl|::gen_types_get(@tables.generics, first - 1).kind;
             let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, template, (first - 1) as u32, |rside|::KIND_GENERIC_PARAM);
             transition {
                 !(kind in |decl|::TypeParameterKind::Const) && !(kind in |decl|::TypeParameterKind::Machine) -> false,
@@ -58,7 +58,7 @@ public machine prepare_static_callback(
                         resolved,
                         declaration,
                         template,
-                        resolved.symbol_decl_index[owner - 1],
+                        |rside|::symbol_decl_index_get(resolved, owner - 1),
                         @arguments[..],
                         prepared
                     );
@@ -195,7 +195,7 @@ public machine prepare_generic_specialization(
         transition offset < param_count && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
-                let param_decl: |decl|::TypeParameter = tables.generics.types[base_slot + offset];
+                let param_decl: |decl|::TypeParameter = |decl|::gen_types_get(@tables.generics, base_slot + offset);
                 let arg_sym: u32 = type_arguments[offset];
                 let demands_copy: bool8 = param_decl.bounds.multiplicity == |semantics|::MULTIPLICITY_UNRESTRICTED;
                 let arg_is_copy: bool8 = |ps_tpl|::symbol_is_copyable_type(resolved, prepared, arg_sym);
@@ -587,7 +587,7 @@ public machine prepare_conformance_application(
                         false -> {
                             let cache_hit: bool8 = |pside|::find_parameterized_spec(
                                 @prepared.specs,
-                                @prepared.spec_hashes[..],
+                                |pside|::spec_hashes_slice(prepared),
                                 conformance_sym,
                                 key_hash,
                                 type_arguments
@@ -682,13 +682,13 @@ machine prepare_proof_subjects(
             false,
         // Stage 03 assigns Strict to each logical negation. Only the inner
         // proof call owns a target and the subjects to prepare.
-        tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Unary -> {
-            let sort: u32 = typed.expr_types[index - 1];
-            transition tables.expressions.nodes[index - 1] {
+        |exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Unary -> {
+            let sort: u32 = |tside|::expr_types_get(typed, index - 1);
+            transition |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Unary { expression } -> {
                     let child: |rel|::PageHandle = expression.operand;
                     transition expression.operator in |exprs|::UnaryOperator::LogicalNot && child.generation == value.generation && child.arena_index > 0
-                            && child.arena_index < value.arena_index && typed.call_targets[index - 1] == 0 && resolved.expr_syms[index - 1] == 0
+                            && child.arena_index < value.arena_index && |tside|::call_targets_get(typed, index - 1) == 0 && |rside|::expr_syms_get(resolved, index - 1) == 0
                             && |tside|::type_kind(@typed.pool, sort) == |tside|::TY_KIND_MATHEMATICAL_SORT && (|tside|::type_data_a(@typed.pool, sort) as u64) == first + (|builtin|::CORE_STRICT as u64)
                             && |tside|::type_data_b(@typed.pool, sort) == 0 && |tside|::type_data_c(@typed.pool, sort) == 0 {
                         true -> prepare_proof_subjects(tables, resolved, typed, child, prepared),
@@ -698,10 +698,10 @@ machine prepare_proof_subjects(
                 _ -> false
             }
         },
-        typed.call_targets[index - 1] != resolved.expr_syms[index - 1] -> false,
+        |tside|::call_targets_get(typed, index - 1) != |rside|::expr_syms_get(resolved, index - 1) -> false,
         _ -> {
-            let target: u64 = typed.call_targets[index - 1] as u64;
-            let sort: u32 = typed.expr_types[index - 1];
+            let target: u64 = |tside|::call_targets_get(typed, index - 1) as u64;
+            let sort: u32 = |tside|::expr_types_get(typed, index - 1);
             let owner: u64 = |tside|::type_data_a(@typed.pool, sort) as u64;
             let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
             let is_strict: bool8 = owner == first + (|builtin|::CORE_STRICT as u64);
@@ -711,9 +711,9 @@ machine prepare_proof_subjects(
                 !definition(resolved, typed, target, sort, is_strict || is_type_alias) || |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
                     false,
                 _ ->
-                    match tables.expressions.nodes[index - 1] {
+                    match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                         |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
-                            let call: @|exprs|::TableCallExpression = @tables.expressions.call_expressions[call_slot as u64];
+                            let call: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                             let used: u64 = tables.expressions.handle_count as u64;
                             transition {
                                 used > tables.expressions.expression_handles.length || (call.arguments.count > 0 && call.arguments.start.generation != value.generation) || call.receiver.arena_index != 0 || call.evidence_arguments.count != 0 || call.lifetime_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
@@ -748,10 +748,10 @@ machine prepare_proof_subjects(
         transition {
             call.callee.generation != generation || head == 0 || head > resolved.expr_syms.length || head > tables.expressions.count || head > tables.expressions.nodes.length ->
                 false,
-            (resolved.expr_syms[head - 1] as u64) != target || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) -> false,
+            (|rside|::expr_syms_get(resolved, head - 1) as u64) != target || !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) -> false,
             call.machine_arguments.start.generation != generation || carrier == 0 || carrier > typed.static_types.length || carrier >(tables.expressions.static_count as u64) ->
                 false,
-            typed.static_types[carrier - 1] == |tside|::TYPE_NONE -> false,
+            |tside|::static_types_get(typed, carrier - 1) == |tside|::TYPE_NONE -> false,
             !call.target_is_static || call.machine_arguments.count != 1 || call.arguments.count != 2 || used > tables.expressions.expression_handles.length ->
                 false,
             _ -> {
@@ -773,7 +773,7 @@ machine prepare_proof_subjects(
             false -> {
                 let slot: u64 = target -1;
                 transition slot < resolved.symbol_kind.length && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) {
-                    true -> resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION && (!strict || typed.sym_types[slot] == sort),
+                    true -> |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_MATHEMATICAL_DEFINITION && (!strict || |tside|::sym_types_get(typed, slot) == sort),
                     false -> false
                 }
             }
@@ -826,9 +826,9 @@ public machine prepare_predicates(
         transition slot < limit && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
-                let value: |rel|::PageHandle = typed.fact_values[slot];
+                let value: |rel|::PageHandle = |tside|::fact_values_get(typed, slot);
                 // Consecutive facts share a subject, but each has its own indices.
-                let indices: |rel|::PageHandleSpan = typed.fact_indices[slot];
+                let indices: |rel|::PageHandleSpan = |tside|::fact_indices_get(typed, slot);
                 |ps_cc|::push_domain_indices(tables, typed, indices.start.arena_index, indices.count, prepared);
                 match {
                     value.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),

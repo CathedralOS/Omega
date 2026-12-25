@@ -28,7 +28,10 @@ machine assert_true(
 public machine test_effect_rows_reserve_both_spans_before_publication()
     satisfies Stage01MachinesAndMathBindingsTests::run
     crashes? Trap {
-    mutable table: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as table_init } -> {
+            mutable table: |trees|::SyntaxTreeTables = move table_init;
     mutable item: |declarations|::Machine;
     item.path.start.generation = 7u32;
     mutable handles: [|spans|::PageHandle; 4];
@@ -48,6 +51,9 @@ public machine test_effect_rows_reserve_both_spans_before_publication()
     assert_true(table.type_references.argument_count == capacity && state.reaches_count == 0 && state.invoke_count == 0);
     assert_true(item.service_reaches.count == 1 && item.invokes.count == 1);
     assert_true(table.type_references.arguments[capacity - 2].arena_index == 1 && table.type_references.arguments[capacity - 1].arena_index == 2);
+            |trees|::syntax_tree_tables_release(move table);
+        }
+    };
 }
 
 public machine test_machine_header_validation()
@@ -118,9 +124,17 @@ public machine test_wired_all_machines_and_math_bindings_entrypoints()
     let sp: |spans|::PageHandleSpan = |bindings|::machines_math_facts_row_span(2u32, 5u32, 1u32);
     assert_true(sp.count == 3u32);
 
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     stream.finished = true;
     let empty_src: [u8; 0] = [];
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     assert_true(!|bindings|::machines_math_facts_assembly_clause(@empty_src[..], @stream, cursor));
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }

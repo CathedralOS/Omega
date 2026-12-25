@@ -114,8 +114,8 @@ machine ordinary_body(
         body.count == 0 -> true,
         first == 0 || first > statements.handle_count as u64 || first > statements.handles.length -> false,
         _ -> {
-            let handle: u64 = statements.handles[first - 1].arena_index as u64;
-            handle > 0 && handle <= statements.count as u64 && handle <= statements.statements.length && !(statements.statements[handle - 1] in |flow|::StatementNode::AuthoredAssembly)
+            let handle: u64 = |flow|::stmt_handles_get(statements, first - 1).arena_index as u64;
+            handle > 0 && handle <= statements.count as u64 && handle <= statements.statements.length && !(|flow|::stmt_statements_get(statements, handle - 1) in |flow|::StatementNode::AuthoredAssembly)
         }
     }
 }
@@ -208,14 +208,14 @@ machine header_for_machine(
     let id: u64 = symbol as u64;
     transition {
         id == 0 || symbol > resolved.symbol_count || id > |resolved_table|::MAX_SYMBOLS -> none,
-        resolved.symbol_kind[id - 1] != |resolved_table|::KIND_MACHINE -> none,
+        |resolved_table|::symbol_kind_get(resolved, id - 1) != |resolved_table|::KIND_MACHINE -> none,
         _ -> {
-            let name: |spans|::SyntaxSourceSpan = resolved.machine_name_spans[id - 1];
+            let name: |spans|::SyntaxSourceSpan = |resolved_table|::machine_name_spans_get(resolved, id - 1);
             let start: u64 = name.span.start as u64;
             let end: u64 = name.span.end as u64;
             transition {
                 name.source_id != 0 || start >= end || end > source.length -> none,
-                !|resolved_table|::name_equals(@resolved.names, resolved.symbol_name[id - 1], @source[start..end]) -> none,
+                !|resolved_table|::name_equals(@resolved.names, |resolved_table|::symbol_name_get(resolved, id - 1), @source[start..end]) -> none,
                 _ -> {
                     let at: u64 = token_at(tokens, start, 0, tokens.length);
                     transition {
@@ -224,8 +224,8 @@ machine header_for_machine(
                         _ ->
                             checked_header(
                                 roots,
-                                resolved.symbol_decl_index[id - 1] as u64,
-                                resolved.symbol_is_public[id - 1],
+                                |resolved_table|::symbol_decl_index_get(resolved, id - 1) as u64,
+                                |resolved_table|::symbol_is_public_get(resolved, id - 1),
                                 symbol,
                                 machine_slot,
                                 tokens[at - 1],

@@ -38,7 +38,7 @@ machine schedule_dependency(
     transition {
         index == 0 || index > resolved.symbol_decl_index.length || |type_declarations|::get_sym_type(typed, symbol) != |tside|::TYPE_NONE -> {},
         _ -> {
-            let root: u64 = resolved.symbol_decl_index[index - 1] as u64;
+            let root: u64 = |rside|::symbol_decl_index_get(resolved, index - 1) as u64;
             transition root < pending.length && pending[root].symbol == symbol {
                 true -> schedule_constant(tables, pending, root, reference, stack, typed),
                 false -> {}
@@ -84,9 +84,9 @@ machine record_leaf_type(
     result_route: u8
 )
     requires slot < |tside|::MAX_EXPR_TYPES {
-    typed.expr_types[slot] = computed;
-    typed.expr_meaning_kinds[slot] = meaning_kind;
-    typed.expr_result_routes[slot] = result_route;
+    |tside|::expr_types_set(typed, slot, computed);
+    |tside|::expr_meaning_kinds_set(typed, slot, meaning_kind);
+    |tside|::expr_result_routes_set(typed, slot, result_route);
     match computed != |tside|::TYPE_NONE {
         true -> {
             typed.metrics.typed_expressions = |type_declarations|::increment_metric_u32(typed.metrics.typed_expressions);
@@ -111,7 +111,7 @@ machine try_finish_leaf_type(
         true -> |tside|::TYPE_NONE,
         false -> {
             let slot: u64 = index - 1u64;
-            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+            let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
             transition node {
                 |exprs|::ExpressionNode::Boolean { .. } -> {
                     record_leaf_type(typed, slot, |tside|::TYPE_BOOL, |local_ty|::SITE_FLAG_NONE as u8, |tq_res|::ROUTE_BUILTIN_BOOL as u8);
@@ -128,10 +128,10 @@ machine try_finish_leaf_type(
                     ty
                 },
                 |exprs|::ExpressionNode::Name { .. } ->
-                    match pending_len == 0u64 && resolved.result_owner[slot] == 0u32 {
+                    match pending_len == 0u64 && |rside|::result_owner_get(resolved, slot) == 0u32 {
                         false -> |tside|::TYPE_NONE,
                         true -> {
-                            let sym: u32 = resolved.expr_syms[slot];
+                            let sym: u32 = |rside|::expr_syms_get(resolved, slot);
                             let sym_kind: u8 = match sym != |rside|::SYMBOL_NONE {
                                 true -> |type_declarations|::lookup_symbol_kind(resolved, sym),
                                 false -> 0u8
@@ -288,7 +288,7 @@ machine expand_expression(
         _ -> {
             // Expression nodes, symbols and call routes share the same slot.
             let slot: u64 = index - 1;
-            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+            let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
             let is_pattern: bool8 = item.kind == |work|::WORK_PATTERN_EXPAND;
             // Fast-finish leaf expressions and plain-int binary ops inline without
             // pushing/popping WORK_EXPR_FINISH or re-matching `nodes[slot]`.
@@ -313,7 +313,7 @@ machine expand_expression(
                         |exprs|::ExpressionNode::Name { .. } ->
                             try_finish_leaf_type(tables, resolved, item.handle, local_ctx, pending.length, typed) != |tside|::TYPE_NONE,
                         |exprs|::ExpressionNode::Binary { expression } ->
-                            match item.index == 0u32 && resolved.expr_syms[slot] == |rside|::SYMBOL_NONE && (typed.symbol_dirty & (|tside|::COLD_POLICY_OPERATORS | |tside|::COLD_BINDING_DOMAINS)) == 0u32 {
+                            match item.index == 0u32 && |rside|::expr_syms_get(resolved, slot) == |rside|::SYMBOL_NONE && (typed.symbol_dirty & (|tside|::COLD_POLICY_OPERATORS | |tside|::COLD_BINDING_DOMAINS)) == 0u32 {
                                 false -> false,
                                 true -> {
                                     let lhs: u32 = try_finish_leaf_type(tables, resolved, expression.left, local_ctx, pending.length, typed);
@@ -340,7 +340,7 @@ machine expand_expression(
             transition leaf_done {
                 true -> {},
                 false -> {
-                    let symbol: u32 = resolved.expr_syms[slot];
+                    let symbol: u32 = |rside|::expr_syms_get(resolved, slot);
                     let destination: u32 = match item.write_target.arena_index != 0u32 || item.direct_callee != 0u32 {
                         true -> |work|::expression_destination(resolved, typed, item),
                         false -> item.expected_type
@@ -350,13 +350,13 @@ machine expand_expression(
                     let expected: u32 = match node {
                         |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
                             match {
-                                (lit_slot as u64) >= tables.expressions.struct_literals.length || tables.expressions.struct_literals[lit_slot as u64].application_type.arena_index == 0 ->
+                                (lit_slot as u64) >= tables.expressions.struct_literals.length || |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).application_type.arena_index == 0 ->
                                     |records|::record_destination(resolved, typed, symbol, destination),
                                 _ ->
                                     |type_declarations|::lower_type_reference(
                                         tables,
                                         resolved,
-                                        tables.expressions.struct_literals[lit_slot as u64].application_type,
+                                        |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).application_type,
                                         typed
                                     )
                             },
@@ -445,12 +445,12 @@ machine expand_expression(
                                 false -> 0u32
                             };
                             let r_slot: u64 = (expression.right.arena_index -| 1u32) as u64;
-                            match expression.right.arena_index == 0u32 || r_slot >= |tside|::MAX_EXPR_TYPES || typed.expr_types[r_slot] == |tside|::TYPE_NONE {
+                            match expression.right.arena_index == 0u32 || r_slot >= |tside|::MAX_EXPR_TYPES || |tside|::expr_types_get(typed, r_slot) == |tside|::TYPE_NONE {
                                 true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.right, right_expected, item.index, typed),
                                 false -> {}
                             };
                             let l_slot: u64 = (expression.left.arena_index -| 1u32) as u64;
-                            match expression.left.arena_index == 0u32 || l_slot >= |tside|::MAX_EXPR_TYPES || typed.expr_types[l_slot] == |tside|::TYPE_NONE {
+                            match expression.left.arena_index == 0u32 || l_slot >= |tside|::MAX_EXPR_TYPES || |tside|::expr_types_get(typed, l_slot) == |tside|::TYPE_NONE {
                                 true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.left, left_expected, item.index, typed),
                                 false -> {}
                             };
@@ -458,7 +458,7 @@ machine expand_expression(
                         |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
                             match ((cast_slot as u64) < tables.expressions.cast_expressions.length) {
                                 true -> {
-                                    let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
+                                    let expression: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
                                     let carrier: u32 = match |semantics|::cast_form_has_entry(expression.form) {
                                         true -> expected,
                                         false -> |tside|::TYPE_NONE
@@ -473,8 +473,8 @@ machine expand_expression(
                                     schedule_call(
                                         tables,
                                         resolved,
-                                        tables.expressions.call_expressions[call_slot as u64],
-                                        resolved.call_routes[slot],
+                                        |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64),
+                                        |rside|::call_routes_get(resolved, slot),
                                         symbol,
                                         item.index,
                                         stack,
@@ -485,7 +485,7 @@ machine expand_expression(
                         |exprs|::ExpressionNode::Member { slot as member_slot } ->
                             match (member_slot as u64) < tables.expressions.member_expressions.length {
                                 true -> {
-                                    let recv: |rel|::PageHandle = tables.expressions.member_expressions[member_slot as u64].receiver;
+                                    let recv: |rel|::PageHandle = |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64).receiver;
                                     match try_finish_leaf_type(tables, resolved, recv, local_ctx, pending.length, typed) != |tside|::TYPE_NONE {
                                         true -> {},
                                         false -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, recv, 0u32, 0u32, typed)
@@ -502,8 +502,8 @@ machine expand_expression(
                                         resolved,
                                         |records|::literal_owner(typed, symbol, expected),
                                         expected,
-                                        tables.expressions.struct_literals[lit_slot as u64].fields,
-                                        tables.expressions.struct_literals[lit_slot as u64].fields.count,
+                                        |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).fields,
+                                        |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).fields.count,
                                         stack,
                                         typed
                                     ),
@@ -530,7 +530,7 @@ machine expand_expression(
                         |exprs|::ExpressionNode::Membership { slot as mem_slot } ->
                             match ((mem_slot as u64) < tables.expressions.membership_expressions.length) {
                                 true -> {
-                                    let expression: @|exprs|::TableMembershipExpression = @tables.expressions.membership_expressions[mem_slot as u64];
+                                    let expression: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(@tables.expressions, mem_slot as u64);
                                     |work|::push_index_values(
                                         @tables.type_references,
                                         expression.domain_arguments,
@@ -593,17 +593,17 @@ machine schedule_call(
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 true -> {
                     match route.kind == |rside|::CALL_ROOT_DESCRIPTION {
-                        true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, tables.expressions.expression_handles[first_argument + 1], 0, 0, typed),
+                        true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, |exprs|::expr_expression_handles_get(@tables.expressions, first_argument + 1), 0, 0, typed),
                         false -> {}
                     };
-                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, tables.expressions.expression_handles[first_argument - 1], 0, 0, typed);
+                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, |exprs|::expr_expression_handles_get(@tables.expressions, first_argument - 1), 0, 0, typed);
                 }
             }
         },
         _ -> {
             let callee_index: u64 = call.callee.arena_index as u64;
             let direct_callee: u32 = match callee_index > 0 && callee_index <= resolved.expr_syms.length && call.receiver.arena_index == 0 {
-                true -> resolved.expr_syms[callee_index - 1],
+                true -> |rside|::expr_syms_get(resolved, callee_index - 1),
                 false -> |rside|::SYMBOL_NONE
             };
             let reflection_target: u32 = match direct_callee != |rside|::SYMBOL_NONE {
@@ -667,9 +667,9 @@ machine drain_expr_worklist(
                         _ ->
                             match decode_type_work_kind(work.kind) {
                                 // Keep one cursor per array. Visit the last element first, as for a stacked span.
-                                TypeWorkKind::StmtSpan -> step_stmt_span(@tables.statements.handles[..], work, |work|::WORK_STMT_SPAN, stack, typed),
+                                TypeWorkKind::StmtSpan -> step_stmt_span(|flow|::stmt_handles_slice(@tables.statements), work, |work|::WORK_STMT_SPAN, stack, typed),
                                 TypeWorkKind::BlockStmtSpan ->
-                                    step_stmt_span(@tables.statements.block_statements[..], work, |work|::WORK_BLOCK_STMT_SPAN, stack, typed),
+                                    step_stmt_span(|flow|::stmt_block_statements_slice(@tables.statements), work, |work|::WORK_BLOCK_STMT_SPAN, stack, typed),
                                 TypeWorkKind::ArrayElements -> {
                                     let base: u64 = work.handle.arena_index as u64;
                                     let remaining: u64 = work.index as u64;
@@ -692,7 +692,7 @@ machine drain_expr_worklist(
                                             |work|::push_expr_work(
                                                 stack,
                                                 |work|::WORK_EXPR_EXPAND,
-                                                tables.expressions.expression_handles[end - 2],
+                                                |exprs|::expr_expression_handles_get(@tables.expressions, end - 2),
                                                 work.expected_type,
                                                 0,
                                                 typed
@@ -718,10 +718,10 @@ machine drain_expr_worklist(
                                             match stmt_slot < (tables.statements.count as u64) && stmt_slot < tables.statements.statements.length {
                                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                                 true -> {
-                                                    let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
+                                                    let stmt: |flow|::StatementNode = |flow|::stmt_statements_get(@tables.statements, stmt_slot);
                                                     match stmt {
                                                         |flow|::StatementNode::LocalData { slot as local_slot } if (local_slot as u64) < tables.statements.local_data.length -> {
-                                                            let value: @|flow|::TableLocalData = @tables.statements.local_data[local_slot as u64];
+                                                            let value: |flow|::TableLocalData = |flow|::stmt_local_data_get(@tables.statements, local_slot as u64);
                                                             let ann_ty: u32 = match value.type_reference.arena_index != 0u32 {
                                                                 true -> |type_declarations|::lower_type_reference(tables, resolved, value.type_reference, typed),
                                                                 false -> |tside|::TYPE_NONE
@@ -825,7 +825,7 @@ machine drain_expr_worklist(
                                                             };
                                                         },
                                                         |flow|::StatementNode::Assignment { slot as assign_slot } if (assign_slot as u64) < tables.statements.assignments.length -> {
-                                                            let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
+                                                            let value: |flow|::TableAssignment = |flow|::stmt_assignments_get(@tables.statements, assign_slot as u64);
                                                             |work|::push_expr_work(stack, |work|::WORK_CHECK_ASSIGN, work.handle, 0u32, 0u32, typed);
                                                             let rhs: u64 = stack.len;
                                                             |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value.value, 0u32, 0u32, typed);
@@ -855,13 +855,13 @@ machine drain_expr_worklist(
                                                             |work|::push_expr_work(
                                                                 stack,
                                                                 |work|::WORK_EXPR_EXPAND,
-                                                                tables.statements.proof_output_bindings[pob_slot as u64].call,
+                                                                |flow|::stmt_proof_output_bindings_get(@tables.statements, pob_slot as u64).call,
                                                                 0u32,
                                                                 0u32,
                                                                 typed
                                                             ),
                                                         |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
-                                                            let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
+                                                            let value: |flow|::TableTransition = |flow|::stmt_transitions_get(@tables.statements, trans_slot as u64);
                                                             |work|::push_exit(
                                                                 tables,
                                                                 value.guard,
@@ -879,7 +879,7 @@ machine drain_expr_worklist(
                                                                     let dslot: u64 = (handle.arena_index - 1u32) as u64;
                                                                     match dslot < (tables.statements.dispatches.used.count as u64) && dslot < tables.statements.dispatches.items.length {
                                                                         true -> {
-                                                                            let dispatch_item: |flow|::TableDispatch = tables.statements.dispatches.items[dslot];
+                                                                            let dispatch_item: |flow|::TableDispatch = |flow|::disp_items_get(@tables.statements.dispatches, dslot);
                                                                             // An exit in a match arm returns from the enclosing machine.
                                                                             |work|::push_dispatch_children(
                                                                                 tables,
@@ -952,7 +952,7 @@ machine drain_expr_worklist(
                                     |type_declarations|::set_sym_type(typed, local_sym, final_ty);
                                     let expr_slot: u64 = (work.handle.arena_index -| 1u32) as u64;
                                     let local_span: |rel|::SyntaxSpan = match work.handle.arena_index > 0u32 && expr_slot < tables.expressions.spans.length {
-                                        true -> tables.expressions.spans[expr_slot].span,
+                                        true -> |exprs|::expr_spans_get(@tables.expressions, expr_slot).span,
                                         false -> |rel|::SyntaxSpan { .. }
                                     };
                                     |type_declarations|::check_callable_binding_collision(resolved, local_sym, final_ty, local_span, typed);
@@ -962,10 +962,10 @@ machine drain_expr_worklist(
                                             let saved: |tside|::IndexValue = |input_indices|::snapshot(@tables.expressions, resolved, work.handle, typed);
                                             // Reuse a known origin for aliases. A computed value
                                             // gets its own identity here and loses it on a write.
-                                            typed.index_values[binding - 1] = match saved in |tside|::IndexValue::Unknown {
+                                            |tside|::index_values_set(typed, binding - 1, match saved in |tside|::IndexValue::Unknown {
                                                 true -> |tside|::IndexValue::Input { symbol: local_sym, position: 0 },
                                                 false -> saved
-                                            };
+                                            });
                                             |tside|::mark_symbol_dirty(typed, |tside|::COLD_INDEX_VALUES, binding - 1);
                                         },
                                         false -> {}
@@ -995,12 +995,12 @@ machine drain_expr_worklist(
                                             let stmt_slot: u64 = (work.handle.arena_index - 1u32) as u64;
                                             match stmt_slot < (tables.statements.count as u64) && stmt_slot < tables.statements.statements.length {
                                                 true -> {
-                                                    let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
+                                                    let stmt: |flow|::StatementNode = |flow|::stmt_statements_get(@tables.statements, stmt_slot);
                                                     match stmt {
                                                         |flow|::StatementNode::Assignment { slot as assign_slot } ->
                                                             match ((assign_slot as u64) < tables.statements.assignments.length) {
                                                                 true -> {
-                                                                    let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
+                                                                    let value: |flow|::TableAssignment = |flow|::stmt_assignments_get(@tables.statements, assign_slot as u64);
                                                                     let target_ty: u32 = |queries|::get_expr_type(typed, value.target);
                                                                     |input_indices|::invalidate_place(@tables.expressions, resolved, value.target, typed);
                                                                     let rhs_ty: u32 = |destinations|::destination_type(
@@ -1034,7 +1034,7 @@ machine drain_expr_worklist(
                                                                         true -> {
                                                                             let at: u64 = value.target.arena_index as u64;
                                                                             match at > 0 && at <= resolved.expr_syms.length && at <= tables.expressions.nodes.length
-                                                                                    && tables.expressions.nodes[at - 1] in |exprs|::ExpressionNode::Name {
+                                                                                    && |exprs|::expr_nodes_get(@tables.expressions, at - 1) in |exprs|::ExpressionNode::Name {
                                                                                 true ->
                                                                                     record_assign_local_lifetimes(
                                                                                         source,
@@ -1042,7 +1042,7 @@ machine drain_expr_worklist(
                                                                                         resolved,
                                                                                         parameters,
                                                                                         local_ctx,
-                                                                                        resolved.expr_syms[at - 1],
+                                                                                        |rside|::expr_syms_get(resolved, at - 1),
                                                                                         value.value,
                                                                                         target_ty,
                                                                                         typed
@@ -1370,10 +1370,10 @@ machine record_local_stmt_lifetimes(
     let local_stmt_slot: u64 = stmt_index as u64;
     let local_type_ref: |rel|::PageHandle = match local_stmt_slot < tables.statements.statements.length {
         true ->
-            match tables.statements.statements[local_stmt_slot] {
+            match |flow|::stmt_statements_get(@tables.statements, local_stmt_slot) {
                 |flow|::StatementNode::LocalData { slot as local_data_slot } ->
                     match (local_data_slot as u64) < tables.statements.local_data.length {
-                        true -> tables.statements.local_data[local_data_slot as u64].type_reference,
+                        true -> |flow|::stmt_local_data_get(@tables.statements, local_data_slot as u64).type_reference,
                         false -> |rel|::PageHandle { .. }
                     },
                 _ -> |rel|::PageHandle { .. }
@@ -1394,7 +1394,7 @@ machine record_assign_local_lifetimes(
     target_ty: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    match target_sym > 0u32 && ((target_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS && resolved.symbol_kind[(target_sym - 1u32) as u64] == |rside|::KIND_LOCAL {
+    match target_sym > 0u32 && ((target_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS && |rside|::symbol_kind_get(resolved, (target_sym - 1u32) as u64) == |rside|::KIND_LOCAL {
         true ->
             |finish|::record_local_binding_lifetimes(
                 source,

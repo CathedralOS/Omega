@@ -18,6 +18,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Indexed by the page-local declaration index. Check the symbol as well,
 // since a different file may have a constant at the same index.
@@ -36,7 +37,8 @@ public data PendingConstant [copy] {
 public machine complete_stored_fields(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) {
+)
+    reaches |vm|::OsPageMemory {
     let count: u64 = resolved.symbol_count as u64;
     let limit: u64 = typed.pool.count as u64;
     transition {
@@ -52,9 +54,16 @@ public machine complete_stored_fields(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         limit: u64
     )
-        requires limit <= |tside|::MAX_TYPES {
-        mutable closure: |tside|::StoredArgumentClosure;
-        apply(resolved, typed, @mutable closure, 0, limit, 0u64)
+        requires limit <= |tside|::MAX_TYPES
+        reaches |vm|::OsPageMemory {
+        transition |tside|::storedargumentclosure_create() {
+            |tside|::StoredArgumentClosureCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+            |tside|::StoredArgumentClosureCreateOutcome::Ok { value as closure_init } -> {
+                mutable closure: |tside|::StoredArgumentClosure = move closure_init;
+                apply(resolved, typed, @mutable closure, 0, limit, 0u64);
+                |tside|::storedargumentclosure_release(move closure);
+            }
+        }
     }
 
     machine apply(
@@ -81,10 +90,10 @@ public machine complete_stored_fields(
                     false -> wave
                 };
                 let receiver: u32 = (slot + 1) as u32;
-                let owner: u32 = typed.pool.data_a[slot];
-                let eligible: bool8 = slot < active_limit || (typed.pool.kind[slot] == |tside|::TY_KIND_GENERIC_INSTANCE && typed.pool.data_c[slot] > 0
-                    && constant_arguments(@typed.pool, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64));
-                match eligible && owner > 0 && owner <= resolved.symbol_count && (owner as u64) <= |tside|::MAX_TYPED_SYMBOLS && typed.data_parameters[(owner - 1) as u64].arguments > 0
+                let owner: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
+                let eligible: bool8 = slot < active_limit || (|tside|::pool_kind_get(@typed.pool, slot) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::pool_data_c_get(@typed.pool, slot) > 0
+                    && constant_arguments(@typed.pool, |tside|::pool_data_b_get(@typed.pool, slot) as u64, |tside|::pool_data_c_get(@typed.pool, slot) as u64));
+                match eligible && owner > 0 && owner <= resolved.symbol_count && (owner as u64) <= |tside|::MAX_TYPED_SYMBOLS && |tside|::data_parameters_get(typed, (owner - 1) as u64).arguments > 0
                         && |tside|::valid_data_application(typed, receiver) && |tside|::closed_stored_application(resolved, @typed.pool, receiver, closure) {
                     true ->
                         members(
@@ -113,7 +122,7 @@ public machine complete_stored_fields(
         transition {
             count == 0 -> true,
             first >= pool.args.length || first >= (pool.args_count as u64) -> false,
-            !(|tside|::argument_extent(pool, pool.args[first]) in |tside|::FixedArrayLength::Literal) -> false,
+            !(|tside|::argument_extent(pool, |tside|::pool_args_get(pool, first)) in |tside|::FixedArrayLength::Literal) -> false,
             _ -> constant_arguments(pool, first + 1, count - 1)
         }
     }
@@ -135,14 +144,14 @@ public machine complete_stored_fields(
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, member, receiver),
             _ -> {
                 // Generic parameters and nested declarations store nothing here.
-                match resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                match |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_FIELD {
                     true -> {
                         let applied: u32 = |records|::field_type(resolved, typed, receiver, member);
                         intern_erased_field_refs(typed, applied);
                     },
                     false -> {}
                 };
-                match resolved.symbol_kind[slot] == |rside|::KIND_VARIANT && typed.variant_owner[slot] == owner {
+                match |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_VARIANT && |tside|::variant_owner_get(typed, slot) == owner {
                     true ->
                         payload(
                             resolved,
@@ -173,7 +182,7 @@ public machine complete_stored_fields(
             member == |rside|::SYMBOL_NONE || !|tside|::is_ok(typed) -> {},
             remaining == 0 || slot >= |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, member, receiver),
             _ -> {
-                match resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                match |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_FIELD {
                     true -> {
                         let applied: u32 = |records|::field_type(resolved, typed, receiver, member);
                         intern_erased_field_refs(typed, applied);
@@ -273,7 +282,7 @@ public machine type_measure_body_reusing(
                 source,
                 tables,
                 resolved,
-                @parameters.items[..count],
+                @|machines|::param_items_slice(parameters)[..count],
                 declaration.body,
                 0,
                 false,
@@ -315,7 +324,7 @@ machine direct_integer_ranking(
         path.count == 0 -> true,
         last < 2 || last - 2 >= tables.expressions.path_members.length -> false,
         _ -> {
-            let member: |ids|::Identifier = tables.expressions.path_members[last - 2];
+            let member: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, last - 2);
             let span: |rel|::SyntaxSpan = member.source_span.span;
             let start: u64 = member.owned_start as u64;
             let length: u64 = member.owned_len as u64;
@@ -355,7 +364,7 @@ machine type_ranking_list(
                     |tside|::TYPE_NONE
                 },
                 true -> {
-                    let term: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
+                    let term: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, at - 1);
                     match term.generation == generation {
                         true -> type_declaration_expression(source, tables, resolved, parameters, term, |rside|::SYMBOL_NONE, stack, local_ctx, typed),
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
@@ -579,7 +588,7 @@ public machine type_machine_body_reusing(
                 source,
                 tables,
                 resolved,
-                @parameters.items[..count],
+                @|machines|::param_items_slice(parameters)[..count],
                 clauses,
                 declaration,
                 machine_sym,
@@ -595,7 +604,7 @@ public machine type_machine_body_reusing(
                 source,
                 tables,
                 resolved,
-                @parameters.items[..count],
+                @|machines|::param_items_slice(parameters)[..count],
                 clauses,
                 @mutable scratch.body_stack,
                 @mutable scratch.stack,
@@ -714,13 +723,13 @@ public machine type_machine_body_reusing(
                     owner == 0 || owner > typed.ranking_expression_custody.length || owner > resolved.ranking_views.length ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     _ -> {
-                        let view: |rside|::RankingViewSelection = ranking_view(@declaration, resolved.ranking_views[owner - 1], subject, @typed.pool);
-                        typed.ranking_expression_custody[owner - 1] = |tside|::RankingExpressionCustody {
+                        let view: |rside|::RankingViewSelection = ranking_view(@declaration, |rside|::ranking_views_get(resolved, owner - 1), subject, @typed.pool);
+                        |tside|::ranking_expression_custody_set(typed, owner - 1, |tside|::RankingExpressionCustody {
                             subjects: declaration.ranking_subjects,
                             view: view,
                             view_arguments: declaration.ranking_view_arguments,
                             rank_range: bounds
-                        };
+                        });
                         |tside|::mark_symbol_dirty(typed, |tside|::COLD_RANKING_EXPRESSION_CUSTODY, owner - 1);
                     }
                 };
@@ -778,7 +787,7 @@ public machine type_machine_body_reusing(
                         let mslot: u64 = item.machine_slot as u64;
                         match mslot < tables.nested_machines.items.length {
                             true -> {
-                                let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
+                                let nested_decl: |machines|::Machine = |machines|::mach_items_get(@tables.nested_machines, mslot);
                                 let nested_fn_ty: u32 = |type_declarations|::get_sym_type(typed, item.machine_sym);
                                 let nested_ret: u32 = |tside|::type_data_c(@typed.pool, nested_fn_ty);
                                 check_body(source, tables, resolved, parameters, clauses, nested_decl, item.machine_sym, nested_ret, stack, local_ctx, typed);

@@ -1,12 +1,15 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use token_input_test.omg as titest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_parser_token_input" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/tokens" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = builder.tests.group::<|titest|::TokenInputTests::run, |titest|::with_token_input_bufs>();
 }

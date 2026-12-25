@@ -15,6 +15,7 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/statements/assembly.omg as ir;
 use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 
 public data Issue [copy] {
     case RetiredStatement;
@@ -87,16 +88,16 @@ public machine parse_machine_body(
             transition result {
                 Result::Parsed { rest } -> {
                     let blocks: |spans|::PageHandleSpan = |spans|::page_handle_span(first.blocks, table.statements.assembly.used.blocks, generation);
-                    table.statements.assembly.graphs[index] = |ir|::AuthoredAssembly {
+                    |ir|::asm_graphs_set(@mutable table.statements.assembly, index, |ir|::AuthoredAssembly {
                         source_span: location(stream, cursor, rest),
                         contract: contract,
                         registers: |spans|::page_handle_span(first.registers, table.statements.assembly.used.registers, generation),
                         blocks: blocks
-                    };
+                    });
                     table.statements.assembly.used.graphs = (index + 1) as u32;
-                    table.statements.statements[slot] = |flow|::StatementNode::AuthoredAssembly {
+                    |flow|::stmt_statements_set(@mutable table.statements, slot, |flow|::StatementNode::AuthoredAssembly {
                         handle: |spans|::PageHandle { arena_index: (index + 1) as u32, generation: generation }
-                    };
+                    });
                     table.statements.count = (slot + 1) as u32;
                     result
                 },
@@ -156,10 +157,10 @@ machine read_contract(
                         false -> Result::Incomplete,
                         true -> {
                             let first: u32 = table.statements.assembly.used.facts - contract.facts.count;
-                            table.statements.assembly.facts[slot] = |ir|::Fact {
+                            |ir|::asm_facts_set(@mutable table.statements.assembly, slot, |ir|::Fact {
                                 is_ensures: clause == |rules|::ASSEMBLY_CLAUSE_ENSURES,
                                 expression: handle
-                            };
+                            });
                             table.statements.assembly.used.facts = (slot + 1) as u32;
                             contract.facts = |spans|::page_handle_span(first, (slot + 1) as u32, generation);
                             let next: |input|::ParserCursor = skip_semicolon(stream, rest);
@@ -227,7 +228,7 @@ machine register_bindings(
                             transition slot < table.statements.assembly.registers.length {
                                 false -> Result::Incomplete,
                                 true -> {
-                                    table.statements.assembly.registers[slot] = |ir|::RegisterBinding { name: member, expression: handle };
+                                    |ir|::asm_registers_set(@mutable table.statements.assembly, slot, |ir|::RegisterBinding { name: member, expression: handle });
                                     table.statements.assembly.used.registers = (slot + 1) as u32;
                                     transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
                                         false -> Result::Parsed { rest: rest },
@@ -266,7 +267,7 @@ machine read_blocks(
     transition {
         remaining == 0 || active > index || index > table.statements.assembly.blocks.length -> Result::Incomplete,
         active > 0 && closing -> {
-            let parent: |spans|::PageHandle = table.statements.assembly.blocks[active - 1].parent;
+            let parent: |spans|::PageHandle = |ir|::asm_blocks_get(@table.statements.assembly, active - 1).parent;
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition parent.arena_index == 0 {
                 true -> Result::Parsed { rest: rest },
@@ -297,7 +298,7 @@ machine read_blocks(
                         Result::Parsed { rest } -> {
                             block.instructions = |spans|::page_handle_span(first, table.statements.assembly.used.instructions, generation);
                             let handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: (index + 1) as u32, generation: generation };
-                            table.statements.assembly.blocks[index] = block;
+                            |ir|::asm_blocks_set(@mutable table.statements.assembly, index, block);
                             table.statements.assembly.used.blocks = handle.arena_index;
                             read_blocks(source, stream, rest, generation, table, stack, handle, remaining - 1)
                         },
@@ -420,7 +421,7 @@ machine instructions(
                         false -> Result::Invalid { issue: Issue::Separator, site: rest },
                         true -> {
                             item.source_span = location(stream, cursor, rest);
-                            table.statements.assembly.instructions[slot] = item;
+                            |ir|::asm_instructions_set(@mutable table.statements.assembly, slot, item);
                             table.statements.assembly.used.instructions = (slot + 1) as u32;
                             instructions(source, stream, skip_semicolon(stream, rest), generation, table, stack, block, remaining - 1)
                         }
@@ -488,7 +489,7 @@ machine read_operands(
                     transition (slot as u64) < table.statements.targets.length && slot < 4294967295u32 {
                         false -> Result::Incomplete,
                         true -> {
-                            table.statements.targets[slot as u64] = |transitions|::target_node(source, stream, cursor, @table.expressions, handle);
+                            |flow|::stmt_targets_set(@mutable table.statements, slot as u64, |transitions|::target_node(source, stream, cursor, @table.expressions, handle));
                             table.statements.target_count = slot + 1u32;
                             item.operands = |ir|::AssemblyOperands::Transition {
                                 target: |spans|::PageHandle { arena_index: slot + 1u32, generation: generation }
@@ -529,7 +530,7 @@ machine expression_operands(
                 |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                 |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
-                    table.statements.assembly.operands[slot] = handle;
+                    |ir|::asm_operands_set(@mutable table.statements.assembly, slot, handle);
                     table.statements.assembly.used.operands = (slot + 1) as u32;
                     transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
                         true -> expression_operands(source, stream, |input|::cursor_advance(stream, rest), generation, table, stack, remaining - 1),
@@ -607,8 +608,8 @@ machine descending_view(
     transition path.start.arena_index > 0 && path.count >= 2 && last >= 3 && last - 3 < table.expressions.path_members.length && last - 2 < table.expressions.path_members.length {
         false -> false,
         true -> {
-            let order: |ids|::Identifier = table.expressions.path_members[last - 3];
-            let finish: |spans|::SyntaxSpan = table.expressions.path_members[last - 2].source_span.span;
+            let order: |ids|::Identifier = |exprs|::expr_path_members_get(@table.expressions, last - 3);
+            let finish: |spans|::SyntaxSpan = |exprs|::expr_path_members_get(@table.expressions, last - 2).source_span.span;
             let prefix: |spans|::SyntaxSpan = order.source_span.span;
             let owned: @[u8] = @table.expressions.path_text.owned_bytes[..];
             transition finish.start < finish.end && finish.end <= source.length {

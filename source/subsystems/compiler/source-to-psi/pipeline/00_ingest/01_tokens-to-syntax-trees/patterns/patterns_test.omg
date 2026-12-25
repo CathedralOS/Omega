@@ -252,7 +252,7 @@ public machine test_starts_positional_arm_and_parse(
     push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 11u32);
     push(@mutable bufs.stream, |pos|::PUNCT_ARROW, 12u32);
     |cm|::stream_finish(@mutable bufs.stream);
-    require_true(|pos|::starts_positional_arm(@bufs.stream.kinds[..9u64]));
+    require_true(|pos|::starts_positional_arm(|cm|::stream_kinds_range(@bufs.stream, 0u64, 9u64)));
     let parsed: |pos|::PositionalPatternResult = check_pattern(bufs, "(item,_,..) ->", 9u64, |pos|::POS_OK, 8u64);
     require_true(parsed.has_rest && parsed.row_len == 3u64);
     require_true(bufs.rows[0u64].selector.tag == |semantics|::PATTERN_SELECTOR_POSITION);
@@ -276,7 +276,7 @@ public machine test_starts_positional_arm_and_parse(
     push(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 6u32);
     push(@mutable bufs.stream, |pos|::PUNCT_ARROW, 7u32);
     |cm|::stream_finish(@mutable bufs.stream);
-    require_true(!|pos|::starts_positional_arm(@bufs.stream.kinds[..5u64]));
+    require_true(!|pos|::starts_positional_arm(|cm|::stream_kinds_range(@bufs.stream, 0u64, 5u64)));
     _ = check_pattern(bufs, "(item) ->", 5u64, |pos|::POS_ERR_SINGLE_NAME_NO_COMMA, 0u64);
     match bufs.stream.finished && bufs.stream.token_len == 5u64 {
         true -> {

@@ -267,7 +267,7 @@ machine members(
                 MemberResult::Incomplete -> Result::Incomplete,
                 MemberResult::Refused { error } -> Result::Refused { error: error },
                 MemberResult::Parsed { member, rest } -> {
-                    page.items[index as u64] = member;
+                    |decl|::conf_items_set(page, index as u64, member);
                     members(
                         source,
                         stream,

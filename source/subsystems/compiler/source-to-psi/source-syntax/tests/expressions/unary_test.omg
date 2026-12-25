@@ -10,7 +10,8 @@ public trait UnaryTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -22,10 +23,13 @@ machine check(
 public machine test_prefix_binds_after_postfix_before_binary()
     satisfies UnaryTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { !ready(x) && y }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 6);
-    match file.roots.tables.expressions.nodes[3] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 3) {
         |values|::ExpressionNode::Unary { expression } -> {
             check(expression.operator in |values|::UnaryOperator::LogicalNot);
             check(expression.operand.arena_index == 3);
@@ -34,7 +38,7 @@ public machine test_prefix_binds_after_postfix_before_binary()
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[5] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 5) {
         |values|::ExpressionNode::Binary { expression } -> {
             check(expression.left.arena_index == 4 && expression.right.arena_index == 5);
         },
@@ -42,18 +46,24 @@ public machine test_prefix_binds_after_postfix_before_binary()
             crash Trap;
         }
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_prefix_sites_and_signed_landing()
     satisfies UnaryTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("const A = -1i32; const B = - 2.5f32; const C = !false;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 3 && file.roots.tables.type_references.generated_names.owned_len == 10);
-    check(file.roots.tables.expressions.spans[1].span.start == 10 && file.roots.tables.expressions.spans[1].span.end == 11);
-    match file.roots.tables.expressions.nodes[1] {
+    check(|values|::expr_spans_get(@file.roots.tables.expressions, 1).span.start == 10 && |values|::expr_spans_get(@file.roots.tables.expressions, 1).span.end == 11);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < file.roots.tables.expressions.integer_expressions.length -> {
-            let entry: @|values|::TableIntegerExpression = @file.roots.tables.expressions.integer_expressions[int_slot as u64];
+            let entry: @|values|::TableIntegerExpression = |values|::expr_integer_expressions_get(@file.roots.tables.expressions, int_slot as u64);
             check(entry.value.negative && entry.value.has_landing && entry.value.magnitude == 1);
             check(entry.digits.start == 11 && entry.digits.end == 12 && entry.spelling_end == 15);
         },
@@ -61,10 +71,10 @@ public machine test_prefix_sites_and_signed_landing()
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[3] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 3) {
         |values|::ExpressionNode::Float { slot as float_slot } -> {
-            check((float_slot as u64) < file.roots.tables.expressions.float_spellings.length && file.roots.tables.expressions.float_spellings[float_slot as u64].owned_len == 7
-                && file.roots.tables.expressions.float_spellings[float_slot as u64].owned_bytes[0] == 45 && file.roots.tables.expressions.float_spellings[float_slot as u64].owned_bytes[6] == 50);
+            check((float_slot as u64) < file.roots.tables.expressions.float_spellings.length && |values|::expr_float_spellings_get(@file.roots.tables.expressions, float_slot as u64).owned_len == 7
+                && |values|::expr_float_spellings_get(@file.roots.tables.expressions, float_slot as u64).owned_bytes[0] == 45 && |values|::expr_float_spellings_get(@file.roots.tables.expressions, float_slot as u64).owned_bytes[6] == 50);
         },
         _ -> {
             crash Trap;
@@ -72,10 +82,10 @@ public machine test_prefix_sites_and_signed_landing()
     };
     let long: @[u8] = "const X = -1.000000000000000000000000000000000000000f64;";
     check(|syntax|::parse_text(long, @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.tables.expressions.nodes[1] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Float { slot as float_slot } -> {
-            check((float_slot as u64) < file.roots.tables.expressions.float_spellings.length && file.roots.tables.expressions.float_spellings[float_slot as u64].span_start == 10
-                && (file.roots.tables.expressions.float_spellings[float_slot as u64].span_end as u64) + 1 == long.length);
+            check((float_slot as u64) < file.roots.tables.expressions.float_spellings.length && |values|::expr_float_spellings_get(@file.roots.tables.expressions, float_slot as u64).span_start == 10
+                && (|values|::expr_float_spellings_get(@file.roots.tables.expressions, float_slot as u64).span_end as u64) + 1 == long.length);
         },
         _ -> {
             crash Trap;
@@ -83,14 +93,20 @@ public machine test_prefix_sites_and_signed_landing()
     };
     check(|syntax|::parse_text("const X = -1;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_negation_borrow_and_nested_operators()
     satisfies UnaryTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { -x }", @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.tables.expressions.nodes[2] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
         |values|::ExpressionNode::Binary { expression } -> {
             check(expression.negation && (expression.operator in |values|::BinaryOperator::Subtract));
             check(expression.left.arena_index == 2 && expression.right.arena_index == 1);
@@ -100,7 +116,7 @@ public machine test_negation_borrow_and_nested_operators()
         }
     };
     check(|syntax|::parse_text("machine f() { @mutable $x }", @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.tables.expressions.nodes[2] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 2) {
         |values|::ExpressionNode::Borrow { expression } -> {
             check(expression.access == |semantics|::REF_MUTABLE && expression.target.arena_index == 2);
         },
@@ -109,7 +125,10 @@ public machine test_negation_borrow_and_nested_operators()
         }
     };
     check(|syntax|::parse_text("machine f() { ~!x }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Unary);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 2) in |values|::ExpressionNode::Unary);
     check(|syntax|::parse_text("machine f() requires !x crashes? Trap !|cpu|::ok() {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.fact_count == 2);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }

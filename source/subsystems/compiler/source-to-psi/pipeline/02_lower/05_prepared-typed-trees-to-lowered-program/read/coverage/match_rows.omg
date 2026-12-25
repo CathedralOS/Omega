@@ -72,7 +72,7 @@ machine boolean_pattern(
             transition expr_slot < table.nodes.length {
                 false -> 0u8,
                 true -> {
-                    let pattern_node: |exprs|::ExpressionNode = table.nodes[expr_slot];
+                    let pattern_node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(table, expr_slot);
                     match pattern_node {
     |exprs|::ExpressionNode::Boolean { value } ->
                             match value {
@@ -125,7 +125,7 @@ machine valid_fields(
             transition fields.start.generation == generation && at < table.match_field_count as u64 && at < table.match_fields.length {
                 false -> false,
                 true -> {
-                    let entry: |exprs|::TableMatchField = table.match_fields[at];
+                    let entry: |exprs|::TableMatchField = |exprs|::expr_match_fields_get(table, at);
                     transition tested || !(entry.action in |exprs|::MatchFieldAction::Equal) {
                         true -> valid_fields(table, fields, generation, remaining - 1, tested),
                         false -> false
@@ -142,7 +142,7 @@ public machine head_symbol(
 ) -> u32 {
     let id: u64 = head.arena_index as u64;
     match id > 0 && id <= resolved.expr_syms.length {
-        true -> resolved.expr_syms[id - 1],
+        true -> |symbols|::expr_syms_get(resolved, id - 1),
         false -> 0
     }
 }
@@ -161,7 +161,7 @@ public machine subject_at(
         first == 0 || offset >= subjects.count || offset > 4294967295u32 - first -> |rel|::PageHandle { .. },
         !valid(@tables.expressions, subject, generation) -> |rel|::PageHandle { .. },
         dispatch.terminal -> subject,
-        at < tables.expressions.subjects.length && (tables.expressions.subjects[at].purpose in |exprs|::SubjectCapturePurpose::Match) -> subject,
+        at < tables.expressions.subjects.length && (|exprs|::expr_subjects_get(@tables.expressions, at).purpose in |exprs|::SubjectCapturePurpose::Match) -> subject,
         _ -> |rel|::PageHandle { .. }
     }
 }
@@ -176,10 +176,10 @@ machine captures_subject(
     transition pattern < tables.statements.dispatches.patterns.length {
         false -> false,
         true -> {
-            let capture: |rel|::PageHandle = tables.statements.dispatches.patterns[pattern].capture;
+            let capture: |rel|::PageHandle = |flow|::disp_patterns_get(@tables.statements.dispatches, pattern).capture;
             let index: u64 = capture.arena_index as u64;
             let saved: |rel|::PageHandle = |exprs|::captured_subject(@tables.expressions, capture, subject.generation);
-            index > 0 && index <= tables.expressions.subjects.length && (tables.expressions.subjects[index - 1].purpose in |exprs|::SubjectCapturePurpose::Transition)
+            index > 0 && index <= tables.expressions.subjects.length && (|exprs|::expr_subjects_get(@tables.expressions, index - 1).purpose in |exprs|::SubjectCapturePurpose::Transition)
                 && saved.arena_index == subject.arena_index
         }
     }
@@ -236,7 +236,7 @@ machine select_head_in(
             state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
         },
         |types|::is_variant(typed, symbol) -> {
-            match |types|::case_matches_subject(typed, symbol, typed.expr_types[at - 1]) {
+            match |types|::case_matches_subject(typed, symbol, |types|::expr_types_get(typed, at - 1)) {
                 true -> append_in(selectors, state, Selector::Variant { subject: subject, head: head, symbol: symbol, axis: axis }),
                 false -> {
                     state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
@@ -244,7 +244,7 @@ machine select_head_in(
             };
         },
         destructure -> {
-            match symbol > 0 && symbol as u64 <= resolved.symbol_kind.length && resolved.symbol_kind[(symbol - 1) as u64] == |symbols|::KIND_DATA {
+            match symbol > 0 && symbol as u64 <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) == |symbols|::KIND_DATA {
                 true -> {},
                 false -> {
                     state.refusal = |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
@@ -252,7 +252,7 @@ machine select_head_in(
             };
         },
         tag != 0 -> append_in(selectors, state, Selector::Boolean { subject: subject, tag: tag, axis: axis }),
-        symbol > 0 && (symbol as u64) <= resolved.symbol_kind.length && resolved.symbol_kind[(symbol - 1) as u64] == |symbols|::KIND_DOMAIN ->
+        symbol > 0 && (symbol as u64) <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) == |symbols|::KIND_DOMAIN ->
             append_in(selectors, state, Selector::Domain { subject: subject, head: head, symbol: symbol }),
         _ -> append_in(selectors, state, Selector::Compare { subject: subject, expected: head })
     };
@@ -340,14 +340,14 @@ machine established_in(
     let id: u64 = condition.arena_index as u64;
     transition {
         remaining == 0 || remaining > selectors.length || symbol == 0 || symbol as u64 > resolved.symbol_kind.length -> false,
-        resolved.symbol_kind[(symbol - 1) as u64] != |symbols|::KIND_PARAMETER || id == 0 || id > table.nodes.length -> false,
-        !(table.nodes[id - 1] in |exprs|::ExpressionNode::Name) -> false,
+        |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) != |symbols|::KIND_PARAMETER || id == 0 || id > table.nodes.length -> false,
+        !(|exprs|::expr_nodes_get(table, id - 1) in |exprs|::ExpressionNode::Name) -> false,
         _ -> {
             let selector: Selector = selectors[remaining - 1];
             let known: bool8 = match selector {
                 Selector::Boolean { subject, tag,.. } -> {
                     let at: u64 = subject.arena_index as u64;
-                    tag == 2 && at > 0 && at <= table.nodes.length && (table.nodes[at - 1] in |exprs|::ExpressionNode::Name) && head_symbol(resolved, subject) == symbol
+                    tag == 2 && at > 0 && at <= table.nodes.length && (|exprs|::expr_nodes_get(table, at - 1) in |exprs|::ExpressionNode::Name) && head_symbol(resolved, subject) == symbol
                 },
                 _ -> false
             };
@@ -383,7 +383,7 @@ machine arm_at(
             transition at < tables.expressions.arm_count as u64 && at < tables.expressions.arms.length {
                 false -> invalid,
                 true -> {
-                    let arm: |exprs|::TableMatchArm = tables.expressions.arms[at];
+                    let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, at);
                     Arm {
                         patterns: arm.patterns,
                         guard: arm.guard,
@@ -395,7 +395,7 @@ machine arm_at(
             }
         },
         at < tables.statements.dispatches.used.arms as u64 && at < tables.statements.dispatches.arms.length -> {
-            let arm: |flow|::DispatchArm = tables.statements.dispatches.arms[at];
+            let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, at);
             let id: u64 = arm.target.arena_index as u64;
             let guard: |rel|::PageHandle = match arm.guard {
                 |flow|::TransitionGuardNode::Always -> |rel|::PageHandle { .. },
@@ -405,7 +405,7 @@ machine arm_at(
                 (arm.guard in |flow|::TransitionGuardNode::When) && guard.arena_index == 0 -> invalid,
                 arm.target.generation != generation || id == 0 || id > tables.statements.target_count as u64 || id > tables.statements.targets.length -> invalid,
                 _ -> {
-                    let target: |flow|::TransitionTargetNode = tables.statements.targets[id - 1];
+                    let target: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(@tables.statements, id - 1);
                     Arm {
                         patterns: arm.patterns,
                         guard: guard,
@@ -820,7 +820,7 @@ machine bind_small(
                 Selector::Variant { axis, symbol,.. } -> {
                     let id: u64 = symbol as u64;
                     match id > 0 && id <= typed.variant_owner.length {
-                        true -> |coverage|::constrain_small(matrix, axis, typed.variant_owner[id - 1], symbol),
+                        true -> |coverage|::constrain_small(matrix, axis, |types|::variant_owner_get(typed, id - 1), symbol),
                         false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
                     }
                 },
@@ -854,7 +854,7 @@ machine bind_large(
                 Selector::Variant { axis, symbol,.. } -> {
                     let id: u64 = symbol as u64;
                     match id > 0 && id <= typed.variant_owner.length {
-                        true -> |coverage|::constrain(matrix, axis, typed.variant_owner[id - 1], symbol),
+                        true -> |coverage|::constrain(matrix, axis, |types|::variant_owner_get(typed, id - 1), symbol),
                         false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
                     }
                 },

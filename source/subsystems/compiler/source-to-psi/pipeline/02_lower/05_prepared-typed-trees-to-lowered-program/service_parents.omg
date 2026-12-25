@@ -1,6 +1,7 @@
 // publication/reach.rs::source_closure and read/supply/services/bindings.rs.
 // Preserve closed subject declarations and the services referenced by
 // calls and contracts. A declaration alone does not imply reach.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {stage05_publication}/reach.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -57,9 +58,9 @@ machine add_subjects(
         total_count > resolved.symbol_kind.length -> false,
         _ -> {
             let index: u64 = total_count - 1;
-            let closed: bool8 = resolved.symbol_decl_index[index] != |symbols|::NO_ROOT_DECLARATION && resolved.symbol_is_boundary_trait[index]
-                && resolved.symbol_kind[index] == |symbols|::KIND_TRAIT && resolved.symbol_parent[index] == |symbols|::ROOT_SYMBOL && resolved.type_parameters[index].count == 0
-                && resolved.generic_binders[index].lifetimes == 0 && !resolved.has_applied_boundary_parent[index];
+            let closed: bool8 = |symbols|::symbol_decl_index_get(resolved, index) != |symbols|::NO_ROOT_DECLARATION && |symbols|::symbol_is_boundary_trait_get(resolved, index)
+                && |symbols|::symbol_kind_get(resolved, index) == |symbols|::KIND_TRAIT && |symbols|::symbol_parent_get(resolved, index) == |symbols|::ROOT_SYMBOL && |symbols|::type_parameters_get(resolved, index).count == 0
+                && |symbols|::generic_binders_get(resolved, index).lifetimes == 0 && !|symbols|::has_applied_boundary_parent_get(resolved, index);
             transition {
                 closed && !add(graph, total_count) -> false,
                 _ -> add_subjects(graph, resolved, total_count - 1)
@@ -137,7 +138,7 @@ machine add_requirement(
         selection == 0 -> true,
         selection > typed.selection_count || selection > typed.selections.length -> false,
         _ -> {
-            let owner: u32 = typed.selections[selection - 1].requirement_symbol;
+            let owner: u32 = |types|::selections_get(typed, selection - 1).requirement_symbol;
             transition owner == |symbols|::SYMBOL_NONE {
                 true -> true,
                 false -> add(graph, owner as u64)
@@ -155,12 +156,12 @@ machine add_call_owner(
     transition {
         application_id == 0 || application_id > typed.boundary_count as u64 || index >= typed.boundary_applications.length -> false,
         _ -> {
-            let member: u32 = typed.boundary_applications[index].symbol;
+            let member: u32 = |types|::boundary_applications_get(typed, index).symbol;
             let slot: u64 = (member as u64) -| 1;
             transition {
                 member == 0u32 || slot >= typed.boundary_owner.length -> false,
-                typed.boundary_owner[slot] == 0u32 -> |types|::is_sealed_primitive(typed, member),
-                _ -> add(graph, typed.boundary_owner[slot] as u64)
+                |types|::boundary_owner_get(typed, slot) == 0u32 -> |types|::is_sealed_primitive(typed, member),
+                _ -> add(graph, |types|::boundary_owner_get(typed, slot) as u64)
             }
         }
     }
@@ -182,7 +183,7 @@ machine expand(
             let first: u64 = graph.used;
             transition {
                 owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.has_applied_boundary_parent.length -> false,
-                resolved.has_applied_boundary_parent[owner - 1] -> false,
+                |symbols|::has_applied_boundary_parent_get(resolved, owner - 1) -> false,
                 !append_parents(graph, resolved, owner, resolved.boundary_parent_count) -> false,
                 _ -> {
                     graph.defs[at].parent_start = first;
@@ -202,13 +203,14 @@ machine append_parents(
 ) -> bool8
     terminates by count {
     let at: u64 = graph.used;
+    let parents: @[|symbols|::BoundaryParent] = |dyn|::as_slice::<|symbols|::BoundaryParent>(@resolved.boundary_parents);
     transition {
         count == 0 -> true,
-        count > resolved.boundary_parents.length -> false,
-        (resolved.boundary_parents[count - 1].child as u64) != owner -> append_parents(graph, resolved, owner, count - 1),
+        count > parents.length -> false,
+        (parents[count - 1].child as u64) != owner -> append_parents(graph, resolved, owner, count - 1),
         at >= graph.parents.length -> false,
         _ -> {
-            let parent: u64 = resolved.boundary_parents[count - 1].parent as u64;
+            let parent: u64 = parents[count - 1].parent as u64;
             graph.parents[at] = parent;
             graph.used = at + 1;
             transition add(graph, parent) {

@@ -105,10 +105,10 @@ machine project(
     let index: u64 = row.signature_index;
     transition {
         symbol == 0 || symbol > table.symbol_count as u64 || symbol > table.symbol_decl_index.length || symbol > table.symbol_kind.length -> false,
-        table.symbol_kind[symbol - 1] != |symbols|::KIND_TRAIT || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
+        |symbols|::symbol_kind_get(table, symbol - 1) != |symbols|::KIND_TRAIT || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
         _ -> {
-            let owner: u64 = table.symbol_decl_index[symbol - 1] as u64;
-            let signature: |machines|::Machine = roots.signatures.items[index];
+            let owner: u64 = |symbols|::symbol_decl_index_get(table, symbol - 1) as u64;
+            let signature: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, index);
             let member: u64 = signature.path.start.arena_index as u64;
             transition owner < roots.count && owner < roots.items.length && member > 0 && member <= roots.used as u64 && member <= roots.members.length {
                 false -> false,
@@ -235,7 +235,7 @@ machine retain_formals(
             transition position < roots.parameters.used as u64 && position < roots.parameters.items.length {
                 false -> false,
                 true -> {
-                    let identifier: |ids|::Identifier = roots.parameters.items[position].name;
+                    let identifier: |ids|::Identifier = |machines|::param_items_get(@roots.parameters, position).name;
                     let name: @[u8] = |calling|::text(source, identifier);
                     transition identifier.source_gen == generation && identifier.source_span.source_id == signature.span.source_id && name.length > 0 {
                         false -> false,
@@ -275,13 +275,13 @@ machine parameters(
         position >= roots.parameters.used as u64 || position >= roots.parameters.items.length || argument_index >= pool.args_count as u64 || argument_index >= pool.args.length ->
             false,
         _ -> {
-            let parameter: |machines|::StateParameterNode = roots.parameters.items[position];
+            let parameter: |machines|::StateParameterNode = |machines|::param_items_get(@roots.parameters, position);
             let offset: u64 = declared.writer.length;
             |text|::start(@mutable method.parameters[index], "");
             transition {
                 parameter.is_mutable || parameter.is_const || parameter.is_erased -> false,
-                from_storage != (|typed|::type_kind(pool, pool.args[argument_index]) == |typed|::TY_KIND_DATA) -> false,
-                !normalize(source, generation, @roots.tables.type_references, parameter.type_reference, pool, pool.args[argument_index], @mutable method.parameters[index], declared, 0) ->
+                from_storage != (|typed|::type_kind(pool, |typed|::pool_args_get(pool, argument_index)) == |typed|::TY_KIND_DATA) -> false,
+                !normalize(source, generation, @roots.tables.type_references, parameter.type_reference, pool, |typed|::pool_args_get(pool, argument_index), @mutable method.parameters[index], declared, 0) ->
                     false,
                 !method.parameters[index].writer.ok || !declared.writer.ok || offset >= declared.writer.length -> false,
                 _ -> {
@@ -317,7 +317,7 @@ machine normalize(
     transition reference.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
         true -> {
-            let node: |types|::TypeReferenceNode = table.nodes[index - 1];
+            let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(table, index - 1);
             match node {
                 |types|::TypeReferenceNode::Named { name } -> {
                     let scalar: @[u8] = match value {
@@ -346,7 +346,7 @@ machine normalize(
                             false,
                         slot == 0 || slot > table.count || slot > table.nodes.length || |typed|::type_kind(pool, slice) != |typed|::TY_KIND_SLICE -> false,
                         _ -> {
-                            let child: |types|::TypeReferenceNode = table.nodes[slot - 1];
+                            let child: |types|::TypeReferenceNode = |types|::tref_nodes_get(table, slot - 1);
                             match child {
                                 |types|::TypeReferenceNode::Slice { element_type } -> {
                                     |text|::append(operand, "ref(slice(");
@@ -402,7 +402,7 @@ machine matches(
 ) -> bool8 {
     let index: u64 = name.path.start.arena_index as u64;
     transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && index > 0 && index <= table.used && index <= table.names.length {
-        true -> |keywords|::lexeme_equals(|calling|::text(source, table.names[index - 1]), expected),
+        true -> |keywords|::lexeme_equals(|calling|::text(source, |types|::tref_names_get(table, index - 1)), expected),
         false -> false
     }
 }
@@ -435,12 +435,12 @@ machine storage_type(
         constraints.count != 1 || constraints.start.generation != generation || first == 0 || first > table.constraint_count || first > table.constraints.length ->
             false,
         _ -> {
-            let node: |types|::TypeReferenceNode = table.nodes[index - 1];
+            let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(table, index - 1);
             let extent: bool8 = match node {
                 |types|::TypeReferenceNode::Named { name } -> matches(source, table, name, "Extent"),
                 _ -> false
             };
-            let domain: |types|::DomainConstraint = table.constraints[first - 1];
+            let domain: |types|::DomainConstraint = |types|::tref_constraints_get(table, first - 1);
             transition extent && domain.arguments.count == 0 && matches(source, table, domain.name, "Granted") {
                 false -> false,
                 true -> {
@@ -496,7 +496,7 @@ machine closed_entry(
             remaining == 0 -> reaches_none,
             at >= clauses.used as u64 || at >= clauses.items.length -> false,
             _ -> {
-                let clause: |machines|::OperationalClause = clauses.items[at];
+                let clause: |machines|::OperationalClause = |machines|::clause_items_get(clauses, at);
                 match clause.kind {
                     |machines|::ClauseKind::ReachesNone -> check(clauses, at + 1, remaining - 1, true),
                     |machines|::ClauseKind::Crashes { .. } -> check(clauses, at + 1, remaining - 1, reaches_none),

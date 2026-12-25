@@ -16,7 +16,8 @@ public trait ConstructorTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -28,37 +29,40 @@ machine check(
 public machine test_nested_constructor_fields_and_spans()
     satisfies ConstructorTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { a = T::C { x: 1, y: U { n: 2, .. }, z: 3 }; T {} }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 7 && file.roots.tables.expressions.field_count == 4);
-    match file.roots.tables.expressions.nodes[3] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 3) {
         |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
             let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             check(value.zero_omitted_fields && value.fields.start.arena_index == 1 && value.fields.count == 1);
             check(value.fields.start.generation == 1 && value.application_type.arena_index == 0);
-            check(file.roots.tables.expressions.spans[3].span.start == 34 && file.roots.tables.expressions.spans[3].span.end == 48);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 3).span.start == 34 && |values|::expr_spans_get(@file.roots.tables.expressions, 3).span.end == 48);
         },
         _ -> {
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[5] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 5) {
         |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
             let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             check(!value.zero_omitted_fields && value.fields.start.arena_index == 2 && value.fields.count == 3);
             check(value.constructor_name.source_span.span.start == 18 && value.constructor_name.source_span.span.end == 22);
-            check(file.roots.tables.expressions.spans[5].span.start == 18 && file.roots.tables.expressions.spans[5].span.end == 56);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 5).span.start == 18 && |values|::expr_spans_get(@file.roots.tables.expressions, 5).span.end == 56);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.fields[0].name.source_span.span.start == 38 && file.roots.tables.expressions.fields[0].value.arena_index == 3);
-    check(file.roots.tables.expressions.fields[1].name.source_span.span.start == 25 && file.roots.tables.expressions.fields[1].value.arena_index == 2);
-    check(file.roots.tables.expressions.fields[2].name.source_span.span.start == 31 && file.roots.tables.expressions.fields[2].value.arena_index == 4);
-    check(file.roots.tables.expressions.fields[3].name.source_span.span.start == 50 && file.roots.tables.expressions.fields[3].value.arena_index == 5);
-    match file.roots.tables.expressions.nodes[6] {
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, 0).name.source_span.span.start == 38 && |values|::expr_fields_get(@file.roots.tables.expressions, 0).value.arena_index == 3);
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, 1).name.source_span.span.start == 25 && |values|::expr_fields_get(@file.roots.tables.expressions, 1).value.arena_index == 2);
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, 2).name.source_span.span.start == 31 && |values|::expr_fields_get(@file.roots.tables.expressions, 2).value.arena_index == 4);
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, 3).name.source_span.span.start == 50 && |values|::expr_fields_get(@file.roots.tables.expressions, 3).value.arena_index == 5);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 6) {
         |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
             let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             check(value.fields.start.arena_index == 0 && value.fields.count == 0 && !value.zero_omitted_fields);
@@ -67,16 +71,22 @@ public machine test_nested_constructor_fields_and_spans()
             crash Trap;
         }
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_constructor_paths_share_qualified_spelling()
     satisfies ConstructorTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { |dep|::settings::Value {} }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_text.owned_len == 0);
-    match file.roots.tables.expressions.nodes[0] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 0) {
         |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
             let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             let name: |ids|::Identifier = value.constructor_name;
@@ -92,9 +102,9 @@ public machine test_constructor_paths_share_qualified_spelling()
     check(|syntax|::parse_text(spaced, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_text.owned_len == 32);
     check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..32], "a::b|dep|::settings::Value::Item"));
-    let head: |ids|::Identifier = file.roots.tables.expressions.path_members[2];
+    let head: |ids|::Identifier = |values|::expr_path_members_get(@file.roots.tables.expressions, 2);
     check(head.kind == |ids|::IDENT_KIND_OWNED && head.owned_start == 4 && head.owned_len == 15);
-    match file.roots.tables.expressions.nodes[1] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
             let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             let name: |ids|::Identifier = value.constructor_name;
@@ -105,30 +115,42 @@ public machine test_constructor_paths_share_qualified_spelling()
             crash Trap;
         }
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_constructor_qualifiers_operators_and_members()
     satisfies ConstructorTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { T { | lib | :: Foo::x: b.c, Foo::n: 1 + 2 }.x }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 7 && file.roots.tables.expressions.field_count == 2);
-    let first: |values|::TableStructLiteralField = file.roots.tables.expressions.fields[0];
+    let first: |values|::TableStructLiteralField = |values|::expr_fields_get(@file.roots.tables.expressions, 0);
     check(first.qualifier.kind == |ids|::IDENT_KIND_OWNED && first.qualifier.owned_len == 10);
     check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..10], "|lib|::Foo"));
     check(first.qualifier.source_span.span.start == 18 && first.qualifier.source_span.span.end == 32);
     check(first.name.source_span.span.start == 34 && first.value.arena_index == 2);
-    let second: |values|::TableStructLiteralField = file.roots.tables.expressions.fields[1];
+    let second: |values|::TableStructLiteralField = |values|::expr_fields_get(@file.roots.tables.expressions, 1);
     check(second.qualifier.source_span.span.start == 42 && second.name.source_span.span.start == 47);
-    check(second.value.arena_index == 5 && file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Binary);
-    check(file.roots.tables.expressions.nodes[6] in |values|::ExpressionNode::Member);
+    check(second.value.arena_index == 5 && |values|::expr_nodes_get(@file.roots.tables.expressions, 4) in |values|::ExpressionNode::Binary);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 6) in |values|::ExpressionNode::Member);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_constructor_refusal_rewinds_nested_fields()
     satisfies ConstructorTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { T { a: U { x: 1 }, .., y: 2 } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.field_count == 0);
     check(|syntax|::parse_text("machine f() { T { x: 1, ..z } }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -138,29 +160,41 @@ public machine test_constructor_refusal_rewinds_nested_fields()
     check(file.roots.tables.expressions.field_count == 0 && file.roots.tables.expressions.path_count == 0);
     check(|syntax|::parse_text("machine f() { T { x: true y: false .., } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.field_count == 2);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_arrays_and_constructors_use_independent_pending_lists()
     satisfies ConstructorTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() { T { a: [U { x: 1 }, U { x: 2 }], b: 3 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 7 && file.roots.tables.expressions.field_count == 4);
     check(file.roots.tables.expressions.handle_count == 2);
-    check(file.roots.tables.expressions.expression_handles[0].arena_index == 2);
-    check(file.roots.tables.expressions.expression_handles[1].arena_index == 4);
-    check(file.roots.tables.expressions.fields[2].value.arena_index == 5);
-    check(file.roots.tables.expressions.fields[3].value.arena_index == 6);
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 0).arena_index == 2);
+    check(|values|::expr_expression_handles_get(@file.roots.tables.expressions, 1).arena_index == 4);
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, 2).value.arena_index == 5);
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, 3).value.arena_index == 6);
     check(|syntax|::parse_text("machine f() { [U { x: [1,2] }, U { y: }] }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.field_count == 0);
     check(file.roots.tables.expressions.handle_count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_nested_constructor_near_the_end_of_the_field_table()
     satisfies ConstructorTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine first() {}", @mutable file) in |syntax|::ParseResult::Complete);
     let source: @[u8] = "T::C { x: 1, y: U { n: 2 }, z: 3 }; }";
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
@@ -181,40 +215,46 @@ public machine test_nested_constructor_near_the_end_of_the_field_table()
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
     check(file.roots.tables.expressions.path_count == 2 && file.roots.tables.expressions.field_count == fields);
     check(file.roots.tables.expressions.pending_fields == 0);
-    check(file.roots.tables.expressions.fields[(fields as u64) - 4].value.arena_index == 2);
-    check(file.roots.tables.expressions.fields[(fields as u64) - 3].value.arena_index == 1);
-    check(file.roots.tables.expressions.fields[(fields as u64) - 2].value.arena_index == 3);
-    check(file.roots.tables.expressions.fields[(fields as u64) - 1].value.arena_index == 4);
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, (fields as u64) - 4).value.arena_index == 2);
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, (fields as u64) - 3).value.arena_index == 1);
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, (fields as u64) - 2).value.arena_index == 3);
+    check(|values|::expr_fields_get(@file.roots.tables.expressions, (fields as u64) - 1).value.arena_index == 4);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 // expressions/constructors.rs::an_applied_constructor_keeps_the_arguments_on_each_named_owner
 public machine test_applied_constructor_keeps_each_owner()
     satisfies ConstructorTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "const V: T = Envelope::<u32>::Body::<bool8>::Value { value: true };";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.field_count == 1);
-    let carrier: u64 = match file.roots.tables.expressions.nodes[1] {
+    let carrier: u64 = match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
             let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             check(value.constructor_name.source_span.span.start == 13 && value.constructor_name.source_span.span.end == 50);
             check(value.constructor_name.kind == |ids|::IDENT_KIND_OWNED && value.constructor_name.owned_len == 21);
             check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..21], "Envelope::Body::Value"));
             check(value.application_type.generation == 1 && value.application_type.arena_index != 0);
-            check(value.fields.count == 1 && file.roots.tables.expressions.fields[0].value.arena_index == 1);
+            check(value.fields.count == 1 && |values|::expr_fields_get(@file.roots.tables.expressions, 0).value.arena_index == 1);
             value.application_type.arena_index as u64
         },
         _ -> {
             crash Trap;
         }
     };
-    transition carrier > 0 && carrier <= file.roots.tables.type_references.nodes.length {
+    match carrier > 0 && carrier <= file.roots.tables.type_references.nodes.length {
         false -> {
             crash Trap;
         },
         true -> {
-            match file.roots.tables.type_references.nodes[carrier - 1] {
+            match |types|::tref_nodes_get(@file.roots.tables.type_references, carrier - 1) {
                 |types|::TypeReferenceNode::ConstructorCarrier { selection } -> {
                     let envelope: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, selection, 13);
                     let body: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, envelope.member, 30);
@@ -230,7 +270,10 @@ public machine test_applied_constructor_keeps_each_owner()
                 }
             };
         }
-    }
+    };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 machine segment(
@@ -245,7 +288,7 @@ machine segment(
             crash Trap;
         },
         true -> {
-            transition table.static_arguments[index - 1] {
+            transition |values|::expr_static_arguments_get(table, index - 1) {
                 |values|::StaticMachineArgument::Name { path, application } -> {
                     let member: u64 = path.start.arena_index as u64;
                     transition member > 0 && member <= table.path_members.length {
@@ -253,7 +296,7 @@ machine segment(
                             crash Trap;
                         },
                         true -> {
-                            check(path.count == 1 && table.path_members[member - 1].source_span.span.start == start);
+                            check(path.count == 1 && |values|::expr_path_members_get(table, member - 1).source_span.span.start == start);
                             application
                         }
                     }

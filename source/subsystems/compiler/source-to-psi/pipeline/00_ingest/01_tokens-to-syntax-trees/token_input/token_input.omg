@@ -72,7 +72,7 @@ public machine skip_trivia_within(
     requires position <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
     ensures result >= position
     ensures result <= limit {
-    |cm|::next_semantic(@stream.kinds[0u64..limit], position)
+    |cm|::stream_next_semantic(stream, position, limit)
 }
 
 // Matches `token_limit`: any cursor offset beyond COMPACT_MAX_TOKENS is already past EOF.
@@ -161,7 +161,7 @@ public machine cursor_advance(
             match step_one < limit {
                 false -> limit,
                 true -> {
-                    let kind_one: u8 = stream.kinds[step_one];
+                    let kind_one: u8 = |cm|::stream_kind(stream, step_one);
                     match (kind_one -% 2u8) >= 3u8 {
                         true -> step_one,
                         false -> {
@@ -169,7 +169,7 @@ public machine cursor_advance(
                             match step_two < limit {
                                 false -> limit,
                                 true -> {
-                                    let kind_two: u8 = stream.kinds[step_two];
+                                    let kind_two: u8 = |cm|::stream_kind(stream, step_two);
                                     match (kind_two -% 2u8) >= 3u8 {
                                         true -> step_two,
                                         false -> skip_trivia_within(stream, step_two + 1u64, limit)
@@ -240,8 +240,8 @@ public machine cursor_source_span_until(
                     let semantic_end: u64 = trim_trailing_trivia(stream, first_token, (rest_cursor.pos as u64));
                     SourceSpan {
                         source_id: start_cursor.source_id,
-                        start: stream.starts[first_token],
-                        end: stream.starts[semantic_end]
+                        start: |cm|::stream_start(stream, first_token),
+                        end: |cm|::stream_start(stream, semantic_end)
                     }
                 }
             }
@@ -260,7 +260,7 @@ public machine trim_trailing_trivia(
     ensures result > first_token && result <= token_end
     terminates by token_end - first_token {
     let last_token: u64 = token_end - 1u64;
-    transition last_token > first_token && |cm|::compact_is_trivia(stream.kinds[last_token]) {
+    transition last_token > first_token && |cm|::compact_is_trivia(|cm|::stream_kind(stream, last_token)) {
         true -> trim_trailing_trivia(stream, first_token, last_token),
         false -> token_end
     }
@@ -274,8 +274,8 @@ public machine compact_kinds(
 ) -> @[u8] {
     let limit: u64 = token_limit(stream, (cursor.end as u64));
     match cursor.pos < limit {
-        true -> @stream.kinds[(cursor.pos as u64)..limit],
-        false -> @stream.kinds[..0]
+        true -> |cm|::stream_kinds_range(stream, (cursor.pos as u64), limit),
+        false -> |cm|::stream_kinds_range(stream, 0u64, 0)
     }
 }
 
@@ -297,7 +297,7 @@ machine scan_top_level_direct(
     transition index < limit {
         false -> limit,
         true -> {
-            let code: u8 = stream.kinds[index];
+            let code: u8 = |cm|::stream_kind(stream, index);
             let delim_offset: u8 = code -% |delimiters|::LEFT_BRACE;
             transition {
                 delim_offset >= 6u8 && code != delimiter ->
@@ -363,10 +363,10 @@ public machine after_static_argument_list_with_brace_mode(
     allow_operand_braces: bool8
 ) -> StaticArgumentEnd {
     let limit: u64 = token_limit(stream, (cursor.end as u64));
-    transition cursor.pos < limit && stream.kinds[cursor.pos] == |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
+    transition cursor.pos < limit && |cm|::stream_kind(stream, cursor.pos as u64) == |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
         false -> StaticArgumentEnd::Unclosed,
         true -> {
-            let kinds: @[u8] = @stream.kinds[..limit];
+            let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, limit);
             let braces: |delimiters|::BraceRole = match allow_operand_braces {
                 true -> |delimiters|::BraceRole::OperandGroup,
                 false -> |delimiters|::BraceRole::BodyBoundary
@@ -398,7 +398,7 @@ public machine leading_paren_group_has_top_level_comma(
 ) -> bool8 {
     let start: u64 = cursor.pos as u64;
     let limit: u64 = token_limit(stream, cursor.end as u64);
-    match start < limit && stream.kinds[start] == PUNCT_LEFT_PAREN {
+    match start < limit && |cm|::stream_kind(stream, start) == PUNCT_LEFT_PAREN {
         true -> scan_top_level_direct(stream, start + 1u64, limit, PUNCT_COMMA, true, 0u64, 0u64, 0u64) < limit,
         false -> false
     }
@@ -431,7 +431,7 @@ machine refusal_here(
                 },
                 expected_count: expected_count,
                 found_eof: false,
-                found_kind: stream.kinds[cursor.pos]
+                found_kind: |cm|::stream_kind(stream, cursor.pos as u64)
             }
         },
         _ ->
@@ -455,7 +455,7 @@ public machine cursor_code(
     cursor: ParserCursor
 ) -> u8 {
     match cursor.pos < cursor.end && cursor.pos < stream.token_len && cursor.pos < |cm|::COMPACT_MAX_TOKENS {
-        true -> stream.kinds[cursor.pos],
+        true -> |cm|::stream_kind(stream, cursor.pos as u64),
         false -> |cm|::TAG_INVALID
     }
 }
@@ -581,7 +581,7 @@ public machine take_optional_file_qualifier(
                     let alias_pos: u64 = cur_pos + 1u64;
                     let close_pipe_pos: u64 = cur_pos + 2u64;
                     let sep_pos: u64 = cur_pos + 3u64;
-                    transition |cm|::compact_is_identifier_for_parser(stream.kinds[alias_pos]) && stream.kinds[close_pipe_pos] == PUNCT_PIPE && stream.kinds[sep_pos] == PUNCT_COLON_COLON {
+                    transition |cm|::compact_is_identifier_for_parser(|cm|::stream_kind(stream, alias_pos)) && |cm|::stream_kind(stream, close_pipe_pos) == PUNCT_PIPE && |cm|::stream_kind(stream, sep_pos) == PUNCT_COLON_COLON {
                         true -> {
                             let alias_span: |cm|::TokenSpan = |cm|::stream_span(stream, alias_pos);
                             let alias_location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
@@ -664,7 +664,7 @@ machine take_literal(
             let end: u64 = literal.byte_end as u64;
             transition {
                 !literal.found -> StringResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
-                require_utf8 && !|bytes|::valid_utf8(@stream.decoded_bytes[start..end]) ->
+                require_utf8 && !|bytes|::valid_utf8(|cm|::stream_decoded_range(stream, start, end)) ->
                     StringResult::Refused {
                         refusal: refusal_here(stream, cursor, REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED, 0u8)
                     },

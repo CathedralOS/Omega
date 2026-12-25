@@ -13,6 +13,8 @@ use pipeline/00_ingest/00_source-files-to-tokens/compact_prefixes.omg as prefixe
 use pipeline/00_ingest/00_source-files-to-tokens/scalar_lexer.omg as scalar;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/tables_and_masks.omg as scan_tm;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/delimiters_and_bitmask.omg as scan_db;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const OK: u8 = |scalar|::OK;
 public const OUTSIDE_LEXICAL_PROFILE: u8 = |scalar|::OUTSIDE_LEXICAL_PROFILE;
@@ -25,14 +27,16 @@ public data LexResult = |scalar|::LexResult;
 public machine lex_unit_scalar(
     source: @[u8],
     tokens: @mutable |tokens_ir|::CompactTokenStream
-) -> LexResult {
+) -> LexResult
+    reaches |vm|::OsPageMemory {
     |scalar|::lex_unit_scalar(source, tokens)
 }
 
 public machine lex_unit_reusing(
     source: @[u8],
     tokens: @mutable |tokens_ir|::CompactTokenStream
-) -> LexResult {
+) -> LexResult
+    reaches |vm|::OsPageMemory {
     transition {
         !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) -> {
             |tokens_ir|::stream_init(tokens, 0u32);
@@ -52,16 +56,34 @@ public machine lex_unit_reusing(
         },
         |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
-            let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
-            let result: LexResult = fill_tokens_avx2(source, |scalar|::first_token_offset(source), tokens, 0u64, 0u64, pair_kind);
-            |scalar|::finish_lexing(tokens, result)
+            transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
+                false -> LexResult {
+                        status: STREAM_FULL,
+                        span_start: 0u64,
+                        span_end: 0u64
+                    },
+                true -> {
+                    let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
+                    let result: LexResult = fill_tokens_avx2(source, |scalar|::first_token_offset(source), tokens, 0u64, 0u64, pair_kind);
+                    |scalar|::finish_lexing(tokens, result)
+                }
+            }
         },
         _ -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
-            let run_tables: |scan_tm|::RunEndsTables = |scan_tm|::run_ends_tables();
-            let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
-            let result: LexResult = fill_tokens(source, |scalar|::first_token_offset(source), tokens, 0u64, 0u64, @run_tables, pair_kind);
-            |scalar|::finish_lexing(tokens, result)
+            transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
+                false -> LexResult {
+                        status: STREAM_FULL,
+                        span_start: 0u64,
+                        span_end: 0u64
+                    },
+                true -> {
+                    let run_tables: |scan_tm|::RunEndsTables = |scan_tm|::run_ends_tables();
+                    let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
+                    let result: LexResult = fill_tokens(source, |scalar|::first_token_offset(source), tokens, 0u64, 0u64, @run_tables, pair_kind);
+                    |scalar|::finish_lexing(tokens, result)
+                }
+            }
         }
     }
 
@@ -77,34 +99,47 @@ public machine lex_unit_reusing(
         run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> LexResult
-        requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+        requires position <= source.length, source.length <= 4294967295u64, index <= source.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        reaches |vm|::OsPageMemory
+        terminates by source.length - index {
         transition {
-            source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS && source[position] != 34u8 -> {
-                let packed: u64 = fill_tokens_fast(source, position, @mutable tokens.kinds, @mutable tokens.starts, index, ends, run_tables, pair_kind);
-                let stop_pos: u64 = packed & 4294967295u64;
-                let new_index: u64 = (packed >> 32u64) & 16777215u64;
-                let status: u64 = (packed >> 56u64) & 3u64;
-                transition {
-                    status == 2u64 && stop_pos + 2u64 <= source.length && new_index >= index && new_index < |tokens_ir|::COMPACT_MAX_TOKENS -> {
-                        let line_stop: u64 = |scan_db|::find_nl_simd(source, stop_pos + 2u64, source.length);
-                        tokens.kinds[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
-                        tokens.starts[new_index] = stop_pos as u32;
-                        let next_idx: u64 = new_index + 1u64;
-                        transition next_idx > index && next_idx <= |tokens_ir|::COMPACT_MAX_TOKENS {
-                            true -> fill_tokens(source, line_stop, tokens, next_idx, 0u64, run_tables, pair_kind),
-                            false -> slow(source, position, tokens, index, 0u64, run_tables, pair_kind)
+            source.length >= 128u64 && position <= source.length - 128u64 && index < source.length && source[position] != 34u8 -> {
+                transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
+                    false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position },
+                    true -> {
+                        let kinds_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.kinds);
+                        let starts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable tokens.starts);
+                        transition index <= kinds_mut.length && starts_mut.length > kinds_mut.length {
+                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position },
+                            true -> {
+                                let packed: u64 = fill_tokens_fast(source, position, kinds_mut, starts_mut, index, ends, run_tables, pair_kind);
+                                let stop_pos: u64 = packed & 4294967295u64;
+                                let new_index: u64 = (packed >> 32u64) & 16777215u64;
+                                let status: u64 = (packed >> 56u64) & 3u64;
+                                transition {
+                                    status == 2u64 && stop_pos + 2u64 <= source.length && new_index >= index && new_index < source.length && new_index < kinds_mut.length -> {
+                                        let line_stop: u64 = |scan_db|::find_nl_simd(source, stop_pos + 2u64, source.length);
+                                        kinds_mut[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
+                                        starts_mut[new_index] = stop_pos as u32;
+                                        let next_idx: u64 = new_index + 1u64;
+                                        transition next_idx > index && next_idx <= source.length {
+                                            true -> fill_tokens(source, line_stop, tokens, next_idx, 0u64, run_tables, pair_kind),
+                                            false -> slow(source, position, tokens, index, 0u64, run_tables, pair_kind)
+                                        }
+                                    },
+                                    stop_pos < source.length && new_index > index && new_index <= source.length ->
+                                        slow(source, stop_pos, tokens, new_index, 0u64, run_tables, pair_kind),
+                                    stop_pos < source.length && new_index == index -> slow(source, stop_pos, tokens, index, 0u64, run_tables, pair_kind),
+                                    stop_pos == source.length && new_index <= source.length -> {
+                                        tokens.token_len = new_index;
+                                        LexResult { status: OK, span_start: 0u64, span_end: stop_pos }
+                                    },
+                                    _ -> slow(source, position, tokens, index, 0u64, run_tables, pair_kind)
+                                }
+                            }
                         }
-                    },
-                    stop_pos < source.length && new_index > index && new_index <= |tokens_ir|::COMPACT_MAX_TOKENS ->
-                        slow(source, stop_pos, tokens, new_index, 0u64, run_tables, pair_kind),
-                    stop_pos < source.length && new_index == index -> slow(source, stop_pos, tokens, index, 0u64, run_tables, pair_kind),
-                    stop_pos == source.length && new_index <= |tokens_ir|::COMPACT_MAX_TOKENS -> {
-                        tokens.token_len = new_index;
-                        LexResult { status: OK, span_start: 0u64, span_end: stop_pos }
-                    },
-                    _ -> slow(source, position, tokens, index, 0u64, run_tables, pair_kind)
+                    }
                 }
             },
             position < source.length -> slow(source, position, tokens, index, ends, run_tables, pair_kind),
@@ -126,18 +161,16 @@ public machine lex_unit_reusing(
         run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> LexResult
-        requires position < source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+        requires position < source.length, source.length <= 4294967295u64, index <= source.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        reaches |vm|::OsPageMemory
+        terminates by source.length - index {
         let first: u8 = source[position];
         let base: u8 = |prefixes|::FIRST_KIND[first as u64];
         let mask: u64 = match ends == 0u64 && first != 34u8 && first != 39u8 && first < 128u8 && source.length - position >= 64u64 {
             true -> |scan_tm|::run_ends_with_tables(source, position, run_tables),
             false -> ends
         };
-        // Without a boundary mask, scan only runs. FIRST_KIND already
-        // identifies single-byte punctuation. Ambiguous prefixes, including
-        // raw quotes starting with r, still need the full scanner.
         let width: u64 = match mask == 0u64 {
             true -> 0u64,
             false -> (|int_ops|::trailing_zeros_u64(mask) +% 1u64) % 64u64
@@ -152,7 +185,7 @@ public machine lex_unit_reusing(
             true -> secondary_kind(source, position, first, source[position + 1u64], width),
             false -> base
         };
-        transition kind != |tokens_ir|::TAG_INVALID && index < |tokens_ir|::COMPACT_MAX_TOKENS && next <= source.length {
+        transition kind != |tokens_ir|::TAG_INVALID && index < source.length && next <= source.length {
             true -> {
                 let code: u8 = match {
                     kind != |prefixes|::CHECK_KEYWORD -> kind,
@@ -166,14 +199,14 @@ public machine lex_unit_reusing(
                             false -> |scalar|::identifier_kind(@source[position..next])
                         }
                 };
-                tokens.kinds[index] = code;
-                tokens.starts[index] = position as u32;
-                fill_tokens(source, next, tokens, index + 1u64, mask >> width, run_tables, pair_kind)
+                tokens.token_len = index;
+                transition |tokens_ir|::stream_push_raw(tokens, code, position as u32) {
+                    false -> LexResult { status: STREAM_FULL, span_start: position, span_end: next },
+                    true -> fill_tokens(source, next, tokens, index + 1u64, mask >> width, run_tables, pair_kind)
+                }
             },
             false -> {
-                // These operators have no longer spelling. All other
-                // candidates use the ordinary longest-match scanner.
-                let punctuation_kind: u8 = match index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 1u64 < source.length {
+                let punctuation_kind: u8 = match index < source.length && position + 1u64 < source.length {
                     true -> {
                         let pair: u64 = ((first as u64) <<% 8u64) | (source[position + 1u64] as u64);
                         match pair {
@@ -189,11 +222,13 @@ public machine lex_unit_reusing(
                     },
                     false -> |tokens_ir|::TAG_INVALID
                 };
-                transition punctuation_kind < |punctuation|::PUNCT_COUNT && index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 2u64 <= source.length {
+                transition punctuation_kind < |punctuation|::PUNCT_COUNT && index < source.length && position + 2u64 <= source.length {
                     true -> {
-                        tokens.kinds[index] = |tokens_ir|::PUNCT_BASE + punctuation_kind;
-                        tokens.starts[index] = position as u32;
-                        fill_tokens(source, position + 2u64, tokens, index + 1u64, mask >> 2u64, run_tables, pair_kind)
+                        tokens.token_len = index;
+                        transition |tokens_ir|::stream_push_raw(tokens, |tokens_ir|::PUNCT_BASE + punctuation_kind, position as u32) {
+                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position + 2u64 },
+                            true -> fill_tokens(source, position + 2u64, tokens, index + 1u64, mask >> 2u64, run_tables, pair_kind)
+                        }
                     },
                     false -> {
                         tokens.token_len = index;
@@ -202,7 +237,7 @@ public machine lex_unit_reusing(
                         let count: u64 = tokens.token_len;
                         transition {
                             step.status != OK -> step,
-                            after > position && after <= source.length && count > index && count <= |tokens_ir|::COMPACT_MAX_TOKENS && |tokens_ir|::COMPACT_MAX_TOKENS - count < |tokens_ir|::COMPACT_MAX_TOKENS - index -> {
+                            after > position && after <= source.length && count > index && count <= source.length && source.length - count < source.length - index -> {
                                 let rest: u64 = match after - position < 64u64 {
                                     true -> mask >>(after - position),
                                     false -> 0u64
@@ -232,35 +267,48 @@ public machine lex_unit_reusing(
         ends: u64,
         pair_kind: @[u8; 4096]
     ) -> LexResult
-        requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires position <= source.length, source.length <= 4294967295u64, index <= source.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        reaches |vm|::OsPageMemory
+        terminates by source.length - index {
         transition {
-            source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS && source[position] != 34u8 -> {
-                let packed: u64 = fill_tokens_fast_avx2(source, position, @mutable tokens.kinds, @mutable tokens.starts, index, ends, pair_kind);
-                let stop_pos: u64 = packed & 4294967295u64;
-                let new_index: u64 = (packed >> 32u64) & 16777215u64;
-                let status: u64 = (packed >> 56u64) & 3u64;
-                transition {
-                    status == 2u64 && stop_pos + 2u64 <= source.length && new_index >= index && new_index < |tokens_ir|::COMPACT_MAX_TOKENS -> {
-                        let line_stop: u64 = |scan_db|::find_nl_avx2(source, stop_pos + 2u64, source.length);
-                        tokens.kinds[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
-                        tokens.starts[new_index] = stop_pos as u32;
-                        let next_idx: u64 = new_index + 1u64;
-                        transition next_idx > index && next_idx <= |tokens_ir|::COMPACT_MAX_TOKENS {
-                            true -> fill_tokens_avx2(source, line_stop, tokens, next_idx, 0u64, pair_kind),
-                            false -> slow_avx2(source, position, tokens, index, 0u64, pair_kind)
+            source.length >= 128u64 && position <= source.length - 128u64 && index < source.length && source[position] != 34u8 -> {
+                transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
+                    false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position },
+                    true -> {
+                        let kinds_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.kinds);
+                        let starts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable tokens.starts);
+                        transition index <= kinds_mut.length && starts_mut.length > kinds_mut.length {
+                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position },
+                            true -> {
+                                let packed: u64 = fill_tokens_fast_avx2(source, position, kinds_mut, starts_mut, index, ends, pair_kind);
+                                let stop_pos: u64 = packed & 4294967295u64;
+                                let new_index: u64 = (packed >> 32u64) & 16777215u64;
+                                let status: u64 = (packed >> 56u64) & 3u64;
+                                transition {
+                                    status == 2u64 && stop_pos + 2u64 <= source.length && new_index >= index && new_index < source.length && new_index < kinds_mut.length -> {
+                                        let line_stop: u64 = |scan_db|::find_nl_avx2(source, stop_pos + 2u64, source.length);
+                                        kinds_mut[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
+                                        starts_mut[new_index] = stop_pos as u32;
+                                        let next_idx: u64 = new_index + 1u64;
+                                        transition next_idx > index && next_idx <= source.length {
+                                            true -> fill_tokens_avx2(source, line_stop, tokens, next_idx, 0u64, pair_kind),
+                                            false -> slow_avx2(source, position, tokens, index, 0u64, pair_kind)
+                                        }
+                                    },
+                                    stop_pos < source.length && new_index > index && new_index <= source.length ->
+                                        slow_avx2(source, stop_pos, tokens, new_index, 0u64, pair_kind),
+                                    stop_pos < source.length && new_index == index -> slow_avx2(source, stop_pos, tokens, index, 0u64, pair_kind),
+                                    stop_pos == source.length && new_index <= source.length -> {
+                                        tokens.token_len = new_index;
+                                        LexResult { status: OK, span_start: 0u64, span_end: stop_pos }
+                                    },
+                                    _ -> slow_avx2(source, position, tokens, index, 0u64, pair_kind)
+                                }
+                            }
                         }
-                    },
-                    stop_pos < source.length && new_index > index && new_index <= |tokens_ir|::COMPACT_MAX_TOKENS ->
-                        slow_avx2(source, stop_pos, tokens, new_index, 0u64, pair_kind),
-                    stop_pos < source.length && new_index == index -> slow_avx2(source, stop_pos, tokens, index, 0u64, pair_kind),
-                    stop_pos == source.length && new_index <= |tokens_ir|::COMPACT_MAX_TOKENS -> {
-                        tokens.token_len = new_index;
-                        LexResult { status: OK, span_start: 0u64, span_end: stop_pos }
-                    },
-                    _ -> slow_avx2(source, position, tokens, index, 0u64, pair_kind)
+                    }
                 }
             },
             position < source.length -> slow_avx2(source, position, tokens, index, ends, pair_kind),
@@ -281,19 +329,17 @@ public machine lex_unit_reusing(
         ends: u64,
         pair_kind: @[u8; 4096]
     ) -> LexResult
-        requires position < source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires position < source.length, source.length <= 4294967295u64, index <= source.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        reaches |vm|::OsPageMemory
+        terminates by source.length - index {
         let first: u8 = source[position];
         let base: u8 = |prefixes|::FIRST_KIND[first as u64];
         let mask: u64 = match ends == 0u64 && first != 34u8 && first != 39u8 && first < 128u8 && source.length - position >= 64u64 {
             true -> |scan_tm|::run_ends_avx2(source, position),
             false -> ends
         };
-        // Without a boundary mask, scan only runs. FIRST_KIND already
-        // identifies single-byte punctuation. Ambiguous prefixes, including
-        // raw quotes starting with r, still need the full scanner.
         let width: u64 = match mask == 0u64 {
             true -> 0u64,
             false -> (|int_ops|::trailing_zeros_u64(mask) +% 1u64) % 64u64
@@ -308,7 +354,7 @@ public machine lex_unit_reusing(
             true -> secondary_kind(source, position, first, source[position + 1u64], width),
             false -> base
         };
-        transition kind != |tokens_ir|::TAG_INVALID && index < |tokens_ir|::COMPACT_MAX_TOKENS && next <= source.length {
+        transition kind != |tokens_ir|::TAG_INVALID && index < source.length && next <= source.length {
             true -> {
                 let code: u8 = match {
                     kind != |prefixes|::CHECK_KEYWORD -> kind,
@@ -322,14 +368,14 @@ public machine lex_unit_reusing(
                             false -> |scalar|::identifier_kind(@source[position..next])
                         }
                 };
-                tokens.kinds[index] = code;
-                tokens.starts[index] = position as u32;
-                fill_tokens_avx2(source, next, tokens, index + 1u64, mask >> width, pair_kind)
+                tokens.token_len = index;
+                transition |tokens_ir|::stream_push_raw(tokens, code, position as u32) {
+                    false -> LexResult { status: STREAM_FULL, span_start: position, span_end: next },
+                    true -> fill_tokens_avx2(source, next, tokens, index + 1u64, mask >> width, pair_kind)
+                }
             },
             false -> {
-                // These operators have no longer spelling. All other
-                // candidates use the ordinary longest-match scanner.
-                let punctuation_kind: u8 = match index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 1u64 < source.length {
+                let punctuation_kind: u8 = match index < source.length && position + 1u64 < source.length {
                     true -> {
                         let pair: u64 = ((first as u64) <<% 8u64) | (source[position + 1u64] as u64);
                         match pair {
@@ -345,11 +391,13 @@ public machine lex_unit_reusing(
                     },
                     false -> |tokens_ir|::TAG_INVALID
                 };
-                transition punctuation_kind < |punctuation|::PUNCT_COUNT && index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 2u64 <= source.length {
+                transition punctuation_kind < |punctuation|::PUNCT_COUNT && index < source.length && position + 2u64 <= source.length {
                     true -> {
-                        tokens.kinds[index] = |tokens_ir|::PUNCT_BASE + punctuation_kind;
-                        tokens.starts[index] = position as u32;
-                        fill_tokens_avx2(source, position + 2u64, tokens, index + 1u64, mask >> 2u64, pair_kind)
+                        tokens.token_len = index;
+                        transition |tokens_ir|::stream_push_raw(tokens, |tokens_ir|::PUNCT_BASE + punctuation_kind, position as u32) {
+                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: position + 2u64 },
+                            true -> fill_tokens_avx2(source, position + 2u64, tokens, index + 1u64, mask >> 2u64, pair_kind)
+                        }
                     },
                     false -> {
                         tokens.token_len = index;
@@ -358,7 +406,7 @@ public machine lex_unit_reusing(
                         let count: u64 = tokens.token_len;
                         transition {
                             step.status != OK -> step,
-                            after > position && after <= source.length && count > index && count <= |tokens_ir|::COMPACT_MAX_TOKENS && |tokens_ir|::COMPACT_MAX_TOKENS - count < |tokens_ir|::COMPACT_MAX_TOKENS - index -> {
+                            after > position && after <= source.length && count > index && count <= source.length && source.length - count < source.length - index -> {
                                 let rest: u64 = match after - position < 64u64 {
                                     true -> mask >>(after - position),
                                     false -> 0u64
@@ -385,17 +433,17 @@ public machine lex_unit_reusing(
 machine fill_tokens_fast(
     source: @[u8],
     position: u64,
-    kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
-    starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+    kinds: @mutable [u8],
+    starts: @mutable [u32],
     index: u64,
     ends: u64,
     run_tables: @|scan_tm|::RunEndsTables,
     pair_kind: @[u8; 4096]
 ) -> u64
-    requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+    requires position <= source.length, source.length <= 4294967295u64, index <= kinds.length, starts.length > kinds.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
         || |arm|::cpu_supports(|arm|::Feature::Neon)
-    terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
-    transition source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS {
+    terminates by kinds.length - index {
+    transition source.length >= 128u64 && position <= source.length - 128u64 && index < kinds.length {
         false -> position | (index <<% 32u64),
         true -> {
             let bits: u64 = match ends == 0u64 {
@@ -413,18 +461,18 @@ machine fill_tokens_fast(
         source: @[u8],
         origin: u64,
         position: u64,
-        kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
-        starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+        kinds: @mutable [u8],
+        starts: @mutable [u32],
         index: u64,
         ends: u64,
         run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> u64
-        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index <= kinds.length, starts.length > kinds.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        terminates by kinds.length - index {
         transition {
-            index >= |tokens_ir|::COMPACT_MAX_TOKENS - 1u64 -> position | (index <<% 32u64),
+            kinds.length == 0u64 || index >= kinds.length - 1u64 -> position | (index <<% 32u64),
             _ -> {
                 let next: u64 = origin + |int_ops|::trailing_zeros_u64(ends);
                 let word: u64 = |bytes|::load_u64_le(source, position);
@@ -488,16 +536,16 @@ machine fill_tokens_fast(
         source: @[u8],
         origin: u64,
         position: u64,
-        kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
-        starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+        kinds: @mutable [u8],
+        starts: @mutable [u32],
         index: u64,
         ends: u64,
         run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> u64
-        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index < |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index < kinds.length, starts.length > kinds.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        terminates by kinds.length - index {
         let next: u64 = origin + |int_ops|::trailing_zeros_u64(ends);
         let word: u64 = |bytes|::load_u64_le(source, position);
         let direct: u8 = pair_kind[word & 4095u64];
@@ -556,16 +604,16 @@ machine fill_tokens_fast(
         position: u64,
         next: u64,
         word: u64,
-        kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
-        starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+        kinds: @mutable [u8],
+        starts: @mutable [u32],
         index: u64,
         ends: u64,
         run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> u64
-        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, next <= source.length - 8u64, index < |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, next <= source.length - 8u64, index < kinds.length, starts.length > kinds.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        terminates by kinds.length - index {
         let first_byte: u64 = word & 255u64;
         let second_byte: u64 = (word >> 8u64) & 255u64;
         let pair_le: u64 = word & 65535u64;
@@ -743,17 +791,17 @@ machine fill_tokens_fast(
 machine fill_tokens_fast_avx2(
     source: @[u8],
     position: u64,
-    kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
-    starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+    kinds: @mutable [u8],
+    starts: @mutable [u32],
     index: u64,
     ends: u64,
     pair_kind: @[u8; 4096]
 ) -> u64
-    requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+    requires position <= source.length, source.length <= 4294967295u64, index <= kinds.length, starts.length > kinds.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
         && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
         && |x86|::cpu_supports(|x86|::Feature::Bmi1)
-    terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
-    transition source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS {
+    terminates by kinds.length - index {
+    transition source.length >= 128u64 && position <= source.length - 128u64 && index < kinds.length {
         false -> position | (index <<% 32u64),
         true -> {
             let bits: u64 = match ends == 0u64 {
@@ -771,18 +819,18 @@ machine fill_tokens_fast_avx2(
         source: @[u8],
         origin: u64,
         position: u64,
-        kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
-        starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+        kinds: @mutable [u8],
+        starts: @mutable [u32],
         index: u64,
         ends: u64,
         pair_kind: @[u8; 4096]
     ) -> u64
-        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index <= kinds.length, starts.length > kinds.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        terminates by kinds.length - index {
         transition {
-            index >= |tokens_ir|::COMPACT_MAX_TOKENS - 1u64 -> position | (index <<% 32u64),
+            kinds.length == 0u64 || index >= kinds.length - 1u64 -> position | (index <<% 32u64),
             _ -> {
                 let next: u64 = origin + |int_ops|::trailing_zeros_u64(ends);
                 let word: u64 = |bytes|::load_u64_le(source, position);
@@ -846,16 +894,16 @@ machine fill_tokens_fast_avx2(
         source: @[u8],
         origin: u64,
         position: u64,
-        kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
-        starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+        kinds: @mutable [u8],
+        starts: @mutable [u32],
         index: u64,
         ends: u64,
         pair_kind: @[u8; 4096]
     ) -> u64
-        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index < |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index < kinds.length, starts.length > kinds.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        terminates by kinds.length - index {
         let next: u64 = origin + |int_ops|::trailing_zeros_u64(ends);
         let word: u64 = |bytes|::load_u64_le(source, position);
         let direct: u8 = pair_kind[word & 4095u64];
@@ -914,16 +962,16 @@ machine fill_tokens_fast_avx2(
         position: u64,
         next: u64,
         word: u64,
-        kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
-        starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+        kinds: @mutable [u8],
+        starts: @mutable [u32],
         index: u64,
         ends: u64,
         pair_kind: @[u8; 4096]
     ) -> u64
-        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, next <= source.length - 8u64, index < |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, next <= source.length - 8u64, index < kinds.length, starts.length > kinds.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        terminates by kinds.length - index {
         let first_byte: u64 = word & 255u64;
         let second_byte: u64 = (word >> 8u64) & 255u64;
         let pair_le: u64 = word & 65535u64;
@@ -1288,7 +1336,8 @@ machine scan_token_avx2(
 ) -> LexResult
     requires start < source.length, source.length <= 4294967295u64, |x86|::cpu_supports(|x86|::Feature::Avx2)
         && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
-        && |x86|::cpu_supports(|x86|::Feature::Bmi1) {
+        && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+    reaches |vm|::OsPageMemory {
     let first: u8 = source[start];
     let position: u64 = start + 1u64;
     transition {
@@ -1318,7 +1367,8 @@ machine scan_token(
     start: u64,
     tokens: @mutable |tokens_ir|::CompactTokenStream
 ) -> LexResult
-    requires start < source.length, source.length <= 4294967295u64 {
+    requires start < source.length, source.length <= 4294967295u64
+    reaches |vm|::OsPageMemory {
     let first: u8 = source[start];
     let position: u64 = start + 1u64;
     transition {
@@ -1330,17 +1380,24 @@ machine scan_token(
         },
         first == 34u8 && |arm|::cpu_supports(|arm|::Feature::Neon) -> {
             let base: u64 = tokens.decoded_byte_len;
-            transition base <= |tokens_ir|::COMPACT_MAX_LITERAL_BYTES {
+            transition base <= 4294967295u64 && source.length - start <= 4294967295u64 - base
+                    && |tokens_ir|::stream_reserve_literal_bytes(tokens, base + (source.length - start)) {
                 false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
                 true -> {
-                    let fast_end: u64 = |scan_db|::copy_quoted_plain_neon(source, start, @mutable tokens.decoded_bytes[base..]);
-                    transition fast_end != 0u64 {
-                        true ->
-                            match |tokens_ir|::stream_finish_string_literal(tokens, start as u32, fast_end - start - 2u64) {
-                                true -> LexResult { status: OK, span_start: start, span_end: fast_end },
-                                false -> LexResult { status: STREAM_FULL, span_start: start, span_end: fast_end }
-                            },
-                        false -> |scalar|::ordinary_token(source, start, tokens)
+                    let dec_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.decoded_bytes);
+                    transition base <= dec_mut.length {
+                        false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
+                        true -> {
+                            let fast_end: u64 = |scan_db|::copy_quoted_plain_neon(source, start, @mutable dec_mut[base..]);
+                            transition fast_end != 0u64 {
+                                true ->
+                                    match |tokens_ir|::stream_finish_string_literal(tokens, start as u32, fast_end - start - 2u64) {
+                                        true -> LexResult { status: OK, span_start: start, span_end: fast_end },
+                                        false -> LexResult { status: STREAM_FULL, span_start: start, span_end: fast_end }
+                                    },
+                                false -> |scalar|::ordinary_token(source, start, tokens)
+                            }
+                        }
                     }
                 }
             }

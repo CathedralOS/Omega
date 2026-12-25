@@ -3,7 +3,7 @@ use driver/source_batch/machine_selection.omg as selection;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
-public data Workspace {
+public data Workspace [linear] {
     resolved: |symbols|::ResolvedSyntaxSideTable;
     program: |lowered|::LoweredProgram;
 }
@@ -19,8 +19,15 @@ public data SelectionTest = machine(workspace: @mutable Workspace) crashes? Trap
 
 public machine with_workspace<const Test: SelectionTest>()
     crashes? Trap {
-    mutable workspace: Workspace;
-    Test(@mutable workspace);
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+            mutable workspace: Workspace = Workspace { resolved: move resolved, .. };
+            Test(@mutable workspace);
+            let { resolved as r_out, .. } = move workspace;
+            |symbols|::resolved_syntax_side_table_release(move r_out);
+        }
+    };
 }
 
 machine expect(
@@ -56,15 +63,15 @@ public machine test_declaring_symbol_distinguishes_overloads_from_specialization
     let module: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "math");
     let name: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "step");
     workspace.resolved.symbol_count = 4;
-    workspace.resolved.symbol_kind[1] = |symbols|::KIND_MODULE;
-    workspace.resolved.symbol_name[1] = module;
-    workspace.resolved.symbol_parent[1] = |symbols|::ROOT_SYMBOL;
-    workspace.resolved.symbol_kind[2] = |symbols|::KIND_MACHINE;
-    workspace.resolved.symbol_name[2] = name;
-    workspace.resolved.symbol_parent[2] = 2;
-    workspace.resolved.symbol_kind[3] = |symbols|::KIND_MACHINE;
-    workspace.resolved.symbol_name[3] = name;
-    workspace.resolved.symbol_parent[3] = 2;
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 1, |symbols|::KIND_MODULE);
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 1, module);
+    |symbols|::symbol_parent_set(@mutable workspace.resolved, 1, |symbols|::ROOT_SYMBOL);
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 2, |symbols|::KIND_MACHINE);
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 2, name);
+    |symbols|::symbol_parent_set(@mutable workspace.resolved, 2, 2);
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 3, |symbols|::KIND_MACHINE);
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 3, name);
+    |symbols|::symbol_parent_set(@mutable workspace.resolved, 3, 2);
     workspace.program.machine_count = 3;
     workspace.program.machines[0].sym_id = 4;
     workspace.program.machines[1].sym_id = 3;
@@ -77,7 +84,7 @@ public machine test_declaring_symbol_distinguishes_overloads_from_specialization
     expect(|selection|::named(@workspace.resolved, @workspace.program, "") in |selection|::Selection::NotFound);
     workspace.program.machines[0].block_count = 1;
     expect(|selection|::named(@workspace.resolved, @workspace.program, "math::step") in |selection|::Selection::Ambiguous);
-    workspace.resolved.module_is_toolchain[1] = true;
+    |symbols|::module_is_toolchain_set(@mutable workspace.resolved, 1, true);
     expect(|selection|::named(@workspace.resolved, @workspace.program, "math::step") in |selection|::Selection::NotFound);
     expect(|selection|::first_product_machine(@workspace.resolved, @workspace.program) in |selection|::Selection::NotFound);
 }
@@ -91,15 +98,15 @@ public machine test_packed_names_never_turn_a_longer_name_into_its_prefix(
     let short: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "step");
     let long: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "steps");
     workspace.resolved.symbol_count = 4;
-    workspace.resolved.symbol_kind[1] = |symbols|::KIND_MODULE;
-    workspace.resolved.symbol_parent[1] = |symbols|::ROOT_SYMBOL;
-    workspace.resolved.symbol_name[1] = module;
-    workspace.resolved.symbol_kind[2] = |symbols|::KIND_MACHINE;
-    workspace.resolved.symbol_parent[2] = 2;
-    workspace.resolved.symbol_name[2] = short;
-    workspace.resolved.symbol_kind[3] = |symbols|::KIND_MACHINE;
-    workspace.resolved.symbol_parent[3] = 2;
-    workspace.resolved.symbol_name[3] = long;
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 1, |symbols|::KIND_MODULE);
+    |symbols|::symbol_parent_set(@mutable workspace.resolved, 1, |symbols|::ROOT_SYMBOL);
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 1, module);
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 2, |symbols|::KIND_MACHINE);
+    |symbols|::symbol_parent_set(@mutable workspace.resolved, 2, 2);
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 2, short);
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 3, |symbols|::KIND_MACHINE);
+    |symbols|::symbol_parent_set(@mutable workspace.resolved, 3, 2);
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 3, long);
     workspace.program.machine_count = 2;
     workspace.program.machines[0].sym_id = 3;
     workspace.program.machines[1].sym_id = 4;
@@ -132,9 +139,9 @@ machine write_parent_chain(
     transition slot == 0u64 {
         true -> {},
         false -> {
-            resolved.symbol_kind[slot] = |symbols|::KIND_MODULE;
-            resolved.symbol_name[slot] = name;
-            resolved.symbol_parent[slot] = slot as u32;
+            |symbols|::symbol_kind_set(resolved, slot, |symbols|::KIND_MODULE);
+            |symbols|::symbol_name_set(resolved, slot, name);
+            |symbols|::symbol_parent_set(resolved, slot, slot as u32);
             write_parent_chain(resolved, name, slot - 1u64)
         }
     }
@@ -149,16 +156,16 @@ public machine test_deep_path_requires_a_complete_parent_chain(
     let leaf: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "leaf");
     workspace.resolved.symbol_count = 19;
     write_parent_chain(@mutable workspace.resolved, scope, 17);
-    workspace.resolved.symbol_kind[18] = |symbols|::KIND_MACHINE;
-    workspace.resolved.symbol_name[18] = leaf;
-    workspace.resolved.symbol_parent[18] = 18;
+    |symbols|::symbol_kind_set(@mutable workspace.resolved, 18, |symbols|::KIND_MACHINE);
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 18, leaf);
+    |symbols|::symbol_parent_set(@mutable workspace.resolved, 18, 18);
     workspace.program.machine_count = 1;
     workspace.program.machines[0].sym_id = 19;
     workspace.program.machines[0].block_count = 1;
     let path: @[u8] = "scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::leaf";
     expect(selects(workspace, path, 1, 19));
     // An anonymous scope with a cyclic parent cannot provide a partial name.
-    workspace.resolved.symbol_parent[1] = 2;
-    workspace.resolved.symbol_name[1] = 0;
+    |symbols|::symbol_parent_set(@mutable workspace.resolved, 1, 2);
+    |symbols|::symbol_name_set(@mutable workspace.resolved, 1, 0);
     expect(|selection|::first_product_machine(@workspace.resolved, @workspace.program) in |selection|::Selection::NotFound);
 }

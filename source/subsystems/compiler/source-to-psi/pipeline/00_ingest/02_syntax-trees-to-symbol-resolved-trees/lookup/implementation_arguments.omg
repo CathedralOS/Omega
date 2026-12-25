@@ -21,7 +21,7 @@ public machine head(
         name.path.count != 1 || index == 0 || index > tables.type_references.used || index > tables.type_references.names.length -> empty,
         name.path.start.generation == 0 || name.path.start.generation != tables.text.sources[0].generation -> empty,
         _ -> {
-            let leaf: |ids|::Identifier = tables.type_references.names[index - 1];
+            let leaf: |ids|::Identifier = |types|::tref_names_get(@tables.type_references, index - 1);
             let id: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
             transition {
                 id == 0 -> empty,
@@ -58,12 +58,12 @@ machine subject_name(
         arguments.count != 1 || arguments.start.generation != generation || generation == 0 -> 0,
         at == 0 || at > tables.type_references.argument_count || at > tables.type_references.arguments.length -> 0,
         _ -> {
-            let reference: |spans|::PageHandle = tables.type_references.arguments[at - 1];
+            let reference: |spans|::PageHandle = |types|::tref_arguments_get(@tables.type_references, at - 1);
             let id: u64 = reference.arena_index as u64;
             transition {
                 reference.generation != generation || id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length -> 0,
                 _ ->
-                    match tables.type_references.nodes[id - 1] {
+                    match |types|::tref_nodes_get(@tables.type_references, id - 1) {
                         |types|::TypeReferenceNode::Named { name } -> {
                             let subject: |symbols|::ImplementationHead = head(source, tables, name, resolved);
                             match subject.qualifier == 0 {
@@ -90,24 +90,24 @@ machine accepts_subject(
     let id: u64 = symbol as u64;
     transition {
         id == 0 || id > |symbols|::MAX_SYMBOLS -> false,
-        resolved.symbol_kind[id - 1] == |symbols|::KIND_CONFORMANCE -> true,
-        resolved.symbol_kind[id - 1] != |symbols|::KIND_GENERIC_PARAM -> false,
+        |symbols|::symbol_kind_get(resolved, id - 1) == |symbols|::KIND_CONFORMANCE -> true,
+        |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_GENERIC_PARAM -> false,
         _ -> {
-            let owner: u32 = resolved.symbol_parent[id - 1];
+            let owner: u32 = |symbols|::symbol_parent_get(resolved, id - 1);
             let position: u32 = |symbols|::type_parameter_position(resolved, owner, name);
             let slot: u64 = (owner as u64) -| 1;
             transition {
                 owner == 0 || slot >= resolved.type_parameters.length || position == 0 -> false,
                 _ -> {
-                    let parameters: |spans|::PageHandleSpan = resolved.type_parameters[slot];
+                    let parameters: |spans|::PageHandleSpan = |symbols|::type_parameters_get(resolved, slot);
                     let first: u64 = parameters.start.arena_index as u64;
                     let subject: u64 = (first -| 1) + ((position - 1) as u64);
                     transition {
                         first == 0 || parameters.start.generation != tables.text.sources[0].generation -> false,
-                        resolved.symbol_kind[slot] != |symbols|::KIND_TYPE_ALIAS && (parameters.count != 2 || position != 1 || resolved.symbol_decl_index[id - 1] as u64 != first) ->
+                        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TYPE_ALIAS && (parameters.count != 2 || position != 1 || |symbols|::symbol_decl_index_get(resolved, id - 1) as u64 != first) ->
                             false,
                         subject >= tables.generics.types.length || subject >= tables.generics.type_count as u64 -> false,
-                        _ -> tables.generics.types[subject].kind in |decl|::TypeParameterKind::Type
+                        _ -> |decl|::gen_types_get(@tables.generics, subject).kind in |decl|::TypeParameterKind::Type
                     }
                 }
             }
@@ -128,7 +128,7 @@ public machine index(
         id == 0 || id > resolved.implementation_heads.length -> {},
         reference.generation != tables.text.sources[0].generation || at == 0 || at > tables.type_references.count || at > tables.type_references.nodes.length -> {},
         _ -> {
-            let row: |symbols|::ImplementationHead = match tables.type_references.nodes[at - 1] {
+            let row: |symbols|::ImplementationHead = match |types|::tref_nodes_get(@tables.type_references, at - 1) {
                 |types|::TypeReferenceNode::Named { name } -> head(source, tables, name, resolved),
                 |types|::TypeReferenceNode::Generic { base_name, arguments, lifetime_arguments } -> {
                     mutable item: |symbols|::ImplementationHead = head(source, tables, base_name, resolved);
@@ -144,7 +144,7 @@ public machine index(
                 _ -> |symbols|::ImplementationHead { .. }
             };
             |symbols|::mark_cold(resolved, |symbols|::COLD_IMPLEMENTATION_HEADS, id - 1);
-            resolved.implementation_heads[id - 1] = row;
+            |symbols|::implementation_heads_set(resolved, id - 1, row);
         }
     }
 }
@@ -176,8 +176,8 @@ public machine trait_symbol(
     transition {
         id == 0 || id > resolved.implementation_heads.length -> 0,
         _ -> {
-            let target: u32 = resolve(resolved, declaration, resolved.implementation_heads[id - 1], |symbols|::NS_TYPE);
-            transition target != 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_kind[(target -1) as u64] == |symbols|::KIND_TRAIT {
+            let target: u32 = resolve(resolved, declaration, |symbols|::implementation_heads_get(resolved, id - 1), |symbols|::NS_TYPE);
+            transition target != 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(resolved, (target -1) as u64) == |symbols|::KIND_TRAIT {
                 true -> target,
                 false -> 0
             }
@@ -200,13 +200,13 @@ public machine argument(
     let index: u64 = reference.arena_index as u64;
     transition {
         owner == 0 || owner > |symbols|::MAX_SYMBOLS -> false,
-        resolved.symbol_kind[owner - 1] != |symbols|::KIND_DATA && resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT && resolved.symbol_kind[owner - 1] != |symbols|::KIND_TYPE_ALIAS ->
+        |symbols|::symbol_kind_get(resolved, owner - 1) != |symbols|::KIND_DATA && |symbols|::symbol_kind_get(resolved, owner - 1) != |symbols|::KIND_TRAIT && |symbols|::symbol_kind_get(resolved, owner - 1) != |symbols|::KIND_TYPE_ALIAS ->
             false,
         reference.generation != tables.text.sources[0].generation || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length || index > resolved.type_syms.length ->
             false,
         _ -> {
             let required: u32 = trait_symbol(resolved, binder);
-            let node: |types|::TypeReferenceNode = tables.type_references.nodes[index - 1];
+            let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(@tables.type_references, index - 1);
             let name: |types|::StaticName = match node {
                 |types|::TypeReferenceNode::Named { name } -> name,
                 |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name,
@@ -215,7 +215,7 @@ public machine argument(
             transition {
                 required == 0 || name.path.count == 0 -> false,
                 // Trait applications use the general static argument resolver.
-                (node in |types|::TypeReferenceNode::Generic) && resolved.symbol_kind[owner - 1] == |symbols|::KIND_TRAIT -> false,
+                (node in |types|::TypeReferenceNode::Generic) && |symbols|::symbol_kind_get(resolved, owner - 1) == |symbols|::KIND_TRAIT -> false,
                 _ -> {
                     let actual: |symbols|::ImplementationHead = head(source, tables, name, resolved);
                     let selected: u32 = resolve(resolved, scope, actual, |symbols|::NS_CONFORMANCE);
@@ -224,7 +224,7 @@ public machine argument(
                         selected != 0 && trait_symbol(resolved, selected) == required -> {
                             retain_trait(resolved, binder, required);
                             retain_trait(resolved, selected, required);
-                            resolved.type_syms[index - 1] = selected;
+                            |symbols|::type_syms_set(resolved, index - 1, selected);
                             true
                         },
                         _ -> {
@@ -248,7 +248,9 @@ machine retain_trait(
     match id > 0 && id <= resolved.implementation_heads.length {
         true -> {
             |symbols|::mark_cold(resolved, |symbols|::COLD_IMPLEMENTATION_HEADS, id - 1);
-            resolved.implementation_heads[id - 1].selected_trait = required;
+            mutable row_w_251: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(resolved, id - 1);
+            row_w_251.selected_trait = required;
+            |symbols|::implementation_heads_set(resolved, id - 1, row_w_251);
         },
         false -> {}
     }
@@ -262,7 +264,7 @@ machine forwarded(
     name: |symbols|::ImplementationHead
 ) -> bool8 {
     let target: u32 = resolve(resolved, scope, name, |symbols|::NS_TYPE);
-    target > 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_kind[(target -1) as u64] == |symbols|::KIND_GENERIC_PARAM
+    target > 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(resolved, (target -1) as u64) == |symbols|::KIND_GENERIC_PARAM
 }
 
 machine argument_span(
@@ -272,6 +274,6 @@ machine argument_span(
     let slot: u64 = (first.arena_index as u64) -| 1;
     transition {
         first.arena_index == 0 || slot >= tables.type_references.names.length -> |spans|::SyntaxSpan { .. },
-        _ -> tables.type_references.names[slot].source_span.span
+        _ -> |types|::tref_names_get(@tables.type_references, slot).source_span.span
     }
 }

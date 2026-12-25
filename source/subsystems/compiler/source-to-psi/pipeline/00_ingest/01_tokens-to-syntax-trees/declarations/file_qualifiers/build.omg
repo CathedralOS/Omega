@@ -1,10 +1,13 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use file_qualifiers_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage01_file_qualifiers" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }));
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/syntax-trees" }), @vm_reach[..]);
     _ = builder.tests.group::<|file_qualifiers_test|::Stage01FileQualifiersTests::run>();
 }

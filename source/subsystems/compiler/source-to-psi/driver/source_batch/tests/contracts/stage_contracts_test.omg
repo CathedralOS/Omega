@@ -14,7 +14,8 @@ public trait SubpackageEntrypointsTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures cond {
     match cond {
         true -> {},
         false -> {

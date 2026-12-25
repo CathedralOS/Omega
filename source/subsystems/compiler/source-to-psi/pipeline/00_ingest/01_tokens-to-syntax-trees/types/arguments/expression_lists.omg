@@ -7,6 +7,8 @@ use {psi_tokens}/compact.omg as tokens;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 public data Result [copy] {
     case Parsed(span: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
@@ -32,9 +34,17 @@ public machine parse_expression_list(
     generation: u32,
     kind: ListKind,
     table: @mutable |trees|::SyntaxTreeTables
-) -> Result {
-    mutable parser: |refs|::Stack;
-    parse_expression_list_with_stack(source, stream, cursor, generation, kind, table, @mutable parser)
+) -> Result
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack } -> {
+            mutable parser: |refs|::Stack = move stack;
+            let parsed: Result = parse_expression_list_with_stack(source, stream, cursor, generation, kind, table, @mutable parser);
+            |refs|::stack_release(move parser);
+            parsed
+        }
+    }
 }
 
 public machine parse_expression_list_with_stack(
@@ -45,7 +55,8 @@ public machine parse_expression_list_with_stack(
     kind: ListKind,
     table: @mutable |trees|::SyntaxTreeTables,
     parser: @mutable |refs|::Stack
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     let parenthesized: bool8 = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
     let opening: u8 = match parenthesized {
         true -> |input|::PUNCT_LEFT_PAREN,
@@ -131,7 +142,11 @@ machine collect(
                 false -> separator
             };
             transition {
-                !|expr_state|::push_value(@mutable parser.expressions.lists, @mutable parser.expressions.pending[..], handle) -> Result::Incomplete,
+                !|expr_state|::push_value(
+                    @mutable parser.expressions.lists,
+                    |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable parser.expressions.pending),
+                    handle
+                ) -> Result::Incomplete,
                 separated && (parenthesized || code != |input|::PUNCT_RIGHT_BRACE) -> {
                     transition remaining > 1 {
                         false -> Result::Incomplete,
@@ -144,16 +159,18 @@ machine collect(
                 _ -> {
                     let count: u64 = parser.expressions.lists.pending_count;
                     let used: u64 = table.expressions.handle_count as u64;
-                    transition count <= parser.expressions.pending.length && used <= table.expressions.expression_handles.length && count <= table.expressions.expression_handles.length - used
+                    transition count <= |dyn|::len::<|spans|::PageHandle>(@parser.expressions.pending)
+                            && used <= table.expressions.expression_handles.length
+                            && count <= table.expressions.expression_handles.length - used
                             && count <= 4294967295u64 - used {
                         false -> Result::Incomplete,
                         true -> {
                             parser.expressions.lists.page_used = table.expressions.handle_count;
                             let span: |spans|::PageHandleSpan = |expr_state|::finish_values(
                                 @mutable parser.expressions.lists,
-                                @parser.expressions.pending[..],
+                                |dyn|::as_slice::<|spans|::PageHandle>(@parser.expressions.pending),
                                 0,
-                                @mutable table.expressions.expression_handles[..],
+                                |values|::expr_expression_handles_mut_slice(@mutable table.expressions),
                                 generation
                             );
                             table.expressions.handle_count = parser.expressions.lists.page_used;

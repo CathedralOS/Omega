@@ -27,10 +27,10 @@ public machine begin(
     let index: u64 = owner as u64;
     transition {
         index == 0 || index > resolved.type_parameters.length || |types|::type_kind(@typed.pool, receiver) != |types|::TY_KIND_DATA -> {},
-        resolved.generic_binders[index - 1].plain_types -> {},
+        |symbols|::generic_binders_get(resolved, index - 1).plain_types -> {},
         _ -> {
             arguments.owner = owner;
-            arguments.parameters = resolved.type_parameters[index - 1];
+            arguments.parameters = |symbols|::type_parameters_get(resolved, index - 1);
         }
     }
 }
@@ -48,10 +48,10 @@ public machine pair(
         arguments.owner == 0 || index == 0 || index > expressions.count || index > expressions.nodes.length || index > typed.expr_types.length -> {},
         _ -> {
             let formal: u32 = |type_declarations|::get_sym_type(typed, field);
-            let actual: u32 = typed.expr_types[index - 1];
+            let actual: u32 = |types|::expr_types_get(typed, index - 1);
             transition |types|::array_length(@typed.pool, formal) {
                 |types|::FixedArrayLength::ConstParameter { symbol } -> {
-                    let extent: |types|::FixedArrayLength = match expressions.nodes[index - 1] {
+                    let extent: |types|::FixedArrayLength = match |expressions|::expr_nodes_get(expressions, index - 1) {
                         |expressions|::ExpressionNode::String { byte_start, byte_end } ->
                             match byte_start <= byte_end && |types|::type_data_a(@typed.pool, formal) == |types|::TYPE_U8 {
                                 true -> |types|::FixedArrayLength::Literal { value: (byte_end - byte_start) as u64 },
@@ -106,9 +106,9 @@ machine bind(
     let id: u64 = symbol as u64;
     transition {
         first == 0 || id == 0 || id > |symbols|::MAX_SYMBOLS || argument == |types|::TYPE_NONE -> {},
-        resolved.symbol_parent[id - 1] != arguments.owner || resolved.symbol_kind[id - 1] != |symbols|::KIND_GENERIC_PARAM || !|types|::is_int_type(@typed.pool, |type_declarations|::get_sym_type(typed, symbol)) -> {},
+        |symbols|::symbol_parent_get(resolved, id - 1) != arguments.owner || |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_GENERIC_PARAM || !|types|::is_int_type(@typed.pool, |type_declarations|::get_sym_type(typed, symbol)) -> {},
         _ -> {
-            let slot: u64 = (resolved.symbol_decl_index[id - 1] as u64) + 1;
+            let slot: u64 = (|symbols|::symbol_decl_index_get(resolved, id - 1) as u64) + 1;
             transition slot >= first && slot - first < (arguments.parameters.count as u64) && slot - first < arguments.selected.length {
                 true -> {
                     let offset: u64 = slot - first;
@@ -144,8 +144,8 @@ machine pair_arguments(
             transition position < typed.pool.args.length && count < typed.pool.args.length && position < (typed.pool.args_count as u64) && count < (typed.pool.args_count as u64) {
                 false -> {},
                 true -> {
-                    let parameter: u32 = typed.pool.args[position];
-                    let value: u32 = typed.pool.args[count];
+                    let parameter: u32 = |types|::pool_args_get(@typed.pool, position);
+                    let value: u32 = |types|::pool_args_get(@typed.pool, count);
                     match |types|::type_kind(@typed.pool, parameter) == |types|::TY_KIND_GENERIC_PARAM && |types|::argument_extent(@typed.pool, value) in |types|::FixedArrayLength::Literal {
                         true -> bind(resolved, typed, arguments, |types|::type_data_a(@typed.pool, parameter), value),
                         false -> {}

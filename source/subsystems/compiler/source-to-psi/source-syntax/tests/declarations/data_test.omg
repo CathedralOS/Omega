@@ -7,6 +7,7 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 
 public trait DataTests {
     machine run()
@@ -16,7 +17,8 @@ public trait DataTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -28,7 +30,10 @@ machine check(
 public machine test_alias_qualified_name_and_borrow_order()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data A = @'a mutable [@write |net|::Packet /* gap */ :: Header];";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 1 && file.roots.tables.type_references.count == 4 && file.roots.tables.type_references.used == 2);
@@ -48,7 +53,7 @@ public machine test_alias_qualified_name_and_borrow_order()
             crash Trap;
         }
     };
-    match file.roots.tables.type_references.nodes[0] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
         |types|::TypeReferenceNode::Named { name } -> {
             check(name.path.count == 2u32 && name.path.start.arena_index == 1u32);
             check(name.qualifier.source_span.span.start == 30);
@@ -57,8 +62,8 @@ public machine test_alias_qualified_name_and_borrow_order()
             crash Trap;
         }
     };
-    check(file.roots.tables.type_references.names[1].source_span.span.start == 56);
-    match file.roots.tables.type_references.nodes[1] {
+    check(|types|::tref_names_get(@file.roots.tables.type_references, 1).source_span.span.start == 56);
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
         |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
             check(referee.arena_index == 1u32 && access == |semantics|::REF_WRITE_ONLY);
         },
@@ -66,7 +71,7 @@ public machine test_alias_qualified_name_and_borrow_order()
             crash Trap;
         }
     };
-    match file.roots.tables.type_references.nodes[2] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
         |types|::TypeReferenceNode::Slice { element_type } -> {
             check(element_type.arena_index == 2u32);
         },
@@ -74,7 +79,7 @@ public machine test_alias_qualified_name_and_borrow_order()
             crash Trap;
         }
     };
-    match file.roots.tables.type_references.nodes[3] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 3) {
         |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
             check(referee.arena_index == 3u32 && access == |semantics|::REF_MUTABLE);
             check(lifetime.source_span.span.start == 11);
@@ -83,12 +88,18 @@ public machine test_alias_qualified_name_and_borrow_order()
             crash Trap;
         }
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_record_and_case_spans_on_reused_input()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "package p; data A { x: () y: [u8]; } public data B { case A; case B } data C = A;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 4 && file.roots.tables.data_member_count == 4);
@@ -108,8 +119,8 @@ public machine test_record_and_case_spans_on_reused_input()
             crash Trap;
         }
     };
-    check(file.roots.tables.data_members[3] in |decl|::DataMember::Variant);
-    match file.roots.tables.data_members[1] {
+    check(|trees|::tables_data_members_get(@file.roots.tables, 3) in |decl|::DataMember::Variant);
+    match |trees|::tables_data_members_get(@file.roots.tables, 1) {
         |decl|::DataMember::Field { value } -> {
             check(value.type_reference.arena_index == 3u32 && !value.is_erased);
         },
@@ -122,15 +133,21 @@ public machine test_record_and_case_spans_on_reused_input()
     check(|syntax|::parse_text("data A { case A; x: T; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.tables.data_member_count == 0 && file.roots.tables.type_references.used == 0);
     check(|syntax|::parse_text("data A { case: () }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.type_references.nodes[0] in |types|::TypeReferenceNode::Unit);
-    check(file.roots.tables.data_member_count == 1 && file.roots.tables.data_members[0] in |decl|::DataMember::Field);
+    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::Unit);
+    check(file.roots.tables.data_member_count == 1 && |trees|::tables_data_members_get(@file.roots.tables, 0) in |decl|::DataMember::Field);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 // The default on a definition differs from an omitted assertion on an alias.
 public machine test_properties_and_assertions()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data A {} data B [copy,] { x: A; } data C [linear] = A; data D [] = B;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 4);
@@ -161,6 +178,9 @@ public machine test_properties_and_assertions()
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |syntax|::parsed_text_release(move file);
         }
     };
 }
@@ -206,28 +226,34 @@ machine alias_assertion(
 public machine test_case_payloads_are_separate_from_outer_members()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data Choice<T> { case One(x: T); case Empty(); case Two(x: |lib|::Box<T>, y [erased]: @T,) } data More { case Three(z: u32); } use lib.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.data_member_count == 4 && file.roots.tables.payload_field_count == 4);
     check(file.roots.qualifiers.used == 1);
-    check_payload(file.roots.tables.data_members[0], 1u32, 1u32);
-    check_payload(file.roots.tables.data_members[1], 0u32, 0u32);
-    check_payload(file.roots.tables.data_members[2], 2u32, 2u32);
-    check_payload(file.roots.tables.data_members[3], 4u32, 1u32);
-    check(!file.roots.tables.payload_fields[1].is_erased && file.roots.tables.payload_fields[2].is_erased);
-    check(file.roots.tables.payload_fields[1].type_reference.arena_index == 3);
-    check(file.roots.tables.type_references.nodes[2] in |types|::TypeReferenceNode::Generic);
+    check_payload(|trees|::tables_data_members_get(@file.roots.tables, 0), 1u32, 1u32);
+    check_payload(|trees|::tables_data_members_get(@file.roots.tables, 1), 0u32, 0u32);
+    check_payload(|trees|::tables_data_members_get(@file.roots.tables, 2), 2u32, 2u32);
+    check_payload(|trees|::tables_data_members_get(@file.roots.tables, 3), 4u32, 1u32);
+    check(!|trees|::tables_payload_fields_get(@file.roots.tables, 1).is_erased && |trees|::tables_payload_fields_get(@file.roots.tables, 2).is_erased);
+    check(|trees|::tables_payload_fields_get(@file.roots.tables, 1).type_reference.arena_index == 3);
+    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 2) in |types|::TypeReferenceNode::Generic);
     check(|syntax|::parse_text("data R { proof [erased]: T; } data S { case NoFields; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.payload_field_count == 0 && file.roots.tables.data_member_count == 2);
-    match file.roots.tables.data_members[0] {
+    match |trees|::tables_data_members_get(@file.roots.tables, 0) {
         |decl|::DataMember::Field { value } -> check(value.is_erased),
         _ -> {
             crash Trap;
         }
     };
-    check_payload(file.roots.tables.data_members[1], 0u32, 0u32);
+    check_payload(|trees|::tables_data_members_get(@file.roots.tables, 1), 0u32, 0u32);
 
+            |syntax|::parsed_text_release(move file);
+        }
+    };
     machine check_payload(
         member: |decl|::DataMember,
         first: u32,
@@ -249,7 +275,10 @@ public machine test_case_payloads_are_separate_from_outer_members()
 public machine test_case_payload_refusals_clear_partial_fields()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("data D { case A(x: T; y: U) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data D { case A(x: T) requires x }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data D { case A(x [copy]: T) }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -260,12 +289,18 @@ public machine test_case_payload_refusals_clear_partial_fields()
     check(file.roots.tables.type_references.count == 0 && file.roots.qualifiers.used == 0);
     check(|syntax|::parse_text("data D { case A(x: T,) }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.payload_field_count == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_boundary_data_shares_the_generic_header()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "public boundary data Ptr<T, const N: u64> [linear]; data Ordinary<T> requires true { value: T; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 2 && file.roots.tables.generics.type_count == 3 && file.roots.tables.data_member_count == 1);
@@ -309,41 +344,59 @@ public machine test_boundary_data_shares_the_generic_header()
     check(|syntax|::parse_text("boundary data Ptr<T> {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("boundary data Ptr<T> = T;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data Ptr<T>;", @mutable file) in |syntax|::ParseResult::Parse);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_retired_contracts_on_declarations()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("boundary data B requires machine F();", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data A<T> requires machine F satisfies X;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine a() suspends requires machine A::b();", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("trait T { machine a() requires machine A(); }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("trait T<A> requires machine ;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("trait T<A>: Parent<A> requires machine Op();", @mutable file) in |syntax|::ParseResult::Parse);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_callable_alias_distinguishes_open_and_empty_reach()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data Open = machine(x: i32) -> i32; data Empty = machine(x: i32) -> i32 reaches none; data Named = machine() reaches Clock;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.signatures.used == 3);
-    let first: |declarations|::Machine = file.roots.signatures.items[0];
-    let second: |declarations|::Machine = file.roots.signatures.items[1];
-    let third: |declarations|::Machine = file.roots.signatures.items[2];
+    let first: |declarations|::Machine = |declarations|::mach_items_get(@file.roots.signatures, 0);
+    let second: |declarations|::Machine = |declarations|::mach_items_get(@file.roots.signatures, 1);
+    let third: |declarations|::Machine = |declarations|::mach_items_get(@file.roots.signatures, 2);
     check(!first.service_reach_is_explicit && first.service_reaches.count == 0);
     check(second.service_reach_is_explicit && second.service_reaches.count == 0 && !second.service_reach_is_installation_bound);
     check(third.service_reach_is_explicit && third.service_reaches.count == 1);
     check(|syntax|::parse_text("data Empty = machine() reaches none; data Open = machine();", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.signatures.used == 2 && file.roots.signatures.items[0].service_reach_is_explicit && !file.roots.signatures.items[1].service_reach_is_explicit);
+    check(file.roots.signatures.used == 2 && |declarations|::mach_items_get(@file.roots.signatures, 0).service_reach_is_explicit && !|declarations|::mach_items_get(@file.roots.signatures, 1).service_reach_is_explicit);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_callable_alias_retains_structural_signature()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "public data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> bool8 crashes? Trap; trait Next { machine call(); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 2 && file.roots.signatures.used == 2u32);
@@ -358,7 +411,7 @@ public machine test_callable_alias_retains_structural_signature()
                             crash Trap;
                         },
                         true -> {
-                            match file.roots.tables.type_references.nodes[index - 1] {
+                            match |types|::tref_nodes_get(@file.roots.tables.type_references, index - 1) {
                                 |types|::TypeReferenceNode::Callable { signature } -> {
                                     check(signature.arena_index == 1u32 && signature.generation == definition.expansion.generation);
                                 },
@@ -378,7 +431,7 @@ public machine test_callable_alias_retains_structural_signature()
             crash Trap;
         }
     };
-    let item: |declarations|::Machine = file.roots.signatures.items[0];
+    let item: |declarations|::Machine = |declarations|::mach_items_get(@file.roots.signatures, 0);
     check(item.generics.type_parameters.start.arena_index == 2u32 && item.parameters.count == 2u32);
     check(item.return_type.arena_index != 0 && item.bodyless && item.clauses.count == 1u32);
     check(!item.declares_no_crash_route && item.terminates_guarantee);
@@ -386,12 +439,18 @@ public machine test_callable_alias_retains_structural_signature()
     check(|syntax|::parse_text("data F = machine() {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data F = machine(x: T); data Bad = machine(;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.signatures.used == 0 && file.roots.tables.type_references.count == 0 && file.roots.parameters.used == 0 && file.roots.used == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_data_access_policy_with_default_domain()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "public data Ticket<X> [linear] access |p|::Pool::Policy<X, Base + 1> requires self.id > 0 { id: u32; } use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.items[0] {
@@ -408,13 +467,13 @@ public machine test_data_access_policy_with_default_domain()
         _ -> check(false)
     };
     check(file.roots.tables.expressions.static_count == 3 && file.roots.imports[0].qualifiers.count == 1);
-    match file.roots.tables.expressions.static_arguments[2] {
+    match |values|::expr_static_arguments_get(@file.roots.tables.expressions, 2) {
         |values|::StaticMachineArgument::Name { path, application } ->
             check(path.count == 2 && application.arguments.start.arena_index == 1 && application.arguments.count == 2),
         _ -> check(false)
     };
-    check(file.roots.tables.expressions.static_arguments[0] in |values|::StaticMachineArgument::Name);
-    check(file.roots.tables.expressions.static_arguments[1] in |values|::StaticMachineArgument::TypeReference);
+    check(|values|::expr_static_arguments_get(@file.roots.tables.expressions, 0) in |values|::StaticMachineArgument::Name);
+    check(|values|::expr_static_arguments_get(@file.roots.tables.expressions, 1) in |values|::StaticMachineArgument::TypeReference);
 
     let trailing: @[u8] = "data Ticket requires self.id > 0 access |layout|::DroppedBy<|reflect|::callable(release)> { id: u32; }";
     check(|syntax|::parse_text(trailing, @mutable file) in |syntax|::ParseResult::Complete);
@@ -442,12 +501,18 @@ public machine test_data_access_policy_with_default_domain()
         },
         _ -> check(false)
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_data_access_policy_rejects_aliases_duplicates_and_retired_dropped_by()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     // Retired `dropped by` syntax is rejected on all data forms.
     check(|syntax|::parse_text("boundary data Ticket dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data Ticket dropped by release {}", @mutable file) in |syntax|::ParseResult::Parse);
@@ -464,18 +529,24 @@ public machine test_data_access_policy_rejects_aliases_duplicates_and_retired_dr
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
     check(|syntax|::parse_text("data Ticket access Policy {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_schema_numbers_do_not_shift_live_members()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data R { retired #1; #0 retired: T; } data S { #90 case Sample(#1 x: T, retired #2); retired #2; #7 case Empty; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.data_member_count == 3 && file.roots.tables.payload_field_count == 1);
-    check(file.roots.tables.retired_members.count == 2 && file.roots.tables.retired_members.values[1] == 2);
-    check(file.roots.tables.retired_payload_fields.count == 1 && file.roots.tables.retired_payload_fields.values[0] == 2);
-    match file.roots.tables.data_members[0] {
+    check(file.roots.tables.retired_members.count == 2 && |trees|::retired_values_get(@file.roots.tables.retired_members, 1) == 2);
+    check(file.roots.tables.retired_payload_fields.count == 1 && |trees|::retired_values_get(@file.roots.tables.retired_payload_fields, 0) == 2);
+    match |trees|::tables_data_members_get(@file.roots.tables, 0) {
         |decl|::DataMember::Field { value } -> {
             check(value.identity.some && value.identity.value == 0);
         },
@@ -483,10 +554,10 @@ public machine test_schema_numbers_do_not_shift_live_members()
             crash Trap;
         }
     };
-    match file.roots.tables.data_members[1] {
+    match |trees|::tables_data_members_get(@file.roots.tables, 1) {
         |decl|::DataMember::Variant { identity, payload, retired,.. } -> {
             check(identity.some && identity.value == 90 && payload.count == 1u32 && retired.count == 1u32);
-            check(file.roots.tables.payload_fields[0].identity.some && file.roots.tables.payload_fields[0].identity.value == 1);
+            check(|trees|::tables_payload_fields_get(@file.roots.tables, 0).identity.some && |trees|::tables_payload_fields_get(@file.roots.tables, 0).identity.value == 1);
         },
         _ -> {
             crash Trap;
@@ -495,12 +566,18 @@ public machine test_schema_numbers_do_not_shift_live_members()
     check(|syntax|::parse_text("data R { #18446744073709551615 case: T; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.retired_members.count == 0 && file.roots.tables.retired_payload_fields.count == 0);
     check(|syntax|::parse_text("data S { #0 case A(#2 x: T); #1 case B(#2 y: T); }", @mutable file) in |syntax|::ParseResult::Complete);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_schema_refusals_rewind_both_scopes()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("data A { #0 x: T; y: T; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data A { #1 case A; #0x1 case B; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data A { retired #1; case A; }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -508,6 +585,9 @@ public machine test_schema_refusals_rewind_both_scopes()
     check(|syntax|::parse_text("data A { retired #2; #0 case A(retired #0, #0 x: T); }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.tables.data_member_count == 0 && file.roots.tables.payload_field_count == 0);
     check(file.roots.tables.retired_members.count == 0 && file.roots.tables.retired_payload_fields.count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 machine quotient_of(
@@ -543,7 +623,7 @@ machine application_arguments(
             crash Trap;
         },
         true -> {
-            transition page.nodes[slot - 1] {
+            transition |types|::tref_nodes_get(page, slot - 1) {
                 |types|::TypeReferenceNode::Generic { arguments,.. } -> arguments,
                 _ -> {
                     crash Trap;
@@ -556,13 +636,16 @@ machine application_arguments(
 public machine test_quotient_retains_its_carrier_and_qualified_relation()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data Carrier { case Value; } data Quotient = Carrier % Laws::equivalent; data Alias = Carrier;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let quotient: |decl|::QuotientDefinition = quotient_of(file.roots.items[1]);
     check(quotient.carrier.arena_index == 1 && quotient.relation.arena_index == 2);
     check(quotient.equivalence.relation.arena_index == 0 && file.roots.count == 3);
-    match file.roots.tables.type_references.nodes[1] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
         |types|::TypeReferenceNode::Named { name } -> check(name.path.count == 2),
         _ -> check(false)
     };
@@ -570,12 +653,18 @@ public machine test_quotient_retains_its_carrier_and_qualified_relation()
         |parser|::Root::Data { item } -> check(item in |records|::DataItem::Alias),
         _ -> check(false)
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_quotient_keeps_disjoint_relation_trait_and_map_arguments()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data SequenceLength<T> = Seq<T> % same_length<T> requires same_length<T> satisfies MereEquivalence<Seq<T>, same_length<T>> as SameLength<T>;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     let quotient: |decl|::QuotientDefinition = quotient_of(file.roots.items[0]);
@@ -588,15 +677,24 @@ public machine test_quotient_keeps_disjoint_relation_trait_and_map_arguments()
     check(carrier.count == 1 && relation.count == 1 && evidence.count == 1 && witness.count == 2 && mapping.count == 1);
     check(carrier.start.arena_index < relation.start.arena_index && relation.start.arena_index < evidence.start.arena_index);
     check(evidence.start.arena_index < witness.start.arena_index && (witness.start.arena_index as u64) + 1u64 < (mapping.start.arena_index as u64));
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_quotient_rejects_malformed_equivalence_selections_and_rewinds()
     satisfies DataTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("data Q = X % R requires R satisfies T<'a, X, R> as Laws;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data Q = X % R<'a>;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data Q = X % R requires R satisfies T<X, R> as M::Laws;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data Q = X % R requires R satisfies T<X, R> as Laws<T,>;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.used == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }

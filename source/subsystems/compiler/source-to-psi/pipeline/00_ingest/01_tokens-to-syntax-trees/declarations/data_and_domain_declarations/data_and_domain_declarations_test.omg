@@ -87,7 +87,10 @@ public machine test_data_member_introducer_classification()
 public machine test_data_identity_mode_validation()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap {
-    mutable table: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as table_init } -> {
+            mutable table: |trees|::SyntaxTreeTables = move table_init;
     let field: |data_identity_and_members|::Scope = |data_identity_and_members|::Scope { fields: true, .. };
     let plain: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, |numbers|::OptU64 { .. }, false, 0);
     assert_true(|data_identity_and_members|::validate(plain, 0) in |data_identity_and_members|::Verdict::Valid);
@@ -100,10 +103,13 @@ public machine test_data_identity_mode_validation()
     assert_true(|data_identity_and_members|::validate(mixed, 0) in |data_identity_and_members|::Verdict::Mixed);
     let numbered: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, id, false, 0);
     assert_true(|data_identity_and_members|::validate(numbered, 0) in |data_identity_and_members|::Verdict::Valid);
-    table.retired_members.values[0] = 0;
+    |trees|::retired_values_set(@mutable table.retired_members, 0, 0);
     table.retired_members.count = 1;
     let duplicate: |data_identity_and_members|::Scope = |data_identity_and_members|::record(@table, field, id, false, 1);
     assert_true(|data_identity_and_members|::validate(duplicate, 1) in |data_identity_and_members|::Verdict::Duplicate);
+            |trees|::syntax_tree_tables_release(move table);
+        }
+    };
 }
 
 public machine test_domain_fact_boundaries()

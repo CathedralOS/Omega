@@ -72,7 +72,7 @@ machine expr_span_start(
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
             transition slot < tables.expressions.count && slot < tables.expressions.spans.length {
-                true -> tables.expressions.spans[slot].span.start as u64,
+                true -> |exprs|::expr_spans_get(@tables.expressions, slot).span.start as u64,
                 false -> 0u64
             }
         }
@@ -88,7 +88,7 @@ machine expr_span_end(
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
             transition slot < tables.expressions.count && slot < tables.expressions.spans.length {
-                true -> tables.expressions.spans[slot].span.end as u64,
+                true -> |exprs|::expr_spans_get(@tables.expressions, slot).span.end as u64,
                 false -> 0u64
             }
         }
@@ -160,7 +160,7 @@ machine truth_source(
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.call_targets.length || index > typed.expr_types.length ->
             TruthSource::Fixed,
         _ ->
-            match tables.expressions.nodes[index - 1] {
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Boolean { .. } -> TruthSource::Intrinsic,
                 |exprs|::ExpressionNode::Membership { .. } -> TruthSource::Intrinsic,
                 |exprs|::ExpressionNode::Unary { expression } ->
@@ -170,7 +170,7 @@ machine truth_source(
                     },
                 |exprs|::ExpressionNode::Binary { expression } ->
                     match expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or || (comparison_operator(expression.operator)
-                            && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE && typed.call_targets[index - 1] == 0) {
+                            && |rside|::expr_syms_get(resolved, index - 1) == |rside|::SYMBOL_NONE && |tside|::call_targets_get(typed, index - 1) == 0) {
                         true -> TruthSource::Intrinsic,
                         false -> TruthSource::Fixed
                     },
@@ -223,7 +223,7 @@ machine get_expr_type(
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
             transition slot < |tside|::MAX_EXPR_TYPES {
-                true -> typed.expr_types[slot],
+                true -> |tside|::expr_types_get(typed, slot),
                 false -> |tside|::TYPE_NONE
             }
         }

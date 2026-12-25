@@ -66,7 +66,7 @@ public machine sole_binder(
             |ids|::ident_missing(),
         start == 0 || start > tables.data_member_count || (members.count as u64) > tables.data_member_count - (start - 1) -> |ids|::ident_missing(),
         _ -> {
-            let binder: |ids|::Identifier = tables.generics.lifetimes[first - 1];
+            let binder: |ids|::Identifier = |decl|::gen_lifetimes_get(@tables.generics, first - 1);
             transition follows(definition.name, binder, source.length) && named(source, binder.source_span.span) {
                 false -> |ids|::ident_missing(),
                 true -> binder
@@ -104,13 +104,13 @@ machine qualified_slice(
         constraints.count == 0 || (constraints.count as u64) > table.constraint_count - (start - 1) -> false,
         slice >= table.nodes.length -> false,
         _ ->
-            match table.nodes[slice] {
+            match |types|::tref_nodes_get(table, slice) {
                 |types|::TypeReferenceNode::Slice { element_type } -> {
                     let at: u64 = (element_type.arena_index as u64) -| 1;
                     transition {
                         element_type.generation != generation || element_type.arena_index == 0 || at >= table.count -> false,
                         at >= table.nodes.length -> false,
-                        _ -> table.nodes[at] in |types|::TypeReferenceNode::Named
+                        _ -> |types|::tref_nodes_get(table, at) in |types|::TypeReferenceNode::Named
                     }
                 },
                 _ -> false
@@ -136,8 +136,8 @@ machine forwarded(
         lifetimes.count != 1 || lifetimes.start.generation != field.source_gen || argument == 0 || argument > table.lifetime_count || argument > table.lifetimes.length ->
             false,
         _ -> {
-            let owner: |ids|::Identifier = table.names[name - 1];
-            let lifetime: |ids|::Identifier = table.lifetimes[argument - 1];
+            let owner: |ids|::Identifier = |types|::tref_names_get(table, name - 1);
+            let lifetime: |ids|::Identifier = |types|::tref_lifetimes_get(table, argument - 1);
             follows(field, owner, source.length) && follows(owner, lifetime, source.length) && matches(source, spelling, lifetime.source_span.span)
         }
     }
@@ -158,7 +158,7 @@ machine stored_field(
     transition remaining > 0 && handle.generation == previous.source_gen && index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
         true -> {
-            transition table.nodes[index - 1] {
+            transition |types|::tref_nodes_get(table, index - 1) {
                 |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } ->
                     remaining == 2 && arguments.count == 0 && forwarded(source, table, previous, spelling, base_name, lifetime_arguments),
                 |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
@@ -170,7 +170,7 @@ machine stored_field(
                         referee.generation != handle.generation || referee.arena_index == 0 || slice >= table.count -> false,
                         slice >= table.nodes.length -> false,
                         _ -> {
-                            transition table.nodes[slice] {
+                            transition |types|::tref_nodes_get(table, slice) {
                                 |types|::TypeReferenceNode::Constrained { base_type, constraints } ->
                                     remaining == 2 && qualified_slice(table, base_type, constraints, handle.generation),
                                 |types|::TypeReferenceNode::Slice { element_type } -> {
@@ -178,7 +178,7 @@ machine stored_field(
                                     transition {
                                         element_type.generation != handle.generation || element_type.arena_index == 0 || element >= table.count -> false,
                                         element >= table.nodes.length -> false,
-                                        table.nodes[element] in |types|::TypeReferenceNode::Named -> true,
+                                        |types|::tref_nodes_get(table, element) in |types|::TypeReferenceNode::Named -> true,
                                         _ -> stored_field(source, table, element_type, spelling, lifetime, remaining - 1)
                                     }
                                 },

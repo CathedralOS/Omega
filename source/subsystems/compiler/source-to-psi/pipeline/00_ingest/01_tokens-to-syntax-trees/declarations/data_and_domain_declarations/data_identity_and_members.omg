@@ -188,8 +188,8 @@ machine seen_live(
         false -> false,
         true -> {
             let previous: |numbers|::OptU64 = match {
-                scope.payload && end <= table.payload_fields.length -> table.payload_fields[end - 1].identity,
-                !scope.payload && end <= table.data_members.length -> member_identity(table.data_members[end - 1]),
+                scope.payload && end <= table.payload_fields.length -> |trees|::tables_payload_fields_get(table, end - 1).identity,
+                !scope.payload && end <= table.data_members.length -> member_identity(|trees|::tables_data_members_get(table, end - 1)),
                 _ -> |numbers|::OptU64 { .. }
             };
             transition previous.some && previous.value == number {
@@ -210,7 +210,7 @@ machine seen_retired(
     transition end > first && end <= page.values.length {
         false -> false,
         true -> {
-            transition page.values[end - 1] == number {
+            transition |trees|::retired_values_get(page, end - 1) == number {
                 true -> true,
                 false -> seen_retired(page, first, number, end - 1)
             }

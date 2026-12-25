@@ -9,7 +9,8 @@ public trait MembershipTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -34,41 +35,50 @@ machine subject(
 public machine test_connected_domains_share_the_arithmetic_subject()
     satisfies MembershipTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("machine f() { x + y in A // next domain\n & B | C }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.count == 8);
-    check(subject(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[3]) == 3);
-    check(subject(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[4]) == 3);
-    check(subject(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[6]) == 3);
-    check(file.roots.tables.expressions.spans[3].span.start == 23 && file.roots.tables.expressions.spans[3].span.end == 24);
-    match file.roots.tables.expressions.nodes[5] {
-        |values|::ExpressionNode::Binary { expression } -> {
-            check(expression.operator in |values|::BinaryOperator::And);
-            check(expression.left.arena_index == 4 && expression.right.arena_index == 5);
-        },
-        _ -> {
-            crash Trap;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
+            check(|syntax|::parse_text("machine f() { x + y in A // next domain\n & B | C }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.expressions.count == 8);
+            check(subject(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 3)) == 3);
+            check(subject(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 4)) == 3);
+            check(subject(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 6)) == 3);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 3).span.start == 23 && |values|::expr_spans_get(@file.roots.tables.expressions, 3).span.end == 24);
+            match |values|::expr_nodes_get(@file.roots.tables.expressions, 5) {
+                |values|::ExpressionNode::Binary { expression } -> {
+                    check(expression.operator in |values|::BinaryOperator::And);
+                    check(expression.left.arena_index == 4 && expression.right.arena_index == 5);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match |values|::expr_nodes_get(@file.roots.tables.expressions, 7) {
+                |values|::ExpressionNode::Binary { expression } -> {
+                    check(expression.operator in |values|::BinaryOperator::Or);
+                    check(expression.left.arena_index == 6 && expression.right.arena_index == 7);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|syntax|::parse_text("machine f() { x in A in B }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(subject(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 2)) == 2);
+            |syntax|::parsed_text_release(move file);
         }
     };
-    match file.roots.tables.expressions.nodes[7] {
-        |values|::ExpressionNode::Binary { expression } -> {
-            check(expression.operator in |values|::BinaryOperator::Or);
-            check(expression.left.arena_index == 6 && expression.right.arena_index == 7);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|syntax|::parse_text("machine f() { x in A in B }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(subject(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[2]) == 2);
 }
 
 public machine test_membership_domain_path_and_argument_ranges()
     satisfies MembershipTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { x in |m|::T::A }", @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.tables.expressions.nodes[1] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Membership { slot as mem_slot } -> {
             let expression: |values|::TableMembershipExpression = |values|::membership_at(@file.roots.tables.expressions, mem_slot);
             check(expression.domain.count == 2 && expression.domain_arguments.count == 0);
@@ -78,30 +88,36 @@ public machine test_membership_domain_path_and_argument_ranges()
         }
     };
     check(|syntax|::parse_text("machine f() { x in D::<u32> & E::<i32> }", @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.tables.expressions.nodes[1] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Membership { slot as mem_slot } -> {
             let expression: |values|::TableMembershipExpression = |values|::membership_at(@file.roots.tables.expressions, mem_slot);
             check(expression.domain_arguments.start.arena_index == 1 && expression.domain_arguments.count == 1);
-            check(file.roots.tables.expressions.spans[1].span.start == 19 && file.roots.tables.expressions.spans[1].span.end == 27);
+            check(|values|::expr_spans_get(@file.roots.tables.expressions, 1).span.start == 19 && |values|::expr_spans_get(@file.roots.tables.expressions, 1).span.end == 27);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(subject(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[2]) == 1);
+    check(subject(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 2)) == 1);
     check(|syntax|::parse_text("machine f() { f() in D::<u32, 3> & Other }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() { x in D::<Vec<u32>, (2 + 4)> }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() { x in D::<3, T> }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() { x in D::<u32> && a in B }", @mutable file) in |syntax|::ParseResult::Complete);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_membership_binds_inside_comparisons_calls_and_match_arms()
     satisfies MembershipTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { x == y in A }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(subject(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[2]) == 2);
-    check(file.roots.tables.expressions.nodes[3] in |values|::ExpressionNode::Binary);
+    check(subject(@file.roots.tables.expressions, |values|::expr_nodes_get(@file.roots.tables.expressions, 2)) == 2);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 3) in |values|::ExpressionNode::Binary);
     check(|syntax|::parse_text("machine f() { p && x in A || y in B }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() { x in A == y }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() { x in A | B & C }", @mutable file) in |syntax|::ParseResult::Complete);
@@ -114,12 +130,18 @@ public machine test_membership_binds_inside_comparisons_calls_and_match_arms()
     check(|syntax|::parse_text("machine f() terminates by n in 0..10 { n }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() terminates by (x in D,n) { n }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() requires (x in D) { n }", @mutable file) in |syntax|::ParseResult::Complete);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_failed_domain_test_rewinds_arguments_and_members()
     satisfies MembershipTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("machine f() { x in }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { x in D | }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { x in D::<u32,> }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -130,4 +152,7 @@ public machine test_failed_domain_test_rewinds_arguments_and_members()
     check(|syntax|::parse_text("machine f() { x in D::<T> & }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
     check(file.roots.tables.expressions.path_count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }

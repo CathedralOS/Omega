@@ -43,10 +43,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "build_entry" };
     let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|vmem|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory_services[..]);
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/syntax-trees" })
-    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/syntax-trees" }), @memory_services[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/project/staged-handoff-and-publication" })
@@ -75,7 +72,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/package/entries-and-bindings" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/source/anonymous-owner" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/source/anonymous-owner" }), @memory_services[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/declarations/build-declarations-and-library" })
@@ -87,10 +84,7 @@ machine build(
             location: "../../../subsystems/compiler/source-to-psi/driver/compile_product/policy/root_bindings_and_authored_defaults"
         })
     );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" })
-    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" }), @memory_services[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
@@ -99,11 +93,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/interfaces/service-surface" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/build_execution/build-execution-inputs" })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/result" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/build_execution/build-execution-inputs" }), @memory_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/result" }), @memory_services[..]);
     _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/results" }),

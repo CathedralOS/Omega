@@ -52,14 +52,14 @@ public machine retain(
         !declaration.is_public || declaration.parameters.count != 2 || first == 0 || first >= parameters.items.length || first >= (parameters.used as u64) -> {},
         (!single_carrier || declaration.generics.type_parameters.count != 1) && (!shift || declaration.generics.type_parameters.count != 2) -> {},
         _ -> {
-            let lhs: |machines|::StateParameterNode = parameters.items[first - 1];
-            let rhs: |machines|::StateParameterNode = parameters.items[first];
+            let lhs: |machines|::StateParameterNode = |machines|::param_items_get(parameters, first - 1);
+            let rhs: |machines|::StateParameterNode = |machines|::param_items_get(parameters, first);
             let left: u32 = qualification(source, references, lhs.type_reference, resolved);
             let right: u32 = qualification(source, references, rhs.type_reference, resolved);
             let result: u32 = qualification(source, references, declaration.return_type, resolved);
-            let signature: u32 = typed.sym_types[index - 1];
+            let signature: u32 = |side|::sym_types_get(typed, index - 1);
             transition {
-                resolved.symbol_parent[index - 1] != resolved.active_module || !|type_declarations|::installed_numeric_policy(typed, resolved.active_module) -> {},
+                |symbols|::symbol_parent_get(resolved, index - 1) != resolved.active_module || !|type_declarations|::installed_numeric_policy(typed, resolved.active_module) -> {},
                 lhs.is_const || lhs.is_mutable || lhs.is_erased || rhs.is_const || rhs.is_mutable || rhs.is_erased -> {},
                 shift -> {
                     // Generic shifts <T, U> allow distinct policy domains on left and right,
@@ -76,13 +76,13 @@ public machine retain(
                                 false ->
                                     match (distinct_shift_binders(@typed.pool, signature)) {
                                         true -> {
-                                            typed.policy_operators[index - 1] = |side|::PolicyOperator {
+                                            |side|::policy_operators_set(typed, index - 1, |side|::PolicyOperator {
                                                 owner: owner,
                                                 right_owner: right,
                                                 spelling: spelling.op,
                                                 left: left != 0,
                                                 right: right != 0
-                                            };
+                                            });
                                             |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
                                         },
                                         false -> {}
@@ -101,13 +101,13 @@ public machine retain(
                         false ->
                             match (same_binder(@typed.pool, signature, returns_bool)) {
                                 true -> {
-                                    typed.policy_operators[index - 1] = |side|::PolicyOperator {
+                                    |side|::policy_operators_set(typed, index - 1, |side|::PolicyOperator {
                                         owner: owner,
                                         right_owner: 0,
                                         spelling: spelling.op,
                                         left: left != 0,
                                         right: right != 0
-                                    };
+                                    });
                                     |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
                                 },
                                 false -> {}
@@ -129,8 +129,8 @@ machine distinct_shift_binders(
         |side|::type_kind(pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(pool, signature) != 2 -> false,
         first >= pool.args.length || first + 1 >= pool.args.length || first + 1 >= (pool.args_count as u64) -> false,
         _ -> {
-            let left_binder: u32 = pool.args[first];
-            let right_binder: u32 = pool.args[first + 1];
+            let left_binder: u32 = |side|::pool_args_get(pool, first);
+            let right_binder: u32 = |side|::pool_args_get(pool, first + 1);
             left_binder != right_binder && |side|::type_kind(pool, left_binder) == |side|::TY_KIND_GENERIC_PARAM && |side|::type_kind(pool, right_binder) == |side|::TY_KIND_GENERIC_PARAM
                 && result == left_binder
         }
@@ -148,8 +148,8 @@ machine same_binder(
         |side|::type_kind(pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(pool, signature) != 2 -> false,
         first >= pool.args.length || first + 1 >= pool.args.length || first + 1 >= (pool.args_count as u64) -> false,
         _ -> {
-            let binder: u32 = pool.args[first];
-            binder == pool.args[first + 1] && |side|::type_kind(pool, binder) == |side|::TY_KIND_GENERIC_PARAM && match returns_bool {
+            let binder: u32 = |side|::pool_args_get(pool, first);
+            binder == |side|::pool_args_get(pool, first + 1) && |side|::type_kind(pool, binder) == |side|::TY_KIND_GENERIC_PARAM && match returns_bool {
                 true -> |side|::is_boolean_type(pool, result),
                 false -> result == binder
             }
@@ -167,7 +167,7 @@ machine qualification(
     transition {
         target == 0 || target > references.count || target > references.nodes.length -> INVALID,
         _ -> {
-            let node: |types|::TypeReferenceNode = references.nodes[target -1];
+            let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(references, target -1);
             match node {
                 |types|::TypeReferenceNode::Named { .. } -> 0,
                 |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
@@ -175,13 +175,13 @@ machine qualification(
                     match constraints.count == 1 && first != 0 && first <= references.constraints.length && first <= references.constraint_count {
                         false -> INVALID,
                         true -> {
-                            let entry: |types|::DomainConstraint = references.constraints[first - 1];
+                            let entry: |types|::DomainConstraint = |types|::tref_constraints_get(references, first - 1);
                             let name: u64 = entry.name.path.start.arena_index as u64;
                             match entry.name.qualifier.kind == |ids|::IDENT_KIND_MISSING && entry.arguments.count == 0 && entry.name.path.count == 1
                                     && name != 0 && name <= references.names.length {
                                 false -> INVALID,
                                 true -> {
-                                    let leaf: |ids|::Identifier = references.names[name - 1];
+                                    let leaf: |ids|::Identifier = |types|::tref_names_get(references, name - 1);
                                     let span: |spans|::SyntaxSpan = leaf.source_span.span;
                                     match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
                                         false -> INVALID,
@@ -241,7 +241,7 @@ machine select_shift_policy_operator(
                 left: lhs,
                 right: rhs
             };
-            let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
+            let target: u32 = candidate(|side|::policy_operators_slice(typed), pattern, 0, 0);
             match target != 0 {
                 false -> 0,
                 true -> {
@@ -256,9 +256,9 @@ machine select_shift_policy_operator(
                             let applied: u32 = |type_declarations|::finish_instance(target, start, 2, typed);
                             match applied != |side|::TYPE_NONE {
                                 true -> {
-                                    typed.inferred_calls[slot] = applied;
+                                    |side|::inferred_calls_set(typed, slot, applied);
                                     typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
-                                    typed.call_targets[slot] = target;
+                                    |side|::call_targets_set(typed, slot, target);
                                     left
                                 },
                                 false -> 0
@@ -313,7 +313,7 @@ machine select_binary_policy_operator(
                 left: lhs,
                 right: rhs
             };
-            let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
+            let target: u32 = candidate(|side|::policy_operators_slice(typed), pattern, 0, 0);
             match target != 0 {
                 false -> 0,
                 true -> {
@@ -329,14 +329,14 @@ machine select_binary_policy_operator(
                             match applied != |side|::TYPE_NONE {
                                 false -> 0,
                                 true -> {
-                                    typed.inferred_calls[slot] = applied;
+                                    |side|::inferred_calls_set(typed, slot, applied);
                                     typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
-                                    typed.call_targets[slot] = target;
+                                    |side|::call_targets_set(typed, slot, target);
                                     match comparison(operation) {
                                         true -> {
                                             let target_index: u64 = target as u64;
                                             transition target_index > 0 && target_index <= typed.sym_types.length {
-                                                true -> |side|::type_data_c(@typed.pool, typed.sym_types[target_index - 1]),
+                                                true -> |side|::type_data_c(@typed.pool, |side|::sym_types_get(typed, target_index - 1)),
                                                 false -> 0
                                             }
                                         },
@@ -493,10 +493,10 @@ public machine select_local(
                     match applied == |side|::TYPE_NONE {
                         true -> 0,
                         false -> {
-                            typed.inferred_calls[slot] = applied;
+                            |side|::inferred_calls_set(typed, slot, applied);
                             typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
-                            typed.call_targets[slot] = target;
-                            |side|::type_data_c(@typed.pool, typed.sym_types[index - 1])
+                            |side|::call_targets_set(typed, slot, target);
+                            |side|::type_data_c(@typed.pool, |side|::sym_types_get(typed, index - 1))
                         }
                     }
                 }
@@ -521,21 +521,21 @@ machine local_candidate(
         remaining == 0 || target > resolved.symbol_count || index > |symbols|::MAX_SYMBOLS || index > typed.sym_types.length -> INVALID,
         _ -> {
             let row: u64 = index - 1;
-            let header: |symbols|::MachineOverload = resolved.machine_overloads[row];
+            let header: |symbols|::MachineOverload = |symbols|::machine_overloads_get(resolved, row);
             let start: u64 = header.parameters as u64;
             let matches: bool8 = match {
                 !header.free || !header.has_body || !header.spelling.found || header.spelling.op != pattern.spelling -> false,
-                header.parameter_count != 2 || resolved.type_parameters[row].count != 0 || resolved.machine_name_spans[row].source_id != pattern.source_id ->
+                header.parameter_count != 2 || |symbols|::type_parameters_get(resolved, row).count != 0 || |symbols|::machine_name_spans_get(resolved, row).source_id != pattern.source_id ->
                     false,
                 start == 0 || start >= parameters.length -> false,
                 _ -> {
-                    let signature: u32 = typed.sym_types[row];
+                    let signature: u32 = |side|::sym_types_get(typed, row);
                     let first: u64 = |side|::type_data_a(@typed.pool, signature) as u64;
                     match {
                         |side|::type_kind(@typed.pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(@typed.pool, signature) != 2 -> false,
                         first >= typed.pool.args.length || first + 1 >= typed.pool.args.length || first + 1 >= (typed.pool.args_count as u64) -> false,
                         _ ->
-                            typed.pool.args[first] == pattern.left && typed.pool.args[first + 1] == pattern.right && matches_domain(
+                            |side|::pool_args_get(@typed.pool, first) == pattern.left && |side|::pool_args_get(@typed.pool, first + 1) == pattern.right && matches_domain(
                                 resolved,
                                 parameters[start - 1],
                                 pattern.left_domain
@@ -569,6 +569,6 @@ machine matches_domain(
     transition {
         parameter.is_const || parameter.is_mutable || parameter.is_erased -> false,
         index == 0 || index > resolved.type_syms.length -> false,
-        _ -> resolved.type_syms[index - 1] == domain
+        _ -> |symbols|::type_syms_get(resolved, index - 1) == domain
     }
 }

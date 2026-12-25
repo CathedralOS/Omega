@@ -3,7 +3,7 @@
 use activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_foundation}/test-selection/selection.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as facts;
 use {wire}/record_views.omg as views;
 
 public data Catalog {
@@ -30,7 +30,7 @@ public machine prepare(
     let bytes: u64 = registrations.tags.used;
     transition {
         operands.length > 196607 || operands.length > output.text.length || count > registrations.rows.length || count > output.groups.length -> false,
-        names > registrations.names.bytes.length || names > output.text.length - operands.length || (registrations.names.count as u64) > |symbols|::MAX_NAMES ->
+        names > registrations.names.bytes.length || names > output.text.length - operands.length || (registrations.names.count as u64) > |facts|::MAX_NAMES ->
             false,
         tags > registrations.tags.rows.length || tags > output.tags.length || bytes > registrations.tags.bytes.length || bytes > output.text.length - (operands.length + names) ->
             false,
@@ -100,7 +100,7 @@ machine index_groups(
         _ -> {
             let row: |returned|::Registration = registrations.rows[index];
             let name: |selection|::Text = requirement(@registrations.names, row.request.subject.name);
-            transition row.request.subject.applied || name.start >= name.end || name.end > |symbols|::MAX_NAME_BYTES {
+            transition row.request.subject.applied || name.start >= name.end || name.end > |facts|::MAX_NAME_BYTES {
                 true -> false,
                 false -> {
                     groups[index] = |selection|::Group {
@@ -117,7 +117,7 @@ machine index_groups(
 
 // Build retains the import path, but the CLI names the final Trait::method.
 public machine requirement(
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     id: u32
 ) -> |selection|::Text {
     let slot: u64 = (id as u64) -| 1;

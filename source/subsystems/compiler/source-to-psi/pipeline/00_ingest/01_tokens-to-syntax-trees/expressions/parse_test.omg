@@ -23,10 +23,62 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
+use {stage01_pattern_bindings}/pattern_bindings.omg as pat_bindings;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait ExpressionListTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
+}
+
+machine create_static_pending(
+) -> |static_calls|::Pending
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |static_calls|::pending_create() {
+        |static_calls|::PendingCreateOutcome::Ok { pending } -> move pending,
+        |static_calls|::PendingCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine create_arm_pending(
+) -> |arms|::Pending
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |arms|::pending_create() {
+        |arms|::PendingCreateOutcome::Ok { pending } -> move pending,
+        |arms|::PendingCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine create_field_pending(
+) -> |named_fields|::Pending
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |named_fields|::pending_create() {
+        |named_fields|::PendingCreateOutcome::Ok { pending } -> move pending,
+        |named_fields|::PendingCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine create_expression_stack(
+) -> |expr_state|::ExpressionStack
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |expr_state|::expression_stack_create() {
+        |expr_state|::ExpressionStackCreateOutcome::Ok { stack } -> move stack,
+        |expr_state|::ExpressionStackCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
 }
 
 machine check(
@@ -98,7 +150,12 @@ machine test_evidence_terms_require_a_complete_argument_lane()
     satisfies ExpressionListTests::run
     crashes? Trap {
     let source: @[u8] = ";proof,verified,)";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_SEMICOLON, 0u32));
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 1u32));
@@ -108,7 +165,10 @@ machine test_evidence_terms_require_a_complete_argument_lane()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 16u32));
     |tokens|::stream_finish(@mutable stream);
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    mutable table: |values|::ExpressionTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
     table.path_members[0] = field_name(42);
     table.path_count = 1u32;
     mutable truncated: |input|::ParserCursor = start;
@@ -142,19 +202,33 @@ machine test_evidence_terms_require_a_complete_argument_lane()
     table.path_count = last;
     check(|calls|::finish_argument_lanes(@stream, start, 7u32, @mutable table) in |calls|::Lanes::Full);
     check(table.path_count == last);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 // Exercise a single lane past the former 128-term page limit.
 machine test_long_evidence_lane_shares_path_storage()
     satisfies ExpressionListTests::run
     crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 2 + 8 * 129);
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_SEMICOLON, 0));
     witnesses(@mutable stream, 0);
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 1 + 8 * 129));
     |tokens|::stream_finish(@mutable stream);
-    mutable table: |values|::ExpressionTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
     table.path_members[0] = field_name(42);
     table.path_count = 1;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 7);
@@ -167,6 +241,12 @@ machine test_long_evidence_lane_shares_path_storage()
     };
     check(table.path_count == 130 && table.path_members[0].source_span.span.start == 42);
     check(table.path_members[1].source_span.span.start == 1 && table.path_members[129].source_span.span.start == 1 + 8 * 128);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 
     // Each "witness," occupies eight bytes.
     machine witnesses(
@@ -190,9 +270,15 @@ machine test_long_evidence_lane_shares_path_storage()
 
 machine test_uninvoked_arguments_need_a_live_name_after_rewind()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "encode::<Entry>";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 6u32));
@@ -201,8 +287,11 @@ machine test_uninvoked_arguments_need_a_live_name_after_rewind()
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 14u32));
     |tokens|::stream_finish(@mutable stream);
     let separator: |input|::ParserCursor = |input|::cursor_advance(@stream, |input|::cursor_new(@stream, 1u32));
-    mutable table: |values|::ExpressionTable;
-    mutable static_lists: |static_calls|::Pending;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable static_lists: |static_calls|::Pending = create_static_pending();
     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 0, end: 6 } };
     let name: |identifiers|::Identifier = |identifiers|::ident_source_backed(7u32, location);
@@ -232,13 +321,26 @@ machine test_uninvoked_arguments_need_a_live_name_after_rewind()
     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 8u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Invalid);
     check(table.count == 1 && table.static_count == 0 && table.path_count == 0);
     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 8u32, @mutable static_lists, @mutable table, replacement) in |static_calls|::Result::Uninvoked);
+    |static_calls|::pending_release(move static_lists);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_static_integers_fit_a_full_expression_page()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "::<42,0xffu32,>()";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     let decimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, false);
     let hexadecimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, true);
@@ -252,11 +354,14 @@ machine test_static_integers_fit_a_full_expression_page()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 15u32));
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 16u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable table: |values|::ExpressionTable;
-    mutable static_lists: |static_calls|::Pending;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable static_lists: |static_calls|::Pending = create_static_pending();
     table.count = table.nodes.length;
-    // Only the first literal needs to wait for another operand.
-    let parent_count: u64 = static_lists.items.length - 1;
+    // Grow past the retired 128-entry pending limit and still finish cleanly.
+    let parent_count: u64 = 129u64;
     static_lists.count = parent_count;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let result: |static_calls|::Result = |static_calls|::try_parse_static_machine_arguments(
@@ -293,13 +398,26 @@ machine test_static_integers_fit_a_full_expression_page()
             crash Trap;
         }
     };
+    |static_calls|::pending_release(move static_lists);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_invalid_static_integer_rejects_the_list_without_requesting_an_expression()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "::<42,0xffu0>()";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     let decimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, false);
     let hexadecimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, true);
@@ -312,21 +430,37 @@ machine test_invalid_static_integer_rejects_the_list_without_requesting_an_expre
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 13u32));
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 14u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable table: |values|::ExpressionTable;
-    mutable pending: |static_calls|::Pending;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable pending: |static_calls|::Pending = create_static_pending();
     pending.count = 1;
     table.static_count = 1u32;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) in |static_calls|::Result::Invalid);
     check(pending.count == 1 && pending.depth == 0 && table.static_count == 1 && table.count == 0);
+    |static_calls|::pending_release(move pending);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_static_type_uses_no_expression_path_or_qualifier_slots()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "::<|wire|::Frame::Packet in Ready>()";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 2u32));
@@ -346,8 +480,11 @@ machine test_static_type_uses_no_expression_path_or_qualifier_slots()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 35u32));
     |tokens|::stream_finish(@mutable stream);
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    mutable table: |values|::ExpressionTable;
-    mutable pending: |static_calls|::Pending;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable pending: |static_calls|::Pending = create_static_pending();
     table.path_count = table.path_members.length as u32;
     table.qualifier_count = table.qualifiers.length;
     let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
@@ -357,15 +494,28 @@ machine test_static_type_uses_no_expression_path_or_qualifier_slots()
     };
     check((table.path_count as u64) == table.path_members.length && table.qualifier_count == table.qualifiers.length);
     check(pending.count == 0 && pending.depth == 0 && table.static_count == 0);
+    |static_calls|::pending_release(move pending);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_applied_static_type_with_domain_suspends_as_type()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Generic argument followed by `in <domain>` must suspend to the type parser
     // rather than failing inside the inline selection parser (e.g. allocation/run.omg).
     let source: @[u8] = "::<Item<T> in Live>()";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 2u32));
@@ -382,21 +532,37 @@ machine test_applied_static_type_with_domain_suspends_as_type()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 20u32));
     |tokens|::stream_finish(@mutable stream);
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    mutable table: |values|::ExpressionTable;
-    mutable pending: |static_calls|::Pending;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable pending: |static_calls|::Pending = create_static_pending();
     let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
     match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
         |static_calls|::Result::TypeArgument { operand } -> check(!operand.as_value && operand.cursor.pos == 2),
         _ -> check(false)
     };
     check(pending.count == 0 && pending.depth == 0 && table.static_count == 0);
+    |static_calls|::pending_release(move pending);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_applied_static_argument_without_domain_stays_inline()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "::<Item<T>>()";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 2u32));
@@ -409,20 +575,36 @@ machine test_applied_static_argument_without_domain_stays_inline()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 12u32));
     |tokens|::stream_finish(@mutable stream);
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    mutable table: |values|::ExpressionTable;
-    mutable pending: |static_calls|::Pending;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable pending: |static_calls|::Pending = create_static_pending();
     let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
     match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
         |static_calls|::Result::Call { items,.. } -> check(items.arguments.count == 1),
         _ -> check(false)
     };
+    |static_calls|::pending_release(move pending);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_evidence_projection_fits_a_full_path_page()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "::<witness.key>()";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 2u32));
@@ -433,12 +615,15 @@ machine test_evidence_projection_fits_a_full_path_page()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 15u32));
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 16u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable table: |values|::ExpressionTable;
-    mutable static_lists: |static_calls|::Pending;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable static_lists: |static_calls|::Pending = create_static_pending();
     table.path_count = table.path_members.length as u32;
     // The projection is complete at the closing angle. No scratch slot
-    // should be needed even when the enclosing list owns the whole stack.
-    static_lists.count = static_lists.items.length;
+    // should be needed even when the enclosing list holds past 128 rows.
+    static_lists.count = 129u64;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let result: |static_calls|::Result = |static_calls|::try_parse_static_machine_arguments(
         source,
@@ -451,12 +636,20 @@ machine test_evidence_projection_fits_a_full_path_page()
     );
     check(result in |static_calls|::Result::Call);
     check((table.path_count as u64) == table.path_members.length && table.static_count == 1);
-    check(static_lists.count == static_lists.items.length);
+    check(static_lists.count == 129u64);
     check(table.static_arguments[0] in |values|::StaticMachineArgument::EvidenceProjection);
+    |static_calls|::pending_release(move static_lists);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_named_match_fields_publish_only_a_complete_span()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "header payload";
     let header: |identifiers|::Identifier = |identifiers|::ident_source_backed(
@@ -467,11 +660,14 @@ machine test_named_match_fields_publish_only_a_complete_span()
         7u32,
         |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 7, end: 14 } }
     );
-    mutable table: |values|::ExpressionTable;
-    mutable bindings: |arms|::Pending;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable bindings: |arms|::Pending = create_arm_pending();
     mutable frame: |arms|::Frame;
     mutable decomposition: |values|::TableDestructurePattern;
-    mutable pending: |named_fields|::Pending;
+    mutable pending: |named_fields|::Pending = create_field_pending();
     table.count = 2;
     frame.subjects = |arms|::capture(@mutable table, value(1u32));
     decomposition.head = value(2u32);
@@ -485,26 +681,33 @@ machine test_named_match_fields_publish_only_a_complete_span()
     check(table.match_field_count == capacity - 1u32 && table.count == 2 && pending.used == 3);
     check(decomposition.fields.start.arena_index == 0 && bindings.bound == 0);
 
-    // A refusal on the second binding must leave the first slot reusable.
+    // Grow bindings cleanly past the retired 128-entry limit.
     table.match_field_count = capacity - 2u32;
-    bindings.bound = bindings.bindings.length - 1;
-    frame.binding_base = bindings.bound;
-    check(!|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
-    check(table.match_field_count == capacity - 2u32 && table.count == 2 && pending.used == 3);
-    check(decomposition.fields.start.arena_index == 0 && bindings.bound == frame.binding_base);
-
     bindings.bound = 0;
     frame.binding_base = 0;
     check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
     let span: |rel|::PageHandleSpan = decomposition.fields;
     check(span.start.arena_index == capacity - 1u32 && span.start.generation == 7 && span.count == 2);
     check(table.match_field_count == capacity && table.count == 3 && bindings.bound == 2 && pending.used == 1);
-    check(bindings.bindings[bindings.bindings.length - 2].member_id == capacity);
-    check(bindings.bindings[bindings.bindings.length - 1].member_id == capacity - 1u32);
+    let bindings_view: @[|pat_bindings|::BoundFieldDescriptor] = |dyn|::as_slice::<|pat_bindings|::BoundFieldDescriptor>(@bindings.bindings);
+    match bindings_view.length >= 2u64 {
+        true -> {
+            check(bindings_view[0].member_id == capacity - 1u32);
+            check(bindings_view[1].member_id == capacity);
+        },
+        false -> {
+            check(false);
+        }
+    };
     check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
     let empty: |rel|::PageHandleSpan = decomposition.fields;
     check(empty.start.arena_index == 0 && empty.start.generation == 0 && empty.count == 0);
     check(table.match_field_count == capacity && pending.used == 1 && bindings.bound == 2);
+    |named_fields|::pending_release(move pending);
+    |arms|::pending_release(move bindings);
+            |values|::expression_table_release(move table);
+        }
+    };
 }
 
 machine test_refused_proof_selector_suffix_preserves_the_next_slot()
@@ -512,7 +715,12 @@ machine test_refused_proof_selector_suffix_preserves_the_next_slot()
     crashes? Trap {
     // Start each suffix immediately after the semicolon consumed by match_fields.
     let source: @[u8] = "selected}selected,checked}";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 8u32));
@@ -521,7 +729,10 @@ machine test_refused_proof_selector_suffix_preserves_the_next_slot()
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 18u32));
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 25u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable page: |flow|::DispatchPage;
+    match |flow|::dispatch_page_create() {
+        |flow|::DispatchPageCreateOutcome::Failed -> { crash Trap; },
+        |flow|::DispatchPageCreateOutcome::Ok { value as page_init } -> {
+            mutable page: |flow|::DispatchPage = move page_init;
     mutable decomposition: |values|::TableDestructurePattern;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     match |selectors|::parse(source, @stream, start, 7u32, @mutable page, @mutable decomposition) {
@@ -536,21 +747,32 @@ machine test_refused_proof_selector_suffix_preserves_the_next_slot()
             let span: |rel|::PageHandleSpan = next.proof_selectors;
             check(span.start.arena_index == 2 && span.start.generation == 7 && span.count == 2);
             check(page.used.outcome_proof_selectors == 3);
-            check(page.outcome_proof_selectors[0].binding.source_span.span.start == 0);
-            check(page.outcome_proof_selectors[1].binding.source_span.span.start == 9);
-            check(page.outcome_proof_selectors[2].binding.source_span.span.start == 18);
+            check(|flow|::disp_outcome_proof_selectors_get(@page, 0).binding.source_span.span.start == 0);
+            check(|flow|::disp_outcome_proof_selectors_get(@page, 1).binding.source_span.span.start == 9);
+            check(|flow|::disp_outcome_proof_selectors_get(@page, 2).binding.source_span.span.start == 18);
         },
         _ -> {
             crash Trap;
         }
-    }
+    };
+            |tokens|::compact_token_stream_release(move stream);
+            |flow|::dispatch_page_release(move page);
+        }
+    };
+        }
+    };
 }
 
 machine test_failed_qualified_paths_restore_members_text_and_file_uses()
     satisfies ExpressionListTests::run
     crashes? Trap {
     let source: @[u8] = "| wire |::Frame::Header::field";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 0u32));
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 1u32));
@@ -567,7 +789,10 @@ machine test_failed_qualified_paths_restore_members_text_and_file_uses()
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     mutable truncated: |input|::ParserCursor = start;
     truncated.end = 8;
-    mutable table: |values|::ExpressionTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
     let base: u32 = (table.path_members.length - 2) as u32;
     table.path_count = base;
     table.qualifier_count = 1;
@@ -588,13 +813,25 @@ machine test_failed_qualified_paths_restore_members_text_and_file_uses()
         _ -> check(false)
     };
     check(table.qualifier_count == 2 && table.path_text.owned_len == 16);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_single_static_argument_finishes_inside_the_last_pending_owner()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "::<'scope,Buffer<Entry,>>()";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     let less: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
     let greater: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
@@ -613,9 +850,12 @@ machine test_single_static_argument_finishes_inside_the_last_pending_owner()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 26u32));
     |tokens|::stream_finish(@mutable stream);
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    mutable table: |values|::ExpressionTable;
-    mutable pending: |static_calls|::Pending;
-    let first: u64 = pending.items.length - 1;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable pending: |static_calls|::Pending = create_static_pending();
+    let first: u64 = 129u64;
     pending.count = first;
     let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
     match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
@@ -632,13 +872,26 @@ machine test_single_static_argument_finishes_inside_the_last_pending_owner()
         },
         _ -> check(false)
     };
+    |static_calls|::pending_release(move pending);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_nested_static_arguments_respect_the_available_page_tail()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "::<Header,Buffer<Entry>,Footer>()";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     let less: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
     let greater: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
@@ -656,13 +909,16 @@ machine test_nested_static_arguments_respect_the_available_page_tail()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 31u32));
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 32u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable table: |values|::ExpressionTable;
-    mutable static_lists: |static_calls|::Pending;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    mutable static_lists: |static_calls|::Pending = create_static_pending();
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
-    // Simulate a suspended caller. Neither a refused append nor the
-    // successful retry can consume its pending rows or parent frames.
-    let parent_count: u64 = static_lists.items.length - 2;
+    // Simulate a suspended caller past the retired 128-entry limit. Neither a
+    // refused append nor the successful retry can consume its pending rows or parent frames.
+    let parent_count: u64 = 129u64;
     static_lists.count = parent_count;
     static_lists.depth = 1;
     // The nested argument publishes first, followed by three outer rows.
@@ -692,6 +948,13 @@ machine test_nested_static_arguments_respect_the_available_page_tail()
         },
         _ -> {
             crash Trap;
+        }
+    };
+    |static_calls|::pending_release(move static_lists);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
         }
     };
 }
@@ -737,7 +1000,10 @@ machine fields(
 machine test_nested_literals_keep_fields_qualifiers_and_omissions_local()
     satisfies ExpressionListTests::run
     crashes? Trap {
-    mutable table: |values|::ExpressionTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
     let capacity: u64 = table.fields.length;
     check(capacity >= 3);
     let missing: |identifiers|::Identifier = |identifiers|::ident_missing();
@@ -807,13 +1073,21 @@ machine test_nested_literals_keep_fields_qualifiers_and_omissions_local()
             crash Trap;
         }
     };
+            |values|::expression_table_release(move table);
+        }
+    };
 }
 
 public machine test_plain_and_qualified_member_reads_do_not_need_free_path_slots()
     satisfies ExpressionListTests::run
     crashes? Trap {
     let source: @[u8] = ".T::x.y";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 7);
     let dot: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT;
     check(|tokens|::stream_push_raw(@mutable stream, dot, 0));
@@ -823,7 +1097,10 @@ public machine test_plain_and_qualified_member_reads_do_not_need_free_path_slots
     check(|tokens|::stream_push_raw(@mutable stream, dot, 5));
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 6));
     |tokens|::stream_finish(@mutable stream);
-    mutable table: |values|::ExpressionTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
     let limit: u32 = table.path_members.length as u32;
     table.path_count = limit;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1);
@@ -837,6 +1114,12 @@ public machine test_plain_and_qualified_member_reads_do_not_need_free_path_slots
         _ -> check(false)
     };
     check(table.path_count == limit);
+            |tokens|::compact_token_stream_release(move stream);
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 public machine test_wired_all_expressions_entrypoints()
@@ -852,7 +1135,10 @@ public machine test_wired_all_expressions_entrypoints()
     check(|ep|::error_message(|expr_state|::ExpressionError::ExpectedExpression).length > 0u64);
 
     // operators/field_conditions.omg through facade (empty span succeeds; invalid non-empty fails closed)
-    mutable fc_table: |values|::ExpressionTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as fc_table_init } -> {
+            mutable fc_table: |values|::ExpressionTable = move fc_table_init;
     mutable fc_result: |rel|::PageHandle = |rel|::PageHandle { .. };
     let empty_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
     check(|ep|::build_field_conditions(@mutable fc_table, |rel|::PageHandle { .. }, empty_span, @mutable fc_result));
@@ -865,13 +1151,21 @@ public machine test_wired_all_expressions_entrypoints()
     // patterns/row_publication.omg through facade (valid move + fail-closed invalid)
     check(|ep|::row_publication_placement(8u64, 1u64, 3u64, 0u64, 0u64) in |row_pub|::Placement::Move);
     check(|ep|::row_publication_placement(4u64, 0u64, 5u64, 0u64, 0u64) in |row_pub|::Placement::Invalid);
+            |values|::expression_table_release(move fc_table);
+        }
+    };
 }
 
 machine test_operator_lookahead_keeps_delimiters_and_only_joins_adjacent_angles()
     satisfies ExpressionListTests::run
     crashes? Trap {
     // ", > >>% >"
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     let greater: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
     |tokens|::stream_init(@mutable stream, 9);
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COMMA, 0));
@@ -902,12 +1196,20 @@ machine test_operator_lookahead_keeps_delimiters_and_only_joins_adjacent_angles(
     bounded.end = 5;
     let closing: |operators|::Operator = |operators|::next_operator(@stream, bounded);
     check(closing.infix.operator in |values|::BinaryOperator::Greater && closing.rest.pos == 5);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 machine test_right_shift_policy_requires_touching_tokens()
     satisfies ExpressionListTests::run
     crashes? Trap {
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     let greater: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
     let exclamation: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION;
     // >>/**/! >>! >>|
@@ -934,6 +1236,9 @@ machine test_right_shift_policy_requires_touching_tokens()
     let saturating: |operators|::Operator = |operators|::next_operator(@stream, trapping.rest);
     check(saturating.infix.policy == |domain|::ARITH_SATURATING && saturating.span.span.end == 14 && saturating.spelling_end == 15);
     check(saturating.rest.pos == stream.token_len);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 machine parse_single_fast_unary(
@@ -944,13 +1249,19 @@ machine parse_single_fast_unary(
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |expr_state|::ExpressionStack
 ) -> |rel|::PageHandle
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition text.length <= 4294967295u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            mutable stream: |tokens|::CompactTokenStream;
+            match |tokens|::compact_token_stream_create() {
+                |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                    mutable stream: |tokens|::CompactTokenStream = move stream_init;
             |tokens|::stream_init(@mutable stream, text.length as u32);
             check(|tokens|::stream_push_raw(@mutable stream, prefix_code, 0));
             check(|tokens|::stream_push_raw(@mutable stream, second_kind, 1));
@@ -959,7 +1270,11 @@ machine parse_single_fast_unary(
             let status: u8 = |parse|::parse_expr_fast(text, @stream, |input|::cursor_new(@stream, 1), 1u32, table, types, stack, 0u64);
             check(status == |expr_state|::FAST_PARSED);
             check(stack.fast_pos == stream.token_len);
-            stack.fast_handle
+            let result_handle: |rel|::PageHandle = stack.fast_handle;
+            |tokens|::compact_token_stream_release(move stream);
+                    result_handle
+                }
+            }
         }
     }
 }
@@ -991,15 +1306,23 @@ machine expect_unary_node(
 
 public trait FastUnaryPrefixTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 machine test_fast_unary_prefix_operators()
     satisfies FastUnaryPrefixTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable table: |values|::ExpressionTable;
-    mutable types: |types|::TypeReferenceTable;
-    mutable stack: |expr_state|::ExpressionStack;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    match |types|::type_reference_table_create() {
+        |types|::TypeReferenceTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypeReferenceTableCreateOutcome::Ok { value as types_init } -> {
+            mutable types: |types|::TypeReferenceTable = move types_init;
+    mutable stack: |expr_state|::ExpressionStack = create_expression_stack();
 
     let h_not: |rel|::PageHandle = parse_single_fast_unary(
         "!x",
@@ -1039,7 +1362,7 @@ machine test_fast_unary_prefix_operators()
         @mutable types,
         @mutable stack
     );
-    transition h_neg.arena_index > 0u32 && (h_neg.arena_index as u64) <= table.nodes.length {
+    match h_neg.arena_index > 0u32 && (h_neg.arena_index as u64) <= table.nodes.length {
         false -> {
             crash Trap;
         },
@@ -1050,14 +1373,27 @@ machine test_fast_unary_prefix_operators()
                 _ -> check(false)
             };
         }
-    }
+    };
+    |expr_state|::expression_stack_release(move stack);
+            |types|::type_reference_table_release(move types);
+        }
+    };
+            |values|::expression_table_release(move table);
+        }
+    };
 }
 
 machine test_fast_prefixes_preserve_operator_and_source_order()
     satisfies ExpressionListTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "@$~!x";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT, 0u32));
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOLLAR, 1u32));
@@ -1065,9 +1401,15 @@ machine test_fast_prefixes_preserve_operator_and_source_order()
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION, 3u32));
     check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 4u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable table: |values|::ExpressionTable;
-    mutable refs: |types|::TypeReferenceTable;
-    mutable stack: |expr_state|::ExpressionStack;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    match |types|::type_reference_table_create() {
+        |types|::TypeReferenceTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypeReferenceTableCreateOutcome::Ok { value as refs_init } -> {
+            mutable refs: |types|::TypeReferenceTable = move refs_init;
+    mutable stack: |expr_state|::ExpressionStack = create_expression_stack();
     check(|parse|::parse_expr_fast(source, @stream, |input|::cursor_new(@stream, 1u32), 7u32, @mutable table, @mutable refs, @mutable stack, 0) == |expr_state|::FAST_PARSED);
     check(table.count == 5);
     match table.nodes[1] {
@@ -1098,10 +1440,21 @@ machine test_fast_prefixes_preserve_operator_and_source_order()
         }
     };
     check(table.nodes[4] in |values|::ExpressionNode::Borrow);
+    |expr_state|::expression_stack_release(move stack);
+            |tokens|::compact_token_stream_release(move stream);
+            |types|::type_reference_table_release(move refs);
+        }
+    };
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 public trait MatchDecompositionResetTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -1115,6 +1468,7 @@ machine drive_match_expression(
     step: |expr_state|::Step,
     fuel: u64
 ) -> |rel|::PageHandle
+    reaches |vm|::OsPageMemory
     crashes? Trap
     terminates by fuel {
     transition {
@@ -1146,6 +1500,7 @@ machine parse_match_tokens(
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |expr_state|::ExpressionStack
 ) -> |rel|::PageHandle
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     stack.goal = |expr_state|::Goal::Expression;
     let initial: |expr_state|::Step = |expr_state|::Step::Operand { cursor: |input|::cursor_new(stream, 1u32), depth: 0u64 };
@@ -1154,9 +1509,15 @@ machine parse_match_tokens(
 
 machine test_match_arms_clears_decomposition_between_arms()
     satisfies MatchDecompositionResetTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "matchx{A{f}->1,_->2}";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     let kw_match: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH;
     let arrow: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;
@@ -1177,9 +1538,15 @@ machine test_match_arms_clears_decomposition_between_arms()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 19u32));
     |tokens|::stream_finish(@mutable stream);
 
-    mutable table: |values|::ExpressionTable;
-    mutable types: |types|::TypeReferenceTable;
-    mutable stack: |expr_state|::ExpressionStack;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+    match |types|::type_reference_table_create() {
+        |types|::TypeReferenceTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypeReferenceTableCreateOutcome::Ok { value as types_init } -> {
+            mutable types: |types|::TypeReferenceTable = move types_init;
+    mutable stack: |expr_state|::ExpressionStack = create_expression_stack();
     let root: |rel|::PageHandle = parse_match_tokens(source, @stream, 7u32, @mutable table, @mutable types, @mutable stack);
     match root.arena_index > 0u32 && (root.arena_index as u64) <= table.nodes.length {
         false -> {
@@ -1223,10 +1590,21 @@ machine test_match_arms_clears_decomposition_between_arms()
             };
         }
     };
+    |expr_state|::expression_stack_release(move stack);
+            |tokens|::compact_token_stream_release(move stream);
+            |types|::type_reference_table_release(move types);
+        }
+    };
+            |values|::expression_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 machine test_match_arms_clears_stale_decomposition_on_reused_stack()
     satisfies MatchDecompositionResetTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let kw_match: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH;
     let kw_true: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE;
@@ -1234,7 +1612,12 @@ machine test_match_arms_clears_stale_decomposition_on_reused_stack()
     let dec_int: u8 = |tokens|::INT_BASE + |tokens|::NUM_BASE_DECIMAL * 4u8;
 
     let first_source: @[u8] = "matchx{A{f}->1}";
-    mutable first_stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as first_stream_init } -> {
+            mutable first_stream: |tokens|::CompactTokenStream = move first_stream_init;
     |tokens|::stream_init(@mutable first_stream, first_source.length as u32);
     check(|tokens|::stream_push_raw(@mutable first_stream, kw_match, 0u32));
     check(|tokens|::stream_push_raw(@mutable first_stream, |tokens|::KIND_IDENTIFIER, 5u32));
@@ -1248,15 +1631,26 @@ machine test_match_arms_clears_stale_decomposition_on_reused_stack()
     check(|tokens|::stream_push_raw(@mutable first_stream, |input|::PUNCT_RIGHT_BRACE, 14u32));
     |tokens|::stream_finish(@mutable first_stream);
 
-    mutable first_table: |values|::ExpressionTable;
-    mutable first_types: |types|::TypeReferenceTable;
-    mutable stack: |expr_state|::ExpressionStack;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as first_table_init } -> {
+            mutable first_table: |values|::ExpressionTable = move first_table_init;
+    match |types|::type_reference_table_create() {
+        |types|::TypeReferenceTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypeReferenceTableCreateOutcome::Ok { value as first_types_init } -> {
+            mutable first_types: |types|::TypeReferenceTable = move first_types_init;
+    mutable stack: |expr_state|::ExpressionStack = create_expression_stack();
     _ = parse_match_tokens(first_source, @first_stream, 7u32, @mutable first_table, @mutable first_types, @mutable stack);
 
     // Reuse the same ExpressionStack across a subsequent subjectless match
     // without zeroing match_decompositions between files.
     let second_source: @[u8] = "match{true->1}";
-    mutable second_stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as second_stream_init } -> {
+            mutable second_stream: |tokens|::CompactTokenStream = move second_stream_init;
     |tokens|::stream_init(@mutable second_stream, second_source.length as u32);
     check(|tokens|::stream_push_raw(@mutable second_stream, kw_match, 0u32));
     check(|tokens|::stream_push_raw(@mutable second_stream, |input|::PUNCT_LEFT_BRACE, 5u32));
@@ -1266,10 +1660,16 @@ machine test_match_arms_clears_stale_decomposition_on_reused_stack()
     check(|tokens|::stream_push_raw(@mutable second_stream, |input|::PUNCT_RIGHT_BRACE, 13u32));
     |tokens|::stream_finish(@mutable second_stream);
 
-    mutable second_table: |values|::ExpressionTable;
-    mutable second_types: |types|::TypeReferenceTable;
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> { crash Trap; },
+        |values|::ExpressionTableCreateOutcome::Ok { value as second_table_init } -> {
+            mutable second_table: |values|::ExpressionTable = move second_table_init;
+    match |types|::type_reference_table_create() {
+        |types|::TypeReferenceTableCreateOutcome::Failed -> { crash Trap; },
+        |types|::TypeReferenceTableCreateOutcome::Ok { value as second_types_init } -> {
+            mutable second_types: |types|::TypeReferenceTable = move second_types_init;
     let second_root: |rel|::PageHandle = parse_match_tokens(second_source, @second_stream, 7u32, @mutable second_table, @mutable second_types, @mutable stack);
-    transition second_root.arena_index > 0u32 && (second_root.arena_index as u64) <= second_table.nodes.length {
+    match second_root.arena_index > 0u32 && (second_root.arena_index as u64) <= second_table.nodes.length {
         false -> {
             crash Trap;
         },
@@ -1278,7 +1678,7 @@ machine test_match_arms_clears_stale_decomposition_on_reused_stack()
                 |values|::ExpressionNode::Match { value } -> {
                     check(value.arms.count == 1u32);
                     let arm_slot: u64 = (value.arms.start.arena_index -| 1u32) as u64;
-                    transition arm_slot < second_table.arms.length {
+                    match arm_slot < second_table.arms.length {
                         false -> {
                             crash Trap;
                         },
@@ -1286,12 +1686,31 @@ machine test_match_arms_clears_stale_decomposition_on_reused_stack()
                             let arm: |values|::TableMatchArm = second_table.arms[arm_slot];
                             check(arm.patterns.count == 0u32 && arm.guard.arena_index != 0u32);
                         }
-                    }
+                    };
                 },
                 _ -> {
                     crash Trap;
                 }
             }
         }
-    }
+    };
+    |expr_state|::expression_stack_release(move stack);
+            |tokens|::compact_token_stream_release(move second_stream);
+            |types|::type_reference_table_release(move second_types);
+        }
+    };
+            |values|::expression_table_release(move second_table);
+        }
+    };
+        }
+    };
+            |tokens|::compact_token_stream_release(move first_stream);
+            |types|::type_reference_table_release(move first_types);
+        }
+    };
+            |values|::expression_table_release(move first_table);
+        }
+    };
+        }
+    };
 }

@@ -2,19 +2,18 @@
 // selected spelling into the receiving pool and preserve its source range.
 use {lowered_program_names}/publication_facts.omg as facts;
 use {lowered_program_names}/lowered_types.omg as lowered;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public machine keep(
     original: @|facts|::NamePool,
     name: u32,
-    output: @mutable |symbols|::NamePool
+    output: @mutable |facts|::NamePool
 ) -> u32 {
     let text: @[u8] = |facts|::path(original, name);
     transition text.length == 0 {
         true -> 0,
-        false -> |symbols|::intern_name(output, text)
+        false -> |facts|::intern_name(output, text)
     }
 }
 

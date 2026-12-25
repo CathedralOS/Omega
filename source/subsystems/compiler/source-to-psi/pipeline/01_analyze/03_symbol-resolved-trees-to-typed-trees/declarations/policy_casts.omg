@@ -21,18 +21,18 @@ public machine account(
     let input: |types|::RuntimeType = |types|::runtime_type(@typed.pool, operand);
     let qualified: bool8 = input.domain != 0;
     let carrier: u32 = input.carrier;
-    let is_unit_target: bool8 = target > 0 && target <= tables.type_references.count && target <= tables.type_references.nodes.length && (tables.type_references.nodes[target -1] in |references|::TypeReferenceNode::Unit);
+    let is_unit_target: bool8 = target > 0 && target <= tables.type_references.count && target <= tables.type_references.nodes.length && (|references|::tref_nodes_get(@tables.type_references, target -1) in |references|::TypeReferenceNode::Unit);
     let combined_carrier_add: bool8 = entry.after_carrier && entry.kind == |semantics|::CAST_ENTRY_ADD && !qualified && is_unit_target;
     let chained_policy_add: bool8 = !entry.first && entry.kind == |semantics|::CAST_ENTRY_ADD && !qualified && !entry.after_carrier && is_unit_target;
     transition {
         slot >= typed.membership_domains.length || target == 0 || target > tables.type_references.count || target > tables.type_references.nodes.length || target > typed.type_ref_types.length || cast.target_type.generation != cast.value.generation ->
             refuse(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, start, end, operand),
-        (!entry.first && !chained_policy_add) || entry.slice_element || cast.semantic_domain.arguments.count != 0 || typed.membership_domains[slot] == 0 || !is_unit_target || (!combined_carrier_add && entry.after_carrier) ->
+        (!entry.first && !chained_policy_add) || entry.slice_element || cast.semantic_domain.arguments.count != 0 || |types|::membership_domains_get(typed, slot) == 0 || !is_unit_target || (!combined_carrier_add && entry.after_carrier) ->
             refuse(typed, |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, start, end, operand),
         |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || |types|::type_data_b(@typed.pool, carrier) == 0 ->
             refuse(typed, |types|::TYPE_REFUSAL_DOMAIN_CARRIER, start, end, operand),
         _ -> {
-            let domain: u32 = typed.membership_domains[slot];
+            let domain: u32 = |types|::membership_domains_get(typed, slot);
             let carried: [bool8; 1] = [qualified];
             let entries: [|accounting|::CastSite; 1] = [|accounting|::CastSite { operand_id: cast.value.arena_index, is_first: true, entry_kind: entry.kind, atom_id: 0, is_policy: true,.. }];
             mutable seen: [bool8; 1] = [false];
@@ -53,10 +53,10 @@ public machine account(
                     transition produced == |types|::TYPE_NONE {
                         true -> refuse(typed, |types|::TYPE_REFUSAL_CAPACITY, start, end, operand),
                         false -> {
-                            typed.type_ref_types[target -1] = match entry.kind == |semantics|::CAST_ENTRY_ADD {
+                            |types|::type_ref_types_set(typed, target -1, match entry.kind == |semantics|::CAST_ENTRY_ADD {
                                 true -> operand,
                                 false -> produced
-                            };
+                            });
                             produced
                         }
                     }

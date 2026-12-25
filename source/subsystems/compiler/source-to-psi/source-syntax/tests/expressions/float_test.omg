@@ -12,7 +12,8 @@ public trait FloatTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -24,11 +25,14 @@ machine check(
 public machine test_preserve_float_spelling_and_reset_owner()
     satisfies FloatTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data A = [u8; /* start */ .1234567890_1234567890_1234567890E-1_2_f32 /* end */ ];";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.text.count == 1 && file.roots.tables.expressions.count == 1);
-    match file.roots.tables.expressions.nodes[0] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 0) {
         |values|::ExpressionNode::Float { slot as float_slot } -> {
             let spelling: |floats|::FloatSpelling = |values|::float_at(@file.roots.tables.expressions, float_slot);
             check(spelling.kind == |floats|::FLOAT_KIND_SOURCE_BACKED && spelling.source_id == 0u32);
@@ -54,17 +58,23 @@ public machine test_preserve_float_spelling_and_reset_owner()
     check(|syntax|::parse_text("data B = [u8; 1e2otherf64];", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() -> [T; 1e2f64] {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.text.count == 1 && file.roots.tables.expressions.count == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_float_statements_and_return_values()
     satisfies FloatTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f() -> f64 { 1.25f32; .5E+2_f64 }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.statements.count == 2);
-    check(file.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::Float);
-    match file.roots.tables.expressions.nodes[1] {
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 0) in |values|::ExpressionNode::Float);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Float { slot as float_slot } -> {
             let spelling: |floats|::FloatSpelling = |values|::float_at(@file.roots.tables.expressions, float_slot);
             let span: |spans|::SyntaxSpan = |floats|::source_range(@spelling, @file.roots.tables.text, source.length);
@@ -76,4 +86,7 @@ public machine test_float_statements_and_return_values()
     };
     check(|syntax|::parse_text("machine f() -> f64 { 1.0; 1e- }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.text.count == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.statements.count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }

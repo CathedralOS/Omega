@@ -30,8 +30,8 @@ public machine bind(
     host: @|requests|::Host,
     entry: @|syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    additional: @mutable [|batch|::ParsedSource],
-    scratch: @mutable [|page_slabs|::Scratch],
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8]
 ) -> |pages|::Result
     crashes? Trap {
@@ -51,7 +51,7 @@ public machine bind(
 // operands such as `Build::service::<|sound|::AudioOutput>(builder)`.
 public machine is_description_only(
     entry: @|syntax|::ParsedText,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     restored: @mutable |syntax|::ParsedText,
     requests: @|authored|::EntryImports,
     index: u64
@@ -63,7 +63,7 @@ public machine is_description_only(
             match request.source_id == 0 {
                 true -> |declarations|::description_only(entry, request.source_id, request.generation, request.ordinal),
                 false ->
-                    match |packed|::read(additional, request.source_id - 1, restored) {
+                    match |packed|::read(|packed|::view(additional), request.source_id - 1, restored) {
                         true -> |declarations|::description_only(restored, request.source_id, request.generation, request.ordinal),
                         false -> false
                     }
@@ -74,7 +74,7 @@ public machine is_description_only(
 
 machine mark_deferred(
     entry: @|syntax|::ParsedText,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     restored: @mutable |syntax|::ParsedText,
     requests: @|authored|::EntryImports,
     deferred: @mutable [bool8],
@@ -100,8 +100,8 @@ machine project(
     inventory: @[|member|::Entry],
     entry: @|syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    page_additional: @mutable [|batch|::ParsedSource],
-    scratch: @mutable [|page_slabs|::Scratch],
+    page_additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8]
 ) -> |pages|::Result
     crashes? Trap {
@@ -118,10 +118,9 @@ machine project(
         package_count > deferred.length || package_count > inputs.requests.packages.length -> |pages|::Result::Capacity,
         slots > roots.length -> |pages|::Result::Capacity,
         !checkout_roots(children, catalog, inventory, bytes.length, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
-        scratch.length == 0 -> |pages|::Result::Capacity,
-        !read_pages(entry, inputs, @page_additional[..], @mutable scratch[0].parsed, @mutable generations[..files], 0) -> |pages|::Result::Refused,
+        !read_pages(entry, inputs, page_additional, @mutable scratch.parsed, @mutable generations[..files], 0) -> |pages|::Result::Refused,
         _ -> {
-            mark_deferred(entry, @page_additional[..], @mutable scratch[0].parsed, @inputs.requests, @mutable deferred[..], 0);
+            mark_deferred(entry, page_additional, @mutable scratch.parsed, @inputs.requests, @mutable deferred[..], 0);
             let installed: |pages|::Result = |pages|::bind_with_deferred(
                 plan,
                 plan_buffers,
@@ -161,7 +160,7 @@ machine project(
     machine read_pages(
         entry: @|syntax|::ParsedText,
         inputs: @|sources|::Workspace,
-        additional: @[|batch|::ParsedSource],
+        additional: @|packed|::Block,
         restored: @mutable |syntax|::ParsedText,
         generations: @mutable [u32],
         index: u64
@@ -170,7 +169,7 @@ machine project(
         terminates by generations.length - index {
         transition {
             index == generations.length -> true,
-            index >= inputs.files.length || (index > 0 && !|packed|::read(additional, index - 1, restored)) -> false,
+            index >= inputs.files.length || (index > 0 && !|packed|::read(|packed|::view(additional), index - 1, restored)) -> false,
             _ -> {
                 let length: u64 = inputs.files[index].source.len;
                 let generation: u32 = match index == 0 {

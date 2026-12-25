@@ -14,10 +14,10 @@ machine unary_parameter(
 ) -> u32 {
     let id: u64 = symbol as u64;
     transition {
-        id == 0 || id > |symbols|::MAX_SYMBOLS || symbol > table.symbol_count || table.symbol_kind[id - 1] != kind -> 0,
-        !table.generic_binders[id - 1].plain_types || table.generic_binders[id - 1].lifetimes != 0 -> 0,
+        id == 0 || id > |symbols|::MAX_SYMBOLS || symbol > table.symbol_count || |symbols|::symbol_kind_get(table, id - 1) != kind -> 0,
+        !|symbols|::generic_binders_get(table, id - 1).plain_types || |symbols|::generic_binders_get(table, id - 1).lifetimes != 0 -> 0,
         _ -> {
-            let parameters: |spans|::PageHandleSpan = table.type_parameters[id - 1];
+            let parameters: |spans|::PageHandleSpan = |symbols|::type_parameters_get(table, id - 1);
             let first: u32 = parameters.start.arena_index;
             transition first > 0 && parameters.count == 1 {
                 true -> |symbols|::find_child_by_decl_and_kind(table, symbol, first - 1, |symbols|::KIND_GENERIC_PARAM),
@@ -36,7 +36,7 @@ machine subject(
     transition {
         at == 0 || at > table.implementation_heads.length -> 0,
         _ -> {
-            let name: u32 = table.implementation_heads[at - 1].subject_name;
+            let name: u32 = |symbols|::implementation_heads_get(table, at - 1).subject_name;
             transition name == 0 {
                 true -> 0,
                 false -> |symbols|::lookup_lexical(table, declaration, name, |symbols|::NS_TYPE)
@@ -54,11 +54,11 @@ machine requirement(
     let id: u64 = owner as u64;
     let supplied: u64 = provider as u64;
     transition {
-        id == 0 || id > |symbols|::MAX_SYMBOLS || owner > table.symbol_count || table.symbol_kind[id - 1] != |symbols|::KIND_DATA -> 0,
-        supplied == 0 || supplied > table.symbol_parent.length || table.symbol_parent[supplied - 1] != table.active_module -> 0,
-        table.generic_binders[id - 1].lifetimes != 0 || table.type_parameters[id - 1].count != 2 -> 0,
+        id == 0 || id > |symbols|::MAX_SYMBOLS || owner > table.symbol_count || |symbols|::symbol_kind_get(table, id - 1) != |symbols|::KIND_DATA -> 0,
+        supplied == 0 || supplied > table.symbol_parent.length || |symbols|::symbol_parent_get(table, supplied - 1) != table.active_module -> 0,
+        |symbols|::generic_binders_get(table, id - 1).lifetimes != 0 || |symbols|::type_parameters_get(table, id - 1).count != 2 -> 0,
         _ -> {
-            let first: u32 = table.type_parameters[id - 1].start.arena_index;
+            let first: u32 = |symbols|::type_parameters_get(table, id - 1).start.arena_index;
             transition first == 0 {
                 true -> 0,
                 false -> {
@@ -96,7 +96,7 @@ machine application(
         reference.generation != generation || id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length ->
             Application { .. },
         _ ->
-            match tables.type_references.nodes[id - 1] {
+            match |refs|::tref_nodes_get(@tables.type_references, id - 1) {
                 |refs|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
                     let first: u64 = arguments.start.arena_index as u64;
                     let slot: u64 = first -| 1;
@@ -107,7 +107,7 @@ machine application(
                         !provider && (arguments.count != 2 || first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length) ->
                             Application { .. },
                         _ -> {
-                            let subject: |spans|::PageHandle = tables.type_references.arguments[slot];
+                            let subject: |spans|::PageHandle = |refs|::tref_arguments_get(@tables.type_references, slot);
                             let namespace: u32 = match provider {
                                 true -> |symbols|::NS_CONFORMANCE,
                                 false -> |symbols|::NS_TYPE
@@ -115,7 +115,7 @@ machine application(
                             let name: |symbols|::ImplementationHead = |implementations|::head(source, tables, base_name, resolved);
                             let declaration: u32 = |implementations|::resolve(resolved, alias, name, namespace);
                             let other: |spans|::PageHandle = match !provider && first < tables.type_references.arguments.length {
-                                true -> tables.type_references.arguments[first],
+                                true -> |refs|::tref_arguments_get(@tables.type_references, first),
                                 false -> |spans|::PageHandle { .. }
                             };
                             Application { declaration: declaration, first: subject, second: other }
@@ -140,7 +140,7 @@ machine refers(
         reference.generation != tables.text.sources[0].generation || id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length ->
             false,
         _ ->
-            match tables.type_references.nodes[id - 1] {
+            match |refs|::tref_nodes_get(@tables.type_references, id - 1) {
                 |refs|::TypeReferenceNode::Named { name } -> {
                     let item: |symbols|::ImplementationHead = |implementations|::head(source, tables, name, resolved);
                     item.qualifier == 0 && |implementations|::resolve(resolved, alias, item, |symbols|::NS_TYPE) == parameter
@@ -161,7 +161,7 @@ public machine select(
     let scope: u64 = resolved.active_module as u64;
     transition {
         !resolved.has_file_selection || scope <= |symbols|::ROOT_SYMBOL as u64 || scope > resolved.module_is_toolchain.length -> false,
-        id == 0 || id > |symbols|::MAX_SYMBOLS || resolved.symbol_parent[id - 1] != resolved.active_module -> false,
+        id == 0 || id > |symbols|::MAX_SYMBOLS || |symbols|::symbol_parent_get(resolved, id - 1) != resolved.active_module -> false,
         _ -> {
             let parameter: u32 = unary_parameter(resolved, alias, |symbols|::KIND_TYPE_ALIAS);
             transition parameter == 0 {
@@ -181,17 +181,19 @@ public machine select(
                         // obligation even when the caller's page is typed first.
                         actual != supplied -> {
                             |symbols|::mark_cold(resolved, |symbols|::COLD_ALIAS_TARGETS, id - 1);
-                            resolved.alias_targets[id - 1].fixed_subject = actual;
+                            mutable row_w_184: |symbols|::AliasTarget = |symbols|::alias_targets_get(resolved, id - 1);
+                            row_w_184.fixed_subject = actual;
+                            |symbols|::alias_targets_set(resolved, id - 1, row_w_184);
                             false
                         },
-                        !resolved.module_is_toolchain[scope - 1] -> false,
+                        !|symbols|::module_is_toolchain_get(resolved, scope - 1) -> false,
                         _ -> {
                             |symbols|::mark_cold(resolved, |symbols|::COLD_PROVIDER_ALIASES, (id -| 1) as u64);
-                            resolved.provider_aliases[id -| 1] = |symbols|::ProviderAlias {
+                            |symbols|::provider_aliases_set(resolved, id -| 1, |symbols|::ProviderAlias {
                                 owner: target.declaration,
                                 provider: provider.declaration,
                                 requirement: required
-                            };
+                            });
                             bind(resolved, expansion, target.declaration);
                             bind(resolved, target.first, parameter);
                             bind(resolved, target.second, provider.declaration);
@@ -213,7 +215,7 @@ machine bind(
     let at: u64 = handle.arena_index as u64;
     match at > 0 && at <= resolved.type_syms.length {
         true -> {
-            resolved.type_syms[at - 1] = symbol;
+            |symbols|::type_syms_set(resolved, at - 1, symbol);
         },
         false -> {}
     }

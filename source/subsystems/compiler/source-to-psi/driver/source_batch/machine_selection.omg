@@ -105,11 +105,12 @@ machine append_name(
     transition name == 0u32 || name > pool.count || slot >= |symbols|::MAX_NAMES {
         true -> refused,
         false -> {
-            let start: u64 = pool.starts[slot] as u64;
-            let end: u64 = start + (pool.lengths[slot] as u64);
-            transition start < end && end <= (pool.byte_len as u64) && end <= pool.bytes.length {
+            let start: u64 = |symbols|::name_starts_get(pool, slot) as u64;
+            let end: u64 = start + (|symbols|::name_lengths_get(pool, slot) as u64);
+            let bytes_view: @[u8] = |symbols|::name_bytes_slice(pool);
+            transition start < end && end <= (pool.byte_len as u64) && end <= bytes_view.length {
                 false -> refused,
-                true -> |wire|::write_bytes(bytes, cursor, @pool.bytes[start..end])
+                true -> |wire|::write_bytes(bytes, cursor, @bytes_view[start..end])
             }
         }
     }
@@ -134,12 +135,12 @@ machine collect(
             transition slot >= |symbols|::MAX_SYMBOLS {
                 true -> 0u64,
                 false -> {
-                    let kind: u8 = resolved.symbol_kind[slot];
-                    let name: u32 = resolved.symbol_name[slot];
-                    let parent: u32 = resolved.symbol_parent[slot];
+                    let kind: u8 = |symbols|::symbol_kind_get(resolved, slot);
+                    let name: u32 = |symbols|::symbol_name_get(resolved, slot);
+                    let parent: u32 = |symbols|::symbol_parent_get(resolved, slot);
                     transition {
                         kind == |symbols|::KIND_ROOT -> count,
-                        product_only && kind == |symbols|::KIND_MODULE && (resolved.module_is_toolchain[slot] || resolved.module_is_foundation[slot]) -> 0u64,
+                        product_only && kind == |symbols|::KIND_MODULE && (|symbols|::module_is_toolchain_get(resolved, slot) || |symbols|::module_is_foundation_get(resolved, slot)) -> 0u64,
                         name == 0u32 -> collect(resolved, parent, product_only, remaining - 1u64, segments, count),
                         count < segments.length -> {
                             segments[count] = name;
@@ -170,7 +171,7 @@ machine matches_path(
                 name == 0u32 || name > pool.count || slot >= |symbols|::MAX_NAMES -> false,
                 count == 1u64 -> |symbols|::name_equals(pool, name, requested) == true,
                 _ -> {
-                    let length: u64 = pool.lengths[slot] as u64;
+                    let length: u64 = |symbols|::name_lengths_get(pool, slot) as u64;
                     let next: u64 = length + 2u64;
                     transition {
                         next > requested.length || length >= requested.length || length + 1u64 >= requested.length -> false,
@@ -240,7 +241,7 @@ machine scan(
             let symbol: u32 = row.sym_id;
             let index: u64 = (symbol as u64) -| 1u64;
             let candidate: bool8 = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && index < |symbols|::MAX_SYMBOLS
-                && resolved.symbol_kind[index] == |symbols|::KIND_MACHINE;
+                && |symbols|::symbol_kind_get(resolved, index) == |symbols|::KIND_MACHINE;
             let depth: u64 = match candidate {
                 true -> collect(resolved, symbol, true, |symbols|::MAX_WALK_DEPTH, segments, 0u64),
                 false -> 0u64

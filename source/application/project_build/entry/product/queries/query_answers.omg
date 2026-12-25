@@ -5,7 +5,6 @@ use publication_inputs.omg as retained_inputs;
 // Identity spans come from that page's typed declarations. A source name
 // cannot stand in for a package-qualified type or a callable signature.
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
-use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_inputs}/package_construction.omg as bytes;
 use {checked_program_to_psi}/production/product_queries.omg as queries;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
@@ -61,8 +60,8 @@ machine matches(
     transition {
         depth == 0 || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
         _ -> {
-            let name: @[u8] = |executed|::path(@product.names, product.symbol_name[slot]);
-            let parent: u32 = product.symbol_parent[slot];
+            let name: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
+            let parent: u32 = |symbols|::symbol_parent_get(product, slot);
             let start: u64 = path.length -| name.length;
             transition {
                 name.length == 0 || start > path.length || !|bytes|::bytes_equal(name, @path[start..]) -> false,
@@ -99,7 +98,7 @@ machine candidate_in_scope(
     transition {
         end == 0 -> found,
         end > |symbols|::MAX_SYMBOLS -> 0,
-        product.symbol_kind[end - 1] != kind || !matches(product, end as u32, path, 3, module_scope) ->
+        |symbols|::symbol_kind_get(product, end - 1) != kind || !matches(product, end as u32, path, 3, module_scope) ->
             candidate_in_scope(product, path, kind, module_scope, end - 1, found),
         found != 0 -> 0,
         _ -> candidate_in_scope(product, path, kind, module_scope, end - 1, end as u32)
@@ -136,7 +135,7 @@ machine checked(
     transition {
         entry.symbol == 0 || id > product.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Declaration { .. },
         entry.name.source_id != file.source_id.index || start >= end || end > source.length -> Declaration { .. },
-        !|symbols|::name_equals(@product.names, product.symbol_name[index], @source[start..end]) -> Declaration { .. },
+        !|symbols|::name_equals(@product.names, |symbols|::symbol_name_get(product, index), @source[start..end]) -> Declaration { .. },
         _ -> entry
     }
 }
@@ -160,17 +159,17 @@ machine resolve(
         id == 0 || index >= |symbols|::MAX_SYMBOLS -> absent,
         _ -> {
             let selected: Declaration = checked(product, rows, id, file, source);
-            let parent: u32 = product.symbol_parent[index];
+            let parent: u32 = |symbols|::symbol_parent_get(product, index);
             let slot: u64 = (parent as u64) -| 1;
             transition {
                 selected.symbol == 0 || parent == 0 || slot >= |symbols|::MAX_SYMBOLS -> absent,
-                product.symbol_kind[index] == |symbols|::KIND_PARAMETER -> {
-                    let boundary: u32 = product.symbol_parent[slot];
+                |symbols|::symbol_kind_get(product, index) == |symbols|::KIND_PARAMETER -> {
+                    let boundary: u32 = |symbols|::symbol_parent_get(product, slot);
                     let outer: u64 = (boundary as u64) -| 1;
                     transition {
-                        selected.is_erased || product.symbol_kind[slot] != |symbols|::KIND_STATE || boundary == 0 || outer >= |symbols|::MAX_SYMBOLS -> absent,
-                        product.symbol_kind[outer] != |symbols|::KIND_TRAIT || !product.symbol_is_boundary_trait[outer] -> absent,
-                        product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 || product.type_parameters[slot].count != 0 ->
+                        selected.is_erased || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_STATE || boundary == 0 || outer >= |symbols|::MAX_SYMBOLS -> absent,
+                        |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(product, outer) -> absent,
+                        |symbols|::type_parameters_get(product, outer).count != 0 || |symbols|::generic_binders_get(product, outer).lifetimes != 0 || |symbols|::type_parameters_get(product, slot).count != 0 ->
                             absent,
                         checked(product, rows, boundary, file, source).symbol == 0 -> absent,
                         _ -> Member {
@@ -181,9 +180,9 @@ machine resolve(
                     }
                 },
                 _ -> {
-                    let nested: bool8 = product.symbol_kind[slot] == |symbols|::KIND_VARIANT;
+                    let nested: bool8 = |symbols|::symbol_kind_get(product, slot) == |symbols|::KIND_VARIANT;
                     let data: u32 = match nested {
-                        true -> product.symbol_parent[slot],
+                        true -> |symbols|::symbol_parent_get(product, slot),
                         false -> parent
                     };
                     let at: u64 = (data as u64) -| 1;
@@ -192,9 +191,9 @@ machine resolve(
                         false -> Declaration { .. }
                     };
                     transition {
-                        nested && (variant.symbol == 0 || product.symbol_kind[index] != |symbols|::KIND_FIELD) -> absent,
-                        data == 0 || at >= |symbols|::MAX_SYMBOLS || product.symbol_kind[at] != |symbols|::KIND_DATA -> absent,
-                        product.data_lifetime_count[at] != 0 || product.type_parameters[at].count != 0 -> absent,
+                        nested && (variant.symbol == 0 || |symbols|::symbol_kind_get(product, index) != |symbols|::KIND_FIELD) -> absent,
+                        data == 0 || at >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_kind_get(product, at) != |symbols|::KIND_DATA -> absent,
+                        |symbols|::data_lifetime_count_get(product, at) != 0 || |symbols|::type_parameters_get(product, at).count != 0 -> absent,
                         _ -> Member {
                                 selected: selected,
                                 owner: checked(product, rows, data, file, source),

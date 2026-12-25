@@ -128,23 +128,28 @@ public machine named_implementation_prefix(
     start: u64,
     end: u64
 ) -> bool8
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
-    let kinds: @[u8] = @stream.kinds[0u64..end];
-    let name: u64 = |tokens|::next_semantic(kinds, start);
-    transition |tokens|::code_at(kinds, name) == |tokens|::KIND_IDENTIFIER {
+    requires stream.finished && start <= end && end <= stream.token_len && end <= |tokens|::stream_kinds_len(stream) && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    let kinds: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, end);
+    transition start <= kinds.length {
         false -> false,
         true -> {
-            let rest: u64 = |tokens|::following(kinds, name);
-            let clause: u64 = match rest < end && kinds[rest] == |delimiters|::LESS {
-                true -> {
-                    let closing: u64 = |delimiters|::closing_angle(kinds, rest, |delimiters|::BraceRole::BodyBoundary);
-                    |tokens|::following(kinds, closing)
-                },
-                false -> rest
-            };
-            transition |tokens|::code_at(kinds, clause) == |tokens|::KIND_IDENTIFIER {
+            let name: u64 = |tokens|::next_semantic(kinds, start);
+            transition |tokens|::code_at(kinds, name) == |tokens|::KIND_IDENTIFIER {
                 false -> false,
-                true -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, clause)), "satisfies")
+                true -> {
+                    let rest: u64 = |tokens|::following(kinds, name);
+                    let clause: u64 = match rest < end && rest < kinds.length && kinds[rest] == |delimiters|::LESS {
+                        true -> {
+                            let closing: u64 = |delimiters|::closing_angle(kinds, rest, |delimiters|::BraceRole::BodyBoundary);
+                            |tokens|::following(kinds, closing)
+                        },
+                        false -> rest
+                    };
+                    transition |tokens|::code_at(kinds, clause) == |tokens|::KIND_IDENTIFIER {
+                        false -> false,
+                        true -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, clause)), "satisfies")
+                    }
+                }
             }
         }
     }

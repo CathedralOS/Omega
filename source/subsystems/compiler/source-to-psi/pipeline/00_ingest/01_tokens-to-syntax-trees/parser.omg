@@ -1,6 +1,7 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/build_operands.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg;
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // Stage 01. Append roots in source order. Each path refers to the same
 // identifier page, and every import is also addressable in import order.
 use {source_parser_token_input}/token_input.omg as input;
@@ -32,6 +33,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_type
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/traits_and_capabilities.omg as tc;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
 use {syntax_trees_text}/storage/relocation.omg as spans;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);
@@ -53,7 +55,7 @@ public const ROOT_ITEM_CAPACITY: u64 = 768u64;
 public const ROOT_MEMBER_CAPACITY: u64 = 1024u64;
 public const ROOT_IMPORT_CAPACITY: u64 = 192u64;
 
-public data ParsedRootItems {
+public data ParsedRootItems [linear] {
     items: [Root; ROOT_ITEM_CAPACITY];
     signatures: |machine_declarations|::MachinePage;
     conformances: |machine_declarations|::ConformancePage;
@@ -67,6 +69,95 @@ public data ParsedRootItems {
     import_count: u64;
     tables: |trees|::SyntaxTreeTables;
     qualifiers: |qualifiers|::QualifierPage;
+}
+
+public data ParsedRootItemsCreateOutcome {
+    case Ok(roots: ParsedRootItems);
+    case Failed;
+}
+
+public machine parsed_root_items_create(
+    tables: |trees|::SyntaxTreeTables
+) -> ParsedRootItemsCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |machine_declarations|::machine_page_create() {
+        |machine_declarations|::MachinePageCreateOutcome::Failed -> {
+            |trees|::syntax_tree_tables_release(move tables);
+            ParsedRootItemsCreateOutcome::Failed
+        },
+        |machine_declarations|::MachinePageCreateOutcome::Ok { value as signatures } -> {
+            transition |machine_declarations|::conformance_page_create() {
+                |machine_declarations|::ConformancePageCreateOutcome::Failed -> {
+                    |machine_declarations|::machine_page_release(move signatures);
+                    |trees|::syntax_tree_tables_release(move tables);
+                    ParsedRootItemsCreateOutcome::Failed
+                },
+                |machine_declarations|::ConformancePageCreateOutcome::Ok { value as conformances } -> {
+                    transition |machine_declarations|::clause_page_create() {
+                        |machine_declarations|::ClausePageCreateOutcome::Failed -> {
+                            |machine_declarations|::conformance_page_release(move conformances);
+                            |machine_declarations|::machine_page_release(move signatures);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            ParsedRootItemsCreateOutcome::Failed
+                        },
+                        |machine_declarations|::ClausePageCreateOutcome::Ok { value as clauses } -> {
+                            transition |machine_declarations|::parameter_page_create() {
+                                |machine_declarations|::ParameterPageCreateOutcome::Failed -> {
+                                    |machine_declarations|::clause_page_release(move clauses);
+                                    |machine_declarations|::conformance_page_release(move conformances);
+                                    |machine_declarations|::machine_page_release(move signatures);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    ParsedRootItemsCreateOutcome::Failed
+                                },
+                                |machine_declarations|::ParameterPageCreateOutcome::Ok { value as parameters } ->
+                                    ParsedRootItemsCreateOutcome::Ok {
+                                        roots: ParsedRootItems {
+                                            items: zero_value::<[Root; ROOT_ITEM_CAPACITY]>(),
+                                            signatures: move signatures,
+                                            conformances: move conformances,
+                                            clauses: move clauses,
+                                            parameters: move parameters,
+                                            count: 0u64,
+                                            members: zero_value::<[|ids|::Identifier; ROOT_MEMBER_CAPACITY]>(),
+                                            used: 0u32,
+                                            imports: zero_value::<[|imports|::UseItem; ROOT_IMPORT_CAPACITY]>(),
+                                            import_count: 0u64,
+                                            tables: move tables,
+                                            qualifiers: zero_value::<|qualifiers|::QualifierPage>()
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parsed_root_items_release(
+    roots: ParsedRootItems
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        items as _,
+        signatures,
+        conformances,
+        clauses,
+        parameters,
+        count as _,
+        members as _,
+        used as _,
+        imports as _,
+        import_count as _,
+        tables,
+        qualifiers as _
+    } = move roots;
+    |machine_declarations|::parameter_page_release(move parameters);
+    |machine_declarations|::clause_page_release(move clauses);
+    |machine_declarations|::conformance_page_release(move conformances);
+    |machine_declarations|::machine_page_release(move signatures);
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 public data ParseResult [copy] {
@@ -95,10 +186,58 @@ public machine clear(
 
 // Caller-owned scratch reused across parsed files so per-file parsing skips
 // zero-initializing the qualifier queue and parser stacks on every file.
-public data ParseScratch {
+public data ParseScratch [linear] {
     pending: |qualifiers|::Pending;
     seq_stack: |body|::SequenceStack;
     mitem_stack: |machine_items|::Stack;
+}
+
+public data ParseScratchCreateOutcome {
+    case Ok(scratch: ParseScratch);
+    case Failed;
+}
+
+public machine parse_scratch_create(
+) -> ParseScratchCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |qualifiers|::pending_create() {
+        |qualifiers|::PendingCreateOutcome::Failed -> ParseScratchCreateOutcome::Failed,
+        |qualifiers|::PendingCreateOutcome::Ok { pending } -> {
+            transition |body|::sequence_stack_create() {
+                |body|::SequenceStackCreateOutcome::Failed -> {
+                    |qualifiers|::pending_release(move pending);
+                    ParseScratchCreateOutcome::Failed
+                },
+                |body|::SequenceStackCreateOutcome::Ok { stack as seq_stack } -> {
+                    transition |machine_items|::stack_create() {
+                        |machine_items|::StackCreateOutcome::Failed -> {
+                            |body|::sequence_stack_release(move seq_stack);
+                            |qualifiers|::pending_release(move pending);
+                            ParseScratchCreateOutcome::Failed
+                        },
+                        |machine_items|::StackCreateOutcome::Ok { stack as mitem_stack } ->
+                            ParseScratchCreateOutcome::Ok {
+                                scratch: ParseScratch {
+                                    pending: move pending,
+                                    seq_stack: move seq_stack,
+                                    mitem_stack: move mitem_stack
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parse_scratch_release(
+    scratch: ParseScratch
+)
+    reaches |vm|::OsPageMemory {
+    let { pending, seq_stack, mitem_stack } = move scratch;
+    |machine_items|::stack_release(move mitem_stack);
+    |body|::sequence_stack_release(move seq_stack);
+    |qualifiers|::pending_release(move pending);
 }
 
 public machine parse_into(
@@ -108,9 +247,17 @@ public machine parse_into(
     generation: u32,
     roots: @mutable ParsedRootItems
 ) -> ParseResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable scratch: ParseScratch;
-    parse_into_reusing(source, stream, source_id, generation, roots, @mutable scratch)
+    transition parse_scratch_create() {
+        ParseScratchCreateOutcome::Failed -> ParseResult::Incomplete,
+        ParseScratchCreateOutcome::Ok { scratch as created } -> {
+            mutable scratch: ParseScratch = move created;
+            let result: ParseResult = parse_into_reusing(source, stream, source_id, generation, roots, @mutable scratch);
+            parse_scratch_release(move scratch);
+            result
+        }
+    }
 }
 
 public machine parse_into_reusing(
@@ -121,6 +268,7 @@ public machine parse_into_reusing(
     roots: @mutable ParsedRootItems,
     scratch: @mutable ParseScratch
 ) -> ParseResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     clear(roots);
     transition generation != 0u32 && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && (stream.source_len as u64) == source.length
@@ -577,17 +725,23 @@ machine resolve_root_operands(
 ) {
     let used: u64 = pending.count;
     let count: u64 = roots.count;
-    transition used > 0 && used <= pending.rows.length && count <= roots.items.length {
+    transition used > 0 && used <= |dyn|::len::<|uses|::Occurrence>(@pending.rows) && count <= roots.items.length {
         true -> {
-            |build_operands|::mark(source, @roots.tables.expressions, @mutable pending.rows[..used]);
-            let needed: |uses|::RootScanRequirements = |uses|::analyze_root_scan_requirements(@pending.rows[..used]);
-            match needed.needs_root_operand_traits {
+            let rows_mut: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+            transition used <= rows_mut.length {
                 false -> {},
                 true -> {
-                    let named: bool8 = record(source, @roots.items[..count], "Build", true, 0);
-                    resolve(source, @roots.items[..count], @roots.tables, named, @mutable pending.rows[..used], 0);
+                    |build_operands|::mark(source, @roots.tables.expressions, @mutable rows_mut[..used]);
+                    let needed: |uses|::RootScanRequirements = |uses|::analyze_root_scan_requirements(@rows_mut[..used]);
+                    match needed.needs_root_operand_traits {
+                        false -> {},
+                        true -> {
+                            let named: bool8 = record(source, @roots.items[..count], "Build", true, 0);
+                            resolve(source, @roots.items[..count], @roots.tables, named, @mutable rows_mut[..used], 0);
+                        }
+                    };
                 }
-            };
+            }
         },
         false -> {}
     }
@@ -695,7 +849,7 @@ machine retain_spellings(
                     pool.length = source.length;
                     true
                 },
-                _ -> retain_spellings_loop(source, stream, token_len, index, stream.starts[index], pool, @SPELLING_TOKEN_CLASS)
+                _ -> retain_spellings_loop(source, stream, token_len, index, |tokens|::stream_start(stream, index), pool, @SPELLING_TOKEN_CLASS)
             }
     }
 
@@ -872,9 +1026,9 @@ machine retain_spellings(
         transition index >= token_len {
             true -> index == token_len,
             false -> {
-                let code: u8 = stream.kinds[index];
+                let code: u8 = |tokens|::stream_kind(stream, index);
                 let kind_class: u8 = classes[code as u64];
-                let end_u32: u32 = stream.starts[index + 1u64];
+                let end_u32: u32 = |tokens|::stream_start(stream, index + 1u64);
                 let start: u64 = start_u32 as u64;
                 let end: u64 = end_u32 as u64;
                 transition {
@@ -888,7 +1042,7 @@ machine retain_spellings(
                     _ -> {
                         let next_index: u64 = index + 1u64;
                         let next_class: u8 = match next_index < token_len {
-                            true -> classes[stream.kinds[next_index] as u64],
+                            true -> classes[|tokens|::stream_kind(stream, next_index) as u64],
                             false -> 0u8
                         };
                         transition next_class == 1u8 || next_class == 2u8 {
@@ -907,7 +1061,7 @@ machine retain_spellings(
                                 transition {
                                     next <= index || next > token_len -> false,
                                     _ -> {
-                                        let limit_u32: u32 = stream.starts[next];
+                                        let limit_u32: u32 = |tokens|::stream_start(stream, next);
                                         let limit: u64 = limit_u32 as u64;
                                         transition {
                                             limit < end || limit > source.length -> false,
@@ -936,8 +1090,8 @@ machine retain_number(
 ) -> bool8
     requires index < |tokens|::COMPACT_MAX_TOKENS {
     let first: u32 = match {
-        stream.kinds[index] < |tokens|::FLOAT_BASE || index == 0 || span.start == 0 -> span.start,
-        stream.kinds[index - 1] == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS && stream.starts[index - 1] == span.start - 1 -> span.start - 1,
+        |tokens|::stream_kind(stream, index) < |tokens|::FLOAT_BASE || index == 0 || span.start == 0 -> span.start,
+        |tokens|::stream_kind(stream, index - 1) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS && |tokens|::stream_start(stream, index - 1) == span.start - 1 -> span.start - 1,
         _ -> span.start
     };
     let start: u64 = first as u64;
@@ -960,12 +1114,12 @@ machine path_limit(
     transition index >= stream.token_len || index >= |tokens|::COMPACT_MAX_TOKENS {
         true -> index,
         false -> {
-            let kind_class: u8 = classes[stream.kinds[index] as u64];
+            let kind_class: u8 = classes[|tokens|::stream_kind(stream, index) as u64];
             transition kind_class == 1u8 || kind_class == 2u8 {
                 false -> index,
                 true -> {
-                    let start: u32 = stream.starts[index];
-                    let end: u32 = stream.starts[index + 1u64];
+                    let start: u32 = |tokens|::stream_start(stream, index);
+                    let end: u32 = |tokens|::stream_start(stream, index + 1u64);
                     transition start == previous_end && end > start {
                         true -> path_limit(stream, index + 1u64, end, classes),
                         false -> index

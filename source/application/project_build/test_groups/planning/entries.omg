@@ -79,7 +79,7 @@ public machine collect_candidates<'a>(
     page: @|typing|::TypedPage,
     input: |product_pages|::Input<'a>,
     indices: @[u64],
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     crashes? Trap {
@@ -147,7 +147,7 @@ public machine execute_plan<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     binding: @|resolution|::ResolvedPage,
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -242,7 +242,7 @@ machine run_roster<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     binding: @|resolution|::ResolvedPage,
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,

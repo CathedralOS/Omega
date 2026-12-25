@@ -1,10 +1,13 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use type_reference_resolution_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage02_type_reference_resolution" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/symbol-resolved-trees/symbol-table" }));
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/symbol-resolved-trees/symbol-table" }), @vm_reach[..]);
     _ = builder.tests.group::<|type_reference_resolution_test|::Stage02TypeReferenceResolutionTests::run>();
 }

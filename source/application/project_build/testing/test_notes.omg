@@ -20,10 +20,11 @@ public machine failure_context(
     output: @mutable [u8]
 ) -> u64 {
     let name: |selection|::Text = group_name(groups, ordinal);
+    let bytes: @[u8] = @groups.names.bytes[..];
     transition {
-        name.start >= name.end || name.end > groups.names.bytes.length -> 0,
+        name.start >= name.end || name.end > bytes.length -> 0,
         _ -> {
-            let group: @[u8] = @groups.names.bytes[name.start..name.end];
+            let group: @[u8] = @bytes[name.start..name.end];
             mutable prefix: [u8; 2048];
             let size: u64 = |diagnostics|::join_message(@mutable prefix[..], ": test `", test_name, "` in group `", group, "`");
             transition {
@@ -107,12 +108,13 @@ machine write_group(
 )
     reaches |process|::StandardError {
     let name: |selection|::Text = group_name(groups, index);
-    transition name.start < name.end && name.end <= groups.names.bytes.length {
+    let bytes: @[u8] = @groups.names.bytes[..];
+    transition name.start < name.end && name.end <= bytes.length {
         false -> {},
         true -> {
             |err|::ErrorConsole::write(prefix);
             |err|::ErrorConsole::write("test group `");
-            |err|::ErrorConsole::write(@groups.names.bytes[name.start..name.end]);
+            |err|::ErrorConsole::write(@bytes[name.start..name.end]);
             match disabled {
                 true -> {
                     |err|::ErrorConsole::write("` (target `");
@@ -180,8 +182,9 @@ machine write_label(
     |err|::ErrorConsole::write(prefix);
     |err|::ErrorConsole::write(test_name);
     |err|::ErrorConsole::write("` in group `");
-    match name.start < name.end && name.end <= groups.names.bytes.length {
-        true -> |err|::ErrorConsole::write(@groups.names.bytes[name.start..name.end]),
+    let bytes: @[u8] = @groups.names.bytes[..];
+    match name.start < name.end && name.end <= bytes.length {
+        true -> |err|::ErrorConsole::write(@bytes[name.start..name.end]),
         false -> |err|::ErrorConsole::write("<unknown>")
     };
     |err|::ErrorConsole::write("` (target `");

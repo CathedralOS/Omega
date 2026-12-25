@@ -61,12 +61,12 @@ public machine accept_dispatch_subject(
         _ -> {
             mutable rest: |input|::ParserCursor = frame.cursor;
             rest.pos = (next_pos) as u32;
-            let comma: bool8 = next_pos < end && stream.kinds[next_pos] == |input|::PUNCT_COMMA;
+            let comma: bool8 = next_pos < end && |tokens|::stream_kind(stream, next_pos) == |input|::PUNCT_COMMA;
             let tail: |input|::ParserCursor = match comma {
                 true -> |input|::cursor_advance(stream, rest),
                 false -> rest
             };
-            let closes: bool8 = tail.pos < end && (tail.pos as u64) < stream.kinds.length && stream.kinds[tail.pos as u64] == |input|::PUNCT_RIGHT_PAREN;
+            let closes: bool8 = tail.pos < end && (tail.pos as u64) < |tokens|::stream_kinds_len(stream) && |tokens|::stream_kind(stream, tail.pos as u64) == |input|::PUNCT_RIGHT_PAREN;
             pending[frame.count] = value;
             let count: u64 = frame.count + 1u64;
             transition {

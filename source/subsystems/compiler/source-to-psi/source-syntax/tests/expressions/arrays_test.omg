@@ -3,6 +3,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
+use {psi_tokens}/compact.omg as tokens;
 
 public trait ArrayTests {
     machine run()
@@ -12,7 +13,8 @@ public trait ArrayTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -24,11 +26,14 @@ machine check(
 public machine test_nested_lengths_and_slice_handles()
     satisfies ArrayTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data Row = @[[[u8; 1_6u32]; /* extent */ N]];";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 5 && file.roots.tables.expressions.count == 2);
-    match file.roots.tables.type_references.nodes[1] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
         |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
             check(element_type.arena_index == 1);
             match length {
@@ -44,7 +49,7 @@ public machine test_nested_lengths_and_slice_handles()
             crash Trap;
         }
     };
-    match file.roots.tables.type_references.nodes[2] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
         |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
             check(element_type.arena_index == 2);
             match length {
@@ -60,15 +65,18 @@ public machine test_nested_lengths_and_slice_handles()
             crash Trap;
         }
     };
-    check(file.roots.tables.type_references.nodes[3] in |types|::TypeReferenceNode::Slice);
-    check(file.roots.tables.type_references.nodes[4] in |types|::TypeReferenceNode::Reference);
-    match file.roots.tables.expressions.nodes[0] {
+    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 3) in |types|::TypeReferenceNode::Slice);
+    check(|types|::tref_nodes_get(@file.roots.tables.type_references, 4) in |types|::TypeReferenceNode::Reference);
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 0) {
         |values|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < file.roots.tables.expressions.integer_expressions.length -> {
-            let entry: @|values|::TableIntegerExpression = @file.roots.tables.expressions.integer_expressions[int_slot as u64];
+            let entry: @|values|::TableIntegerExpression = |values|::expr_integer_expressions_get(@file.roots.tables.expressions, int_slot as u64);
             check(entry.value.has_landing && entry.value.magnitude == 16 && entry.digits.end >= entry.digits.start && entry.digits.end - entry.digits.start == 3);
         },
         _ -> {
             crash Trap;
+        }
+    };
+            |syntax|::parsed_text_release(move file);
         }
     };
 }
@@ -76,10 +84,13 @@ public machine test_nested_lengths_and_slice_handles()
 public machine test_applied_length_retains_the_expression()
     satisfies ArrayTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("data Row = [u8; Size::<T>];", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 3 && file.roots.tables.expressions.static_count == 1);
-    match file.roots.tables.type_references.nodes[1] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
         |types|::TypeReferenceNode::ConstExpression { expression } -> {
             check(expression.arena_index == 1);
         },
@@ -87,16 +98,22 @@ public machine test_applied_length_retains_the_expression()
             crash Trap;
         }
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_expression_lengths_and_table_reuse()
     satisfies ArrayTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data Buffers { x: [u8; 0x10]; y: [T; 18446744073709551616]; z: [T; true] }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 9 && file.roots.tables.expressions.count == 3);
-    match file.roots.tables.type_references.nodes[2] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 2) {
         |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
             match length {
                 |types|::FixedArrayLength::Expression { type_reference } -> {
@@ -111,7 +128,7 @@ public machine test_expression_lengths_and_table_reuse()
             crash Trap;
         }
     };
-    match file.roots.tables.type_references.nodes[1] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
         |types|::TypeReferenceNode::ConstExpression { expression } -> {
             check(expression.arena_index == 1);
         },
@@ -119,16 +136,16 @@ public machine test_expression_lengths_and_table_reuse()
             crash Trap;
         }
     };
-    match file.roots.tables.expressions.nodes[1] {
+    match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
         |values|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < file.roots.tables.expressions.integer_expressions.length -> {
-            let entry: @|values|::TableIntegerExpression = @file.roots.tables.expressions.integer_expressions[int_slot as u64];
+            let entry: @|values|::TableIntegerExpression = |values|::expr_integer_expressions_get(@file.roots.tables.expressions, int_slot as u64);
             check(entry.value.is_large && entry.digits.start == 37 && entry.digits.end == 57);
         },
         _ -> {
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Boolean);
+    check(|values|::expr_nodes_get(@file.roots.tables.expressions, 2) in |values|::ExpressionNode::Boolean);
     check(|syntax|::parse_text("data A = [u8; 1]; data X { x: [T; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.tables.type_references.count == 0);
     check(file.roots.tables.expressions.count == 0);
@@ -137,16 +154,22 @@ public machine test_expression_lengths_and_table_reuse()
     check(|syntax|::parse_text("data X = [T; N;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data X = [T; 0];", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 1);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_machine_array_types_and_split_digits()
     satisfies ArrayTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine f(buf: @[u8; 0b10000]) -> [u8; 18446744073709551615] {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.type_references.count == 6);
-    match file.roots.tables.type_references.nodes[5] {
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 5) {
         |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
             match length {
                 |types|::FixedArrayLength::Literal { value } -> {
@@ -170,13 +193,19 @@ public machine test_machine_array_types_and_split_digits()
         }
     };
     check(file.roots.tables.expressions.count == 0 && file.roots.parameters.used == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 // Parsing retains the expression. Checking its type belongs to a later stage.
 public machine test_string_expressions_retain_decoded_bytes_and_quoted_spans()
     satisfies ArrayTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data Buffers { count: [T; 18446744073709551616]; raw: [T; \"\\xFF\\0\"]; empty: [T; \"\"]; last: [T; \"tail\"] }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 4 && file.tokens.decoded_byte_len == 6);
@@ -191,6 +220,9 @@ public machine test_string_expressions_retain_decoded_bytes_and_quoted_spans()
     check(file.roots.tables.expressions.count == 1 && file.tokens.decoded_byte_len == 2);
     check_string(@file, 0, 13, 17, "ok");
 
+            |syntax|::parsed_text_release(move file);
+        }
+    };
     machine check_string(
         file: @|syntax|::ParsedText,
         index: u64,
@@ -198,15 +230,15 @@ public machine test_string_expressions_retain_decoded_bytes_and_quoted_spans()
         end: u64,
         expected: @[u8]
     )
-        requires index < file.roots.tables.expressions.nodes.length && index < file.roots.tables.expressions.spans.length
         crashes? Trap {
-        check(file.roots.tables.expressions.spans[index].span.start == start && file.roots.tables.expressions.spans[index].span.end == end);
-        transition file.roots.tables.expressions.nodes[index] {
+        check(index < file.roots.tables.expressions.nodes.length && index < file.roots.tables.expressions.spans.length);
+        check(|values|::expr_spans_get(@file.roots.tables.expressions, index).span.start == start && |values|::expr_spans_get(@file.roots.tables.expressions, index).span.end == end);
+        transition |values|::expr_nodes_get(@file.roots.tables.expressions, index) {
             |values|::ExpressionNode::String { byte_start, byte_end } -> {
                 let first: u64 = byte_start as u64;
                 let limit: u64 = byte_end as u64;
-                transition first <= limit && limit <= file.tokens.decoded_byte_len && limit <= file.tokens.decoded_bytes.length {
-                    true -> check(|keywords|::lexeme_equals(@file.tokens.decoded_bytes[first..limit], expected)),
+                transition first <= limit && limit <= file.tokens.decoded_byte_len && limit <= |tokens|::stream_decoded_bytes_len(@file.tokens) {
+                    true -> check(|keywords|::lexeme_equals(|tokens|::stream_decoded_range(@file.tokens, first, limit), expected)),
                     false -> check(false)
                 }
             },
@@ -218,13 +250,16 @@ public machine test_string_expressions_retain_decoded_bytes_and_quoted_spans()
 public machine test_empty_string_needs_a_decoded_entry()
     satisfies ArrayTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "data X = [T; \"\"];";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.tokens.decoded_len == 1 && file.tokens.decoded_byte_len == 0);
     check(|parser|::parse_into(source, @file.tokens, 7u32, 3u32, @mutable file.roots) in |parser|::ParseResult::Complete);
-    check(file.roots.tables.expressions.count == 1 && file.roots.tables.expressions.spans[0].source_id == 7);
-    match file.roots.tables.type_references.nodes[1] {
+    check(file.roots.tables.expressions.count == 1 && |values|::expr_spans_get(@file.roots.tables.expressions, 0).source_id == 7);
+    match |types|::tref_nodes_get(@file.roots.tables.type_references, 1) {
         |types|::TypeReferenceNode::ConstExpression { expression } -> check(expression.arena_index == 1 && expression.generation == 3),
         _ -> check(false)
     };
@@ -232,4 +267,7 @@ public machine test_empty_string_needs_a_decoded_entry()
     file.tokens.decoded_len = 0;
     check(|parser|::parse_into(source, @file.tokens, 7u32, 3u32, @mutable file.roots) in |parser|::ParseResult::Incomplete);
     check(file.roots.count == 0 && file.roots.tables.expressions.count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }

@@ -131,7 +131,7 @@ public machine append_positional_pattern(
                 end,
                 source_id,
                 generation,
-                @mutable table.match_fields[first..]
+                @mutable |values|::expr_match_fields_mut_slice(table)[first..]
             );
             transition {
                 parsed.status != POS_OK -> parsed,
@@ -157,8 +157,8 @@ public machine parse_positional_pattern(
     rows: @mutable [|values|::TableMatchField]
 ) -> PositionalPatternResult
     requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-    let kinds: @[u8] = @stream.kinds[0u64..end];
-    let opening: u64 = |cm|::next_semantic(kinds, start);
+    let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, end);
+    let opening: u64 = |cm|::stream_next_semantic(stream, start, end);
     transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_PAREN {
         true -> parse_components(stream, source, kinds, opening, opening + 1u64, source_id, generation, rows, 0u64),
         false -> refuse(POS_ERR_EXPECTED_OPEN, opening)

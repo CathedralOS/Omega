@@ -115,14 +115,26 @@ public machine test_quotient_admission()
 public machine test_empty_progress_and_missing_argument_regions()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
     crashes? Trap {
-    mutable fixture_pool: |strings|::StringPool;
+    match |strings|::string_pool_create() {
+        |strings|::StringPoolCreateOutcome::Failed -> { crash Trap; },
+        |strings|::StringPoolCreateOutcome::Ok { pool as fixture_pool_init } -> {
+            mutable fixture_pool: |strings|::StringPool = move fixture_pool_init;
     mutable prog: [|ir|::MachineProgress; 1];
     require_ok(!|private_progress|::needed(@prog[..], 0u64));
 
-    let empty_refs: |references|::TypeReferenceTable = zero_value::<|references|::TypeReferenceTable>();
-    let zero_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
-    |fixtures|::prepare(@mutable fixture_pool, "");
-    require_ok(!|lower_syntax|::preserves_argument_regions(@fixture_pool, @empty_refs, zero_handle, zero_handle));
+    match |references|::type_reference_table_create() {
+        |references|::TypeReferenceTableCreateOutcome::Failed -> { crash Trap; },
+        |references|::TypeReferenceTableCreateOutcome::Ok { value as empty_refs_init } -> {
+            let empty_refs: |references|::TypeReferenceTable = move empty_refs_init;
+            let zero_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
+            |fixtures|::prepare(@mutable fixture_pool, "");
+            require_ok(!|lower_syntax|::preserves_argument_regions(@fixture_pool, @empty_refs, zero_handle, zero_handle));
+            |references|::type_reference_table_release(move empty_refs);
+        }
+    };
+            |strings|::string_pool_release(move fixture_pool);
+        }
+    };
 }
 
 public machine test_private_progress_follows_calls_and_public_contracts()

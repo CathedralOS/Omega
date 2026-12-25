@@ -15,7 +15,7 @@ public machine seed_build_prelude_types(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition resolved.module_in_build_scope[0] && resolved.build_plan != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
+    transition |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
         false -> {},
         true -> {
             let byte_slice_ty: u32 = intern_byte_slice(typed);
@@ -69,9 +69,9 @@ machine set_type_if_absent(
     ty: u32
 ) {
     let slot: u64 = (sym -| 1u32) as u64;
-    match sym != |rside|::SYMBOL_NONE && ty != |tside|::TYPE_NONE && slot < |tside|::MAX_TYPED_SYMBOLS && typed.sym_types[slot] == |tside|::TYPE_NONE {
+    match sym != |rside|::SYMBOL_NONE && ty != |tside|::TYPE_NONE && slot < |tside|::MAX_TYPED_SYMBOLS && |tside|::sym_types_get(typed, slot) == |tside|::TYPE_NONE {
         true -> {
-            typed.sym_types[slot] = ty;
+            |tside|::sym_types_set(typed, slot, ty);
         },
         false -> {}
     };
@@ -97,7 +97,7 @@ machine lookup_root_type(
     let sym: u32 = lookup_root_symbol(resolved, name_text, |rside|::NS_TYPE);
     let slot: u64 = (sym -| 1u32) as u64;
     transition sym != |rside|::SYMBOL_NONE && slot < |tside|::MAX_TYPED_SYMBOLS {
-        true -> typed.sym_types[slot],
+        true -> |tside|::sym_types_get(typed, slot),
         false -> |tside|::TYPE_NONE
     }
 }
@@ -147,7 +147,7 @@ machine set_fn_1(
     match sym != |rside|::SYMBOL_NONE && start < |tside|::MAX_TYPE_ARGS && start < typed.pool.args.length {
         false -> {},
         true -> {
-            typed.pool.args[start] = first_param;
+            |tside|::pool_args_set(@mutable typed.pool, start, first_param);
             typed.pool.args_count = (start + 1u64) as u32;
             let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 1u32, ret);
             set_type_if_absent(typed, sym, fn_ty);
@@ -166,8 +166,8 @@ machine set_fn_2(
     match sym != |rside|::SYMBOL_NONE && start + 2u64 <= |tside|::MAX_TYPE_ARGS && start + 2u64 <= typed.pool.args.length {
         false -> {},
         true -> {
-            typed.pool.args[start] = first_param;
-            typed.pool.args[start + 1u64] = second_param;
+            |tside|::pool_args_set(@mutable typed.pool, start, first_param);
+            |tside|::pool_args_set(@mutable typed.pool, start + 1u64, second_param);
             typed.pool.args_count = (start + 2u64) as u32;
             let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 2u32, ret);
             set_type_if_absent(typed, sym, fn_ty);
@@ -187,9 +187,9 @@ machine set_fn_3(
     match sym != |rside|::SYMBOL_NONE && start + 3u64 <= |tside|::MAX_TYPE_ARGS && start + 3u64 <= typed.pool.args.length {
         false -> {},
         true -> {
-            typed.pool.args[start] = first_param;
-            typed.pool.args[start + 1u64] = second_param;
-            typed.pool.args[start + 2u64] = p2;
+            |tside|::pool_args_set(@mutable typed.pool, start, first_param);
+            |tside|::pool_args_set(@mutable typed.pool, start + 1u64, second_param);
+            |tside|::pool_args_set(@mutable typed.pool, start + 2u64, p2);
             typed.pool.args_count = (start + 3u64) as u32;
             let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 3u32, ret);
             set_type_if_absent(typed, sym, fn_ty);
@@ -210,10 +210,10 @@ machine set_fn_4(
     match sym != |rside|::SYMBOL_NONE && start + 4u64 <= |tside|::MAX_TYPE_ARGS && start + 4u64 <= typed.pool.args.length {
         false -> {},
         true -> {
-            typed.pool.args[start] = first_param;
-            typed.pool.args[start + 1u64] = second_param;
-            typed.pool.args[start + 2u64] = p2;
-            typed.pool.args[start + 3u64] = p3;
+            |tside|::pool_args_set(@mutable typed.pool, start, first_param);
+            |tside|::pool_args_set(@mutable typed.pool, start + 1u64, second_param);
+            |tside|::pool_args_set(@mutable typed.pool, start + 2u64, p2);
+            |tside|::pool_args_set(@mutable typed.pool, start + 3u64, p3);
             typed.pool.args_count = (start + 4u64) as u32;
             let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 4u32, ret);
             set_type_if_absent(typed, sym, fn_ty);
@@ -303,20 +303,25 @@ machine seed_prelude_data_lifetimes(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= typed.data_parameters.length
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
         terminates by limit - slot {
         transition slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {
-                match slot < resolved.build_prelude_data.length && resolved.build_prelude_data[slot] && resolved.symbol_kind[slot] == |rside|::KIND_DATA
-                        && slot < resolved.data_lifetime_count.length && resolved.data_lifetime_count[slot] > 0u32 {
+                match slot < typed.data_parameters.length && slot < resolved.build_prelude_data.length && |rside|::build_prelude_data_get(resolved, slot) && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_DATA
+                        && slot < resolved.data_lifetime_count.length && |rside|::data_lifetime_count_get(resolved, slot) > 0u32 {
                     true -> {
-                        typed.data_parameters[slot].lifetimes = resolved.data_lifetime_count[slot];
+                        mutable row_w_314: |tside|::DataParameters = |tside|::data_parameters_get(typed, slot);
+                        row_w_314.lifetimes = |rside|::data_lifetime_count_get(resolved, slot);
+                        |tside|::data_parameters_set(typed, slot, row_w_314);
                         |tside|::mark_symbol_dirty(typed, |tside|::COLD_DATA_PARAMETERS, slot);
                     },
                     false -> {}
                 };
-                walk(resolved, typed, slot + 1u64, limit)
+                match slot < limit && slot + 1u64 <= limit && limit <= |rside|::MAX_SYMBOLS {
+                    true -> walk(resolved, typed, slot + 1u64, limit),
+                    false -> {}
+                }
             }
         }
     }
@@ -343,22 +348,22 @@ machine seed_prelude_variants(
         transition slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {
-                match resolved.symbol_kind[slot] == |rside|::KIND_VARIANT && resolved.symbol_decl_index[slot] == |rside|::NO_ROOT_DECLARATION {
+                match |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_VARIANT && |rside|::symbol_decl_index_get(resolved, slot) == |rside|::NO_ROOT_DECLARATION {
                     true -> {
-                        let owner: u32 = resolved.symbol_parent[slot];
+                        let owner: u32 = |rside|::symbol_parent_get(resolved, slot);
                         let owner_slot: u64 = (owner -| 1u32) as u64;
-                        match owner != |rside|::SYMBOL_NONE && owner_slot < |rside|::MAX_SYMBOLS && resolved.build_prelude_data[owner_slot] {
+                        match owner != |rside|::SYMBOL_NONE && owner_slot < |rside|::MAX_SYMBOLS && |rside|::build_prelude_data_get(resolved, owner_slot) {
                             true -> {
-                                let data_ty: u32 = typed.sym_types[owner_slot];
+                                let data_ty: u32 = |tside|::sym_types_get(typed, owner_slot);
                                 let variant_sym: u32 = (slot + 1u64) as u32;
                                 set_type_if_absent(typed, variant_sym, data_ty);
-                                match typed.variant_owner[slot] == |rside|::SYMBOL_NONE {
+                                match |tside|::variant_owner_get(typed, slot) == |rside|::SYMBOL_NONE {
                                     true -> {
-                                        typed.variant_owner[slot] = owner;
+                                        |tside|::variant_owner_set(typed, slot, owner);
                                         |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_OWNER, slot);
                                         match variant_sym == resolved.build_payloads.setting_set {
                                             true -> {
-                                                typed.variant_arity[slot] = 2u32;
+                                                |tside|::variant_arity_set(typed, slot, 2u32);
                                                 |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_ARITY, slot);
                                             },
                                             false -> {}
@@ -413,7 +418,7 @@ machine target_type(
 ) -> u32 {
     let slot: u64 = (resolved.build_target -| 1u32) as u64;
     transition resolved.build_target != |rside|::SYMBOL_NONE && slot < |tside|::MAX_TYPED_SYMBOLS {
-        true -> typed.sym_types[slot],
+        true -> |tside|::sym_types_get(typed, slot),
         false -> |tside|::TYPE_NONE
     }
 }
@@ -482,9 +487,9 @@ machine set_boundary_req_1(
 ) {
     set_fn_1(typed, sym, first_param, ret);
     let slot: u64 = (sym -| 1u32) as u64;
-    match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && typed.boundary_owner[slot] == 0u32 {
+    match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && |tside|::boundary_owner_get(typed, slot) == 0u32 {
         true -> {
-            typed.boundary_owner[slot] = proto;
+            |tside|::boundary_owner_set(typed, slot, proto);
             |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, slot);
         },
         false -> {}
@@ -501,9 +506,9 @@ machine set_boundary_req_2(
 ) {
     set_fn_2(typed, sym, first_param, second_param, ret);
     let slot: u64 = (sym -| 1u32) as u64;
-    match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && typed.boundary_owner[slot] == 0u32 {
+    match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && |tside|::boundary_owner_get(typed, slot) == 0u32 {
         true -> {
-            typed.boundary_owner[slot] = proto;
+            |tside|::boundary_owner_set(typed, slot, proto);
             |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, slot);
         },
         false -> {}
@@ -521,9 +526,9 @@ machine set_boundary_req_3(
 ) {
     set_fn_3(typed, sym, first_param, second_param, p2, ret);
     let slot: u64 = (sym -| 1u32) as u64;
-    match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && typed.boundary_owner[slot] == 0u32 {
+    match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && |tside|::boundary_owner_get(typed, slot) == 0u32 {
         true -> {
-            typed.boundary_owner[slot] = proto;
+            |tside|::boundary_owner_set(typed, slot, proto);
             |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, slot);
         },
         false -> {}
@@ -868,16 +873,16 @@ machine seed_payload_type(
         slot >= |rside|::MAX_SYMBOLS || slot >= |tside|::MAX_TYPED_SYMBOLS ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
         _ -> {
-            let parent: u32 = resolved.symbol_parent[slot];
+            let parent: u32 = |rside|::symbol_parent_get(resolved, slot);
             let variant_slot: u64 = (parent -| 1u32) as u64;
             match parent != |rside|::SYMBOL_NONE && variant_slot < |tside|::MAX_TYPED_SYMBOLS {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
                 true -> {
-                    let arity: u32 = typed.variant_arity[variant_slot];
+                    let arity: u32 = |tside|::variant_arity_get(typed, variant_slot);
                     transition {
-                        typed.sym_types[slot] != |tside|::TYPE_NONE -> {},
+                        |tside|::sym_types_get(typed, slot) != |tside|::TYPE_NONE -> {},
                         arity < 4294967295u32 -> {
-                            typed.variant_arity[variant_slot] = arity + 1u32;
+                            |tside|::variant_arity_set(typed, variant_slot, arity + 1u32);
                             |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_ARITY, variant_slot);
                             set_type_if_absent(typed, field, field_type);
                         },

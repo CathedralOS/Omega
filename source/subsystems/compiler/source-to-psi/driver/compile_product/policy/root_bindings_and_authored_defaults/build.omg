@@ -1,13 +1,16 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use root_bindings_and_authored_defaults_test.omg as binding_default_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_driver_root_bindings_and_authored_defaults" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/provider-choice-inputs" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/symbol-resolved-trees/symbol-table" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/symbol-resolved-trees/symbol-table" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }), @vm_reach[..]);
     _ = builder.tests.group::<|binding_default_tests|::CompilerDriverRootBindingsAndAuthoredDefaultsTests::run>();
 }

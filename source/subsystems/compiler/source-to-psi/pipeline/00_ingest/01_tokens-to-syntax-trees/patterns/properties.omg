@@ -49,7 +49,7 @@ public machine parse_property_brackets(
     end: u64
 ) -> DataPropertiesResult
     requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-    let kinds: @[u8] = @stream.kinds[0u64..end];
+    let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, end);
     let opening: u64 = |cm|::next_semantic(kinds, start);
     transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_BRACKET {
         false -> result_at(PROP_OK, MULT_AFFINE, opening),

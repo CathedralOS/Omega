@@ -1,16 +1,43 @@
 use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data SourceFile = |multi_file|::MultiFileEntry;
 public data ProductEdge = |multi_file|::MultiFileProductEdge;
 public const MAX_TAPE_BYTES: u64 = |native_driver|::MAX_TAPE_BYTES;
 public const ARTIFACT_CAPACITY: u64 = |native_driver|::MAX_ARTIFACT_BYTES;
 
-public data Workspace {
+public data Workspace [linear] {
     frontend: |multi_file|::MultiFileCompileWorkspace;
     backend: |native_driver|::AlphaNativeWorkspace;
 }
 
+public data WorkspaceOutcome {
+    case Ok(workspace: Workspace);
+    case Failed;
+}
+
+public machine allocate_workspace() -> WorkspaceOutcome
+    reaches |vm|::OsPageMemory {
+    transition |multi_file|::multi_file_compile_workspace_create() {
+        |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Failed -> WorkspaceOutcome::Failed,
+        |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Ok { workspace as frontend } ->
+            WorkspaceOutcome::Ok {
+                workspace: Workspace {
+                    frontend: move frontend,
+                    backend: |native_driver|::AlphaNativeWorkspace { .. }
+                }
+            }
+    }
+}
+
+public machine release_workspace(
+    workspace: Workspace
+)
+    reaches |vm|::OsPageMemory {
+    let { frontend, backend as _ } = move workspace;
+    |multi_file|::multi_file_compile_workspace_release(move frontend);
+}
 public data Outcome [copy] {
     case SyntaxRefused;
     case CheckRefused;
@@ -29,7 +56,7 @@ public machine compile(
     workspace: @mutable Workspace,
     output: @mutable [u8]
 ) -> Outcome
-    reaches none
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Only the published prefix crosses into the backend. Nothing escapes this call.
     mutable artifact: [u8; ARTIFACT_CAPACITY];

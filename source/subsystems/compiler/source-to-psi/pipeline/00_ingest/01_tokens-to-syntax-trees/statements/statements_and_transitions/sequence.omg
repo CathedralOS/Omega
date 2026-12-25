@@ -29,6 +29,8 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/expressions/values.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Issue [copy] {
     case Expected(code: u8);
@@ -68,9 +70,17 @@ public machine parse_assembly_body(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
-    crashes? Trap {
-    mutable ref_stack: |refs|::Stack;
-    parse_assembly_body_with_stack(source, stream, cursor, generation, table, @mutable ref_stack)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack } -> {
+            mutable ref_stack: |refs|::Stack = move stack;
+            let parsed: Result = parse_assembly_body_with_stack(source, stream, cursor, generation, table, @mutable ref_stack);
+            |refs|::stack_release(move ref_stack);
+            parsed
+        }
+    }
 }
 
 public machine parse_assembly_body_with_stack(
@@ -119,10 +129,17 @@ public machine parse_statements(
     requires_result: bool8,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
-    crashes? Trap {
-    mutable stack: SequenceStack;
-    mutable ref_stack: |refs|::Stack;
-    parse_statements_with_stack(source, stream, cursor, generation, requires_result, table, @mutable stack, @mutable ref_stack)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    transition sequence_stack_create() {
+        SequenceStackCreateOutcome::Failed -> Result::Incomplete,
+        SequenceStackCreateOutcome::Ok { stack as created_stack } -> {
+            mutable stack: SequenceStack = move created_stack;
+            let parsed: Result = parse_statements_reusing(source, stream, cursor, generation, requires_result, table, @mutable stack);
+            sequence_stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine parse_statements_with_stack(
@@ -214,7 +231,7 @@ public data Block [copy] {
     tail: |spans|::PageHandle;
 }
 
-public data SequenceStack {
+public data SequenceStack [linear] {
     requires_result: bool8;
     pending: |blocks|::Pending;
     published: u32;
@@ -225,8 +242,111 @@ public data SequenceStack {
     result: Result;
     parser: |refs|::Stack;
     local_parser: |refs|::Stack;
-    blocks: [Block; 128];
+    blocks: |dyn|::DynamicBuffer<Block>;
     depth: u64;
+}
+
+public data SequenceStackCreateOutcome {
+    case Ok(stack: SequenceStack);
+    case Failed;
+}
+
+public machine sequence_stack_create(
+) -> SequenceStackCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |blocks|::pending_create() {
+        |blocks|::PendingCreateOutcome::Failed -> SequenceStackCreateOutcome::Failed,
+        |blocks|::PendingCreateOutcome::Ok { pending } -> {
+            transition |refs|::stack_create() {
+                |refs|::StackCreateOutcome::Failed -> {
+                    |blocks|::pending_release(move pending);
+                    SequenceStackCreateOutcome::Failed
+                },
+                |refs|::StackCreateOutcome::Ok { stack as parser } -> {
+                    transition |refs|::stack_create() {
+                        |refs|::StackCreateOutcome::Failed -> {
+                            |refs|::stack_release(move parser);
+                            |blocks|::pending_release(move pending);
+                            SequenceStackCreateOutcome::Failed
+                        },
+                        |refs|::StackCreateOutcome::Ok { stack as local_parser } -> {
+                            transition |dyn|::allocate::<Block>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |refs|::stack_release(move local_parser);
+                                    |refs|::stack_release(move parser);
+                                    |blocks|::pending_release(move pending);
+                                    SequenceStackCreateOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as blocks } ->
+                                    SequenceStackCreateOutcome::Ok {
+                                        stack: SequenceStack {
+                                            requires_result: false,
+                                            pending: move pending,
+                                            published: 0u32,
+                                            site: |input|::ParserCursor { .. },
+                                            step_tag: STEP_STOP,
+                                            step_cursor: |input|::ParserCursor { .. },
+                                            step_operand: Operand { site: |input|::ParserCursor { .. }, target: |spans|::PageHandle { .. }, form: Assignment::Statement },
+                                            result: Result::Incomplete,
+                                            parser: move parser,
+                                            local_parser: move local_parser,
+                                            blocks: move blocks,
+                                            depth: 0u64
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sequence_stack_release(
+    stack: SequenceStack
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        requires_result as _,
+        pending,
+        published as _,
+        site as _,
+        step_tag as _,
+        step_cursor as _,
+        step_operand as _,
+        result as _,
+        parser,
+        local_parser,
+        blocks,
+        depth as _
+    } = move stack;
+    |dyn|::release::<Block>(move blocks);
+    |refs|::stack_release(move local_parser);
+    |refs|::stack_release(move parser);
+    |blocks|::pending_release(move pending);
+}
+
+public machine sequence_stack_clear(
+    stack: @mutable SequenceStack
+)
+    reaches none {
+    |blocks|::pending_clear(@mutable stack.pending);
+    stack.depth = 0u64;
+    stack.published = 0u32;
+    stack.requires_result = false;
+}
+
+machine ensure_block_slot(
+    stack: @mutable SequenceStack,
+    slot: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    ensures !result || stack.blocks.length > slot {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> |dyn|::ensure_len_zeroed_in_place::<Block>(@mutable stack.blocks, slot + 1u64)
+    }
 }
 
 const STEP_STOP: u8 = 0u8;
@@ -347,9 +467,15 @@ machine starts_machine(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8 {
-    transition cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    transition cursor.pos < cursor.end && cursor.end <= stream.token_len && cursor.end <= |tokens|::stream_kinds_len(stream) && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
-        true -> |bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..(cursor.end as u64)], (cursor.pos as u64))
+        true -> {
+            let kinds: @[u8] = |tokens|::stream_kinds_range(stream, 0, (cursor.end as u64));
+            match (cursor.pos as u64) <= kinds.length {
+                true -> |bodies|::starts_machine_declaration(source, stream, kinds, (cursor.pos as u64)),
+                false -> false
+            }
+        }
     }
 }
 
@@ -393,7 +519,7 @@ machine at_member(
                 !stack.requires_result || code != |tokens|::KIND_IDENTIFIER -> true,
                 |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> true,
                 statements.handle_count > first && end > 0 && end <= statements.statements.length -> {
-                    let previous: |flow|::StatementNode = statements.statements[end - 1];
+                    let previous: |flow|::StatementNode = |flow|::stmt_statements_get(statements, end - 1);
                     ((previous in |flow|::StatementNode::Dispatch) || (previous in |flow|::StatementNode::Transition) || (previous in |flow|::StatementNode::Expression))
                         && starts_machine(source, stream, cursor)
                 },
@@ -622,19 +748,25 @@ machine open_block(
     resume: Continuation
 ) -> u8 {
     let index: u64 = stack.depth;
-    transition index < stack.blocks.length {
+    transition ensure_block_slot(stack, index) {
         false -> set_incomplete(stack),
         true -> {
-            stack.blocks[index] = Block {
-                bound: stack.parser.expressions.matches.bound,
-                site: stack.site,
-                resume: resume,
-                opening: opening,
-                first: first,
-                ..
-            };
-            stack.depth = index + 1;
-            set_read(stack, |input|::cursor_advance(stream, opening))
+            let blocks_view: @mutable [Block] = |dyn|::as_mut_slice::<Block>(@mutable stack.blocks);
+            transition index < blocks_view.length {
+                false -> set_incomplete(stack),
+                true -> {
+                    blocks_view[index] = Block {
+                        bound: stack.parser.expressions.matches.bound,
+                        site: stack.site,
+                        resume: resume,
+                        opening: opening,
+                        first: first,
+                        ..
+                    };
+                    stack.depth = index + 1;
+                    set_read(stack, |input|::cursor_advance(stream, opening))
+                }
+            }
         }
     }
 }
@@ -703,7 +835,7 @@ machine append_handle(
     transition row < table.count && row < 4294967295u32 && (row as u64) < table.statements.length && (index as u64) < table.handles.length && index < 4294967295u32 {
         false -> false,
         true -> {
-            table.handles[index as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+            |flow|::stmt_handles_set(table, index as u64, |spans|::PageHandle { arena_index: row + 1u32, generation: generation });
             table.handle_count = index + 1u32;
             true
         }
@@ -729,10 +861,11 @@ machine publish(
                 true -> set_parsed(stack, rest),
                 false -> set_read(stack, rest)
             };
-            transition depth > 0 && depth <= stack.blocks.length {
+            let blocks_len: u64 = |dyn|::len::<Block>(@stack.blocks);
+            transition depth > 0 && depth <= blocks_len {
                 false -> next_tag,
                 true -> {
-                    let node: |flow|::StatementNode = table.statements[row as u64];
+                    let node: |flow|::StatementNode = |flow|::stmt_statements_get(table, row as u64);
                     let action: u32 = |dispatch|::classify_block_value_statement(
                         block_kind(table, node),
                         |input|::cursor_code(stream, rest) == |input|::PUNCT_RIGHT_BRACE
@@ -741,7 +874,7 @@ machine publish(
                         |dispatch|::BLOCK_STATEMENT_ALLOWED -> {
                             transition node {
                                 |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < table.local_data.length -> {
-                                    let value: @|flow|::TableLocalData = @table.local_data[stmt_slot as u64];
+                                    let value: |flow|::TableLocalData = |flow|::stmt_local_data_get(table, stmt_slot as u64);
                                     transition |arms|::shadow_local(@mutable stack.parser.expressions.matches, value.name.source_span.span) {
                                         true -> next_tag,
                                         false -> set_incomplete(stack)
@@ -755,8 +888,14 @@ machine publish(
                             transition expression.arena_index == 0 {
                                 true -> set_refused(stack, Issue::BlockStatement, stack.site),
                                 false -> {
-                                    stack.blocks[depth - 1].tail = expression;
-                                    next_tag
+                                    let blocks_view: @mutable [Block] = |dyn|::as_mut_slice::<Block>(@mutable stack.blocks);
+                                    transition depth <= blocks_view.length {
+                                        false -> set_incomplete(stack),
+                                        true -> {
+                                            blocks_view[depth - 1].tail = expression;
+                                            next_tag
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -781,7 +920,7 @@ machine block_kind(
         |flow|::StatementNode::Expression { .. } -> |dispatch|::BlockStatementKind::Expression,
         |flow|::StatementNode::ProofOutputBindingStatement { .. } -> |dispatch|::BlockStatementKind::ProofOutputBindingStatement,
         |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < table.transitions.length -> {
-            let value: @|flow|::TableTransition = @table.transitions[stmt_slot as u64];
+            let value: |flow|::TableTransition = |flow|::stmt_transitions_get(table, stmt_slot as u64);
             transition {
                 value.exit in |flow|::TransitionExit::Crash -> |dispatch|::BlockStatementKind::CrashTransition,
                 value.patterns.count == 0 && (value.guard in |flow|::TransitionGuardNode::Always) -> |dispatch|::BlockStatementKind::BareValueTransition,
@@ -798,12 +937,12 @@ machine tail_expression(
 ) -> |spans|::PageHandle {
     transition node {
         |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < table.transitions.length -> {
-            let value: @|flow|::TableTransition = @table.transitions[stmt_slot as u64];
+            let value: |flow|::TableTransition = |flow|::stmt_transitions_get(table, stmt_slot as u64);
             let id: u64 = value.target.arena_index as u64;
             transition id > 0 && id <= table.targets.length {
                 false -> |spans|::PageHandle { .. },
                 true -> {
-                    transition table.targets[id - 1] {
+                    transition |flow|::stmt_targets_get(table, id - 1) {
                         |flow|::TransitionTargetNode::Value { expression } -> expression,
                         _ -> |spans|::PageHandle { .. }
                     }
@@ -837,9 +976,10 @@ machine close_scope(
             };
             set_stop(stack, Result::Parsed { handles: handles, rest: cursor })
         },
-        depth > stack.blocks.length -> set_incomplete(stack),
+        depth > |dyn|::len::<Block>(@stack.blocks) -> set_incomplete(stack),
         _ -> {
-            let frame: Block = stack.blocks[depth - 1];
+            let blocks_view: @[Block] = |dyn|::as_slice::<Block>(@stack.blocks);
+            let frame: Block = blocks_view[depth - 1];
             let handle: |spans|::PageHandle = finish_block(stream, generation, table, frame, cursor);
             transition handle.arena_index > 0 {
                 false -> set_incomplete(stack),
@@ -906,10 +1046,11 @@ machine finish_block(
     transition base <= end && end <= table.statements.handles.length && (frame.tail.arena_index == 0 || base < end) {
         false -> |spans|::PageHandle { .. },
         true -> {
+            let handles_view: @[|spans|::PageHandle] = |dyn|::as_slice::<|spans|::PageHandle>(@table.statements.handles);
             transition |dispatch|::finish_block_value(
-                    @table.statements.handles[base..end],
+                    @handles_view[base..end],
                     frame.tail,
-                    @mutable table.statements.block_statements[..],
+                    |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable table.statements.block_statements),
                     used,
                     generation
                 ) {
@@ -950,7 +1091,7 @@ machine statement_with_code(
     transition {
         cursor.pos == cursor.end -> set_refused(stack, Issue::Expression { error: |expr_state|::ExpressionError::ExpectedExpression }, cursor),
         !in_block && code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> set_refused(stack, Issue::BareArrow, cursor),
-        cursor.pos >= cursor.end || cursor.end > stream.kinds.length -> set_incomplete(stack),
+        cursor.pos >= cursor.end || cursor.end > |tokens|::stream_kinds_len(stream) -> set_incomplete(stack),
         // 1-byte keyword dispatch: skips spelling slice and word classification on the most common statements.
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRANSITION ->
             dispatch_step(stack, |blocks|::parse_transition_block(source, stream, cursor, generation, table, @mutable stack.pending, @mutable stack.parser)),
@@ -983,7 +1124,7 @@ machine statement_with_code(
                                 false -> parse_expression_statement_fast(source, stream, cursor, generation, table, stack)
                             },
                         false -> {
-                            let kind: u8 = |dispatch|::classify_statement_word(word, @stream.kinds[((cursor.pos + 1) as u64)..(cursor.end as u64)]);
+                            let kind: u8 = |dispatch|::classify_statement_word(word, |tokens|::stream_kinds_range(stream, ((cursor.pos + 1) as u64), (cursor.end as u64)));
                             transition kind {
                                 |dispatch|::STATEMENT_WORD_RETIRED_TRAP -> set_refused(stack, Issue::RetiredTrap, cursor),
                                 |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> set_refused(stack, Issue::RetiredRelax, cursor),
@@ -1072,7 +1213,7 @@ machine finish_fast_expression_statement(
     crashes? Trap {
     let next_code: u8 = |input|::cursor_code(stream, rest);
     let id: u64 = handle.arena_index as u64;
-    let is_call: bool8 = id > 0u64 && id <= table.expressions.nodes.length && (table.expressions.nodes[id - 1u64] in |values|::ExpressionNode::Call);
+    let is_call: bool8 = id > 0u64 && id <= table.expressions.nodes.length && (|values|::expr_nodes_get(@table.expressions, id - 1u64) in |values|::ExpressionNode::Call);
     let retired: |spans|::SyntaxSpan = match is_call {
         true -> retired_root_receiver(source, @table.expressions, id),
         false -> |spans|::SyntaxSpan { .. }
@@ -1110,14 +1251,14 @@ machine fast_emit_semi_statement(
     transition row == stack.published && (row as u64) < table.statements.statements.length && row < 4294967295u32 && (h_idx as u64) < table.statements.handles.length
             && h_idx < 4294967295u32 && (stack.depth == 0u64 || is_call) {
         true -> {
-            table.statements.statements[row as u64] = match is_call {
+            |flow|::stmt_statements_set(@mutable table.statements, row as u64, match is_call {
                 true -> |flow|::StatementNode::Call {
                         value: |flow|::TableCall { expression: handle, discards_result: false }
                     },
                 false -> |flow|::StatementNode::Expression { expression: handle }
-            };
+            });
             table.statements.count = row + 1u32;
-            table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+            |flow|::stmt_handles_set(@mutable table.statements, h_idx as u64, |spans|::PageHandle { arena_index: row + 1u32, generation: generation });
             table.statements.handle_count = h_idx + 1u32;
             stack.published = row + 1u32;
             set_read(stack, |input|::cursor_advance(stream, rest))
@@ -1162,9 +1303,9 @@ machine fast_emit_assign_statement(
                     transition assign_slot == 0u32 {
                         true -> set_incomplete(stack),
                         false -> {
-                            table.statements.statements[row as u64] = |flow|::StatementNode::Assignment { slot: assign_slot - 1u32 };
+                            |flow|::stmt_statements_set(@mutable table.statements, row as u64, |flow|::StatementNode::Assignment { slot: assign_slot - 1u32 });
                             table.statements.count = row + 1u32;
-                            table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+                            |flow|::stmt_handles_set(@mutable table.statements, h_idx as u64, |spans|::PageHandle { arena_index: row + 1u32, generation: generation });
                             table.statements.handle_count = h_idx + 1u32;
                             stack.published = row + 1u32;
                             set_read(stack, |input|::cursor_advance(stream, rhs_rest))
@@ -1197,9 +1338,9 @@ machine fast_emit_tail_statement(
     let t_idx: u32 = table.statements.target_count;
     let h_idx: u32 = table.statements.handle_count;
     transition row == stack.published && (row as u64) < table.statements.statements.length && row < 4294967295u32 && (t_idx as u64) < table.statements.targets.length
-            && t_idx < 4294967295u32 && (h_idx as u64) < table.statements.handles.length && h_idx < 4294967295u32 && (stack.depth == 0u64 || stack.depth <= stack.blocks.length) {
+            && t_idx < 4294967295u32 && (h_idx as u64) < table.statements.handles.length && h_idx < 4294967295u32 && (stack.depth == 0u64 || stack.depth <= |dyn|::len::<Block>(@stack.blocks)) {
         true -> {
-            let span: |spans|::SyntaxSourceSpan = table.expressions.spans[id - 1u64];
+            let span: |spans|::SyntaxSourceSpan = |values|::expr_spans_get(@table.expressions, id - 1u64);
             let trans_slot: u32 = |flow|::store_transition(
                 @mutable table.statements,
                 |flow|::TableTransition {
@@ -1214,16 +1355,22 @@ machine fast_emit_tail_statement(
             transition trans_slot == 0u32 {
                 true -> set_incomplete(stack),
                 false -> {
-                    table.statements.targets[t_idx as u64] = |flow|::TransitionTargetNode::Value { expression: handle };
-                    table.statements.statements[row as u64] = |flow|::StatementNode::Transition { slot: trans_slot - 1u32 };
+                    |flow|::stmt_targets_set(@mutable table.statements, t_idx as u64, |flow|::TransitionTargetNode::Value { expression: handle });
+                    |flow|::stmt_statements_set(@mutable table.statements, row as u64, |flow|::StatementNode::Transition { slot: trans_slot - 1u32 });
                     table.statements.target_count = t_idx + 1u32;
                     table.statements.count = row + 1u32;
-                    table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+                    |flow|::stmt_handles_set(@mutable table.statements, h_idx as u64, |spans|::PageHandle { arena_index: row + 1u32, generation: generation });
                     table.statements.handle_count = h_idx + 1u32;
                     stack.published = row + 1u32;
                     match stack.depth > 0u64 {
                         true -> {
-                            stack.blocks[stack.depth - 1u64].tail = handle;
+                            let blocks_view: @mutable [Block] = |dyn|::as_mut_slice::<Block>(@mutable stack.blocks);
+                            match stack.depth <= blocks_view.length {
+                                true -> {
+                                    blocks_view[stack.depth - 1u64].tail = handle;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
@@ -1361,9 +1508,9 @@ machine fast_init_local(
                             transition local_slot == 0u32 {
                                 true -> set_incomplete(stack),
                                 false -> {
-                                    table.statements.statements[row as u64] = |flow|::StatementNode::LocalData { slot: local_slot - 1u32 };
+                                    |flow|::stmt_statements_set(@mutable table.statements, row as u64, |flow|::StatementNode::LocalData { slot: local_slot - 1u32 });
                                     table.statements.count = row + 1u32;
-                                    table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+                                    |flow|::stmt_handles_set(@mutable table.statements, h_idx as u64, |spans|::PageHandle { arena_index: row + 1u32, generation: generation });
                                     table.statements.handle_count = h_idx + 1u32;
                                     stack.published = row + 1u32;
                                     set_read(stack, |input|::cursor_advance(stream, init_rest))
@@ -1655,7 +1802,7 @@ machine expression_statement(
                     transition id > 0 && id <= table.expressions.spans.length {
                         false -> set_incomplete(stack),
                         true -> {
-                            let span: |spans|::SyntaxSourceSpan = table.expressions.spans[id - 1];
+                            let span: |spans|::SyntaxSourceSpan = |values|::expr_spans_get(@table.expressions, id - 1);
                             let target: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
                             transition append_transition(@mutable table.statements, generation, span, target, |flow|::TransitionExit::Ordinary) {
                                 true -> set_parsed(stack, rest),
@@ -1670,7 +1817,7 @@ machine expression_statement(
                             transition id > 0 && id <= table.expressions.spans.length {
                                 false -> set_incomplete(stack),
                                 true -> {
-                                    let span: |spans|::SyntaxSourceSpan = table.expressions.spans[id - 1];
+                                    let span: |spans|::SyntaxSourceSpan = |values|::expr_spans_get(@table.expressions, id - 1);
                                     let target: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
                                     transition append_transition(@mutable table.statements, generation, span, target, |flow|::TransitionExit::Ordinary) {
                                         true -> set_parsed(stack, rest),
@@ -1682,11 +1829,27 @@ machine expression_statement(
                         |dispatch|::StatementTail::Assign -> set_need(stack, rest, handle, Assignment::Direct),
                         |dispatch|::StatementTail::Semicolon -> expression_or_call(stream, rest, table, stack, handle, cursor, false),
                         |dispatch|::StatementTail::Compound { infix } -> {
-                            mutable copy_stack: [|compound|::Frame; 128];
-                            transition |compound|::copy_target_with_scratch(@mutable table.expressions, handle, @mutable copy_stack[..]) {
-                                |compound|::CopyResult::Full -> set_incomplete(stack),
-                                |compound|::CopyResult::NotPlace -> set_refused(stack, Issue::InvalidCompoundTarget, rest),
-                                |compound|::CopyResult::Copied { read } -> set_need(stack, rest, handle, Assignment::Compound { left: read, infix: infix })
+                            transition |dyn|::allocate::<|compound|::Frame>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> set_incomplete(stack),
+                                |dyn|::CreateOutcome::Ok { buffer } -> {
+                                    mutable copy_stack: |dyn|::DynamicBuffer<|compound|::Frame> = move buffer;
+                                    transition |dyn|::ensure_len_zeroed_in_place::<|compound|::Frame>(@mutable copy_stack, 128u64) {
+                                        false -> {
+                                            |dyn|::release::<|compound|::Frame>(move copy_stack);
+                                            set_incomplete(stack)
+                                        },
+                                        true -> {
+                                            let scratch: @mutable [|compound|::Frame] = |dyn|::as_mut_slice::<|compound|::Frame>(@mutable copy_stack);
+                                            let copied: |compound|::CopyResult = |compound|::copy_target_with_scratch(@mutable table.expressions, handle, scratch);
+                                            |dyn|::release::<|compound|::Frame>(move copy_stack);
+                                            transition copied {
+                                                |compound|::CopyResult::Full -> set_incomplete(stack),
+                                                |compound|::CopyResult::NotPlace -> set_refused(stack, Issue::InvalidCompoundTarget, rest),
+                                                |compound|::CopyResult::Copied { read } -> set_need(stack, rest, handle, Assignment::Compound { left: read, infix: infix })
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1819,7 +1982,7 @@ machine terminated(
     transition {
         |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON -> set_refused(stack, Issue::Expected { code: |input|::PUNCT_SEMICOLON }, rest),
         (index as u64) < table.statements.length && index < 4294967295u32 -> {
-            table.statements[index as u64] = node;
+            |flow|::stmt_statements_set(table, index as u64, node);
             table.count = index + 1u32;
             set_parsed(stack, |input|::cursor_advance(stream, rest))
         },
@@ -1851,8 +2014,8 @@ machine append_transition(
             transition trans_slot == 0u32 {
                 true -> false,
                 false -> {
-                    table.targets[target as u64] = node;
-                    table.statements[index as u64] = |flow|::StatementNode::Transition { slot: trans_slot - 1u32 };
+                    |flow|::stmt_targets_set(table, target as u64, node);
+                    |flow|::stmt_statements_set(table, index as u64, |flow|::StatementNode::Transition { slot: trans_slot - 1u32 });
                     table.target_count = target + 1u32;
                     table.count = index + 1u32;
                     true
@@ -1873,7 +2036,7 @@ machine retired_root_receiver(
     transition id > 0 && id <= table.nodes.length {
         false -> empty_span,
         true -> {
-            transition table.nodes[id - 1] {
+            transition |values|::expr_nodes_get(table, id - 1) {
                 |values|::ExpressionNode::Call { slot } -> {
                     let value: |values|::TableCallExpression = |values|::call_at(table, slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
@@ -1900,7 +2063,7 @@ machine root_member(
     transition receiver > 0 && receiver <= table.nodes.length {
         false -> empty_span,
         true -> {
-            transition table.nodes[receiver - 1] {
+            transition |values|::expr_nodes_get(table, receiver - 1) {
                 |values|::ExpressionNode::Member { slot } -> {
                     let span: |spans|::SyntaxSpan = |values|::member_at(table, slot).member.source_span.span;
                     transition (slot as u64) < table.member_expressions.length && span.start <= span.end && span.end <= source.length && |keywords|::lexeme_equals(
@@ -1928,7 +2091,7 @@ machine expression_or_call(
 ) -> u8 {
     let id: u64 = handle.arena_index as u64;
     transition {
-        id > 0 && id <= table.expressions.nodes.length && (table.expressions.nodes[id - 1] in |values|::ExpressionNode::Call) -> {
+        id > 0 && id <= table.expressions.nodes.length && (|values|::expr_nodes_get(@table.expressions, id - 1) in |values|::ExpressionNode::Call) -> {
             let call: |flow|::TableCall = |flow|::TableCall { expression: handle, discards_result: discard };
             terminated(stream, rest, @mutable table.statements, stack, |flow|::StatementNode::Call { value: call })
         },

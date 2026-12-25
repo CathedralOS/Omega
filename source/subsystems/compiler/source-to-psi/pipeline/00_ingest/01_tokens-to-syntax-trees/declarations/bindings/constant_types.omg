@@ -28,7 +28,7 @@ machine shown_operand(
     transition index > 0 && index <= table.count && index <= table.nodes.length {
         false -> |spans|::PageHandle { .. },
         true -> {
-            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
             transition node {
                 |values|::ExpressionNode::Unary { expression } -> {
                     transition expression.operand.arena_index < value.arena_index {
@@ -54,7 +54,7 @@ public machine initializer_shown_type(
     transition first < index && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
         false -> Result::Incomplete,
         true -> {
-            let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
+            let node: |values|::ExpressionNode = |values|::expr_nodes_get(@tables.expressions, index - 1);
             transition node {
                 |values|::ExpressionNode::Cast { slot } -> {
                     let expression: |values|::TableCastExpression = |values|::cast_at(@tables.expressions, slot);
@@ -109,13 +109,13 @@ machine wholly_anonymous(
     transition index == end {
         true -> true,
         false -> {
-            let node: |values|::ExpressionNode = tables.expressions.nodes[index];
+            let node: |values|::ExpressionNode = |values|::expr_nodes_get(@tables.expressions, index);
             let anonymous: bool8 = match node {
                 |values|::ExpressionNode::Integer { slot } ->
-                    (slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[slot as u64].value.has_landing,
+                    (slot as u64) < tables.expressions.integer_expressions.length && !|values|::expr_integer_expressions_get(@tables.expressions, slot as u64).value.has_landing,
                 |values|::ExpressionNode::Float { slot } ->
                     (slot as u64) < tables.expressions.float_spellings.length && (|floats|::landing(
-                        @tables.expressions.float_spellings[slot as u64],
+                        |values|::expr_float_spellings_get(@tables.expressions, slot as u64),
                         @tables.text,
                         source
                     ) in |floats|::FloatLanding::Anonymous),
@@ -150,11 +150,11 @@ machine named(
             transition member.kind == |ids|::IDENT_KIND_OWNED {
                 false -> Result::Incomplete,
                 true -> {
-                    table.names[first] = member;
+                    |types|::tref_names_set(table, first, member);
                     table.used = first + 1;
                     let head: |spans|::PageHandle = |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation };
                     let name: |types|::StaticName = |types|::StaticName { path: |spans|::PageHandleSpan { start: head, count: 1 }, .. };
-                    table.nodes[slot] = |types|::TypeReferenceNode::Named { name: name };
+                    |types|::tref_nodes_set(table, slot, |types|::TypeReferenceNode::Named { name: name });
                     table.count = slot + 1;
                     Result::Parsed {
                         value: |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation }

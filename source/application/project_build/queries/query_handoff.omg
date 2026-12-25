@@ -6,7 +6,6 @@ use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/inputs/slab_views.omg as page_slabs;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
@@ -81,26 +80,22 @@ public machine observe(
 }
 
 machine additional(
-    page_additional: @[|batch|::ParsedSource],
+    page_additional: @|packed|::Block,
     page_additional_bindings: @[|resolver|::ResolvedPage],
     page_typed_pages: @[|typing|::TypedPage],
-    scratch: @mutable [|page_slabs|::Scratch],
+    scratch: @mutable |page_slabs|::Scratch,
     index: u64,
     count: u64
 ) -> bool8
     requires index <= count {
-    let additional_pages: @[|batch|::ParsedSource] = @page_additional[..];
     let additional_bindings: @[|resolver|::ResolvedPage] = @page_additional_bindings[..];
     let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
-    transition scratch.length == 0 {
-        true -> false,
-        false -> additional_loop(@mutable scratch[0].parsed, additional_pages, additional_bindings, typed_pages, index, count)
-    }
+    additional_loop(@mutable scratch.parsed, page_additional, additional_bindings, typed_pages, index, count)
 }
 
 machine additional_loop(
     restored: @mutable |syntax|::ParsedText,
-    additional_pages: @[|batch|::ParsedSource],
+    additional_pages: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
     typed_pages: @[|typing|::TypedPage],
     index: u64,
@@ -111,7 +106,7 @@ machine additional_loop(
     let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, index +| 1);
     transition {
         index == count -> true,
-        !|packed|::read(additional_pages, index, restored) || index >= additional_bindings.length || !owner.present -> false,
+        !|packed|::read(|packed|::view(additional_pages), index, restored) || index >= additional_bindings.length || !owner.present -> false,
         !additional_bindings[index].headers_only || additional_bindings[index].member_owner != 0 || !owner.headers_only || owner.member_owner != 0 -> false,
         !|pages|::record_page(restored) -> false,
         _ -> additional_loop(restored, additional_pages, additional_bindings, typed_pages, index + 1, count)
@@ -121,10 +116,10 @@ machine additional_loop(
 public machine checked_pages(
     product: @|pages|::Page,
     inputs: @|sources|::Workspace,
-    page_additional: @[|batch|::ParsedSource],
+    page_additional: @|packed|::Block,
     additional_bindings: @[|resolver|::ResolvedPage],
     page_typed_pages: @[|typing|::TypedPage],
-    scratch: @mutable [|page_slabs|::Scratch],
+    scratch: @mutable |page_slabs|::Scratch,
     product_pool: @[u8]
 ) -> bool8 {
     let count: u64 = inputs.requests.local_count;

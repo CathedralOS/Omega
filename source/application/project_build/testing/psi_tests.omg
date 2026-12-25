@@ -5,7 +5,6 @@ use {application_test_groups}/admission/product_pages.omg;
 use {application_test_groups}/planning/roster.omg;
 use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
-use project_build/planning/bound_product.omg as bound;
 use project_build/inputs/build_sources.omg;
 use {application_test_groups}/planning/entries.omg as test_entries;
 use {application_test_groups}/reporting/results.omg as outcomes;
@@ -29,8 +28,8 @@ public machine execute<'a>(
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
     pages_pool: @[u8],
-    product: @|bound|::Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    product_checked: @|frontend|::Stage06Workspace,
+    parsed_scratch: @mutable |syntax|::ParsedText,
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -55,7 +54,7 @@ public machine execute<'a>(
                 input,
                 pages,
                 pages_pool,
-                product,
+                product_checked,
                 parsed_scratch,
                 target,
                 publication,
@@ -78,8 +77,8 @@ machine execute_with_streams<'a>(
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
     pages_pool: @[u8],
-    product: @|bound|::Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    product_checked: @|frontend|::Stage06Workspace,
+    parsed_scratch: @mutable |syntax|::ParsedText,
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -106,7 +105,7 @@ machine execute_with_streams<'a>(
                         roster,
                         input,
                         @pages_pool[start..start + byte_length],
-                        @product.checked,
+                        product_checked,
                         parsed_scratch,
                         @pages.entry_binding,
                         target,

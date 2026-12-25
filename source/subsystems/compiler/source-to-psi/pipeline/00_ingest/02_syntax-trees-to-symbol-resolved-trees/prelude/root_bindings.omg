@@ -36,13 +36,13 @@ public machine select(
         block_value || at == 0 || call.arguments.count != 3 || end >(table.handle_count as u64) || end > table.expression_handles.length ->
             Binding::Invalid { span: span },
         _ -> {
-            let slot: |rel|::PageHandle = table.expression_handles[at];
-            let implementation: |rel|::PageHandle = table.expression_handles[at + 1];
+            let slot: |rel|::PageHandle = |expressions|::expr_expression_handles_get(table, at);
+            let implementation: |rel|::PageHandle = |expressions|::expr_expression_handles_get(table, at + 1);
             let checked: |grammar|::RootBindingValidation = |grammar|::validate_operands(table, candidate, slot, implementation);
             transition checked.status {
                 0 ->
                     Binding::Selected {
-                        builder: table.expression_handles[at - 1],
+                        builder: |expressions|::expr_expression_handles_get(table, at - 1),
                         implementation: implementation,
                         path: checked.uses_path_impl,
                         description: checked.uses_described_impl
@@ -61,8 +61,8 @@ machine location(
     fallback: |rel|::SyntaxSpan
 ) -> |rel|::SyntaxSpan {
     let at: u64 = handle.arena_index as u64;
-    transition at > 0 && at <= table.count && at <= table.spans.length && table.spans[at - 1].span.start < table.spans[at - 1].span.end {
-        true -> table.spans[at - 1].span,
+    transition at > 0 && at <= table.count && at <= table.spans.length && |expressions|::expr_spans_get(table, at - 1).span.start < |expressions|::expr_spans_get(table, at - 1).span.end {
+        true -> |expressions|::expr_spans_get(table, at - 1).span,
         false -> fallback
     }
 }

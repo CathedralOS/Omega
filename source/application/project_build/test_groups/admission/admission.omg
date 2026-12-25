@@ -8,7 +8,6 @@ use {compiler_source_to_psi}/source-syntax/source_syntax.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_entry}/product/declarations/group_declarations.omg as declarations;
-use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
@@ -18,6 +17,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as facts;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -25,12 +25,12 @@ machine same_operand(
     original: |types|::ProductOperand,
     names: @|symbols|::NamePool,
     saved: |types|::ProductOperand,
-    retained: @|symbols|::NamePool
+    retained: @|facts|::NamePool
 ) -> bool8 {
     transition {
         original.applied || saved.applied || original.written.start != saved.written.start || original.written.end != saved.written.end -> false,
         original.name == 0 -> saved.name == 0,
-        _ -> |symbols|::name_equals(retained, saved.name, |executed|::path(names, original.name)) == true
+        _ -> |symbols|::name_equals(names, original.name, |facts|::path(retained, saved.name)) == true
     }
 }
 
@@ -40,7 +40,7 @@ machine formation(
     typed: @|types|::TypedSyntaxSideTable,
     generation: u32,
     saved: |types|::ProductOperands,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     end: u64,
     found: u64
 ) -> u64
@@ -49,7 +49,7 @@ machine formation(
         end == 0 -> found,
         end > typed.selections.length -> 0,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[end - 1];
+            let row: |types|::BuildSelection = |types|::selections_get(typed, end - 1);
             let span: |syntax|::SyntaxSourceSpan = row.operands.source_span;
             transition {
                 row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_TEST_GROUP_REGISTRATION ->
@@ -378,7 +378,7 @@ machine same_entry(
     let name: |custody|::LogicalFilenameResult = |custody|::logical_filename($file, pool, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
     transition {
         name.status != |custody|::CUSTODY_OK || name.written == 0 || name.written > path.length -> false,
-        _ -> |symbols|::name_equals(@product.names, product.module_filename[0], @path[..name.written]) == true
+        _ -> |symbols|::name_equals(@product.names, |symbols|::module_filename_get(product, 0), @path[..name.written]) == true
     }
 }
 
@@ -403,6 +403,11 @@ public machine admit(
 
 // The live CLI retains the Build and captured Product in separate pools.
 // Each source span belongs to exactly one of them.
+data ParsedScratch<'a> {
+    case Absent;
+    case Present(text: @'a mutable |source_syntax|::ParsedText);
+}
+
 public machine admit_pools(
     session: @|installed|::Session,
     build_pool: @[u8],
@@ -418,8 +423,7 @@ public machine admit_pools(
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
     let empty: [u64; 0] = [];
-    mutable empty_parsed: [|source_syntax|::ParsedText; 0] = [];
-    admit_pages(
+    admit_pages_with_scratch(
         session,
         build_pool,
         build,
@@ -434,7 +438,7 @@ public machine admit_pools(
         output,
         |product_pages|::Input::Single,
         @empty[..],
-        @mutable empty_parsed[..]
+        ParsedScratch::Absent
     )
 }
 
@@ -472,7 +476,43 @@ public machine admit_pages<'a>(
     output: @mutable [|policy|::AdmittedTestGroupRow],
     input: |product_pages|::Input<'a>,
     indices: @[u64],
-    parsed_scratch: @mutable [|source_syntax|::ParsedText]
+    parsed_scratch: @mutable |source_syntax|::ParsedText
+) -> |policy|::DeclarationAdmission {
+    admit_pages_with_scratch(
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        output,
+        input,
+        indices,
+        ParsedScratch::Present { text: parsed_scratch }
+    )
+}
+
+machine admit_pages_with_scratch<'a, 'scratch>(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow],
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: ParsedScratch<'scratch>
 ) -> |policy|::DeclarationAdmission {
     mutable rows: [|policy|::AuthoredFormationRow; 512];
     mutable events: [|policy|::ExecutedDeclarationEvent; 512];
@@ -552,13 +592,13 @@ machine additional<'a>(
     pages: |product_pages|::Pages<'a>,
     slot: u64,
     fixture: bool8,
-    parsed_scratch: @mutable [|source_syntax|::ParsedText]
+    parsed_scratch: @mutable |source_syntax|::ParsedText
 ) -> Operands {
     mutable types: |typing|::TypedPage;
     mutable facts: |preparation|::PreparedPage;
     transition {
-        parsed_scratch.length == 0 || slot == 0 || slot > pages.bindings.length || slot >= pages.files.length -> Operands { .. },
-        !|product_pages|::read(pages, slot, @mutable parsed_scratch[0], @mutable types, @mutable facts) -> Operands { .. },
+        slot == 0 || slot > pages.bindings.length || slot >= pages.files.length -> Operands { .. },
+        !|product_pages|::read(pages, slot, parsed_scratch, @mutable types, @mutable facts) -> Operands { .. },
         _ ->
             operands(
                 session,
@@ -571,7 +611,7 @@ machine additional<'a>(
                 @pages.files[slot],
                 product,
                 @pages.bindings[slot - 1],
-                @parsed_scratch[0].roots,
+                @parsed_scratch.roots,
                 fixture
             )
     }
@@ -599,7 +639,7 @@ machine operands(
     Operands { requirement: requirement, adapter: adapter }
 }
 
-machine collect<'a>(
+machine collect<'a, 'scratch>(
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -612,7 +652,7 @@ machine collect<'a>(
     binding: @|resolution|::ResolvedPage,
     input: |product_pages|::Input<'a>,
     indices: @[u64],
-    parsed_scratch: @mutable [|source_syntax|::ParsedText],
+    parsed_scratch: ParsedScratch<'scratch>,
     rows: @mutable [|policy|::AuthoredFormationRow],
     events: @mutable [|policy|::ExecutedDeclarationEvent],
     index: u64
@@ -629,7 +669,11 @@ machine collect<'a>(
             let fixture: bool8 = row.request.provider.name != 0;
             let selected: Operands = match input {
                 |product_pages|::Input::Batch { pages } if index < indices.length && indices[index] != 0 ->
-                    additional(session, index, build_pool, build, roots, resolved, product, pages, indices[index], fixture, parsed_scratch),
+                    match parsed_scratch {
+                        ParsedScratch::Present { text } ->
+                            additional(session, index, build_pool, build, roots, resolved, product, pages, indices[index], fixture, text),
+                        ParsedScratch::Absent -> Operands { .. }
+                    },
                 _ -> operands(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, @product.parsed.roots, fixture)
             };
             transition {
@@ -637,7 +681,7 @@ machine collect<'a>(
                 issuer == 0 -> |policy|::DECL_AUTHOR_INVALID,
                 selected.requirement == 0 || (fixture && selected.adapter == 0) -> |policy|::DECL_OPERAND_INVALID,
                 _ -> {
-                    let original: |types|::BuildSelection = typed.selections[request - 1];
+                    let original: |types|::BuildSelection = |types|::selections_get(typed, request - 1);
                     let occurrence: |syntax|::SyntaxSourceSpan = original.operands.source_span;
                     let saved: |syntax|::SyntaxSourceSpan = row.request.source_span;
                     let authored: |policy|::AuthoredFormationRow = |policy|::AuthoredFormationRow {
@@ -652,7 +696,7 @@ machine collect<'a>(
                         primary_symbol_id: selected.requirement as u64,
                         adapter_symbol_id: selected.adapter as u64,
                         operation: |policy|::OP_TEST_GROUP_REGISTRATION,
-                        author_in_build_scope: resolved.module_in_build_scope[0],
+                        author_in_build_scope: |symbols|::module_in_build_scope_get(resolved, 0),
                         shape_valid: |types|::valid_test_group(typed, original),
                         ..
                     };

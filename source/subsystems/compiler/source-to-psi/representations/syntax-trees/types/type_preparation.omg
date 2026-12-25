@@ -4,6 +4,9 @@
 // checkpoint/rewind, and occurrence replacement.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs` 1:1.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
 public const TP_OK: u8 = 0u8;
 public const TP_ERR_INVALID: u8 = 1u8;
 public const TP_ERR_FULL: u8 = 2u8;
@@ -18,8 +21,6 @@ public const APP_ORIGIN_NESTED_DATA: u8 = 1u8;
 public const OWNER_ABSENT: u8 = 0u8;
 public const OWNER_VALID: u8 = 1u8;
 public const OWNER_UNRESOLVED: u8 = 2u8;
-
-public const TP_CAP: u64 = 64u64;
 
 public data GenericApplicationOrigin [copy] {
     kind: u8;
@@ -81,19 +82,151 @@ public data TypePreparationCheckpoint [copy] {
     const_norm_count: u64;
 }
 
-public data TypePreparation {
-    alias_header_refs: [u32; 64];
+public data TypePreparation [linear] {
+    alias_header_refs: |dyn|::DynamicBuffer<u32>;
     alias_header_count: u64;
-    generic_origins: [GenericApplicationOrigin; 64];
+    generic_origins: |dyn|::DynamicBuffer<GenericApplicationOrigin>;
     generic_origin_count: u64;
-    type_alias_apps: [TypeAliasApplicationOrigin; 64];
+    type_alias_apps: |dyn|::DynamicBuffer<TypeAliasApplicationOrigin>;
     type_alias_app_count: u64;
-    operand_owners: [SuppliedOperandOwner; 64];
+    operand_owners: |dyn|::DynamicBuffer<SuppliedOperandOwner>;
     operand_owner_count: u64;
-    pending_const_args: [PendingConstArgument; 64];
+    pending_const_args: |dyn|::DynamicBuffer<PendingConstArgument>;
     pending_const_arg_count: u64;
-    const_norm_rows: [RetainedConstNorm; 64];
+    const_norm_rows: |dyn|::DynamicBuffer<RetainedConstNorm>;
     const_norm_count: u64;
+}
+
+public data TypePreparationCreateOutcome {
+    case Ok(prep: TypePreparation);
+    case Failed;
+}
+
+data AliasHeaderProbe [copy] {
+    found: bool8;
+    len: u64;
+    pos: u64;
+}
+
+data OwnerCopy [copy] {
+    found: bool8;
+    declaration: u32;
+}
+
+data NormCopy [copy] {
+    found: bool8;
+    row: RetainedConstNorm;
+}
+
+data PendingRead [copy] {
+    matched: bool8;
+    original: u32;
+}
+
+data AliasRead [copy] {
+    matched: bool8;
+    row: TypeAliasApplicationOrigin;
+}
+
+public machine tp_create(
+) -> TypePreparationCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> TypePreparationCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as alias_header_refs } -> {
+            transition |dyn|::allocate::<GenericApplicationOrigin>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move alias_header_refs);
+                    TypePreparationCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as generic_origins } -> {
+                    transition |dyn|::allocate::<TypeAliasApplicationOrigin>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<GenericApplicationOrigin>(move generic_origins);
+                            |dyn|::release::<u32>(move alias_header_refs);
+                            TypePreparationCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as type_alias_apps } -> {
+                            transition |dyn|::allocate::<SuppliedOperandOwner>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<TypeAliasApplicationOrigin>(move type_alias_apps);
+                                    |dyn|::release::<GenericApplicationOrigin>(move generic_origins);
+                                    |dyn|::release::<u32>(move alias_header_refs);
+                                    TypePreparationCreateOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as operand_owners } -> {
+                                    transition |dyn|::allocate::<PendingConstArgument>(0u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<SuppliedOperandOwner>(move operand_owners);
+                                            |dyn|::release::<TypeAliasApplicationOrigin>(move type_alias_apps);
+                                            |dyn|::release::<GenericApplicationOrigin>(move generic_origins);
+                                            |dyn|::release::<u32>(move alias_header_refs);
+                                            TypePreparationCreateOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as pending_const_args } -> {
+                                            transition |dyn|::allocate::<RetainedConstNorm>(0u64) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<PendingConstArgument>(move pending_const_args);
+                                                    |dyn|::release::<SuppliedOperandOwner>(move operand_owners);
+                                                    |dyn|::release::<TypeAliasApplicationOrigin>(move type_alias_apps);
+                                                    |dyn|::release::<GenericApplicationOrigin>(move generic_origins);
+                                                    |dyn|::release::<u32>(move alias_header_refs);
+                                                    TypePreparationCreateOutcome::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as const_norm_rows } ->
+                                                    TypePreparationCreateOutcome::Ok {
+                                                        prep: TypePreparation {
+                                                            alias_header_refs: move alias_header_refs,
+                                                            alias_header_count: 0u64,
+                                                            generic_origins: move generic_origins,
+                                                            generic_origin_count: 0u64,
+                                                            type_alias_apps: move type_alias_apps,
+                                                            type_alias_app_count: 0u64,
+                                                            operand_owners: move operand_owners,
+                                                            operand_owner_count: 0u64,
+                                                            pending_const_args: move pending_const_args,
+                                                            pending_const_arg_count: 0u64,
+                                                            const_norm_rows: move const_norm_rows,
+                                                            const_norm_count: 0u64
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine tp_release(
+    prep: TypePreparation
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        alias_header_refs,
+        alias_header_count as _,
+        generic_origins,
+        generic_origin_count as _,
+        type_alias_apps,
+        type_alias_app_count as _,
+        operand_owners,
+        operand_owner_count as _,
+        pending_const_args,
+        pending_const_arg_count as _,
+        const_norm_rows,
+        const_norm_count as _
+    } = move prep;
+    |dyn|::release::<RetainedConstNorm>(move const_norm_rows);
+    |dyn|::release::<PendingConstArgument>(move pending_const_args);
+    |dyn|::release::<SuppliedOperandOwner>(move operand_owners);
+    |dyn|::release::<TypeAliasApplicationOrigin>(move type_alias_apps);
+    |dyn|::release::<GenericApplicationOrigin>(move generic_origins);
+    |dyn|::release::<u32>(move alias_header_refs);
 }
 
 public machine tp_init(
@@ -162,6 +295,18 @@ public machine tp_rewind(
     };
 }
 
+machine clamped_len(
+    count: u64,
+    buffer_len: u64
+) -> u64
+    reaches none
+    ensures result <= buffer_len {
+    transition count <= buffer_len {
+        true -> count,
+        false -> buffer_len
+    }
+}
+
 // Binary search in sorted `alias_header_refs` (returns insertion slot in `0..=len`).
 machine alias_header_lower_bound(
     refs: @[u32],
@@ -206,40 +351,61 @@ public machine tp_is_alias_header_ref(
     tp: @TypePreparation,
     reference: u32
 ) -> bool8 {
-    let count: u64 = match tp.alias_header_count <= TP_CAP {
-        true -> tp.alias_header_count,
-        _ -> TP_CAP
-    };
-    let position: u64 = alias_header_lower_bound(@tp.alias_header_refs[..], count, reference);
-    position < count && tp.alias_header_refs[position] == reference
+    let refs: @[u32] = |dyn|::as_slice::<u32>(@tp.alias_header_refs);
+    let n: u64 = clamped_len(tp.alias_header_count, refs.length);
+    let pos: u64 = alias_header_lower_bound(refs, n, reference);
+    pos < n && refs[pos] == reference
 }
 
 public machine tp_retain_alias_header_ref(
     tp: @mutable TypePreparation,
     reference: u32
-) -> u8 {
-    match reference == TP_INVALID_HANDLE {
+) -> u8
+    reaches |vm|::OsPageMemory {
+    transition reference == TP_INVALID_HANDLE {
         true -> TP_ERR_INVALID,
-        _ -> {
-            let count: u64 = match tp.alias_header_count <= TP_CAP {
-                true -> tp.alias_header_count,
-                _ -> TP_CAP
-            };
-            let position: u64 = alias_header_lower_bound(@tp.alias_header_refs[..], count, reference);
-            match position < count && tp.alias_header_refs[position] == reference {
+        false -> {
+            let count_before: u64 = tp.alias_header_count;
+            let exists_and_pos: AliasHeaderProbe = probe_alias_header(@tp.alias_header_refs, count_before, reference);
+            transition exists_and_pos.found {
                 true -> TP_OK,
-                _ ->
-                    match count >= TP_CAP {
+                false -> {
+                    let needed: u64 = exists_and_pos.len +| 1u64;
+                    transition exists_and_pos.len == 18446744073709551615u64 {
                         true -> TP_ERR_FULL,
-                        _ -> {
-                            shift_right(@mutable tp.alias_header_refs[..], position, count);
-                            tp.alias_header_refs[position] = reference;
-                            tp.alias_header_count = count + 1u64;
-                            TP_OK
+                        false -> {
+                            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable tp.alias_header_refs, needed) {
+                                false -> TP_ERR_FULL,
+                                true -> {
+                                    let refs_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable tp.alias_header_refs);
+                                    transition exists_and_pos.len < refs_mut.length && exists_and_pos.pos <= exists_and_pos.len {
+                                        false -> TP_ERR_FULL,
+                                        true -> {
+                                            shift_right(refs_mut, exists_and_pos.pos, exists_and_pos.len);
+                                            refs_mut[exists_and_pos.pos] = reference;
+                                            tp.alias_header_count = exists_and_pos.len + 1u64;
+                                            TP_OK
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                }
             }
         }
+    }
+
+    machine probe_alias_header(
+        buf: @|dyn|::DynamicBuffer<u32>,
+        count: u64,
+        reference: u32
+    ) -> AliasHeaderProbe {
+        let refs: @[u32] = |dyn|::as_slice::<u32>(buf);
+        let n: u64 = clamped_len(count, refs.length);
+        let pos: u64 = alias_header_lower_bound(refs, n, reference);
+        let found: bool8 = pos < n && refs[pos] == reference;
+        AliasHeaderProbe { found: found, len: n, pos: pos }
     }
 
     machine shift_right(
@@ -247,7 +413,7 @@ public machine tp_retain_alias_header_ref(
         target_slot: u64,
         slot_index: u64
     )
-        requires refs.length == TP_CAP && target_slot <= slot_index && slot_index < TP_CAP
+        requires target_slot <= slot_index && slot_index < refs.length
         terminates by slot_index - target_slot {
         transition slot_index > target_slot {
             true -> {
@@ -265,11 +431,9 @@ public machine tp_lookup_generic_origin(
     instance: u32,
     kind: u8
 ) -> u32 {
-    let count: u64 = match tp.generic_origin_count <= TP_CAP {
-        true -> tp.generic_origin_count,
-        _ -> TP_CAP
-    };
-    scan(@tp.generic_origins[..], count, instance, kind, 0u64)
+    let rows: @[GenericApplicationOrigin] = |dyn|::as_slice::<GenericApplicationOrigin>(@tp.generic_origins);
+    let n: u64 = clamped_len(tp.generic_origin_count, rows.length);
+    scan(rows, n, instance, kind, 0u64)
 
     machine scan(
         rows: @[GenericApplicationOrigin],
@@ -298,29 +462,166 @@ public machine tp_retain_generic_origin(
     instance: u32,
     application: u32,
     kind: u8
-) -> u8 {
-    match instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application || kind > APP_ORIGIN_NESTED_DATA {
+) -> u8
+    reaches |vm|::OsPageMemory {
+    transition instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application || kind > APP_ORIGIN_NESTED_DATA {
         true -> TP_ERR_INVALID,
-        _ ->
-            match tp_lookup_generic_origin(tp, instance, kind) != TP_INVALID_HANDLE {
+        false -> {
+            transition tp_lookup_generic_origin(tp, instance, kind) != TP_INVALID_HANDLE {
                 true -> TP_ERR_DUPLICATE,
-                _ -> {
-                    let count: u64 = tp.generic_origin_count;
-                    match count >= TP_CAP {
-                        true -> TP_ERR_FULL,
-                        _ -> {
-                            tp.generic_origins[count] = GenericApplicationOrigin {
-                                kind: kind,
-                                instance: instance,
-                                application: application,
-                                active: true
-                            };
-                            tp.generic_origin_count = count + 1u64;
+                false -> {
+                    let row: GenericApplicationOrigin = GenericApplicationOrigin {
+                        kind: kind,
+                        instance: instance,
+                        application: application,
+                        active: true
+                    };
+                    let n: u64 = tp.generic_origin_count;
+                    transition append_generic_origin(@mutable tp.generic_origins, n, row) {
+                        true -> {
+                            tp.generic_origin_count = n + 1u64;
                             TP_OK
+                        },
+                        false -> TP_ERR_FULL
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_generic_origin(
+    buf: @mutable |dyn|::DynamicBuffer<GenericApplicationOrigin>,
+    slot: u64,
+    row: GenericApplicationOrigin
+) -> bool8
+    ensures !result || slot < 18446744073709551615u64
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<GenericApplicationOrigin>(buf, slot + 1u64) {
+                false -> false,
+                true -> {
+                    let rows: @mutable [GenericApplicationOrigin] = |dyn|::as_mut_slice::<GenericApplicationOrigin>(buf);
+                    transition slot < rows.length {
+                        false -> false,
+                        true -> {
+                            rows[slot] = row;
+                            true
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+machine append_type_alias_app(
+    buf: @mutable |dyn|::DynamicBuffer<TypeAliasApplicationOrigin>,
+    slot: u64,
+    row: TypeAliasApplicationOrigin
+) -> bool8
+    ensures !result || slot < 18446744073709551615u64
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<TypeAliasApplicationOrigin>(buf, slot + 1u64) {
+                false -> false,
+                true -> {
+                    let rows: @mutable [TypeAliasApplicationOrigin] = |dyn|::as_mut_slice::<TypeAliasApplicationOrigin>(buf);
+                    transition slot < rows.length {
+                        false -> false,
+                        true -> {
+                            rows[slot] = row;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_operand_owner(
+    buf: @mutable |dyn|::DynamicBuffer<SuppliedOperandOwner>,
+    slot: u64,
+    row: SuppliedOperandOwner
+) -> bool8
+    ensures !result || slot < 18446744073709551615u64
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<SuppliedOperandOwner>(buf, slot + 1u64) {
+                false -> false,
+                true -> {
+                    let rows: @mutable [SuppliedOperandOwner] = |dyn|::as_mut_slice::<SuppliedOperandOwner>(buf);
+                    transition slot < rows.length {
+                        false -> false,
+                        true -> {
+                            rows[slot] = row;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_pending_const_arg(
+    buf: @mutable |dyn|::DynamicBuffer<PendingConstArgument>,
+    slot: u64,
+    row: PendingConstArgument
+) -> bool8
+    ensures !result || slot < 18446744073709551615u64
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<PendingConstArgument>(buf, slot + 1u64) {
+                false -> false,
+                true -> {
+                    let rows: @mutable [PendingConstArgument] = |dyn|::as_mut_slice::<PendingConstArgument>(buf);
+                    transition slot < rows.length {
+                        false -> false,
+                        true -> {
+                            rows[slot] = row;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_const_norm(
+    buf: @mutable |dyn|::DynamicBuffer<RetainedConstNorm>,
+    slot: u64,
+    row: RetainedConstNorm
+) -> bool8
+    ensures !result || slot < 18446744073709551615u64
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<RetainedConstNorm>(buf, slot + 1u64) {
+                false -> false,
+                true -> {
+                    let rows: @mutable [RetainedConstNorm] = |dyn|::as_mut_slice::<RetainedConstNorm>(buf);
+                    transition slot < rows.length {
+                        false -> false,
+                        true -> {
+                            rows[slot] = row;
+                            true
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -330,33 +631,46 @@ public machine tp_retain_type_alias_app(
     application: u32,
     decl_start: u32,
     decl_end: u32
-) -> u8 {
-    match instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application {
+) -> u8
+    reaches |vm|::OsPageMemory {
+    transition instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application {
         true -> TP_ERR_INVALID,
-        _ -> {
-            let count: u64 = match tp.type_alias_app_count <= TP_CAP {
-                true -> tp.type_alias_app_count,
-                _ -> TP_CAP
-            };
-            match exists_row(@tp.type_alias_apps[..], count, instance, application, decl_start, decl_end, 0u64) {
+        false -> {
+            let found: bool8 = has_alias_row(@tp.type_alias_apps, tp.type_alias_app_count, instance, application, decl_start, decl_end);
+            transition found {
                 true -> TP_OK,
-                _ ->
-                    match count >= TP_CAP {
-                        true -> TP_ERR_FULL,
-                        _ -> {
-                            tp.type_alias_apps[count] = TypeAliasApplicationOrigin {
-                                instance: instance,
-                                application: application,
-                                decl_start: decl_start,
-                                decl_end: decl_end,
-                                active: true
-                            };
-                            tp.type_alias_app_count = count + 1u64;
+                false -> {
+                    let n: u64 = tp.type_alias_app_count;
+                    let row: TypeAliasApplicationOrigin = TypeAliasApplicationOrigin {
+                        instance: instance,
+                        application: application,
+                        decl_start: decl_start,
+                        decl_end: decl_end,
+                        active: true
+                    };
+                    transition append_type_alias_app(@mutable tp.type_alias_apps, n, row) {
+                        true -> {
+                            tp.type_alias_app_count = n + 1u64;
                             TP_OK
-                        }
+                        },
+                        false -> TP_ERR_FULL
                     }
+                }
             }
         }
+    }
+
+    machine has_alias_row(
+        buf: @|dyn|::DynamicBuffer<TypeAliasApplicationOrigin>,
+        count: u64,
+        instance: u32,
+        application: u32,
+        decl_start: u32,
+        decl_end: u32
+    ) -> bool8 {
+        let rows: @[TypeAliasApplicationOrigin] = |dyn|::as_slice::<TypeAliasApplicationOrigin>(buf);
+        let n: u64 = clamped_len(count, rows.length);
+        exists_row(rows, n, instance, application, decl_start, decl_end, 0u64)
     }
 
     machine exists_row(
@@ -387,11 +701,9 @@ public machine tp_count_type_alias_apps(
     tp: @TypePreparation,
     instance: u32
 ) -> u64 {
-    let count: u64 = match tp.type_alias_app_count <= TP_CAP {
-        true -> tp.type_alias_app_count,
-        _ -> TP_CAP
-    };
-    count_rows(@tp.type_alias_apps[..], count, instance, 0u64, 0u64)
+    let rows: @[TypeAliasApplicationOrigin] = |dyn|::as_slice::<TypeAliasApplicationOrigin>(@tp.type_alias_apps);
+    let n: u64 = clamped_len(tp.type_alias_app_count, rows.length);
+    count_rows(rows, n, instance, 0u64, 0u64)
 
     machine count_rows(
         rows: @[TypeAliasApplicationOrigin],
@@ -426,18 +738,14 @@ public machine tp_is_generic_node_visible(
     match handle == TP_INVALID_HANDLE || tp_is_alias_header_ref(tp, handle) {
         true -> false,
         _ -> {
-            let gn: u64 = match tp.generic_origin_count <= TP_CAP {
-                true -> tp.generic_origin_count,
-                _ -> TP_CAP
-            };
-            match is_generic_target(@tp.generic_origins[..], gn, handle, 0u64) {
+            let grows: @[GenericApplicationOrigin] = |dyn|::as_slice::<GenericApplicationOrigin>(@tp.generic_origins);
+            let gn: u64 = clamped_len(tp.generic_origin_count, grows.length);
+            match is_generic_target(grows, gn, handle, 0u64) {
                 true -> false,
                 _ -> {
-                    let an: u64 = match tp.type_alias_app_count <= TP_CAP {
-                        true -> tp.type_alias_app_count,
-                        _ -> TP_CAP
-                    };
-                    !is_alias_target(@tp.type_alias_apps[..], an, handle, 0u64)
+                    let arows: @[TypeAliasApplicationOrigin] = |dyn|::as_slice::<TypeAliasApplicationOrigin>(@tp.type_alias_apps);
+                    let an: u64 = clamped_len(tp.type_alias_app_count, arows.length);
+                    !is_alias_target(arows, an, handle, 0u64)
                 }
             }
         }
@@ -519,14 +827,12 @@ public machine tp_lookup_operand_owner(
     tp: @TypePreparation,
     operand: u32
 ) -> OperandOwnerLookup {
-    let count: u64 = match tp.operand_owner_count <= TP_CAP {
-        true -> tp.operand_owner_count,
-        _ -> TP_CAP
-    };
-    let slot: u64 = find_operand_owner_slot(@tp.operand_owners[..], count, operand);
-    match slot < count {
+    let rows: @[SuppliedOperandOwner] = |dyn|::as_slice::<SuppliedOperandOwner>(@tp.operand_owners);
+    let n: u64 = clamped_len(tp.operand_owner_count, rows.length);
+    let slot: u64 = find_operand_owner_slot(rows, n, operand);
+    match slot < n {
         true -> {
-            let decl: u32 = tp.operand_owners[slot].declaration;
+            let decl: u32 = rows[slot].declaration;
             match decl != TP_INVALID_HANDLE {
                 true -> OperandOwnerLookup { status: OWNER_VALID, declaration: decl },
                 _ -> OperandOwnerLookup { status: OWNER_UNRESOLVED, declaration: TP_INVALID_HANDLE }
@@ -540,35 +846,49 @@ public machine tp_retain_operand_owner(
     tp: @mutable TypePreparation,
     operand: u32,
     declaration: u32
-) -> u8 {
-    match operand == TP_INVALID_HANDLE || declaration == TP_INVALID_HANDLE {
+) -> u8
+    reaches |vm|::OsPageMemory {
+    transition operand == TP_INVALID_HANDLE || declaration == TP_INVALID_HANDLE {
         true -> TP_OK,
-        _ -> {
-            let count: u64 = match tp.operand_owner_count <= TP_CAP {
-                true -> tp.operand_owner_count,
-                _ -> TP_CAP
-            };
-            let slot: u64 = find_operand_owner_slot(@tp.operand_owners[..], count, operand);
-            match slot < count {
-                true -> {
-                    match tp.operand_owners[slot].declaration != declaration {
+        false -> {
+            let updated: bool8 = update_existing_operand_owner(@mutable tp.operand_owners, tp.operand_owner_count, operand, declaration);
+            transition updated {
+                true -> TP_OK,
+                false -> {
+                    let n: u64 = tp.operand_owner_count;
+                    let row: SuppliedOperandOwner = SuppliedOperandOwner { operand: operand, declaration: declaration, active: true };
+                    transition append_operand_owner(@mutable tp.operand_owners, n, row) {
                         true -> {
-                            tp.operand_owners[slot].declaration = TP_INVALID_HANDLE;
-                        },
-                        false -> {}
-                    };
-                    TP_OK
-                },
-                _ ->
-                    match count >= TP_CAP {
-                        true -> TP_ERR_FULL,
-                        _ -> {
-                            tp.operand_owners[count] = SuppliedOperandOwner { operand: operand, declaration: declaration, active: true };
-                            tp.operand_owner_count = count + 1u64;
+                            tp.operand_owner_count = n + 1u64;
                             TP_OK
-                        }
+                        },
+                        false -> TP_ERR_FULL
                     }
+                }
             }
+        }
+    }
+
+    machine update_existing_operand_owner(
+        buf: @mutable |dyn|::DynamicBuffer<SuppliedOperandOwner>,
+        count: u64,
+        operand: u32,
+        declaration: u32
+    ) -> bool8 {
+        let rows: @mutable [SuppliedOperandOwner] = |dyn|::as_mut_slice::<SuppliedOperandOwner>(buf);
+        let n: u64 = clamped_len(count, rows.length);
+        let slot: u64 = find_operand_owner_slot(@rows[..], n, operand);
+        transition slot < n {
+            true -> {
+                match rows[slot].declaration != declaration {
+                    true -> {
+                        rows[slot].declaration = TP_INVALID_HANDLE;
+                    },
+                    false -> {}
+                };
+                true
+            },
+            false -> false
         }
     }
 }
@@ -576,30 +896,43 @@ public machine tp_retain_operand_owner(
 public machine tp_retain_unresolved_operand_owner(
     tp: @mutable TypePreparation,
     operand: u32
-) -> u8 {
-    let count: u64 = match tp.operand_owner_count <= TP_CAP {
-        true -> tp.operand_owner_count,
-        _ -> TP_CAP
-    };
-    let slot: u64 = find_operand_owner_slot(@tp.operand_owners[..], count, operand);
-    match slot < count {
-        true -> {
-            tp.operand_owners[slot].declaration = TP_INVALID_HANDLE;
-            TP_OK
-        },
-        _ ->
-            match count >= TP_CAP {
-                true -> TP_ERR_FULL,
-                _ -> {
-                    tp.operand_owners[count] = SuppliedOperandOwner {
-                        operand: operand,
-                        declaration: TP_INVALID_HANDLE,
-                        active: true
-                    };
-                    tp.operand_owner_count = count + 1u64;
+) -> u8
+    reaches |vm|::OsPageMemory {
+    let updated: bool8 = mark_existing_unresolved(@mutable tp.operand_owners, tp.operand_owner_count, operand);
+    transition updated {
+        true -> TP_OK,
+        false -> {
+            let n: u64 = tp.operand_owner_count;
+            let row: SuppliedOperandOwner = SuppliedOperandOwner {
+                operand: operand,
+                declaration: TP_INVALID_HANDLE,
+                active: true
+            };
+            transition append_operand_owner(@mutable tp.operand_owners, n, row) {
+                true -> {
+                    tp.operand_owner_count = n + 1u64;
                     TP_OK
-                }
+                },
+                false -> TP_ERR_FULL
             }
+        }
+    }
+
+    machine mark_existing_unresolved(
+        buf: @mutable |dyn|::DynamicBuffer<SuppliedOperandOwner>,
+        count: u64,
+        operand: u32
+    ) -> bool8 {
+        let rows: @mutable [SuppliedOperandOwner] = |dyn|::as_mut_slice::<SuppliedOperandOwner>(buf);
+        let n: u64 = clamped_len(count, rows.length);
+        let slot: u64 = find_operand_owner_slot(@rows[..], n, operand);
+        transition slot < n {
+            true -> {
+                rows[slot].declaration = TP_INVALID_HANDLE;
+                true
+            },
+            false -> false
+        }
     }
 }
 
@@ -607,7 +940,8 @@ public machine tp_retain_copied_operand_owner(
     tp: @mutable TypePreparation,
     source: u32,
     destination: u32
-) -> u8 {
+) -> u8
+    reaches |vm|::OsPageMemory {
     let found: OperandOwnerLookup = tp_lookup_operand_owner(tp, source);
     match found.status == OWNER_UNRESOLVED {
         true -> tp_retain_unresolved_operand_owner(tp, destination),
@@ -623,12 +957,10 @@ public machine tp_remap_operand_owners(
     map_len: u64
 )
     requires map_len <= src_decls.length && map_len <= dst_decls.length {
-    let count: u64 = match tp.operand_owner_count <= TP_CAP {
-        true -> tp.operand_owner_count,
-        _ -> TP_CAP
-    };
-    match frontier < count {
-        true -> step(@mutable tp.operand_owners[..], count, src_decls, dst_decls, map_len, frontier),
+    let rows: @mutable [SuppliedOperandOwner] = |dyn|::as_mut_slice::<SuppliedOperandOwner>(@mutable tp.operand_owners);
+    let n: u64 = clamped_len(tp.operand_owner_count, rows.length);
+    match frontier < n {
+        true -> step(rows, n, src_decls, dst_decls, map_len, frontier),
         false -> {}
     }
 
@@ -682,11 +1014,9 @@ public machine tp_has_pending_const_arg(
     position: u32,
     original: u32
 ) -> bool8 {
-    let count: u64 = match tp.pending_const_arg_count <= TP_CAP {
-        true -> tp.pending_const_arg_count,
-        _ -> TP_CAP
-    };
-    scan(@tp.pending_const_args[..], count, position, original, 0u64)
+    let rows: @[PendingConstArgument] = |dyn|::as_slice::<PendingConstArgument>(@tp.pending_const_args);
+    let n: u64 = clamped_len(tp.pending_const_arg_count, rows.length);
+    scan(rows, n, position, original, 0u64)
 
     machine scan(
         rows: @[PendingConstArgument],
@@ -714,18 +1044,19 @@ public machine tp_retain_pending_const_arg(
     tp: @mutable TypePreparation,
     position: u32,
     original: u32
-) -> u8 {
-    match tp_has_pending_const_arg(tp, position, original) {
+) -> u8
+    reaches |vm|::OsPageMemory {
+    transition tp_has_pending_const_arg(tp, position, original) {
         true -> TP_OK,
-        _ -> {
-            let count: u64 = tp.pending_const_arg_count;
-            match count >= TP_CAP {
-                true -> TP_ERR_FULL,
-                _ -> {
-                    tp.pending_const_args[count] = PendingConstArgument { position: position, original: original, active: true };
-                    tp.pending_const_arg_count = count + 1u64;
+        false -> {
+            let n: u64 = tp.pending_const_arg_count;
+            let row: PendingConstArgument = PendingConstArgument { position: position, original: original, active: true };
+            transition append_pending_const_arg(@mutable tp.pending_const_args, n, row) {
+                true -> {
+                    tp.pending_const_arg_count = n + 1u64;
                     TP_OK
-                }
+                },
+                false -> TP_ERR_FULL
             }
         }
     }
@@ -766,14 +1097,12 @@ public machine tp_lookup_const_norm(
     tp: @TypePreparation,
     argument: u32
 ) -> ConstNormLookup {
-    let count: u64 = match tp.const_norm_count <= TP_CAP {
-        true -> tp.const_norm_count,
-        _ -> TP_CAP
-    };
-    let slot: u64 = find_const_norm_slot(@tp.const_norm_rows[..], count, argument);
-    match slot < count {
+    let rows: @[RetainedConstNorm] = |dyn|::as_slice::<RetainedConstNorm>(@tp.const_norm_rows);
+    let n: u64 = clamped_len(tp.const_norm_count, rows.length);
+    let slot: u64 = find_const_norm_slot(rows, n, argument);
+    match slot < n {
         true -> {
-            let row: RetainedConstNorm = tp.const_norm_rows[slot];
+            let row: RetainedConstNorm = rows[slot];
             ConstNormLookup {
                 found: true,
                 authored_expr: row.authored_expr,
@@ -801,33 +1130,33 @@ public machine tp_retain_const_norm(
     ref_start: u32,
     ref_end: u32,
     encoding_hash: u64
-) -> u8 {
-    match argument == TP_INVALID_HANDLE {
+) -> u8
+    reaches |vm|::OsPageMemory {
+    transition argument == TP_INVALID_HANDLE {
         true -> TP_ERR_INVALID,
-        _ -> {
-            let count: u64 = match tp.const_norm_count <= TP_CAP {
-                true -> tp.const_norm_count,
-                _ -> TP_CAP
-            };
-            match find_const_norm_slot(@tp.const_norm_rows[..], count, argument) < count {
+        false -> {
+            let duplicate: bool8 = tp_lookup_const_norm(tp, argument).found;
+            transition duplicate {
                 true -> TP_ERR_DUPLICATE,
-                _ ->
-                    match count >= TP_CAP {
-                        true -> TP_ERR_FULL,
-                        _ -> {
-                            tp.const_norm_rows[count] = RetainedConstNorm {
-                                argument: argument,
-                                authored_expr: TP_INVALID_HANDLE,
-                                materialized_expr: TP_INVALID_HANDLE,
-                                ref_start: ref_start,
-                                ref_end: ref_end,
-                                encoding_hash: encoding_hash,
-                                active: true
-                            };
-                            tp.const_norm_count = count + 1u64;
+                false -> {
+                    let n: u64 = tp.const_norm_count;
+                    let row: RetainedConstNorm = RetainedConstNorm {
+                        argument: argument,
+                        authored_expr: TP_INVALID_HANDLE,
+                        materialized_expr: TP_INVALID_HANDLE,
+                        ref_start: ref_start,
+                        ref_end: ref_end,
+                        encoding_hash: encoding_hash,
+                        active: true
+                    };
+                    transition append_const_norm(@mutable tp.const_norm_rows, n, row) {
+                        true -> {
+                            tp.const_norm_count = n + 1u64;
                             TP_OK
-                        }
+                        },
+                        false -> TP_ERR_FULL
                     }
+                }
             }
         }
     }
@@ -838,17 +1167,15 @@ public machine tp_set_const_norm_authored_expr(
     argument: u32,
     expr: u32
 ) -> u8 {
-    let count: u64 = match tp.const_norm_count <= TP_CAP {
-        true -> tp.const_norm_count,
-        _ -> TP_CAP
-    };
-    let slot: u64 = find_const_norm_slot(@tp.const_norm_rows[..], count, argument);
-    match slot < count {
+    let rows: @mutable [RetainedConstNorm] = |dyn|::as_mut_slice::<RetainedConstNorm>(@mutable tp.const_norm_rows);
+    let n: u64 = clamped_len(tp.const_norm_count, rows.length);
+    let slot: u64 = find_const_norm_slot(@rows[..], n, argument);
+    match slot < n {
         true ->
-            match tp.const_norm_rows[slot].authored_expr != TP_INVALID_HANDLE {
+            match rows[slot].authored_expr != TP_INVALID_HANDLE {
                 true -> TP_ERR_DUPLICATE,
                 _ -> {
-                    tp.const_norm_rows[slot].authored_expr = expr;
+                    rows[slot].authored_expr = expr;
                     TP_OK
                 }
             },
@@ -861,17 +1188,15 @@ public machine tp_set_const_norm_materialized_expr(
     argument: u32,
     expr: u32
 ) -> u8 {
-    let count: u64 = match tp.const_norm_count <= TP_CAP {
-        true -> tp.const_norm_count,
-        _ -> TP_CAP
-    };
-    let slot: u64 = find_const_norm_slot(@tp.const_norm_rows[..], count, argument);
-    match slot < count {
+    let rows: @mutable [RetainedConstNorm] = |dyn|::as_mut_slice::<RetainedConstNorm>(@mutable tp.const_norm_rows);
+    let n: u64 = clamped_len(tp.const_norm_count, rows.length);
+    let slot: u64 = find_const_norm_slot(@rows[..], n, argument);
+    match slot < n {
         true ->
-            match tp.const_norm_rows[slot].materialized_expr != TP_INVALID_HANDLE {
+            match rows[slot].materialized_expr != TP_INVALID_HANDLE {
                 true -> TP_ERR_DUPLICATE,
                 _ -> {
-                    tp.const_norm_rows[slot].materialized_expr = expr;
+                    rows[slot].materialized_expr = expr;
                     TP_OK
                 }
             },
@@ -887,26 +1212,27 @@ public machine tp_replace_type_occurrence(
     tp: @mutable TypePreparation,
     destination: u32,
     source: u32
-) -> u8 {
-    match destination == TP_INVALID_HANDLE || source == TP_INVALID_HANDLE || destination == source {
+) -> u8
+    reaches |vm|::OsPageMemory {
+    transition destination == TP_INVALID_HANDLE || source == TP_INVALID_HANDLE || destination == source {
         true -> TP_ERR_INVALID,
-        _ -> {
+        false -> {
             let s1: u8 = transfer_operand_owner(tp, destination, source);
-            match s1 != TP_OK {
+            transition s1 != TP_OK {
                 true -> s1,
-                _ -> {
+                false -> {
                     let s2: u8 = transfer_generic_origins(tp, destination, source);
-                    match s2 != TP_OK {
+                    transition s2 != TP_OK {
                         true -> s2,
-                        _ -> {
+                        false -> {
                             let s3: u8 = transfer_const_norm(tp, destination, source);
-                            match s3 != TP_OK {
+                            transition s3 != TP_OK {
                                 true -> s3,
-                                _ -> {
+                                false -> {
                                     let s4: u8 = transfer_pending_const_args(tp, destination, source);
-                                    match s4 != TP_OK {
+                                    transition s4 != TP_OK {
                                         true -> s4,
-                                        _ -> transfer_type_alias_apps(tp, destination, source)
+                                        false -> transfer_type_alias_apps(tp, destination, source)
                                     }
                                 }
                             }
@@ -917,37 +1243,49 @@ public machine tp_replace_type_occurrence(
         }
     }
 
+    machine read_and_clear_owner(
+        buf: @mutable |dyn|::DynamicBuffer<SuppliedOperandOwner>,
+        count: u64,
+        destination: u32,
+        source: u32
+    ) -> OwnerCopy {
+        let rows: @mutable [SuppliedOperandOwner] = |dyn|::as_mut_slice::<SuppliedOperandOwner>(buf);
+        let n: u64 = clamped_len(count, rows.length);
+        let src_slot: u64 = find_operand_owner_slot(@rows[..], n, source);
+        let dst_slot: u64 = find_operand_owner_slot(@rows[..], n, destination);
+        match dst_slot < n {
+            true -> {
+                rows[dst_slot].active = false;
+            },
+            false -> {}
+        };
+        transition src_slot < n {
+            true -> OwnerCopy { found: true, declaration: rows[src_slot].declaration },
+            false -> OwnerCopy { found: false, declaration: TP_INVALID_HANDLE }
+        }
+    }
+
     machine transfer_operand_owner(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8 {
-        let count: u64 = match tp.operand_owner_count <= TP_CAP {
-            true -> tp.operand_owner_count,
-            _ -> TP_CAP
-        };
-        let src_slot: u64 = find_operand_owner_slot(@tp.operand_owners[..], count, source);
-        let dst_slot: u64 = find_operand_owner_slot(@tp.operand_owners[..], count, destination);
-        match dst_slot < count {
+    ) -> u8
+        reaches |vm|::OsPageMemory {
+        let copy: OwnerCopy = read_and_clear_owner(@mutable tp.operand_owners, tp.operand_owner_count, destination, source);
+        transition copy.found {
             true -> {
-                tp.operand_owners[dst_slot].active = false;
-            },
-            false -> {}
-        };
-        match src_slot < count {
-            true -> {
-                let row: SuppliedOperandOwner = tp.operand_owners[src_slot];
-                match count >= TP_CAP {
-                    true -> TP_ERR_FULL,
-                    _ -> {
-                        tp.operand_owners[count] = SuppliedOperandOwner {
-                            operand: destination,
-                            declaration: row.declaration,
-                            active: true
-                        };
-                        tp.operand_owner_count = count + 1u64;
+                let n: u64 = tp.operand_owner_count;
+                let row: SuppliedOperandOwner = SuppliedOperandOwner {
+                    operand: destination,
+                    declaration: copy.declaration,
+                    active: true
+                };
+                transition append_operand_owner(@mutable tp.operand_owners, n, row) {
+                    true -> {
+                        tp.operand_owner_count = n + 1u64;
                         TP_OK
-                    }
+                    },
+                    false -> TP_ERR_FULL
                 }
             },
             false -> TP_OK
@@ -958,26 +1296,34 @@ public machine tp_replace_type_occurrence(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8 {
+    ) -> u8
+        reaches |vm|::OsPageMemory {
         let closed_app: u32 = tp_lookup_generic_origin(tp, source, APP_ORIGIN_CLOSED_INSTANCE);
         let nested_app: u32 = tp_lookup_generic_origin(tp, source, APP_ORIGIN_NESTED_DATA);
-        let count: u64 = match tp.generic_origin_count <= TP_CAP {
-            true -> tp.generic_origin_count,
-            _ -> TP_CAP
-        };
-        clear_generic_dest(@mutable tp.generic_origins[..], count, destination, 0u64);
+        clear_generic_buf(@mutable tp.generic_origins, tp.generic_origin_count, destination);
         let s_closed: u8 = match closed_app != TP_INVALID_HANDLE {
             true -> append_generic(tp, APP_ORIGIN_CLOSED_INSTANCE, destination, closed_app),
             false -> TP_OK
         };
-        match s_closed != TP_OK {
+        transition s_closed != TP_OK {
             true -> s_closed,
-            _ ->
-                match nested_app != TP_INVALID_HANDLE {
+            false -> {
+                transition nested_app != TP_INVALID_HANDLE {
                     true -> append_generic(tp, APP_ORIGIN_NESTED_DATA, destination, nested_app),
                     false -> TP_OK
                 }
+            }
         }
+    }
+
+    machine clear_generic_buf(
+        buf: @mutable |dyn|::DynamicBuffer<GenericApplicationOrigin>,
+        count: u64,
+        destination: u32
+    ) {
+        let rows: @mutable [GenericApplicationOrigin] = |dyn|::as_mut_slice::<GenericApplicationOrigin>(buf);
+        let n: u64 = clamped_len(count, rows.length);
+        clear_generic_dest(rows, n, destination, 0u64);
     }
 
     machine clear_generic_dest(
@@ -1007,20 +1353,43 @@ public machine tp_replace_type_occurrence(
         kind: u8,
         destination: u32,
         application: u32
-    ) -> u8 {
-        let count: u64 = tp.generic_origin_count;
-        match count >= TP_CAP {
-            true -> TP_ERR_FULL,
-            _ -> {
-                tp.generic_origins[count] = GenericApplicationOrigin {
-                    kind: kind,
-                    instance: destination,
-                    application: application,
-                    active: true
-                };
-                tp.generic_origin_count = count + 1u64;
+    ) -> u8
+        reaches |vm|::OsPageMemory {
+        let n: u64 = tp.generic_origin_count;
+        let row: GenericApplicationOrigin = GenericApplicationOrigin {
+            kind: kind,
+            instance: destination,
+            application: application,
+            active: true
+        };
+        transition append_generic_origin(@mutable tp.generic_origins, n, row) {
+            true -> {
+                tp.generic_origin_count = n + 1u64;
                 TP_OK
-            }
+            },
+            false -> TP_ERR_FULL
+        }
+    }
+
+    machine read_and_clear_norm(
+        buf: @mutable |dyn|::DynamicBuffer<RetainedConstNorm>,
+        count: u64,
+        destination: u32,
+        source: u32
+    ) -> NormCopy {
+        let rows: @mutable [RetainedConstNorm] = |dyn|::as_mut_slice::<RetainedConstNorm>(buf);
+        let n: u64 = clamped_len(count, rows.length);
+        let src_slot: u64 = find_const_norm_slot(@rows[..], n, source);
+        let dst_slot: u64 = find_const_norm_slot(@rows[..], n, destination);
+        match dst_slot < n {
+            true -> {
+                rows[dst_slot].active = false;
+            },
+            false -> {}
+        };
+        transition src_slot < n {
+            true -> NormCopy { found: true, row: rows[src_slot] },
+            false -> NormCopy { found: false, row: zero_value::<RetainedConstNorm>() }
         }
     }
 
@@ -1028,37 +1397,27 @@ public machine tp_replace_type_occurrence(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8 {
-        let count: u64 = match tp.const_norm_count <= TP_CAP {
-            true -> tp.const_norm_count,
-            _ -> TP_CAP
-        };
-        let src_slot: u64 = find_const_norm_slot(@tp.const_norm_rows[..], count, source);
-        let dst_slot: u64 = find_const_norm_slot(@tp.const_norm_rows[..], count, destination);
-        match dst_slot < count {
+    ) -> u8
+        reaches |vm|::OsPageMemory {
+        let copy: NormCopy = read_and_clear_norm(@mutable tp.const_norm_rows, tp.const_norm_count, destination, source);
+        transition copy.found {
             true -> {
-                tp.const_norm_rows[dst_slot].active = false;
-            },
-            false -> {}
-        };
-        match src_slot < count {
-            true -> {
-                let row: RetainedConstNorm = tp.const_norm_rows[src_slot];
-                match count >= TP_CAP {
-                    true -> TP_ERR_FULL,
-                    _ -> {
-                        tp.const_norm_rows[count] = RetainedConstNorm {
-                            argument: destination,
-                            authored_expr: row.authored_expr,
-                            materialized_expr: row.materialized_expr,
-                            ref_start: row.ref_start,
-                            ref_end: row.ref_end,
-                            encoding_hash: row.encoding_hash,
-                            active: true
-                        };
-                        tp.const_norm_count = count + 1u64;
+                let n: u64 = tp.const_norm_count;
+                let row: RetainedConstNorm = RetainedConstNorm {
+                    argument: destination,
+                    authored_expr: copy.row.authored_expr,
+                    materialized_expr: copy.row.materialized_expr,
+                    ref_start: copy.row.ref_start,
+                    ref_end: copy.row.ref_end,
+                    encoding_hash: copy.row.encoding_hash,
+                    active: true
+                };
+                transition append_const_norm(@mutable tp.const_norm_rows, n, row) {
+                    true -> {
+                        tp.const_norm_count = n + 1u64;
                         TP_OK
-                    }
+                    },
+                    false -> TP_ERR_FULL
                 }
             },
             false -> TP_OK
@@ -1069,13 +1428,21 @@ public machine tp_replace_type_occurrence(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8 {
-        let orig_n: u64 = match tp.pending_const_arg_count <= TP_CAP {
-            true -> tp.pending_const_arg_count,
-            _ -> TP_CAP
-        };
-        clear_pending_dest(@mutable tp.pending_const_args[..], orig_n, destination, 0u64);
+    ) -> u8
+        reaches |vm|::OsPageMemory {
+        let orig_n: u64 = tp.pending_const_arg_count;
+        clear_pending_buf(@mutable tp.pending_const_args, orig_n, destination);
         copy_pending_src(tp, orig_n, destination, source, 0u64)
+    }
+
+    machine clear_pending_buf(
+        buf: @mutable |dyn|::DynamicBuffer<PendingConstArgument>,
+        count: u64,
+        destination: u32
+    ) {
+        let rows: @mutable [PendingConstArgument] = |dyn|::as_mut_slice::<PendingConstArgument>(buf);
+        let n: u64 = clamped_len(count, rows.length);
+        clear_pending_dest(rows, n, destination, 0u64);
     }
 
     machine clear_pending_dest(
@@ -1100,6 +1467,21 @@ public machine tp_replace_type_occurrence(
         }
     }
 
+    machine read_pending_row(
+        buf: @|dyn|::DynamicBuffer<PendingConstArgument>,
+        row_index: u64,
+        source: u32
+    ) -> PendingRead {
+        let rows: @[PendingConstArgument] = |dyn|::as_slice::<PendingConstArgument>(buf);
+        transition row_index < rows.length {
+            true -> {
+                let row: PendingConstArgument = rows[row_index];
+                PendingRead { matched: row.active && row.position == source, original: row.original }
+            },
+            false -> PendingRead { matched: false, original: TP_INVALID_HANDLE }
+        }
+    }
+
     machine copy_pending_src(
         tp: @mutable TypePreparation,
         orig_n: u64,
@@ -1107,24 +1489,25 @@ public machine tp_replace_type_occurrence(
         source: u32,
         row_index: u64
     ) -> u8
-        requires orig_n <= TP_CAP && row_index <= orig_n
+        reaches |vm|::OsPageMemory
+        requires row_index <= orig_n
         terminates by orig_n - row_index {
         transition row_index < orig_n {
             true -> {
-                let row: PendingConstArgument = tp.pending_const_args[row_index];
-                match row.active && row.position == source {
+                let item: PendingRead = read_pending_row(@tp.pending_const_args, row_index, source);
+                transition item.matched {
                     true -> {
                         let cur_n: u64 = tp.pending_const_arg_count;
-                        match cur_n >= TP_CAP {
-                            true -> TP_ERR_FULL,
-                            _ -> {
-                                tp.pending_const_args[cur_n] = PendingConstArgument { position: destination, original: row.original, active: true };
+                        let row: PendingConstArgument = PendingConstArgument { position: destination, original: item.original, active: true };
+                        transition append_pending_const_arg(@mutable tp.pending_const_args, cur_n, row) {
+                            true -> {
                                 tp.pending_const_arg_count = cur_n + 1u64;
                                 copy_pending_src(tp, orig_n, destination, source, row_index + 1u64)
-                            }
+                            },
+                            false -> TP_ERR_FULL
                         }
                     },
-                    _ -> copy_pending_src(tp, orig_n, destination, source, row_index + 1u64)
+                    false -> copy_pending_src(tp, orig_n, destination, source, row_index + 1u64)
                 }
             },
             false -> TP_OK
@@ -1135,13 +1518,21 @@ public machine tp_replace_type_occurrence(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8 {
-        let orig_n: u64 = match tp.type_alias_app_count <= TP_CAP {
-            true -> tp.type_alias_app_count,
-            _ -> TP_CAP
-        };
-        clear_alias_dest(@mutable tp.type_alias_apps[..], orig_n, destination, 0u64);
+    ) -> u8
+        reaches |vm|::OsPageMemory {
+        let orig_n: u64 = tp.type_alias_app_count;
+        clear_alias_buf(@mutable tp.type_alias_apps, orig_n, destination);
         copy_alias_src(tp, orig_n, destination, source, 0u64)
+    }
+
+    machine clear_alias_buf(
+        buf: @mutable |dyn|::DynamicBuffer<TypeAliasApplicationOrigin>,
+        count: u64,
+        destination: u32
+    ) {
+        let rows: @mutable [TypeAliasApplicationOrigin] = |dyn|::as_mut_slice::<TypeAliasApplicationOrigin>(buf);
+        let n: u64 = clamped_len(count, rows.length);
+        clear_alias_dest(rows, n, destination, 0u64);
     }
 
     machine clear_alias_dest(
@@ -1166,6 +1557,21 @@ public machine tp_replace_type_occurrence(
         }
     }
 
+    machine read_alias_row(
+        buf: @|dyn|::DynamicBuffer<TypeAliasApplicationOrigin>,
+        row_index: u64,
+        source: u32
+    ) -> AliasRead {
+        let rows: @[TypeAliasApplicationOrigin] = |dyn|::as_slice::<TypeAliasApplicationOrigin>(buf);
+        transition row_index < rows.length {
+            true -> {
+                let row: TypeAliasApplicationOrigin = rows[row_index];
+                AliasRead { matched: row.active && row.instance == source, row: row }
+            },
+            false -> AliasRead { matched: false, row: zero_value::<TypeAliasApplicationOrigin>() }
+        }
+    }
+
     machine copy_alias_src(
         tp: @mutable TypePreparation,
         orig_n: u64,
@@ -1173,30 +1579,31 @@ public machine tp_replace_type_occurrence(
         source: u32,
         row_index: u64
     ) -> u8
-        requires orig_n <= TP_CAP && row_index <= orig_n
+        reaches |vm|::OsPageMemory
+        requires row_index <= orig_n
         terminates by orig_n - row_index {
         transition row_index < orig_n {
             true -> {
-                let row: TypeAliasApplicationOrigin = tp.type_alias_apps[row_index];
-                match row.active && row.instance == source {
+                let item: AliasRead = read_alias_row(@tp.type_alias_apps, row_index, source);
+                transition item.matched {
                     true -> {
                         let cur_n: u64 = tp.type_alias_app_count;
-                        match cur_n >= TP_CAP {
-                            true -> TP_ERR_FULL,
-                            _ -> {
-                                tp.type_alias_apps[cur_n] = TypeAliasApplicationOrigin {
-                                    instance: destination,
-                                    application: row.application,
-                                    decl_start: row.decl_start,
-                                    decl_end: row.decl_end,
-                                    active: true
-                                };
+                        let row: TypeAliasApplicationOrigin = TypeAliasApplicationOrigin {
+                            instance: destination,
+                            application: item.row.application,
+                            decl_start: item.row.decl_start,
+                            decl_end: item.row.decl_end,
+                            active: true
+                        };
+                        transition append_type_alias_app(@mutable tp.type_alias_apps, cur_n, row) {
+                            true -> {
                                 tp.type_alias_app_count = cur_n + 1u64;
                                 copy_alias_src(tp, orig_n, destination, source, row_index + 1u64)
-                            }
+                            },
+                            false -> TP_ERR_FULL
                         }
                     },
-                    _ -> copy_alias_src(tp, orig_n, destination, source, row_index + 1u64)
+                    false -> copy_alias_src(tp, orig_n, destination, source, row_index + 1u64)
                 }
             },
             false -> TP_OK

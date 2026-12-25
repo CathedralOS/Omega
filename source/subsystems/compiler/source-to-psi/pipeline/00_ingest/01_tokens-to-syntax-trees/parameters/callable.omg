@@ -12,6 +12,7 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Error [copy] {
     case Type(issue: |refs|::TypeError);
@@ -57,9 +58,17 @@ public machine parse_signature(
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
-    crashes? Trap {
-    mutable stack: |refs|::Stack;
-    parse_signature_with_stack(source, stream, cursor, declaration, generation, trait_requirement, parameters, table, @mutable stack)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: Result = parse_signature_with_stack(source, stream, cursor, declaration, generation, trait_requirement, parameters, table, @mutable stack);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine parse_signature_with_stack(
@@ -97,9 +106,17 @@ public machine parse_optional_parameters(
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Parameters
-    crashes? Trap {
-    mutable stack: |refs|::Stack;
-    parse_optional_parameters_with_stack(source, stream, cursor, generation, trait_requirement, parameters, table, @mutable stack)
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> Parameters::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: Parameters = parse_optional_parameters_with_stack(source, stream, cursor, generation, trait_requirement, parameters, table, @mutable stack);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine parse_optional_parameters_with_stack(
@@ -293,12 +310,12 @@ machine append_callback(
     let index: u64 = first + (callbacks as u64);
     transition {
         index >= parameters.callbacks.length -> Slot::Stop { result: Parameters::Incomplete },
-        duplicate_callback(source, @parameters.callbacks[first..index], name, 0u64) ->
+        duplicate_callback(source, @|syntax|::param_callbacks_slice(parameters)[first..index], name, 0u64) ->
             Slot::Stop {
                 result: Parameters::Refused { error: Error::DuplicateCallback { name: name }, site: rest }
             },
         _ -> {
-            parameters.callbacks[index] = node;
+            |syntax|::param_callbacks_set(parameters, index, node);
             Slot::Taken { rest: rest }
         }
     }
@@ -367,18 +384,18 @@ machine parse_parameter(
                     transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
                         false -> Slot::Stop { result: Parameters::Incomplete },
                         true -> {
-                            let borrowed_mutable: bool8 = match table.type_references.nodes[index - 1] {
+                            let borrowed_mutable: bool8 = match |types|::tref_nodes_get(@table.type_references, index - 1) {
                                 |types|::TypeReferenceNode::Reference { access as mode,.. } -> |semantics|::ref_access_is_exclusive(mode),
                                 _ -> false
                             };
-                            parameters.items[slot] = |syntax|::StateParameterNode {
+                            |syntax|::param_items_set(parameters, slot, |syntax|::StateParameterNode {
                                 name: |ids|::ident_source_backed(generation, name_loc),
                                 is_const: false,
                                 is_mutable: borrowed_mutable,
                                 is_erased: false,
                                 type_reference: handle,
                                 ..
-                            };
+                            });
                             Slot::Taken { rest: after }
                         }
                     }
@@ -443,18 +460,18 @@ machine parse_parameter_slow(
                             transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
                                 false -> Slot::Stop { result: Parameters::Incomplete },
                                 true -> {
-                                    let borrowed_mutable: bool8 = match table.type_references.nodes[index - 1] {
+                                    let borrowed_mutable: bool8 = match |types|::tref_nodes_get(@table.type_references, index - 1) {
                                         |types|::TypeReferenceNode::Reference { access as mode,.. } -> |semantics|::ref_access_is_exclusive(mode),
                                         _ -> false
                                     };
-                                    parameters.items[slot] = |syntax|::StateParameterNode {
+                                    |syntax|::param_items_set(parameters, slot, |syntax|::StateParameterNode {
                                         name: member,
                                         is_const: is_const,
                                         is_mutable: |semantics|::ref_access_is_exclusive(receiver.mode) || borrowed_mutable,
                                         is_erased: erased,
                                         type_reference: handle,
                                         ..
-                                    };
+                                    });
                                     Slot::Taken { rest: after }
                                 }
                             }
@@ -481,9 +498,17 @@ public machine parse_binding_annotation(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
-) -> BindingAnnotation {
-    mutable stack: |refs|::Stack;
-    parse_binding_annotation_with_stack(source, stream, cursor, generation, table, @mutable stack)
+) -> BindingAnnotation
+    reaches |vm|::OsPageMemory {
+    transition |refs|::stack_create() {
+        |refs|::StackCreateOutcome::Failed -> BindingAnnotation::Incomplete,
+        |refs|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |refs|::Stack = move created;
+            let parsed: BindingAnnotation = parse_binding_annotation_with_stack(source, stream, cursor, generation, table, @mutable stack);
+            |refs|::stack_release(move stack);
+            parsed
+        }
+    }
 }
 
 public machine parse_binding_annotation_with_stack(

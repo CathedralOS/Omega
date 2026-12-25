@@ -11,7 +11,7 @@ use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
 public data Pages<'a> [copy] {
-    additional: @'a [|batch|::ParsedSource];
+    additional: |packed|::View<'a>;
     bindings: @'a [|resolution|::ResolvedPage];
     typed_pages: @'a [|typing|::TypedPage];
     prepared_pages: @'a [|preparation|::PreparedPage];
@@ -43,8 +43,8 @@ public machine read<'a>(
     }
 }
 
-machine read_checked(
-    additional: @[|batch|::ParsedSource],
+machine read_checked<'a>(
+    additional: |packed|::View<'a>,
     typed_pages: @[|typing|::TypedPage],
     prepared_pages: @[|preparation|::PreparedPage],
     binding: @|resolution|::ResolvedPage,

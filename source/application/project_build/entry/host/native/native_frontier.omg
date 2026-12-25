@@ -11,12 +11,10 @@ use host/queries/query_sites.omg as roster;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/native_selections.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {build_evaluation_result}/executed_bindings.omg as paths;
 use {build_inputs}/package_construction.omg as bytes;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -141,14 +139,14 @@ machine same_declaration(
 machine selected(
     expected: |sites|::Selection,
     actual: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     name: @[u8]
 ) -> bool8 {
     expected.preparation == actual.preparation && expected.storage == actual.storage && same_locator(expected.locator, actual.locator) && expected.site.machine_id == actual.site.machine_id
         && expected.site.operation_id == actual.site.operation_id && expected.site.boundary_id == actual.site.boundary_id && same_declaration(
         expected.declaration,
         actual.declaration
-    ) && |bytes|::bytes_equal(name, |paths|::path(names, actual.declaration.operand.subject.name))
+    ) && |bytes|::bytes_equal(name, |facts|::path(names, actual.declaration.operand.subject.name))
 }
 
 machine checked(

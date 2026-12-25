@@ -6,7 +6,7 @@ use product/group_imports.omg as groups;
 use product/product_imports.omg as deferred;
 use product/queries/query_answers.omg as lookup;
 use product/declarations/requirement_declarations.omg as requirements;
-use {build_evaluation_result}/executed_bindings.omg as executed;
+use {lowered_program_names}/publication_facts.omg as facts;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
@@ -167,7 +167,7 @@ public machine select_in_scope(
 ) -> Selection {
     let role: |groups|::Role = match {
         index >= session.groups.rows.length -> role_of(declaration),
-        declaration in Root::Machine && bare_fixture(|executed|::path(@session.groups.names, session.groups.rows[index].request.provider.name)) ->
+        declaration in Root::Machine && bare_fixture(|facts|::path(@session.groups.names, session.groups.rows[index].request.provider.name)) ->
             |groups|::Role::Requirement,
         _ -> role_of(declaration)
     };
@@ -215,10 +215,10 @@ machine local_module(
     let slot: u64 = (module_scope as u64) -| 1;
     transition {
         module_scope == 0 || module_scope > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || path.length == 0 -> false,
-        product.module_in_build_scope[slot] || !|provenance|::package_key_eq(product.product_package, file.package_identity) -> false,
-        module_scope != |symbols|::ROOT_SYMBOL && (product.symbol_kind[slot] != |symbols|::KIND_MODULE || product.symbol_parent[slot] != |symbols|::SYMBOL_NONE || product.symbol_name[slot] != 0) ->
+        |symbols|::module_in_build_scope_get(product, slot) || !|provenance|::package_key_eq(product.product_package, file.package_identity) -> false,
+        module_scope != |symbols|::ROOT_SYMBOL && (|symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_MODULE || |symbols|::symbol_parent_get(product, slot) != |symbols|::SYMBOL_NONE || |symbols|::symbol_name_get(product, slot) != 0) ->
             false,
-        _ -> |symbols|::name_equals(@product.names, product.module_filename[slot], path)
+        _ -> |symbols|::name_equals(@product.names, |symbols|::module_filename_get(product, slot), path)
     }
 }
 
@@ -258,10 +258,10 @@ machine select_imported(
                 |groups|::Role::Requirement -> session.groups.rows[index].request.subject,
                 |groups|::Role::Fixture -> session.groups.rows[index].request.provider
             };
-            let written: @[u8] = |executed|::path(@session.groups.names, operand.name);
+            let written: @[u8] = |facts|::path(@session.groups.names, operand.name);
             let path: @[u8] = match role in |groups|::Role::Fixture && bare_fixture(written) {
                 true -> {
-                    let subject: @[u8] = |executed|::path(@session.groups.names, session.groups.rows[index].request.subject.name);
+                    let subject: @[u8] = |facts|::path(@session.groups.names, session.groups.rows[index].request.subject.name);
                     match |deferred|::member(subject, alias).len != 0 {
                         true -> written,
                         false -> @written[..0]
@@ -285,8 +285,8 @@ machine select_imported(
                         Root::Machine { declaration as body } -> {
                             transition {
                                 !|requirements|::checked(product, typed, root, owner, symbol, 0, module_scope) -> Selection::Refused,
-                                symbol != owner || body.bodyless || body.is_public != product.symbol_is_public[slot] -> Selection::Refused,
-                                product.installed_machine_header[slot] || !(product.machine_bodies[slot] in |symbols|::MachineBody::Complete) ->
+                                symbol != owner || body.bodyless || body.is_public != |symbols|::symbol_is_public_get(product, slot) -> Selection::Refused,
+                                |symbols|::installed_machine_header_get(product, slot) || !(|symbols|::machine_bodies_get(product, slot) in |symbols|::MachineBody::Complete) ->
                                     Selection::Refused,
                                 !|requirements|::matches(file, source, epoch, product, slot, body, names, false) -> Selection::Refused,
                                 _ -> Selection::Fixture { symbol: symbol }

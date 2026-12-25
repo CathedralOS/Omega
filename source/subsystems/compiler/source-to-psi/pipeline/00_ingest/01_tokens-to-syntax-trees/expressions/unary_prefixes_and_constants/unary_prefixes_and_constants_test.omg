@@ -56,7 +56,7 @@ machine starts_named_target(
     crashes? Trap {
     let result: |upc|::UnaryPrefixResult = prefix(source, stream, start, end, false);
     match result.status == |upc|::PREFIX_OK && result.next_index <= end && end <= |tokens|::COMPACT_MAX_TOKENS {
-        true -> |upc|::starts_named_transition_target(@stream.kinds[0u64..end], result),
+        true -> |upc|::starts_named_transition_target(|tokens|::stream_kinds_range(stream, 0u64, end), result),
         false -> {
             crash Trap;
         }
@@ -67,7 +67,12 @@ public machine test_unary_prefixes()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "7 value !~$- move $x move:";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 26u32);
     push(@mutable stream, |tokens|::INT_BASE, 0u32);
     push(@mutable stream, |tokens|::KIND_WHITESPACE, 1u32);
@@ -96,13 +101,21 @@ public machine test_unary_prefixes()
     assert_true(prefix(source, @stream, 7u64, 16u64, false).prefix_kind == |upc|::PREFIX_NEGATE);
     assert_true(prefix(source, @stream, 9u64, 16u64, false).prefix_kind == |upc|::PREFIX_MOVE);
     assert_true(prefix(source, @stream, 14u64, 16u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_borrow_access()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "@'a @mutable x @ /*gap*/ write out @writer";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 42u32);
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT, 0u32);
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_APOSTROPHE, 1u32);
@@ -133,13 +146,21 @@ public machine test_borrow_access()
     assert_true(output.prefix_kind == |upc|::PREFIX_BORROW_WRITE_ONLY && output.next_index == 15u64);
     assert_true(prefix(source, @stream, 9u64, 13u64, false).prefix_kind == |upc|::PREFIX_BORROW_SHARED);
     assert_true(prefix(source, @stream, 17u64, 19u64, false).prefix_kind == |upc|::PREFIX_BORROW_SHARED);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_acknowledgement_order_and_modalities()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "suspends? blocks work blocks? suspends work suspends suspends? work blocks blocks? work suspends blocks? work suspend work blocks requires";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 138u32);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION, 8u32);
@@ -199,13 +220,21 @@ public machine test_acknowledgement_order_and_modalities()
     assert_true(only_blocks.suspend_modality == |upc|::MODALITY_NEVER && only_blocks.block_modality == |upc|::MODALITY_MAY && only_blocks.next_index == 33u64);
     assert_true(prefix(source, @stream, 35u64, 38u64, false).status == |upc|::PREFIX_ERR_RETIRED_ACK);
     assert_true(prefix(source, @stream, 39u64, 42u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_transition_acknowledgements()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "suspends? blocks? work";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 22u32);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION, 8u32);
@@ -221,13 +250,21 @@ public machine test_transition_acknowledgements()
     assert_true(starts_named_target(source, @stream, 3u64, 7u64));
     assert_true(starts_named_target(source, @stream, 6u64, 7u64));
     assert_true(!starts_named_target(source, @stream, 7u64, 7u64));
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_parenthesized_call_with_trivia()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "blocks(next) /*gap*/ (args)";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 27u32);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 6u32);
@@ -247,13 +284,21 @@ public machine test_parenthesized_call_with_trivia()
     assert_true(!starts_named_target(source, @stream, 1u64, 10u64));
     let call: |upc|::UnaryPrefixResult = prefix(source, @stream, 0u64, 10u64, false);
     assert_true(call.prefix_kind == |upc|::PREFIX_ACKNOWLEDGE && call.next_index == 1u64);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_nested_parenthesized_call()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "blocks(pick[a]{b})(x)";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 21u32);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 6u32);
@@ -270,13 +315,21 @@ public machine test_nested_parenthesized_call()
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 20u32);
     |tokens|::stream_finish(@mutable stream);
     assert_true(prefix(source, @stream, 0u64, 13u64, false).prefix_kind == |upc|::PREFIX_ACKNOWLEDGE);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_unmatched_closer_ends_call_lookahead()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "blocks(next])(args)";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 19u32);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 6u32);
@@ -288,13 +341,21 @@ public machine test_unmatched_closer_ends_call_lookahead()
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 18u32);
     |tokens|::stream_finish(@mutable stream);
     assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_unclosed_bracket()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "blocks([x)(y)";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 13u32);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 6u32);
@@ -306,13 +367,21 @@ public machine test_unclosed_bracket()
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 12u32);
     |tokens|::stream_finish(@mutable stream);
     assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_unclosed_brace()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "blocks({x)(y)";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 13u32);
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 6u32);
@@ -324,24 +393,40 @@ public machine test_unclosed_brace()
     push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 12u32);
     |tokens|::stream_finish(@mutable stream);
     assert_true(prefix(source, @stream, 0u64, 8u64, false).prefix_kind == |upc|::PREFIX_NONE);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_boolean_is_not_a_named_target()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "true";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 4u32);
     push(@mutable stream, |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE, 0u32);
     |tokens|::stream_finish(@mutable stream);
     assert_true(!starts_named_target(source, @stream, 0u64, 1u64));
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_invoke_prefix_and_static_invoke_call()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
     crashes? Trap {
     let source: @[u8] = "invoke cb(x) invoke(x) invoke (get())(x)";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 40u32);
     // 0: invoke, 1: ws, 2: cb, 3: (, 4: x, 5: ), 6: ws
     push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
@@ -376,4 +461,7 @@ public machine test_invoke_prefix_and_static_invoke_call()
     assert_true(static_call.status == |upc|::PREFIX_OK && static_call.prefix_kind == |upc|::PREFIX_NONE && static_call.next_index == 7u64);
     let grouped: |upc|::UnaryPrefixResult = prefix(source, @stream, 12u64, 22u64, false);
     assert_true(grouped.status == |upc|::PREFIX_OK && grouped.prefix_kind == |upc|::PREFIX_INVOKE && grouped.next_index == 14u64);
+            |tokens|::compact_token_stream_release(move stream);
+        }
+    };
 }

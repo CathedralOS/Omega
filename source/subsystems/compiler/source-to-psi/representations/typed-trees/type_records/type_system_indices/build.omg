@@ -1,14 +1,17 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use type_system_indices_test.omg as index_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "typed_trees_type_system_indices" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../syntax-trees" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../symbol-resolved-trees/symbol-table" }));
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../syntax-trees" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../symbol-resolved-trees/symbol-table" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/semantics/default-integer-layouts" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = builder.tests.group::<|index_tests|::TypeSystemIndicesTests::run>();
     _ = builder.tests.group::<|index_tests|::CorePrimitiveIndicesTests::run>();
 }

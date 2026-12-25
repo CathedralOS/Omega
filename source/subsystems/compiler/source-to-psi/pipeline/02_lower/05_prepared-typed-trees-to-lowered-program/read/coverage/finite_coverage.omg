@@ -228,7 +228,7 @@ public machine complete_in(
 ) -> u8 {
     mutable work: u64 = budget;
     transition symbols <= typed.variant_owner.length && count <= terms.length {
-        true -> search_in(owners_map, order, assignment, terms, axes, count, @typed.variant_owner[..symbols], 0, false, @mutable work, budget),
+        true -> search_in(owners_map, order, assignment, terms, axes, count, @|types|::variant_owner_slice(typed)[..symbols], 0, false, @mutable work, budget),
         false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
     }
 }

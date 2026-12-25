@@ -3,15 +3,30 @@
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use source-syntax/scalar_syntax.omg as scalar;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data ParsedText = |scalar|::ParsedText;
+public data ParsedTextCreateOutcome = |scalar|::ParsedTextCreateOutcome;
 public data ParseScratch = |scalar|::ParseScratch;
 public data ParseResult = |scalar|::ParseResult;
+
+public machine parsed_text_create() -> ParsedTextCreateOutcome
+    reaches |vm|::OsPageMemory {
+    |scalar|::parsed_text_create()
+}
+
+public machine parsed_text_release(
+    parsed: ParsedText
+)
+    reaches |vm|::OsPageMemory {
+    |scalar|::parsed_text_release(move parsed);
+}
 
 public machine parse_text(
     text: @[u8],
     parsed: @mutable ParsedText
 ) -> ParseResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     parse_page(text, 0u32, 1u32, parsed)
 }
@@ -24,9 +39,17 @@ public machine parse_page(
     generation: u32,
     parsed: @mutable ParsedText
 ) -> ParseResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable scratch: |parser|::ParseScratch;
-    parse_page_reusing(text, source_id, generation, parsed, @mutable scratch)
+    transition |parser|::parse_scratch_create() {
+        |parser|::ParseScratchCreateOutcome::Failed -> ParseResult::Incomplete,
+        |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
+            mutable scratch: |parser|::ParseScratch = move created;
+            let result: ParseResult = parse_page_reusing(text, source_id, generation, parsed, @mutable scratch);
+            |parser|::parse_scratch_release(move scratch);
+            result
+        }
+    }
 }
 
 public machine parse_page_reusing(
@@ -36,6 +59,7 @@ public machine parse_page_reusing(
     parsed: @mutable ParsedText,
     scratch: @mutable ParseScratch
 ) -> ParseResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |parser|::clear(@mutable parsed.roots);
     let lexed: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable parsed.tokens);
@@ -49,6 +73,7 @@ public machine parse_scalar_page(
     generation: u32,
     parsed: @mutable ParsedText
 ) -> ParseResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |scalar|::parse_scalar_page(text, source_id, generation, parsed)
 }
@@ -60,6 +85,7 @@ public machine parse_scalar_page_reusing(
     parsed: @mutable ParsedText,
     scratch: @mutable ParseScratch
 ) -> ParseResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |scalar|::parse_scalar_page_reusing(text, source_id, generation, parsed, scratch)
 }

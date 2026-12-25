@@ -111,8 +111,8 @@ public machine classify_machine_body_member_start(
     end: u64
 ) -> u8
     requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
-    let kinds: @[u8] = @stream.kinds[0u64..end];
-    let first: u64 = |tokens|::next_semantic(kinds, start);
+    let kinds: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, end);
+    let first: u64 = |tokens|::stream_next_semantic(stream, start, end);
     let kind: u8 = |tokens|::code_at(kinds, first);
     transition {
         kind == |delimiters|::RIGHT_BRACE -> BODY_MEMBER_END_OF_BODY,

@@ -24,6 +24,7 @@ use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use source-syntax/scalar_syntax.omg as syntax;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const MULTI_FILE_OK: u8 = 0u8;
 public const MULTI_FILE_ERR_PARSE: u8 = 1u8;
@@ -35,7 +36,6 @@ public const MULTI_FILE_ERR_PUBLISH: u8 = 5u8;
 // Each additional file requires at least one import. Size storage from
 // that budget, using the same packed blocks as ordinary Product batches.
 const IMPORT_CAPACITY: u64 = 64u64;
-const SYNTAX_BLOCKS: u64 = 1u64 + (IMPORT_CAPACITY - 1u64) / |packed|::FILES_PER_BLOCK;
 const SIDE_TABLE_BLOCKS: u64 = 2u64 + (IMPORT_CAPACITY - 1u64) / |batch|::RANGES_PER_BLOCK;
 
 public data MultiFileEntry [copy] {
@@ -61,16 +61,78 @@ public data MultiFileCompileResult [copy] {
     import_count: u64;
 }
 
-public data MultiFileCompileWorkspace {
+public data MultiFileCompileWorkspace [linear] {
     queue: ImportQueue;
     entry_parsed: |syntax|::ParsedText;
-    additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
+    additional: |batch|::ParsedSource;
     entry_binding: |resolve_batch|::ResolvedPage;
     bindings: [|resolve_batch|::ResolvedPage; IMPORT_CAPACITY];
     typed_pages: [|type_batch|::TypedPage; SIDE_TABLE_BLOCKS];
     prepared_pages: [|prepare|::PreparedPage; SIDE_TABLE_BLOCKS];
     resolved: |rside|::ResolvedSyntaxSideTable;
     prepared: |prep|::PreparedSyntaxSideTable;
+}
+
+public data MultiFileCompileWorkspaceCreateOutcome {
+    case Ok(workspace: MultiFileCompileWorkspace);
+    case Failed;
+}
+
+public machine multi_file_compile_workspace_create() -> MultiFileCompileWorkspaceCreateOutcome reaches |vm|::OsPageMemory {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> MultiFileCompileWorkspaceCreateOutcome::Failed,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as entry_parsed } -> {
+            transition |packed|::block_create() {
+                |packed|::BlockCreateOutcome::Failed -> {
+                    |syntax|::parsed_text_release(move entry_parsed);
+                    MultiFileCompileWorkspaceCreateOutcome::Failed
+                },
+                |packed|::BlockCreateOutcome::Ok { block as additional } -> {
+                    transition |rside|::resolved_syntax_side_table_create() {
+                        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            |packed|::block_release(move additional);
+                            |syntax|::parsed_text_release(move entry_parsed);
+                            MultiFileCompileWorkspaceCreateOutcome::Failed
+                        },
+                        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+                            transition |prep|::prepared_syntax_side_table_create() {
+                                |prep|::PreparedCreateOutcome::Failed -> {
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    |packed|::block_release(move additional);
+                                    |syntax|::parsed_text_release(move entry_parsed);
+                                    MultiFileCompileWorkspaceCreateOutcome::Failed
+                                },
+                                |prep|::PreparedCreateOutcome::Ok { prepared } ->
+                                    MultiFileCompileWorkspaceCreateOutcome::Ok {
+                                        workspace: MultiFileCompileWorkspace {
+                                            entry_parsed: move entry_parsed,
+                                            additional: move additional,
+                                            resolved: move resolved,
+                                            prepared: move prepared,
+                                            ..
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine multi_file_compile_workspace_release(workspace: MultiFileCompileWorkspace) reaches |vm|::OsPageMemory {
+    let {
+        entry_parsed,
+        additional,
+        resolved,
+        prepared,
+        ..
+    } = move workspace;
+    |prep|::prepared_syntax_side_table_release(move prepared);
+    |rside|::resolved_syntax_side_table_release(move resolved);
+    |packed|::block_release(move additional);
+    |syntax|::parsed_text_release(move entry_parsed);
 }
 
 data TargetLookup [copy] {
@@ -283,6 +345,7 @@ machine parse_page(
     parse_scratch: @mutable |syntax|::ParseScratch,
     queue: @mutable ImportQueue
 ) -> u8
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let start: u64 = file.source_start;
     let end: u64 = start +| file.source_len;
@@ -311,10 +374,11 @@ machine load_pages(
     queue: @mutable ImportQueue,
     slot: u64,
     entry: @mutable |syntax|::ParsedText,
-    additional: @mutable [|batch|::ParsedSource],
+    additional: @mutable |batch|::ParsedSource,
     scratch: @mutable |syntax|::ParsedText,
     parse_scratch: @mutable |syntax|::ParseScratch
 ) -> u8
+    reaches |vm|::OsPageMemory
     crashes? Trap
     requires slot <= queue.catalog.length
     terminates by queue.catalog.length - slot {
@@ -435,50 +499,84 @@ public machine compile_multi_file(
     workspace: @mutable MultiFileCompileWorkspace,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable scratch: |syntax|::ParsedText;
-    mutable parse_scratch: |syntax|::ParseScratch;
-    workspace.queue.catalog[0] = entry_index;
-    workspace.queue.files = 1;
-    workspace.queue.imports = 0;
-    let status: u8 = load_pages(
-        bytes,
-        files,
-        keys,
-        edges,
-        @mutable workspace.queue,
-        0,
-        @mutable workspace.entry_parsed,
-        @mutable workspace.additional[..],
-        @mutable scratch,
-        @mutable parse_scratch
-    );
-    let count: u64 = workspace.queue.files;
-    let imports: u64 = workspace.queue.imports;
-    let blocks: u64 = |packed|::blocks_for(count -| 1);
-    transition {
-        status != MULTI_FILE_OK -> failed_result(status),
-        entry_index >= files.length || count == 0 || count - 1 > workspace.bindings.length || imports > workspace.queue.bindings.length || blocks > workspace.additional.length ->
-            failed_result(MULTI_FILE_ERR_CAPACITY),
-        _ -> {
-            let entry: MultiFileEntry = files[entry_index];
-            let end: u64 = entry.source_start +| entry.source_len;
-            transition entry.source_start <= end && end <= bytes.length && (entry.package_index as u64) < keys.length {
-                false -> failed_result(MULTI_FILE_ERR_IMPORT),
-                true ->
-                    compile_loaded(
-                        bytes,
-                        @bytes[entry.source_start..end],
-                        make_source_file(entry, keys[entry.package_index as u64], 0),
-                        count - 1,
-                        blocks,
-                        imports,
-                        workspace,
-                        @mutable scratch,
-                        output
-                    )
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            let result: MultiFileCompileResult = run_with_scratch(bytes, files, keys, edges, entry_index, workspace, @mutable scratch, output);
+            |syntax|::parsed_text_release(move scratch);
+            result
+        }
+    }
+
+    machine run_with_scratch(
+        bytes: @[u8],
+        files: @[MultiFileEntry],
+        keys: @[[u8; 32]],
+        edges: @[MultiFileProductEdge],
+        entry_index: u64,
+        workspace: @mutable MultiFileCompileWorkspace,
+        scratch: @mutable |syntax|::ParsedText,
+        output: @mutable [u8]
+    ) -> MultiFileCompileResult
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+    transition |parser|::parse_scratch_create() {
+        |parser|::ParseScratchCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
+        |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
+            mutable parse_scratch: |syntax|::ParseScratch = move created;
+            |packed|::block_clear(@mutable workspace.additional);
+            workspace.queue.catalog[0] = entry_index;
+            workspace.queue.files = 1;
+            workspace.queue.imports = 0;
+            let status: u8 = load_pages(
+                bytes,
+                files,
+                keys,
+                edges,
+                @mutable workspace.queue,
+                0,
+                @mutable workspace.entry_parsed,
+                @mutable workspace.additional,
+                scratch,
+                @mutable parse_scratch
+            );
+            |parser|::parse_scratch_release(move parse_scratch);
+            let count: u64 = workspace.queue.files;
+            let imports: u64 = workspace.queue.imports;
+            let blocks: u64 = count -| 1;
+            transition {
+                status != MULTI_FILE_OK -> failed_result(status),
+                entry_index >= files.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                count == 0 -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                count - 1 > workspace.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                imports > workspace.queue.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                _ -> {
+                    let entry: MultiFileEntry = files[entry_index];
+                    let end: u64 = entry.source_start +| entry.source_len;
+                    transition {
+                        entry.source_start > end -> failed_result(MULTI_FILE_ERR_IMPORT),
+                        end > bytes.length -> failed_result(MULTI_FILE_ERR_IMPORT),
+                        (entry.package_index as u64) >= keys.length -> failed_result(MULTI_FILE_ERR_IMPORT),
+                        _ ->
+                            compile_loaded(
+                                bytes,
+                                @bytes[entry.source_start..end],
+                                make_source_file(entry, keys[entry.package_index as u64], 0),
+                                count - 1,
+                                blocks,
+                                imports,
+                                workspace,
+                                scratch,
+                                output
+                            )
+                    }
+                }
             }
         }
+    }
     }
 }
 
@@ -494,7 +592,7 @@ machine compile_loaded(
     output: @mutable [u8]
 ) -> MultiFileCompileResult
     requires count <= width.bindings.length &&
-    blocks <= width.additional.length && imports <= width.queue.bindings.length {
+    imports <= width.queue.bindings.length {
     // Keep each large stage table in its own invocation frame so no single
     // frame holds both front-end typing tables and checking/publication state.
     mutable lowered: |ir|::LoweredProgram;
@@ -516,14 +614,39 @@ machine lower_loaded(
     lowered: @mutable |ir|::LoweredProgram
 ) -> bool8
     requires count <= width.bindings.length &&
-    blocks <= width.additional.length && imports <= width.queue.bindings.length {
-    mutable typed: |tside|::TypedSyntaxSideTable;
+    imports <= width.queue.bindings.length
+    reaches |vm|::OsPageMemory {
+    transition |tside|::typed_syntax_side_table_create() {
+        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> false,
+        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created_typed } -> {
+            mutable typed: |tside|::TypedSyntaxSideTable = move created_typed;
+            let ok: bool8 = lower_loaded_with_typed(bytes, source, entry, count, blocks, imports, width, scratch, @mutable typed, lowered);
+            |tside|::typed_syntax_side_table_release(move typed);
+            ok
+        }
+    }
+}
+
+machine lower_loaded_with_typed(
+    bytes: @[u8],
+    source: @[u8],
+    entry: |custody|::SourceFile,
+    count: u64,
+    blocks: u64,
+    imports: u64,
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    lowered: @mutable |ir|::LoweredProgram
+) -> bool8
+    requires count <= width.bindings.length &&
+    imports <= width.queue.bindings.length {
     let empty_adapters: [|adapter_requests|::Request; 0] = [];
     mutable prior: |type_batch|::TypedPage;
     mutable prior_facts: |prepare|::PreparedPage;
     mutable scratch_types: |type_batch|::TypedPage;
     mutable scratch_facts: |prepare|::PreparedPage;
-    let additional: @[|batch|::ParsedSource] = @width.additional[..blocks];
+    let additional: |packed|::View = |packed|::prefix(|packed|::view(@width.additional), blocks);
     let resolved: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imports(
         source,
         entry,
@@ -551,7 +674,7 @@ machine lower_loaded(
                 additional,
                 @width.bindings[..count],
                 @mutable width.resolved,
-                @mutable typed,
+                typed,
                 @mutable width.typed_pages[..],
                 false,
                 scratch,
@@ -567,7 +690,7 @@ machine lower_loaded(
                         @width.bindings[..count],
                         @width.typed_pages[..],
                         @mutable width.resolved,
-                        @mutable typed,
+                        typed,
                         @mutable width.prepared,
                         @mutable width.prepared_pages[..],
                         @empty_adapters[..],
@@ -589,7 +712,7 @@ machine lower_loaded(
                                 @width.typed_pages[..],
                                 @width.prepared_pages[..],
                                 @mutable width.resolved,
-                                @mutable typed,
+                                typed,
                                 @mutable width.prepared,
                                 lowered,
                                 @mutable prior,

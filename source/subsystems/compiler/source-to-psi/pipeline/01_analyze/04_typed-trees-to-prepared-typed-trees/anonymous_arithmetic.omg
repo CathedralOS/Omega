@@ -2,6 +2,8 @@
 // read/typing/types/literals.rs::evaluated_anonymous_integer.
 // Keep exact values only along the active path. Only the completed
 // integer belongs on the prepared page, even under an explicit cast.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {omega_bignum}/bignum.omg as bn;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -16,86 +18,41 @@ data Frame [copy] {
     left: |bn|::BigRational;
 }
 
-const SMALL_WALK_CAP: u64 = 8u64;
-const LARGE_WALK_CAP: u64 = 512u64;
-
-data SmallWalk {
-    frames: [Frame; SMALL_WALK_CAP];
-    depth: u64;
-    current: |rel|::PageHandle;
-    value: |bn|::BigRational;
-}
-
-data Walk {
-    frames: [Frame; LARGE_WALK_CAP];
-    depth: u64;
-    current: |rel|::PageHandle;
-    value: |bn|::BigRational;
-}
-
 public machine prepare(
     page: @|exprs|::ExpressionTable,
     typed: @|types|::TypedSyntaxSideTable,
     root: |rel|::PageHandle,
     explicit_cast: bool8,
     prepared: @mutable |prep|::PreparedSyntaxSideTable
-) {
-    prepare_widening(page, typed, root, explicit_cast, prepared, 0)
-}
-
-const WALK_ATTEMPTS: u64 = 2;
-
-// Try the small table, then start over with the large one if it fills.
-//
-// The large table takes 156 KB of this machine's frame, which is probed on
-// every activation. A machine that repeats itself is never inlined, so the
-// preparation worklist does not carry that frame for bodies that have no
-// anonymous arithmetic.
-machine prepare_widening(
-    page: @|exprs|::ExpressionTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    root: |rel|::PageHandle,
-    explicit_cast: bool8,
-    prepared: @mutable |prep|::PreparedSyntaxSideTable,
-    attempt: u64
 )
-    requires attempt < WALK_ATTEMPTS
-    terminates by WALK_ATTEMPTS - attempt {
-    transition attempt == 0 {
-        true -> {
-            mutable walk: SmallWalk;
-            walk.current = root;
-            let error: u8 = evaluate_slice(
-                page,
-                typed,
-                root.generation,
-                explicit_cast,
-                @mutable walk.frames[..],
-                @mutable walk.depth,
-                @mutable walk.current,
-                @mutable walk.value,
-                |exprs|::EXPRESSION_CAPACITY * 2
-            );
-            transition error == |prep|::PREP_REFUSAL_CAPACITY {
-                true -> prepare_widening(page, typed, root, explicit_cast, prepared, 1),
-                false -> publish_result(page, root, error, walk.current, walk.value, prepared)
-            }
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<Frame>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            let at: u64 = root.arena_index as u64;
+            let span: |rel|::SyntaxSpan = match at > 0 && at <= page.count && at <= page.spans.length {
+                true -> |exprs|::expr_spans_get(page, at - 1).span,
+                false -> |rel|::SyntaxSpan { .. }
+            };
+            |prep|::record_refusal(prepared, |prep|::PREP_REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0);
         },
-        false -> {
-            mutable walk: Walk;
-            walk.current = root;
-            let error: u8 = evaluate_slice(
+        |dyn|::CreateOutcome::Ok { buffer as frames_initial } -> {
+            mutable frames: |dyn|::DynamicBuffer<Frame> = move frames_initial;
+            mutable depth: u64 = 0u64;
+            mutable current: |rel|::PageHandle = root;
+            mutable value: |bn|::BigRational = |bn|::br_invalid();
+            let error: u8 = evaluate_dynamic(
                 page,
                 typed,
                 root.generation,
                 explicit_cast,
-                @mutable walk.frames[..],
-                @mutable walk.depth,
-                @mutable walk.current,
-                @mutable walk.value,
+                @mutable frames,
+                @mutable depth,
+                @mutable current,
+                @mutable value,
                 |exprs|::EXPRESSION_CAPACITY * 2
             );
-            publish_result(page, root, error, walk.current, walk.value, prepared);
+            |dyn|::release::<Frame>(move frames);
+            publish_result(page, root, error, current, value, prepared);
         }
     }
 }
@@ -107,23 +64,27 @@ machine publish_result(
     current: |rel|::PageHandle,
     value: |bn|::BigRational,
     prepared: @mutable |prep|::PreparedSyntaxSideTable
-) {
+)
+    reaches |vm|::OsPageMemory {
     let index: u64 = root.arena_index as u64;
     let result: u8 = match {
         error != |prep|::PREP_REFUSAL_NONE -> error,
-        index == 0 || index > prepared.expr_const.length -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
+        index == 0 -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
+        !|dyn|::ensure_len_zeroed_in_place::<|prep|::ConstValue>(@mutable prepared.expr_const, index) -> |prep|::PREP_REFUSAL_CAPACITY,
         _ -> {
+            let expr_consts: @mutable [|prep|::ConstValue] = |dyn|::as_mut_slice::<|prep|::ConstValue>(@mutable prepared.expr_const);
             mutable integer: |bn|::BigInt;
             mutable positive: u64;
             mutable negative: i64;
             match {
+                index > expr_consts.length -> |prep|::PREP_REFUSAL_CAPACITY,
                 !|bn|::br_to_integer_exact(value, @mutable integer) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                 |bn|::bi_to_u64(integer, @mutable positive) -> {
-                    prepared.expr_const[index - 1] = |prep|::const_uint(positive);
+                    expr_consts[index - 1] = |prep|::const_uint(positive);
                     |prep|::PREP_REFUSAL_NONE
                 },
                 |bn|::bi_to_i64(integer, @mutable negative) -> {
-                    prepared.expr_const[index - 1] = |prep|::const_int(negative);
+                    expr_consts[index - 1] = |prep|::const_int(negative);
                     |prep|::PREP_REFUSAL_NONE
                 },
                 _ -> |prep|::PREP_REFUSAL_CONST_OVERFLOW
@@ -134,7 +95,7 @@ machine publish_result(
         true -> {
             let at: u64 = current.arena_index as u64;
             let span: |rel|::SyntaxSpan = match at > 0 && at <= page.count && at <= page.spans.length {
-                true -> page.spans[at - 1].span,
+                true -> |exprs|::expr_spans_get(page, at - 1).span,
                 false -> |rel|::SyntaxSpan { .. }
             };
             |prep|::record_refusal(prepared, result, span.start as u64, span.end as u64, 0);
@@ -145,54 +106,56 @@ machine publish_result(
 
 // Each operator is visited at entry and once after each operand.
 // A tree with N nodes therefore takes fewer than 2N steps.
-machine evaluate_slice(
+machine evaluate_dynamic(
     page: @|exprs|::ExpressionTable,
     typed: @|types|::TypedSyntaxSideTable,
     generation: u32,
     explicit_cast: bool8,
-    frames: @mutable [Frame],
+    frames: @mutable |dyn|::DynamicBuffer<Frame>,
     depth: @mutable u64,
     current: @mutable |rel|::PageHandle,
     value: @mutable |bn|::BigRational,
     fuel: u64
 ) -> u8
+    reaches |vm|::OsPageMemory
     terminates by fuel {
     transition {
         value.valid != 0 && $depth == 0 -> |prep|::PREP_REFUSAL_NONE,
         fuel == 0 -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
         _ -> {
             let error: u8 = match value.valid == 0 {
-                true -> enter_slice(page, typed, generation, frames, depth, current, value),
-                false -> resume_slice(explicit_cast, frames, depth, current, value)
+                true -> enter_dynamic(page, typed, generation, frames, depth, current, value),
+                false -> resume_slice(explicit_cast, |dyn|::as_mut_slice::<Frame>(frames), depth, current, value)
             };
             transition error == |prep|::PREP_REFUSAL_NONE {
-                true -> evaluate_slice(page, typed, generation, explicit_cast, frames, depth, current, value, fuel - 1),
+                true -> evaluate_dynamic(page, typed, generation, explicit_cast, frames, depth, current, value, fuel - 1),
                 false -> error
             }
         }
     }
 }
 
-machine enter_slice(
+machine enter_dynamic(
     page: @|exprs|::ExpressionTable,
     typed: @|types|::TypedSyntaxSideTable,
     generation: u32,
-    frames: @mutable [Frame],
+    frames_buf: @mutable |dyn|::DynamicBuffer<Frame>,
     depth_ref: @mutable u64,
     current_ref: @mutable |rel|::PageHandle,
     value_ref: @mutable |bn|::BigRational
-) -> u8 {
+) -> u8
+    reaches |vm|::OsPageMemory {
     let current: |rel|::PageHandle = $current_ref;
     let index: u64 = current.arena_index as u64;
     let depth: u64 = $depth_ref;
     transition {
         generation == 0 || current.generation != generation || index == 0 || index > page.count || index > page.nodes.length || index > typed.expr_types.length ->
             |prep|::PREP_REFUSAL_INVALID_HANDLE,
-        typed.expr_types[index - 1] != |types|::TYPE_UNTYPED_INT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+        |types|::expr_types_get(typed, index - 1) != |types|::TYPE_UNTYPED_INT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
         _ ->
-            match page.nodes[index - 1] {
+            match |exprs|::expr_nodes_get(page, index - 1) {
                 |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < page.integer_expressions.length -> {
-                    let entry: @|exprs|::TableIntegerExpression = @page.integer_expressions[int_slot as u64];
+                    let entry: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(page, int_slot as u64);
                     match {
                         entry.value.has_landing -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                         entry.value.is_large -> |prep|::PREP_REFUSAL_CONST_OVERFLOW,
@@ -211,19 +174,26 @@ machine enter_slice(
                 |exprs|::ExpressionNode::Binary { expression } ->
                     match {
                         // A selected operator has to be specialized before folding.
-                        typed.call_targets[index - 1] != 0 -> |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                        |types|::call_targets_get(typed, index - 1) != 0 -> |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
                         expression.policy != |numeric|::ARITH_EXACT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
-                        depth >= frames.length -> |prep|::PREP_REFUSAL_CAPACITY,
+                        depth == 18446744073709551615u64 -> |prep|::PREP_REFUSAL_CAPACITY,
+                        !|dyn|::ensure_len_zeroed_in_place::<Frame>(frames_buf, depth + 1u64) -> |prep|::PREP_REFUSAL_CAPACITY,
                         _ -> {
-                            frames[depth] = Frame {
-                                site: current,
-                                operator: expression.operator,
-                                right: expression.right,
-                                ..
-                            };
-                            $depth_ref = depth + 1;
-                            $current_ref = expression.left;
-                            |prep|::PREP_REFUSAL_NONE
+                            let frames: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(frames_buf);
+                            match depth < frames.length {
+                                false -> |prep|::PREP_REFUSAL_CAPACITY,
+                                true -> {
+                                    frames[depth] = Frame {
+                                        site: current,
+                                        operator: expression.operator,
+                                        right: expression.right,
+                                        ..
+                                    };
+                                    $depth_ref = depth + 1;
+                                    $current_ref = expression.left;
+                                    |prep|::PREP_REFUSAL_NONE
+                                }
+                            }
                         }
                     },
                 _ -> |prep|::PREP_REFUSAL_NON_CONST_EXPR

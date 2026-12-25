@@ -2,7 +2,6 @@
 // A requirement's key includes its complete ordered signature. A formal's
 // key uses its authored path and its descriptive type is qualified.
 use product/queries/query_answers.omg as answers;
-use {build_evaluation_result}/executed_bindings.omg as executed;
 use product/queries/query_identities.omg as identities;
 use product/queries/query_applications.omg as applications;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -115,9 +114,9 @@ machine parameter_type(
     transition {
         reference.arena_index == 0 || reference.generation != generation || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
             ParamOut { span: empty, err: 1u8 },
-        slot >= typed.type_ref_types.length || typed.type_ref_types[slot] != expected -> ParamOut { span: empty, err: 2u8 },
+        slot >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, slot) != expected -> ParamOut { span: empty, err: 2u8 },
         _ ->
-            match tables.type_references.nodes[slot] {
+            match |types|::tref_nodes_get(@tables.type_references, slot) {
                 |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
                     let mode: u32 = access as u32;
                     transition {
@@ -204,16 +203,16 @@ machine signature_parameters(
     transition {
         !writer.ok || remaining > span.count -> 1u8,
         remaining == 0 -> 0u8,
-        at >= (parameters.used as u64) || at >= parameters.items.length || arg >= (typed.pool.args_count as u64) || arg >= typed.pool.args.length -> 2u8,
+        at >= (parameters.used as u64) || at > 4294967295u64 || at >= parameters.items.length || arg >= (typed.pool.args_count as u64) || arg >= typed.pool.args.length -> 2u8,
         _ -> {
-            let parameter: |machines|::StateParameterNode = parameters.items[at];
+            let parameter: |machines|::StateParameterNode = |machines|::param_items_get(parameters, at);
             let symbol: u32 = |symbols|::find_child_by_decl_and_kind(product, requirement, at as u32, |symbols|::KIND_PARAMETER);
             let slot: u64 = (symbol as u64) -| 1;
-            let expected: u32 = typed.pool.args[arg];
+            let expected: u32 = |typing|::pool_args_get(@typed.pool, arg);
             transition {
                 parameter.is_erased || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> 3u8,
-                typed.sym_types[slot] != expected -> 4u8,
-                !|identities|::authored(parameter.name, file, source, span.start.generation, @product.names, product.symbol_name[slot]) -> 5u8,
+                |typing|::sym_types_get(typed, slot) != expected -> 4u8,
+                !|identities|::authored(parameter.name, file, source, span.start.generation, @product.names, |symbols|::symbol_name_get(product, slot)) -> 5u8,
                 _ -> {
                     match offset != 0 {
                         true -> |encoding|::append(output, writer, ","),
@@ -326,38 +325,38 @@ public machine prepare_reason(
         file.source.start > source_pool.length || file.source.len > source_pool.length - file.source.start -> 3u8,
         first.arena_index == 0 || first.generation == 0 || page.generation != first.generation || (page.text_len as u64) != file.source.len -> 4u8,
         !definition.is_boundary || definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> 5u8,
-        limit >(signatures.used as u64) || limit > signatures.items.length || product.symbol_kind[slot] != |symbols|::KIND_PARAMETER -> 6u8,
+        limit >(signatures.used as u64) || limit > signatures.items.length || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_PARAMETER -> 6u8,
         _ -> {
-            let requirement: u32 = product.symbol_parent[slot];
+            let requirement: u32 = |symbols|::symbol_parent_get(product, slot);
             let index: u64 = (requirement as u64) -| 1;
-            let at: u64 = product.symbol_decl_index[slot] as u64;
+            let at: u64 = |symbols|::symbol_decl_index_get(product, slot) as u64;
             let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
             transition {
                 requirement == 0 || requirement > product.symbol_count || index >= |symbols|::MAX_SYMBOLS || index >= typed.sym_types.length -> 7u8,
-                product.symbol_kind[index] != |symbols|::KIND_STATE || product.type_parameters[index].count != 0 || product.generic_binders[index].lifetimes != 0 ->
+                |symbols|::symbol_kind_get(product, index) != |symbols|::KIND_STATE || |symbols|::type_parameters_get(product, index).count != 0 || |symbols|::generic_binders_get(product, index).lifetimes != 0 ->
                     8u8,
                 at >= (parameters.used as u64) || at >= parameters.items.length || |symbols|::find_child_by_decl_and_kind(product, requirement, at as u32, |symbols|::KIND_PARAMETER) != selected ->
                     9u8,
                 _ -> {
-                    let owner: u32 = product.symbol_parent[index];
+                    let owner: u32 = |symbols|::symbol_parent_get(product, index);
                     let outer: u64 = (owner as u64) -| 1;
-                    let entry: u64 = product.symbol_decl_index[index] as u64;
-                    let header: u32 = typed.sym_types[index];
+                    let entry: u64 = |symbols|::symbol_decl_index_get(product, index) as u64;
+                    let header: u32 = |typing|::sym_types_get(typed, index);
                     transition {
                         owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> 10u8,
-                        |symbols|::find_child_by_decl_and_kind(product, owner, product.symbol_decl_index[index], |symbols|::KIND_STATE) != requirement -> 11u8,
-                        product.active_module == 0 || product.symbol_kind[outer] != |symbols|::KIND_TRAIT || !product.symbol_is_boundary_trait[outer] || product.symbol_parent[outer] != product.active_module || product.symbol_is_public[outer] != definition.is_public ->
+                        |symbols|::find_child_by_decl_and_kind(product, owner, |symbols|::symbol_decl_index_get(product, index), |symbols|::KIND_STATE) != requirement -> 11u8,
+                        product.active_module == 0 || |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(product, outer) || |symbols|::symbol_parent_get(product, outer) != product.active_module || |symbols|::symbol_is_public_get(product, outer) != definition.is_public ->
                             12u8,
-                        product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 || !|identities|::authored(definition.name, file, source, first.generation, @product.names, product.symbol_name[outer]) ->
+                        |symbols|::type_parameters_get(product, outer).count != 0 || |symbols|::generic_binders_get(product, outer).lifetimes != 0 || !|identities|::authored(definition.name, file, source, first.generation, @product.names, |symbols|::symbol_name_get(product, outer)) ->
                             13u8,
                         entry < base || entry >= limit || entry >= signatures.items.length || |typing|::type_kind(@typed.pool, header) != |typing|::TY_KIND_MACHINE ->
                             14u8,
                         _ -> {
-                            let signature: |machines|::Machine = signatures.items[entry];
+                            let signature: |machines|::Machine = |machines|::mach_items_get(signatures, entry);
                             let leaf: u64 = (signature.path.start.arena_index as u64) -| 1;
                             let span: |syntax|::PageHandleSpan = signature.parameters;
                             let start: u64 = (span.start.arena_index as u64) -| 1;
-                            let parameter: |machines|::StateParameterNode = parameters.items[at];
+                            let parameter: |machines|::StateParameterNode = |machines|::param_items_get(parameters, at);
                             mutable text: [u8; 8192];
                             mutable names: |encoding|::Writer = |encoding|::start();
                             transition {
@@ -365,11 +364,11 @@ public machine prepare_reason(
                                     15u8,
                                 signature.path.count != 1 || signature.path.start.arena_index == 0 || signature.path.start.generation != first.generation || leaf >= members.length ->
                                     16u8,
-                                product.machine_name_spans[index].source_id != file.source_id.index || product.machine_name_spans[index].span.start != members[leaf].source_span.span.start || product.machine_name_spans[index].span.end != members[leaf].source_span.span.end ->
+                                |symbols|::machine_name_spans_get(product, index).source_id != file.source_id.index || |symbols|::machine_name_spans_get(product, index).span.start != members[leaf].source_span.span.start || |symbols|::machine_name_spans_get(product, index).span.end != members[leaf].source_span.span.end ->
                                     17u8,
-                                product.machine_overloads[index].parameters != span.start.arena_index || product.machine_overloads[index].parameter_count != span.count ->
+                                |symbols|::machine_overloads_get(product, index).parameters != span.start.arena_index || |symbols|::machine_overloads_get(product, index).parameter_count != span.count ->
                                     18u8,
-                                !|identities|::authored(members[leaf], file, source, first.generation, @product.names, product.symbol_name[index]) -> 19u8,
+                                !|identities|::authored(members[leaf], file, source, first.generation, @product.names, |symbols|::symbol_name_get(product, index)) -> 19u8,
                                 span.start.arena_index == 0 || span.start.generation != first.generation || at < start || at >= start + (span.count as u64) || span.count != |typing|::type_data_b(@typed.pool, header) ->
                                     20u8,
                                 !plain_return(tables, product, typed, signature.return_type, first.generation, |typing|::type_data_c(@typed.pool, header)) ->
@@ -461,10 +460,10 @@ machine finish_prepared_signature(
         name: parameter.name.source_span,
         ..
     };
-    child.qualified_type = parameter_type(file, source, parameter, generation, true, tables, product, typed, typed.sym_types[slot], output, @mutable writer).span;
+    child.qualified_type = parameter_type(file, source, parameter, generation, true, tables, product, typed, |typing|::sym_types_get(typed, slot), output, @mutable writer).span;
     transition {
         child.qualified_type.len == 0 -> 24u8,
-        !encode(file, source_pool, |executed|::path(@product.names, product.symbol_name[outer]), |executed|::path(@product.names, product.symbol_name[index]), |executed|::path(@product.names, product.symbol_name[slot]), param_names, @mutable parent, @mutable child, output, @mutable writer) ->
+        !encode(file, source_pool, |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, outer)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, index)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)), param_names, @mutable parent, @mutable child, output, @mutable writer) ->
             25u8,
         _ -> {
             rows[0] = |answers|::Declaration { symbol: owner, name: owner_name_span, .. };

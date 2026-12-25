@@ -160,10 +160,10 @@ machine declaration(
     transition {
         remaining == 0 || scope == 0 || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |symbols|::MAX_SYMBOLS,
         _ -> {
-            let kind: u8 = table.symbol_kind[slot];
+            let kind: u8 = |symbols|::symbol_kind_get(table, slot);
             transition {
                 kind == |symbols|::KIND_TRAIT || kind == |symbols|::KIND_DATA || kind == |symbols|::KIND_MACHINE || kind == |symbols|::KIND_TYPE_ALIAS -> slot,
-                _ -> declaration(table, table.symbol_parent[slot], remaining - 1)
+                _ -> declaration(table, |symbols|::symbol_parent_get(table, slot), remaining - 1)
             }
         }
     }
@@ -181,18 +181,18 @@ public machine report_resolution(
     transition {
         location.length == 0 || location.length > location.bytes.length -> false,
         refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE && owner < |symbols|::MAX_SYMBOLS -> {
-            let context: @[u8] = match table.symbol_kind[owner] {
+            let context: @[u8] = match |symbols|::symbol_kind_get(table, owner) {
                 |symbols|::KIND_TRAIT -> "trait",
                 |symbols|::KIND_DATA -> "data declaration",
                 // An alias expansion is diagnosed at the written name itself.
                 |symbols|::KIND_TYPE_ALIAS -> "",
                 _ -> "signature"
             };
-            render(@table.names, refusal.missing_name, table.symbol_name[owner], context, path, package_name, @location.bytes[..location.length])
+            render(@table.names, refusal.missing_name, |symbols|::symbol_name_get(table, owner), context, path, package_name, @location.bytes[..location.length])
         },
         refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> {
             let owner_name: u32 = match owner < |symbols|::MAX_SYMBOLS {
-                true -> table.symbol_name[owner],
+                true -> |symbols|::symbol_name_get(table, owner),
                 false -> 0u32
             };
             render_identifier(@table.names, refusal.missing_name, owner_name, path, package_name, @location.bytes[..location.length])
@@ -258,19 +258,7 @@ machine name_text(
     pool: @|symbols|::NamePool,
     id: u32
 ) -> @[u8] {
-    let name: u64 = id as u64;
-    let slot: u64 = name -| 1;
-    transition name > 0 && name <= pool.count as u64 && slot < pool.starts.length && slot < pool.lengths.length {
-        false -> "",
-        true -> {
-            let start: u64 = pool.starts[slot] as u64;
-            let end: u64 = start + (pool.lengths[slot] as u64);
-            match start < end && end <= pool.bytes.length {
-                true -> @pool.bytes[start..end],
-                false -> ""
-            }
-        }
-    }
+    |symbols|::name_path(pool, id)
 }
 
 // Machine IDs identify specializations. Local IDs already identify a binding
@@ -280,10 +268,11 @@ machine symbol_text(
     symbol: u32
 ) -> @[u8] {
     let id: u64 = symbol as u64;
-    transition id > 0 && id <= table.symbol_count as u64 && id <= table.symbol_name.length {
-        false -> "",
-        true -> name_text(@table.names, table.symbol_name[id - 1])
-    }
+    let name_id: u32 = match id > 0 && id <= table.symbol_count as u64 && id <= table.symbol_name.length {
+        false -> 0u32,
+        true -> |symbols|::symbol_name_get(table, id - 1)
+    };
+    |symbols|::name_path(@table.names, name_id)
 }
 
 public machine machine_name(
@@ -291,10 +280,11 @@ public machine machine_name(
     machine_id: u32
 ) -> @[u8] {
     let id: u64 = machine_id as u64;
-    transition id > 0 && id <= workspace.lowered.machine_count as u64 && id <= workspace.lowered.machines.length {
-        true -> symbol_text(@workspace.resolved, workspace.lowered.machines[id - 1].sym_id),
-        false -> ""
-    }
+    let sym_id: u32 = match id > 0 && id <= workspace.lowered.machine_count as u64 && id <= workspace.lowered.machines.length {
+        true -> workspace.lowered.machines[id - 1].sym_id,
+        false -> 0u32
+    };
+    symbol_text(@workspace.resolved, sym_id)
 }
 
 public machine symbol_name(

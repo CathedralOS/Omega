@@ -34,7 +34,7 @@ public machine request(
     vm: @|storage|::InterpreterState,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     typed_pages: @[|typing|::TypedPage],
     product_pool: @[u8],
     restored: @mutable |syntax|::ParsedText,
@@ -61,15 +61,14 @@ machine locate(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
-    page_additional: @[|batch|::ParsedSource],
+    page_additional: @|packed|::Block,
     page_typed_pages: @[|typing|::TypedPage],
     product_pool: @[u8],
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
-    let additional: @[|batch|::ParsedSource] = @page_additional[..];
     let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
-    locate_in_slabs(call, publication, roots, inputs, @product_pool[..], additional, typed_pages, restored, output)
+    locate_in_slabs(call, publication, roots, inputs, @product_pool[..], page_additional, typed_pages, restored, output)
 }
 
 machine locate_in_slabs(
@@ -78,7 +77,7 @@ machine locate_in_slabs(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     typed_pages: @[|typing|::TypedPage],
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
@@ -95,7 +94,7 @@ machine locate_in_slabs(
                 owner.source_id != id -> Request::Refused,
                 owner.module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
                 id == 0 -> from_page(call, serial, id, publication, roots, @inputs.files[id], inputs_pool, inputs.prepared.byte_count, owner.generation, output),
-                !|packed|::read(additional, id - 1, restored) -> Request::Refused,
+                !|packed|::read(|packed|::view(additional), id - 1, restored) -> Request::Refused,
                 _ ->
                     from_page(
                         call,

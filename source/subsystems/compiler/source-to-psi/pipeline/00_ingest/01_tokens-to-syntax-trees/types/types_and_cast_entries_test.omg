@@ -27,7 +27,8 @@ public trait Stage01TypesAndCastEntriesTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures condition {
     transition condition {
         true -> {},
         false -> {
@@ -81,8 +82,18 @@ public machine test_enter_type_and_static_argument_dispatch()
 public machine test_domain_chains_share_the_last_page_slots()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap {
-    mutable table: |references|::TypeReferenceTable;
+    match |references|::type_reference_table_create() {
+        |references|::TypeReferenceTableCreateOutcome::Failed -> { crash Trap; },
+        |references|::TypeReferenceTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |references|::TypeReferenceTable = move table_init;
     let capacity: u64 = table.constraints.length;
+    match capacity >= 7 {
+        true -> {},
+        false -> {
+            |references|::type_reference_table_release(move table);
+            crash Trap;
+        }
+    };
     let first: u64 = capacity - 7;
     table.constraint_count = first;
     assert_true(|arguments|::push_constraint(@mutable table, constraint_at(1)));
@@ -102,13 +113,16 @@ public machine test_domain_chains_share_the_last_page_slots()
     |references|::rewind(@mutable table, inner);
     let nested: |spans|::PageHandleSpan = |arguments|::finish_constraints(@mutable table, 1, constraint_at(6), 7u32);
     assert_true(nested.count == 5 && (nested.start.arena_index as u64) == first + 1);
-    assert_true(table.constraints[first].name.qualifier_offset == 2 && table.constraints[first + 1].name.qualifier_offset == 3);
-    assert_true(table.constraints[first + 2].name.qualifier_offset == 4 && table.constraints[first + 3].name.qualifier_offset == 5);
-    assert_true(table.constraints[first + 4].name.qualifier_offset == 6 && table.pending_constraint_count == 1);
+    assert_true(|references|::tref_constraints_get(@table, first).name.qualifier_offset == 2 && |references|::tref_constraints_get(@table, first + 1).name.qualifier_offset == 3);
+    assert_true(|references|::tref_constraints_get(@table, first + 2).name.qualifier_offset == 4 && |references|::tref_constraints_get(@table, first + 3).name.qualifier_offset == 5);
+    assert_true(|references|::tref_constraints_get(@table, first + 4).name.qualifier_offset == 6 && table.pending_constraint_count == 1);
     let parent: |spans|::PageHandleSpan = |arguments|::finish_constraints(@mutable table, 0, constraint_at(7), 7u32);
     assert_true(parent.count == 2 && table.constraint_count == capacity && table.pending_constraint_count == 0);
-    assert_true(table.constraints[capacity - 2].name.qualifier_offset == 1 && table.constraints[capacity - 1].name.qualifier_offset == 7);
+    assert_true(|references|::tref_constraints_get(@table, capacity - 2).name.qualifier_offset == 1 && |references|::tref_constraints_get(@table, capacity - 1).name.qualifier_offset == 7);
 
+            |references|::type_reference_table_release(move table);
+        }
+    };
     machine constraint_at(
         offset: u64
     ) -> |references|::DomainConstraint {
@@ -122,21 +136,44 @@ public machine test_domain_chains_share_the_last_page_slots()
 public machine test_argument_publication_reserves_the_whole_list()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap {
-    mutable table: |references|::TypeReferenceTable;
+    match |references|::type_reference_table_create() {
+        |references|::TypeReferenceTableCreateOutcome::Failed -> { crash Trap; },
+        |references|::TypeReferenceTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |references|::TypeReferenceTable = move table_init;
     let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1u32, generation: 7u32 };
     let last: |spans|::PageHandle = |spans|::PageHandle { arena_index: 2u32, generation: 7u32 };
-    mutable pending: |arguments|::HandleList;
-    assert_true(|arguments|::push_argument(@mutable pending, first));
-    assert_true(|arguments|::push_argument(@mutable pending, last));
-    let capacity: u64 = table.arguments.length;
-    table.argument_count = capacity - 1;
-    let refused: |spans|::PageHandleSpan = |arguments|::finish_arguments(@mutable pending, 0, @mutable table, 7u32);
-    assert_true(refused.start.arena_index == 0 && refused.count == 0);
-    assert_true(pending.argument_count == 2 && table.argument_count == capacity - 1);
-    assert_true(table.arguments[capacity - 1].arena_index == 0);
-    let single: |spans|::PageHandleSpan = |arguments|::publish_arguments(@pending.arguments[..0u64], last, @mutable table, 7u32);
-    assert_true(single.count == 1 && single.start.generation == 7 && (single.start.arena_index as u64) == capacity);
-    assert_true(table.argument_count == capacity && table.arguments[capacity - 1].arena_index == 2);
+    match |arguments|::handle_list_create() {
+        |arguments|::HandleListCreateOutcome::Failed -> {
+            |references|::type_reference_table_release(move table);
+            crash Trap;
+        },
+        |arguments|::HandleListCreateOutcome::Ok { handles as pending_init } -> {
+            mutable pending: |arguments|::HandleList = move pending_init;
+            assert_true(|arguments|::push_argument(@mutable pending, first));
+            assert_true(|arguments|::push_argument(@mutable pending, last));
+            let capacity: u64 = table.arguments.length;
+            match capacity >= 2 {
+                true -> {},
+                false -> {
+                    |arguments|::handle_list_release(move pending);
+                    |references|::type_reference_table_release(move table);
+                    crash Trap;
+                }
+            };
+            table.argument_count = capacity - 1;
+            let refused: |spans|::PageHandleSpan = |arguments|::finish_arguments(@mutable pending, 0, @mutable table, 7u32);
+            assert_true(refused.start.arena_index == 0 && refused.count == 0);
+            assert_true(pending.argument_count == 2 && table.argument_count == capacity - 1);
+            assert_true(|references|::tref_arguments_get(@table, capacity - 1).arena_index == 0);
+            let single: |spans|::PageHandleSpan = |arguments|::publish_arguments(@|arguments|::arguments_slice(@pending)[..0u64], last, @mutable table, 7u32);
+            assert_true(single.count == 1 && single.start.generation == 7 && (single.start.arena_index as u64) == capacity);
+            assert_true(table.argument_count == capacity && |references|::tref_arguments_get(@table, capacity - 1).arena_index == 2);
+            |arguments|::handle_list_release(move pending);
+            |references|::type_reference_table_release(move table);
+        }
+    };
+        }
+    };
 }
 
 public machine test_generic_completion()
@@ -261,7 +298,12 @@ public machine test_static_call_keeps_boolean_values_distinct_from_names()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap {
     let source: @[u8] = "choose::<true,false,Flag>()";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("::"), 6u32));
@@ -275,7 +317,10 @@ public machine test_static_call_keeps_boolean_values_distinct_from_names()
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("("), 25u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(")"), 26u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let goal: |expr_state|::Goal = |expr_state|::Goal::Expression;
@@ -285,9 +330,9 @@ public machine test_static_call_keeps_boolean_values_distinct_from_names()
             assert_true(rest.pos == cursor.end && handle.generation == 7);
             match call_index > 0 && call_index <= tables.expressions.nodes.length {
                 true -> {
-                    match tables.expressions.nodes[call_index - 1] {
+                    match |values|::expr_nodes_get(@tables.expressions, call_index - 1) {
                         |values|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length ->
-                            assert_true(tables.expressions.call_expressions[call_slot as u64].machine_arguments.start.arena_index == 1 && tables.expressions.call_expressions[call_slot as u64].machine_arguments.count == 3),
+                            assert_true(|values|::expr_call_expressions_get(@tables.expressions, call_slot as u64).machine_arguments.start.arena_index == 1 && |values|::expr_call_expressions_get(@tables.expressions, call_slot as u64).machine_arguments.count == 3),
                         _ -> assert_true(false)
                     }
                 },
@@ -296,16 +341,27 @@ public machine test_static_call_keeps_boolean_values_distinct_from_names()
         },
         _ -> assert_true(false)
     };
-    check_boolean(@tables, tables.expressions.static_arguments[0], true);
-    check_boolean(@tables, tables.expressions.static_arguments[1], false);
-    assert_true(tables.expressions.static_arguments[2] in |values|::StaticMachineArgument::Name);
+    check_boolean(@tables, |values|::expr_static_arguments_get(@tables.expressions, 0), true);
+    check_boolean(@tables, |values|::expr_static_arguments_get(@tables.expressions, 1), false);
+    assert_true(|values|::expr_static_arguments_get(@tables.expressions, 2) in |values|::StaticMachineArgument::Name);
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 }
 
 public machine test_scoped_type_keeps_boolean_values_on_their_respective_owners()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap {
     let source: @[u8] = "Owner<true>::Item<false>,";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("<"), 5u32));
@@ -318,7 +374,10 @@ public machine test_scoped_type_keeps_boolean_values_on_their_respective_owners(
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(">"), 23u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(","), 24u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     match |refs|::parse_type_reference_handle(source, @stream, cursor, 7u32, |refs|::TypePosition::Ordinary, @mutable tables) {
@@ -327,7 +386,7 @@ public machine test_scoped_type_keeps_boolean_values_on_their_respective_owners(
             let index: u64 = handle.arena_index as u64;
             match index > 0 && index <= tables.type_references.nodes.length {
                 true -> {
-                    match tables.type_references.nodes[index - 1] {
+                    match |references|::tref_nodes_get(@tables.type_references, index - 1) {
                         |references|::TypeReferenceNode::StaticSelection { selection } -> {
                             let member: |spans|::PageHandle = check_owner(@tables, selection, true);
                             let end: |spans|::PageHandle = check_owner(@tables, member, false);
@@ -340,7 +399,13 @@ public machine test_scoped_type_keeps_boolean_values_on_their_respective_owners(
             }
         },
         _ -> assert_true(false)
-    }
+    };
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 
     machine check_owner(
         tables: @|trees|::SyntaxTreeTables,
@@ -352,12 +417,12 @@ public machine test_scoped_type_keeps_boolean_values_on_their_respective_owners(
         mutable member: |spans|::PageHandle = |spans|::PageHandle { .. };
         match owner.generation == 7 && index > 0 && index <= tables.expressions.static_arguments.length {
             true -> {
-                match tables.expressions.static_arguments[index - 1] {
+                match |values|::expr_static_arguments_get(@tables.expressions, index - 1) {
                     |values|::StaticMachineArgument::Name { application,.. } -> {
                         let start: u64 = application.arguments.start.arena_index as u64;
                         assert_true(application.arguments.count == 1 && application.arguments.start.generation == 7);
                         match start > 0 && start <= tables.expressions.static_arguments.length {
-                            true -> check_boolean(tables, tables.expressions.static_arguments[start - 1], expected),
+                            true -> check_boolean(tables, |values|::expr_static_arguments_get(@tables.expressions, start - 1), expected),
                             false -> assert_true(false)
                         };
                         member = application.member;
@@ -382,7 +447,7 @@ machine check_boolean(
             let type_index: u64 = type_reference.arena_index as u64;
             match type_reference.generation == 7 && type_index > 0 && type_index <= tables.type_references.nodes.length {
                 true -> {
-                    match tables.type_references.nodes[type_index - 1] {
+                    match |references|::tref_nodes_get(@tables.type_references, type_index - 1) {
                         |references|::TypeReferenceNode::ConstExpression { expression } -> check_value(tables, expression, expected),
                         _ -> assert_true(false)
                     }
@@ -403,7 +468,7 @@ machine check_value(
     let expression_index: u64 = expression.arena_index as u64;
     match expression.generation == 7 && expression_index > 0 && expression_index <= tables.expressions.nodes.length {
         true -> {
-            match tables.expressions.nodes[expression_index - 1] {
+            match |values|::expr_nodes_get(@tables.expressions, expression_index - 1) {
                 |values|::ExpressionNode::Boolean { value } -> assert_true(value == expected),
                 _ -> assert_true(false)
             }
@@ -418,7 +483,12 @@ public machine test_rejected_type_operand_retries_the_name_as_a_comparison()
     // The equality makes a<,> a candidate type operand. After the probe
     // fails, the comparison needs an expression at the comma.
     let source: @[u8] = "a<,> == b";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 9u32);
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("<"), 1u32));
@@ -429,7 +499,10 @@ public machine test_rejected_type_operand_retries_the_name_as_a_comparison()
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 7u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 8u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let result: |expr_state|::ExpressionResult = |refs|::parse_expression_handle(source, @stream, cursor, 7u32, |expr_state|::Goal::Expression, @mutable tables);
@@ -440,6 +513,12 @@ public machine test_rejected_type_operand_retries_the_name_as_a_comparison()
         _ -> assert_true(false)
     };
     assert_true(tables.expressions.count == 0 && tables.type_references.count == 0 && tables.type_references.used == 0);
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 }
 
 // A failed suffix rewinds to the caller's checkpoint, including when the
@@ -448,7 +527,12 @@ public machine test_failed_cast_preserves_the_previous_expression()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap {
     let source: @[u8] = "x as T +";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 8u32);
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 1u32));
@@ -458,7 +542,10 @@ public machine test_failed_cast_preserves_the_previous_expression()
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 6u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("+"), 7u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let full: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     mutable prefix: |input|::ParserCursor = full;
@@ -475,6 +562,12 @@ public machine test_failed_cast_preserves_the_previous_expression()
         }
     };
     assert_true(tables.expressions.count == 2 && tables.type_references.count == 1 && tables.type_references.used == 1);
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 }
 
 public machine test_wired_all_types_and_cast_entries_entrypoints()
@@ -486,13 +579,21 @@ public machine test_wired_all_types_and_cast_entries_entrypoints()
     let cem: |casts|::CastEntryMatch = |entry|::stage01_types_cast_entry_kind(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS);
     assert_true(cem.found && cem.kind == |semantics|::CAST_ENTRY_ADD);
 
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     mutable cursor: |input|::ParserCursor;
     mutable handle: |spans|::PageHandle;
     let act: |casts_mod|::Action = |entry|::stage01_types_casts_begin("", @stream, cursor, handle, 0u64, 0u64);
     assert_true(act in |casts_mod|::Action::Target);
 
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     let list_res: |expr_lists|::Result = |entry|::stage01_types_parse_expression_list("", @stream, cursor, 1u32, |expr_lists|::ListKind::Tuple, @mutable tables);
     assert_true(list_res in |expr_lists|::Result::Expected);
 
@@ -506,13 +607,24 @@ public machine test_wired_all_types_and_cast_entries_entrypoints()
     assert_true(name_res in |snames|::NameResult::Expected);
 
     assert_true(|entry|::stage01_types_requires_named_post_check(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS));
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 }
 
 public machine test_cast_domain_entry_records_file_qualifier_and_checks_capacity()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap {
     let source: @[u8] = "x as + |fshost|::Path";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, 21u32);
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 1u32));
@@ -526,23 +638,37 @@ public machine test_cast_domain_entry_records_file_qualifier_and_checks_capacity
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON, 15u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 17u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let goal: |expr_state|::Goal = |expr_state|::Goal::Expression;
     assert_true(|refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) in |expr_state|::ExpressionResult::Parsed);
-    assert_true(tables.expressions.qualifier_count == 1 && tables.expressions.qualifiers[0].offset == 7 && tables.expressions.qualifiers[0].alias.start == 8
-        && tables.expressions.qualifiers[0].alias.end == 14);
+    assert_true(tables.expressions.qualifier_count == 1 && |values|::expr_qualifiers_get(@tables.expressions, 0).offset == 7 && |values|::expr_qualifiers_get(@tables.expressions, 0).alias.start == 8
+        && |values|::expr_qualifiers_get(@tables.expressions, 0).alias.end == 14);
     |trees|::clear(@mutable tables);
     tables.expressions.qualifier_count = tables.expressions.qualifiers.length;
     assert_true(|refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) in |expr_state|::ExpressionResult::Incomplete);
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 }
 
 public machine test_ordinary_generic_and_borrowed_names()
     satisfies Stage01TypesAndCastEntriesTests::run
     crashes? Trap {
     let source: @[u8] = "Join<@relaxed>,";
-    mutable stream: |tokens|::CompactTokenStream;
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
     |tokens|::stream_init(@mutable stream, source.length as u32);
     assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("<"), 4u32));
@@ -551,7 +677,10 @@ public machine test_ordinary_generic_and_borrowed_names()
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(">"), 13u32));
     assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(","), 14u32));
     |tokens|::stream_finish(@mutable stream);
-    mutable tables: |trees|::SyntaxTreeTables;
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     match |refs|::parse_type_reference_handle(source, @stream, cursor, 7u32, |refs|::TypePosition::Ordinary, @mutable tables) {
@@ -559,10 +688,16 @@ public machine test_ordinary_generic_and_borrowed_names()
             assert_true(rest.pos == 5 && handle.generation == 7);
             let index: u64 = handle.arena_index as u64;
             match index > 0 && index <= tables.type_references.nodes.length {
-                true -> assert_true(tables.type_references.nodes[index - 1] in |references|::TypeReferenceNode::Generic),
+                true -> assert_true(|references|::tref_nodes_get(@tables.type_references, index - 1) in |references|::TypeReferenceNode::Generic),
                 false -> assert_true(false)
             }
         },
         _ -> assert_true(false)
-    }
+    };
+            |tokens|::compact_token_stream_release(move stream);
+            |trees|::syntax_tree_tables_release(move tables);
+        }
+    };
+        }
+    };
 }

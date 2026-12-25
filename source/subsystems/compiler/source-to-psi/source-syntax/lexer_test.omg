@@ -17,7 +17,8 @@ public trait LexerTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -29,48 +30,64 @@ machine check(
 public machine test_lex_into_parser_cursor()
     satisfies LexerTests::run
     crashes? Trap {
-    mutable stream: |tokens_ir|::CompactTokenStream;
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens_ir|::CompactTokenStream = move stream_init;
     let source: @[u8] = "// x\r\npublic /* a /* b */ c */ Name<T> satisfies Thing {}";
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
     check(result.status == |lexer|::OK && stream.finished && result.span_end == source.length);
-    check(stream.kinds[0] == |tokens_ir|::KIND_COMMENT_LINE && stream.starts[1] == 5u32);
-    check(stream.kinds[1] == |tokens_ir|::KIND_WHITESPACE && stream.starts[2] == 6u32);
-    check(stream.kinds[4] == |tokens_ir|::KIND_COMMENT_BLOCK);
+    check(|tokens_ir|::stream_kind(@stream, 0) == |tokens_ir|::KIND_COMMENT_LINE && |tokens_ir|::stream_start(@stream, 1) == 5u32);
+    check(|tokens_ir|::stream_kind(@stream, 1) == |tokens_ir|::KIND_WHITESPACE && |tokens_ir|::stream_start(@stream, 2) == 6u32);
+    check(|tokens_ir|::stream_kind(@stream, 4) == |tokens_ir|::KIND_COMMENT_BLOCK);
     let first: |input|::ParserCursor = |input|::cursor_new(@stream, 42u32);
-    check(first.pos == 2u64 && |items|::classify_top_level_item_word(stream.kinds[2], "public") == |items|::ITEM_WORD_PUBLIC);
+    check(first.pos == 2u64 && |items|::classify_top_level_item_word(|tokens_ir|::stream_kind(@stream, 2), "public") == |items|::ITEM_WORD_PUBLIC);
     let name: |input|::ParserCursor = |input|::cursor_advance(@stream, first);
     check(name.pos == 6u64 && name.end == stream.token_len);
-    transition stream.finished && name.pos <= name.end && name.end <= stream.token_len && stream.token_len <= |tokens_ir|::COMPACT_MAX_TOKENS {
+    match stream.finished && name.pos <= name.end && name.end <= stream.token_len && name.end <= |tokens_ir|::stream_kinds_len(@stream) && stream.token_len <= |tokens_ir|::COMPACT_MAX_TOKENS {
         true -> check(|items|::named_implementation_prefix(source, @stream, name.pos as u64, name.end as u64)),
         false -> {
             crash Trap;
         }
-    }
+    };
+            |tokens_ir|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_number_flags_ranges_and_quotes()
     satisfies LexerTests::run
     crashes? Trap {
-    mutable stream: |tokens_ir|::CompactTokenStream;
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens_ir|::CompactTokenStream = move stream_init;
     let source: @[u8] = "0b2..=.5e+f32 0xFFu8 \"1234567890123456789012345678901234567890\" \"\\x00\\n\"";
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
     check(result.status == |lexer|::OK && stream.finished && stream.token_len == 10u64);
-    check(stream.kinds[0] == |tokens_ir|::compact_encode_int(|tokens_ir|::NUM_BASE_BINARY, true, false));
-    check(stream.kinds[1] == |tokens_ir|::compact_encode_int(|tokens_ir|::NUM_BASE_DECIMAL, false, false));
-    check(stream.kinds[2] == |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_DOT_DOT_EQUAL));
-    check(stream.kinds[3] == |tokens_ir|::compact_encode_float(true, true, true));
-    check(stream.kinds[5] == |tokens_ir|::compact_encode_int(|tokens_ir|::NUM_BASE_HEXADECIMAL, false, true));
+    check(|tokens_ir|::stream_kind(@stream, 0) == |tokens_ir|::compact_encode_int(|tokens_ir|::NUM_BASE_BINARY, true, false));
+    check(|tokens_ir|::stream_kind(@stream, 1) == |tokens_ir|::compact_encode_int(|tokens_ir|::NUM_BASE_DECIMAL, false, false));
+    check(|tokens_ir|::stream_kind(@stream, 2) == |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_DOT_DOT_EQUAL));
+    check(|tokens_ir|::stream_kind(@stream, 3) == |tokens_ir|::compact_encode_float(true, true, true));
+    check(|tokens_ir|::stream_kind(@stream, 5) == |tokens_ir|::compact_encode_int(|tokens_ir|::NUM_BASE_HEXADECIMAL, false, true));
     let last: |tokens_ir|::TokenSpan = |tokens_ir|::stream_span(@stream, 9u64);
     check(last.end as u64 == source.length && stream.decoded_len == 2u64);
     let bytes: |tokens_ir|::LiteralBytesSlice = |tokens_ir|::stream_literal_bytes(@stream, 9u64);
     check(bytes.found && bytes.byte_start == 40u32 && bytes.byte_end == 42u32);
-    check(stream.decoded_bytes[39] == 48u8 && stream.decoded_bytes[40] == 0u8 && stream.decoded_bytes[41] == 10u8);
+    let dec: @[u8] = |tokens_ir|::stream_decoded_bytes(@stream);
+    check(dec.length > 41 && dec[39] == 48u8 && dec[40] == 0u8 && dec[41] == 10u8);
+            |tokens_ir|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_string_cursor_reads_decoded_text_and_raw_bytes()
     satisfies LexerTests::run
     crashes? Trap {
-    mutable stream: |tokens_ir|::CompactTokenStream;
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens_ir|::CompactTokenStream = move stream_init;
     let source: @[u8] = "\"\\xC3\\xA9\" \"\\xff\"";
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
     check(result.status == |lexer|::OK && stream.finished);
@@ -78,7 +95,8 @@ public machine test_string_cursor_reads_decoded_text_and_raw_bytes()
     let raw: |input|::ParserCursor = match |input|::take_string(@stream, first) {
         |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
             check(byte_start == 0u32 && byte_end == 2u32);
-            check(stream.decoded_bytes[0] == 195u8 && stream.decoded_bytes[1] == 169u8);
+            let dec: @[u8] = |tokens_ir|::stream_decoded_bytes(@stream);
+            check(dec.length > 1 && dec[0] == 195u8 && dec[1] == 169u8);
             rest
         },
         _ -> {
@@ -92,13 +110,17 @@ public machine test_string_cursor_reads_decoded_text_and_raw_bytes()
         },
         _ -> check(false)
     };
-    transition |input|::take_string_bytes(@stream, raw) {
+    match |input|::take_string_bytes(@stream, raw) {
         |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
-            check(byte_start == 2u32 && byte_end == 3u32 && stream.decoded_bytes[2] == 255u8);
+            let dec: @[u8] = |tokens_ir|::stream_decoded_bytes(stream);
+            check(byte_start == 2u32 && byte_end == 3u32 && dec.length > 2 && dec[2] == 255u8);
             check(rest.pos == rest.end);
         },
         _ -> check(false)
-    }
+    };
+            |tokens_ir|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 machine refused(
@@ -117,41 +139,59 @@ machine refused(
 public machine test_initial_byte_order_mark_preserves_file_offsets()
     satisfies LexerTests::run
     crashes? Trap {
-    mutable stream: |tokens_ir|::CompactTokenStream;
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens_ir|::CompactTokenStream = move stream_init;
     let marked: |lexer|::LexResult = |lexer|::lex_unit_reusing("\xEF\xBB\xBFlet", @mutable stream);
     check(marked.status == |lexer|::OK && marked.span_end == 6 && stream.finished && stream.token_len == 1);
-    check(stream.kinds[0] == |tokens_ir|::compact_encode_keyword(|keywords|::KW_LET));
-    check(stream.starts[0] == 3 && stream.starts[1] == 6);
+    check(|tokens_ir|::stream_kind(@stream, 0) == |tokens_ir|::compact_encode_keyword(|keywords|::KW_LET));
+    check(|tokens_ir|::stream_start(@stream, 0) == 3 && |tokens_ir|::stream_start(@stream, 1) == 6);
     let empty: |lexer|::LexResult = |lexer|::lex_unit_reusing("\xEF\xBB\xBF", @mutable stream);
-    check(empty.status == |lexer|::OK && stream.finished && stream.token_len == 0 && stream.starts[0] == 3);
+    check(empty.status == |lexer|::OK && stream.finished && stream.token_len == 0 && |tokens_ir|::stream_start(@stream, 0) == 3);
     refused(@mutable stream, "\xEF\xBB\xBF\xEF\xBB\xBFlet", |lexer|::OUTSIDE_LEXICAL_PROFILE, 3, 6);
     refused(@mutable stream, " \xEF\xBB\xBF", |lexer|::OUTSIDE_LEXICAL_PROFILE, 1, 4);
     refused(@mutable stream, "\xEF\xBB\xBF\0", |lexer|::OUTSIDE_LEXICAL_PROFILE, 3, 4);
+            |tokens_ir|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_refusal_spans_and_reuse()
     satisfies LexerTests::run
     crashes? Trap {
-    mutable stream: |tokens_ir|::CompactTokenStream;
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens_ir|::CompactTokenStream = move stream_init;
     refused(@mutable stream, "\"a\" /* /* */", |lexer|::UNTERMINATED_BLOCK_COMMENT, 4u64, 12u64);
     refused(@mutable stream, "x r##\"", |lexer|::OUTSIDE_LEXICAL_PROFILE, 2u64, 6u64);
     refused(@mutable stream, "x \xC3\xA9", |lexer|::OUTSIDE_LEXICAL_PROFILE, 2u64, 4u64);
     refused(@mutable stream, "\"a\" \"\\x4Z\"", |quoted|::QUOTED_ERR_INVALID_HEX_DIGIT, 8u64, 9u64);
     let empty: |lexer|::LexResult = |lexer|::lex_unit_reusing("", @mutable stream);
-    check(empty.status == |lexer|::OK && stream.finished && stream.token_len == 0u64 && stream.starts[0] == 0u32);
+    check(empty.status == |lexer|::OK && stream.finished && stream.token_len == 0u64 && |tokens_ir|::stream_start(@stream, 0) == 0u32);
+            |tokens_ir|::compact_token_stream_release(move stream);
+        }
+    };
 }
 
 public machine test_every_keyword_and_punctuation_spelling()
     satisfies LexerTests::run
     crashes? Trap {
-    mutable stream: |tokens_ir|::CompactTokenStream;
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens_ir|::CompactTokenStream = move stream_init;
     verify(@mutable stream, |tokens_ir|::KEYWORD_BASE);
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing("capabilit_ transitio_ calling_conventio_", @mutable stream);
     check(result.status == |lexer|::OK && stream.finished && stream.token_len == 5u64);
-    check(stream.kinds[0] == |tokens_ir|::KIND_IDENTIFIER);
-    check(stream.kinds[2] == |tokens_ir|::KIND_IDENTIFIER);
-    check(stream.kinds[4] == |tokens_ir|::KIND_IDENTIFIER);
+    check(|tokens_ir|::stream_kind(@stream, 0) == |tokens_ir|::KIND_IDENTIFIER);
+    check(|tokens_ir|::stream_kind(@stream, 2) == |tokens_ir|::KIND_IDENTIFIER);
+    check(|tokens_ir|::stream_kind(@stream, 4) == |tokens_ir|::KIND_IDENTIFIER);
 
+            |tokens_ir|::compact_token_stream_release(move stream);
+        }
+    };
     machine verify(
         stream: @mutable |tokens_ir|::CompactTokenStream,
         code: u8
@@ -167,7 +207,7 @@ public machine test_every_keyword_and_punctuation_spelling()
                 };
                 let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(spelling, stream);
                 check(result.status == |lexer|::OK && stream.finished && stream.token_len == 1u64);
-                check(stream.kinds[0] == code && stream.starts[0] == 0u32 && stream.starts[1] as u64 == spelling.length);
+                check(|tokens_ir|::stream_kind(stream, 0) == code && |tokens_ir|::stream_start(stream, 0) == 0u32 && |tokens_ir|::stream_start(stream, 1) as u64 == spelling.length);
                 verify_prefix(spelling, code);
                 verify(stream, code + 1u8)
             },
@@ -232,7 +272,10 @@ public machine test_every_keyword_and_punctuation_spelling()
 public machine test_capacity_never_publishes_truncated_output()
     satisfies LexerTests::run
     crashes? Trap {
-    mutable stream: |tokens_ir|::CompactTokenStream;
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens_ir|::CompactTokenStream = move stream_init;
     // Adjacent empty strings consume one index entry each but no decoded
     // bytes. A full page must still report the exact first refused span.
     mutable source: [u8; |tokens_ir|::COMPACT_MAX_LITERALS * 2 + 2];
@@ -248,6 +291,9 @@ public machine test_capacity_never_publishes_truncated_output()
     let reused: |lexer|::LexResult = |lexer|::lex_unit_reusing("name", @mutable stream);
     check(reused.status == |lexer|::OK && stream.finished && stream.token_len == 1 && stream.decoded_len == 0);
 
+            |tokens_ir|::compact_token_stream_release(move stream);
+        }
+    };
     machine fill_quotes(
         source: @mutable [u8],
         index: u64
@@ -267,7 +313,10 @@ public machine test_capacity_never_publishes_truncated_output()
 public machine test_single_file_lexical_refusals_and_reuse()
     satisfies LexerTests::run
     crashes? Trap {
-    mutable parsed: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
+            mutable parsed: |syntax|::ParsedText = move parsed_init;
     check(|syntax|::parse_text("/* outer /* inner */ */", @mutable parsed) in |syntax|::ParseResult::Complete);
     check(parsed.tokens.finished && parsed.tokens.token_len == 1);
     match |syntax|::parse_text("\n\"a\\q\"", @mutable parsed) {
@@ -295,13 +344,22 @@ public machine test_single_file_lexical_refusals_and_reuse()
     check(parsed.roots.count == 0 && parsed.roots.used == 0);
     check(|syntax|::parse_text("", @mutable parsed) in |syntax|::ParseResult::Complete);
     check(parsed.tokens.finished && parsed.tokens.token_len == 0);
+            |syntax|::parsed_text_release(move parsed);
+        }
+    };
 }
 
 public machine test_scalar_request_tokens_match_hosted()
     satisfies LexerTests::run
     crashes? Trap {
-    mutable hosted: |tokens_ir|::CompactTokenStream;
-    mutable scalar: |tokens_ir|::CompactTokenStream;
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as hosted_init } -> {
+            mutable hosted: |tokens_ir|::CompactTokenStream = move hosted_init;
+    match |tokens_ir|::compact_token_stream_create() {
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens_ir|::CompactTokenStreamCreateOutcome::Ok { stream as scalar_init } -> {
+            mutable scalar: |tokens_ir|::CompactTokenStream = move scalar_init;
     same("", @mutable hosted, @mutable scalar);
     same(
         "\xEF\xBB\xBF// a long line that crosses a vector boundary\r\n/* a /* nested */ b */public machine main()->u8 { 0x2Au8 }",
@@ -313,6 +371,12 @@ public machine test_scalar_request_tokens_match_hosted()
     same("\"ok\" \"\\x4Z\"", @mutable hosted, @mutable scalar);
     same("name /* /* */ */ // no final newline", @mutable hosted, @mutable scalar);
 
+            |tokens_ir|::compact_token_stream_release(move scalar);
+        }
+    };
+            |tokens_ir|::compact_token_stream_release(move hosted);
+        }
+    };
     machine same(
         source: @[u8],
         hosted: @mutable |tokens_ir|::CompactTokenStream,
@@ -326,7 +390,7 @@ public machine test_scalar_request_tokens_match_hosted()
         check(hosted.decoded_len == scalar.decoded_len && hosted.decoded_byte_len == scalar.decoded_byte_len);
         match scalar.finished && scalar.token_len <= |tokens_ir|::COMPACT_MAX_TOKENS {
             true -> {
-                check(hosted.starts[scalar.token_len] == scalar.starts[scalar.token_len]);
+                check(|tokens_ir|::stream_start(hosted, scalar.token_len) == |tokens_ir|::stream_start(scalar, scalar.token_len));
                 compare(hosted, scalar, scalar.token_len);
             },
             false -> check(right.status != |lexer|::OK && scalar.token_len == 0 && scalar.decoded_len == 0 && scalar.decoded_byte_len == 0)
@@ -346,7 +410,7 @@ public machine test_scalar_request_tokens_match_hosted()
         transition remaining > 0 {
             true -> {
                 let index: u64 = remaining - 1;
-                check(hosted.kinds[index] == scalar.kinds[index] && hosted.starts[index] == scalar.starts[index]);
+                check(|tokens_ir|::stream_kind(hosted, index) == |tokens_ir|::stream_kind(scalar, index) && |tokens_ir|::stream_start(hosted, index) == |tokens_ir|::stream_start(scalar, index));
                 compare(hosted, scalar, index)
             },
             false -> {}
@@ -363,7 +427,9 @@ public machine test_scalar_request_tokens_match_hosted()
         transition remaining > 0 && remaining <= |tokens_ir|::COMPACT_MAX_LITERALS {
             true -> {
                 let index: u64 = remaining - 1;
-                check(hosted.decoded_entries[index].token_index == scalar.decoded_entries[index].token_index && hosted.decoded_entries[index].byte_end == scalar.decoded_entries[index].byte_end);
+                let he: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(hosted);
+                let se: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(scalar);
+                check(index < he.length && index < se.length && he[index].token_index == se[index].token_index && he[index].byte_end == se[index].byte_end);
                 literals(hosted, scalar, index)
             },
             false -> check(remaining == 0)
@@ -380,7 +446,9 @@ public machine test_scalar_request_tokens_match_hosted()
         transition remaining > 0 && remaining <= |tokens_ir|::COMPACT_MAX_LITERAL_BYTES {
             true -> {
                 let index: u64 = remaining - 1;
-                check(hosted.decoded_bytes[index] == scalar.decoded_bytes[index]);
+                let hb: @[u8] = |tokens_ir|::stream_decoded_bytes(hosted);
+                let sb: @[u8] = |tokens_ir|::stream_decoded_bytes(scalar);
+                check(index < hb.length && index < sb.length && hb[index] == sb[index]);
                 bytes(hosted, scalar, index)
             },
             false -> check(remaining == 0)

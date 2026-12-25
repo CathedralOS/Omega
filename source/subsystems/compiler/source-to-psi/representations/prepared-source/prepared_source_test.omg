@@ -3,17 +3,29 @@ use values.omg as val;
 use prepared_source.omg as ps;
 use constant_reads.omg as cr;
 use prepared_syntax_side_table.omg as pst;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data PreparedTestBufs {
+public data PreparedTestBufs [linear] {
     side_table: |pst|::PreparedSyntaxSideTable;
 }
 
-public data PreparedTestFn = machine(bufs: @mutable PreparedTestBufs) crashes? Trap;
+public data PreparedTestFn = machine(bufs: @mutable PreparedTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_prepared_bufs<const Test: PreparedTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: PreparedTestBufs;
-    Test(@mutable bufs);
+    transition |pst|::prepared_syntax_side_table_create() {
+        |pst|::PreparedCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pst|::PreparedCreateOutcome::Ok { prepared } -> {
+            mutable bufs: PreparedTestBufs = PreparedTestBufs { side_table: move prepared };
+            Test(@mutable bufs);
+            let { side_table } = move bufs;
+            |pst|::prepared_syntax_side_table_release(move side_table);
+        }
+    }
 }
 
 public trait PreparedValuesTests {
@@ -25,16 +37,18 @@ public trait PreparedSourceTests {
     machine run(
         bufs: @mutable PreparedTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 machine require_ok(
     cond: bool8
 )
+    ensures cond
     crashes? Trap {
-    match cond {
+    transition cond {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
@@ -390,6 +404,7 @@ public machine test_default_specialization_distinguishes_identical_provider_argu
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let actual: [u32; 1] = [12u32];
     let empty_flags: [bool8; 0] = [];
@@ -410,7 +425,7 @@ public machine test_default_specialization_distinguishes_identical_provider_argu
     );
     require_ok(first == 1 && second == 2);
     require_ok(|pst|::register_specialization(@mutable bufs.side_table, left, 2, false, 5, @actual[..], @actual[..0], @empty_flags[..], @empty_values[..]) == first);
-    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 7, 5, @actual[..]) == |pst|::SPEC_NONE);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes), 7, 5, @actual[..]) == |pst|::SPEC_NONE);
     bufs.side_table.specs.indexed_count = 0;
     require_ok(|pst|::register_specialization(@mutable bufs.side_table, right, 2, false, 5, @actual[..], @actual[..0], @empty_flags[..], @empty_values[..]) == second);
 }
@@ -419,6 +434,7 @@ public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. ZII side table activates O(1) indexing on first registration without explicit init.
     let zii_mono: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 11u32, 3u32, false);
@@ -438,8 +454,8 @@ public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
     require_ok(m1 == 1u32 && m1_dup == 1u32);
     |pst|::set_spec_hash(@mutable bufs.side_table, m1, 777u64);
     let empty_args: [u32; 0] = [];
-    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 21u32, 777u64, @empty_args[..]) == m1);
-    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 21u32, 778u64, @empty_args[..]) == |pst|::SPEC_NONE);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes), 21u32, 777u64, @empty_args[..]) == m1);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes), 21u32, 778u64, @empty_args[..]) == |pst|::SPEC_NONE);
 
     // 4. Parameterized applications with forced identical key_hash collisions and structured types.
     let args_a: [u32; 2] = [10u32, 20u32];
@@ -458,32 +474,50 @@ public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
     // Exact dedup under collision.
     require_ok(|pst|::register_parameterized_spec(@mutable bufs.side_table, 40u32, 4u32, false, shared_hash, @args_b[..]) == p2);
     require_ok(|pst|::register_application(@mutable bufs.side_table, 40u32, 4u32, false, shared_hash, @args_s[..], @structs_s2[..]) == p4);
-    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, shared_hash, @args_a[..]) == second_param);
-    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, shared_hash, @args_b[..]) == p2);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes), 40u32, shared_hash, @args_a[..]) == second_param);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes), 40u32, shared_hash, @args_b[..]) == p2);
 
     // Changing a parameterized spec's hash via set_spec_hash reindexes app_buckets.
     |pst|::set_spec_hash(@mutable bufs.side_table, p2, 999999u64);
-    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, shared_hash, @args_b[..]) == |pst|::SPEC_NONE);
-    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, 999999u64, @args_b[..]) == p2);
-    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, shared_hash, @args_a[..]) == second_param);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes), 40u32, shared_hash, @args_b[..]) == |pst|::SPEC_NONE);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes), 40u32, 999999u64, @args_b[..]) == p2);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes), 40u32, shared_hash, @args_a[..]) == second_param);
 
     // 5. Direct mutation breaks freshness -> transparent linear fallback, then rebuild_spec_index restores O(1).
     require_ok(bufs.side_table.specs.count == 5u32);
-    bufs.side_table.specs.template_sym[5u64] = 88u32;
-    bufs.side_table.specs.arg_count[5u64] = 0u32;
+    require_ok(|pst|::ensure_spec_len(@mutable bufs.side_table, 6u64));
+    let tsyms_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.specs.template_sym);
+    match tsyms_mut.length >= 6u64 {
+        true -> {
+            tsyms_mut[5u64] = 88u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let acounts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.specs.arg_count);
+    match acounts_mut.length >= 6u64 {
+        true -> {
+            acounts_mut[5u64] = 0u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     bufs.side_table.specs.count = 6u32;
     require_ok(bufs.side_table.specs.indexed_count != bufs.side_table.specs.count);
     require_ok(|pst|::find_monomorphic_spec(@bufs.side_table.specs, 88u32) == 6u32);
     |pst|::rebuild_spec_index(@mutable bufs.side_table);
     require_ok(bufs.side_table.specs.indexed_count == bufs.side_table.specs.count);
     require_ok(|pst|::find_monomorphic_spec(@bufs.side_table.specs, 88u32) == 6u32);
-    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, 999999u64, @args_b[..]) == p2);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes), 40u32, 999999u64, @args_b[..]) == p2);
 }
 
 public machine test_closed_call_o1_index_epoch_and_fallback(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     let s1: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 10u32, 0u32, false);
@@ -521,10 +555,19 @@ public machine test_closed_call_o1_index_epoch_and_fallback(
     require_ok(miss in |pst|::CallTarget::Missing);
 
     // Direct mutation falls back to linear scan; rebuild restores O(1).
-    bufs.side_table.closed_calls[3u64] = |pst|::ClosedCall {
-        caller_spec: s2,
-        site: 19u32,
-        target: |pst|::CallTarget::Machine { spec: 99u32 }
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<|pst|::ClosedCall>(@mutable bufs.side_table.closed_calls, 4u64));
+    let cc_mut: @mutable [|pst|::ClosedCall] = |dyn|::as_mut_slice::<|pst|::ClosedCall>(@mutable bufs.side_table.closed_calls);
+    match cc_mut.length >= 4u64 {
+        true -> {
+            cc_mut[3u64] = |pst|::ClosedCall {
+                caller_spec: s2,
+                site: 19u32,
+                target: |pst|::CallTarget::Machine { spec: 99u32 }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
     };
     bufs.side_table.closed_count = 4u32;
     require_ok(bufs.side_table.closed_call_indexed_count != bufs.side_table.closed_count);
@@ -556,6 +599,7 @@ public machine test_open_call_per_caller_index_epoch_and_fallback(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(|pst|::open_call_index_ready(@bufs.side_table));
@@ -580,17 +624,31 @@ public machine test_open_call_per_caller_index_epoch_and_fallback(
     let c10_b: u32 = |pst|::next_open_call_for_caller(@bufs.side_table, c10_a);
     let c10_end: u32 = |pst|::next_open_call_for_caller(@bufs.side_table, c10_b);
     require_ok(c10_a == 1u32 && c10_b == 3u32 && c10_end == 0u32);
-    require_ok(bufs.side_table.open_calls[0u64].site == 100u32 && bufs.side_table.open_calls[2u64].site == 101u32);
+    let oc_view: @[|pst|::OpenCall] = |dyn|::as_slice::<|pst|::OpenCall>(@bufs.side_table.open_calls);
+    let oc_ok: bool8 = match oc_view.length >= 3u64 {
+        true -> oc_view[0u64].site == 100u32 && oc_view[2u64].site == 101u32,
+        false -> false
+    };
+    require_ok(oc_ok);
 
     let c20_a: u32 = |pst|::first_open_call_for_caller(@bufs.side_table, 20u32);
     require_ok(c20_a == 2u32 && |pst|::next_open_call_for_caller(@bufs.side_table, c20_a) == 0u32);
     require_ok(|pst|::first_open_call_for_caller(@bufs.side_table, 30u32) == 0u32);
 
     // External raw mutation desyncs indexed_count; rebuild restores O(1) chains.
-    bufs.side_table.open_calls[3u64] = |pst|::OpenCall {
-        caller: 20u32,
-        site: 201u32,
-        target: |pst|::OpenTarget::Machine { provider: 0, symbol: 60u32, first: 0u32, count: 0u32 }
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<|pst|::OpenCall>(@mutable bufs.side_table.open_calls, 4u64));
+    let oc_mut: @mutable [|pst|::OpenCall] = |dyn|::as_mut_slice::<|pst|::OpenCall>(@mutable bufs.side_table.open_calls);
+    match oc_mut.length >= 4u64 {
+        true -> {
+            oc_mut[3u64] = |pst|::OpenCall {
+                caller: 20u32,
+                site: 201u32,
+                target: |pst|::OpenTarget::Machine { provider: 0, symbol: 60u32, first: 0u32, count: 0u32 }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
     };
     bufs.side_table.open_count = 4u32;
     require_ok(!|pst|::open_call_index_ready(@bufs.side_table));
@@ -612,33 +670,84 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedSourceTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
-    let last_spec: u64 = bufs.side_table.specs.mono_buckets.length - 1;
-    let last_call: u64 = bufs.side_table.closed_call_buckets.length - 1;
-    let last_caller: u64 = bufs.side_table.open_call_first.length - 1;
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.specs.mono_buckets, 1024u64));
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.specs.app_buckets, 1024u64));
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.closed_call_buckets, 1024u64));
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.open_call_first, 16u64));
+    require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.side_table.open_call_last, 16u64));
+    let last_spec: u64 = |dyn|::len::<u32>(@bufs.side_table.specs.mono_buckets) - 1;
+    let last_call: u64 = |dyn|::len::<u32>(@bufs.side_table.closed_call_buckets) - 1;
+    let last_caller: u64 = |dyn|::len::<u32>(@bufs.side_table.open_call_first) - 1;
     let stale: u32 = 4294967295u32;
-    bufs.side_table.specs.mono_buckets[0] = stale;
-    bufs.side_table.specs.mono_buckets[last_spec] = stale;
-    bufs.side_table.specs.app_buckets[0] = stale;
-    bufs.side_table.specs.app_buckets[last_spec] = stale;
-    bufs.side_table.closed_call_buckets[0] = stale;
-    bufs.side_table.closed_call_buckets[last_call] = stale;
-    bufs.side_table.open_call_first[0] = stale;
-    bufs.side_table.open_call_first[last_caller] = stale;
-    bufs.side_table.open_call_last[0] = stale;
-    bufs.side_table.open_call_last[last_caller] = stale;
+    let mb: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.specs.mono_buckets);
+    match last_spec < mb.length {
+        true -> {
+            mb[0] = stale;
+            mb[last_spec] = stale;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let ab: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.specs.app_buckets);
+    match last_spec < ab.length {
+        true -> {
+            ab[0] = stale;
+            ab[last_spec] = stale;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let cb: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.closed_call_buckets);
+    match last_call < cb.length {
+        true -> {
+            cb[0] = stale;
+            cb[last_call] = stale;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let ocf: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.open_call_first);
+    match last_caller < ocf.length {
+        true -> {
+            ocf[0] = stale;
+            ocf[last_caller] = stale;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let ocl: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.open_call_last);
+    match last_caller < ocl.length {
+        true -> {
+            ocl[0] = stale;
+            ocl[last_caller] = stale;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     bufs.side_table.specs.index_epoch = 65535;
     bufs.side_table.closed_call_epoch = 65535;
     bufs.side_table.open_call_epoch = 65535;
 
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(bufs.side_table.specs.index_epoch == 1 && bufs.side_table.closed_call_epoch == 1 && bufs.side_table.open_call_epoch == 1);
-    require_ok(bufs.side_table.specs.mono_buckets[0] == 0 && bufs.side_table.specs.mono_buckets[last_spec] == 0);
-    require_ok(bufs.side_table.specs.app_buckets[0] == 0 && bufs.side_table.specs.app_buckets[last_spec] == 0);
-    require_ok(bufs.side_table.closed_call_buckets[0] == 0 && bufs.side_table.closed_call_buckets[last_call] == 0);
-    require_ok(bufs.side_table.open_call_first[0] == 0 && bufs.side_table.open_call_first[last_caller] == 0);
-    require_ok(bufs.side_table.open_call_last[0] == 0 && bufs.side_table.open_call_last[last_caller] == 0);
+    let mb2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.specs.mono_buckets);
+    let ab2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.specs.app_buckets);
+    let cb2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.closed_call_buckets);
+    let ocf2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.open_call_first);
+    let ocl2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.open_call_last);
+    let cleared_ok: bool8 = match last_spec < mb2.length && last_spec < ab2.length && last_call < cb2.length && last_caller < ocf2.length && last_caller < ocl2.length {
+        true -> mb2[0] == 0 && mb2[last_spec] == 0 && ab2[0] == 0 && ab2[last_spec] == 0 && cb2[0] == 0 && cb2[last_call] == 0 && ocf2[0] == 0 && ocf2[last_caller] == 0 && ocl2[0] == 0 && ocl2[last_caller] == 0,
+        false -> false
+    };
+    require_ok(cleared_ok);
 }
 
 public machine test_wired_finite_family_roster_membership_and_refusals()
@@ -1039,71 +1148,207 @@ public machine test_prepared_side_table_prefix_reset(
     // Leave `runtime_value_binder` unmarked in `sym_dirty` on this first reset to verify
     // dirty-tracked skipping, and mark the other 12 columns dirty.
     |pst|::init_prepared_side_table_for_symbols(@mutable bufs.side_table, 6u64);
-    bufs.side_table.bodies[5u64] = |pst|::BodyDemand::Prepared;
-    bufs.side_table.sym_const[5u64] = |pst|::ConstValue { kind: |pst|::CONST_UINT, u64_val: 77u64, .. };
-    bufs.side_table.sym_field_offset[5u64] = 11u32;
-    bufs.side_table.sym_field_count[5u64] = 2u32;
-    bufs.side_table.const_eval_state[5u64] = |pst|::CONST_STATE_EVALUATED;
-    bufs.side_table.sym_param_count[5u64] = 3u32;
-    bufs.side_table.runtime_formals[5u64] = 4u32;
-    bufs.side_table.runtime_value_binder[5u64] = 1u8;
-    bufs.side_table.sym_generic_param_count[5u64] = 5u32;
-    bufs.side_table.forwarded_callback[5u64] = 6u32;
-    bufs.side_table.sym_enclosing_generic_param_count[5u64] = 7u32;
-    bufs.side_table.sym_lifetime_param_count[5u64] = 8u32;
-    bufs.side_table.sym_flags[5u64] = |pst|::SYM_FLAG_COPYABLE;
-    bufs.side_table.sym_param_count[6u64] = 99u32;
+    require_ok(|pst|::ensure_sym_len(@mutable bufs.side_table, 7u64));
+    require_ok(|pst|::ensure_spec_len(@mutable bufs.side_table, 2u64));
+    require_ok(|pst|::ensure_expr_len(@mutable bufs.side_table, 1u64));
+    let b_mut: @mutable [|pst|::BodyDemand] = |dyn|::as_mut_slice::<|pst|::BodyDemand>(@mutable bufs.side_table.bodies);
+    match b_mut.length >= 7u64 {
+        true -> {
+            b_mut[5u64] = |pst|::BodyDemand::Prepared;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let sc_mut: @mutable [|pst|::ConstValue] = |dyn|::as_mut_slice::<|pst|::ConstValue>(@mutable bufs.side_table.sym_const);
+    match sc_mut.length >= 7u64 {
+        true -> {
+            sc_mut[5u64] = |pst|::ConstValue { kind: |pst|::CONST_UINT, u64_val: 77u64, .. };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let fo_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.sym_field_offset);
+    match fo_mut.length >= 7u64 {
+        true -> {
+            fo_mut[5u64] = 11u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let fc_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.sym_field_count);
+    match fc_mut.length >= 7u64 {
+        true -> {
+            fc_mut[5u64] = 2u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let ce_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.side_table.const_eval_state);
+    match ce_mut.length >= 7u64 {
+        true -> {
+            ce_mut[5u64] = |pst|::CONST_STATE_EVALUATED;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let pc_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.sym_param_count);
+    match pc_mut.length >= 7u64 {
+        true -> {
+            pc_mut[5u64] = 3u32;
+            pc_mut[6u64] = 99u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let rf_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.runtime_formals);
+    match rf_mut.length >= 7u64 {
+        true -> {
+            rf_mut[5u64] = 4u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let rvb_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.side_table.runtime_value_binder);
+    match rvb_mut.length >= 7u64 {
+        true -> {
+            rvb_mut[5u64] = 1u8;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let gp_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.sym_generic_param_count);
+    match gp_mut.length >= 7u64 {
+        true -> {
+            gp_mut[5u64] = 5u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let fcb_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.forwarded_callback);
+    match fcb_mut.length >= 7u64 {
+        true -> {
+            fcb_mut[5u64] = 6u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let egp_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.sym_enclosing_generic_param_count);
+    match egp_mut.length >= 7u64 {
+        true -> {
+            egp_mut[5u64] = 7u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let lp_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.side_table.sym_lifetime_param_count);
+    match lp_mut.length >= 7u64 {
+        true -> {
+            lp_mut[5u64] = 8u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let sf_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.side_table.sym_flags);
+    match sf_mut.length >= 7u64 {
+        true -> {
+            sf_mut[5u64] = |pst|::SYM_FLAG_COPYABLE;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     bufs.side_table.sym_dirty = |pst|::SYM_DIRTY_BODIES | |pst|::SYM_DIRTY_CONST | |pst|::SYM_DIRTY_FIELD_OFFSET | |pst|::SYM_DIRTY_FIELD_COUNT | |pst|::SYM_DIRTY_CONST_EVAL_STATE | |pst|::SYM_DIRTY_PARAM_COUNT | |pst|::SYM_DIRTY_RUNTIME_FORMALS | |pst|::SYM_DIRTY_GENERIC_PARAM_COUNT | |pst|::SYM_DIRTY_FORWARDED_CALLBACK | |pst|::SYM_DIRTY_ENCLOSING_GENERIC_PARAM_COUNT | |pst|::SYM_DIRTY_LIFETIME_PARAM_COUNT | |pst|::SYM_DIRTY_FLAGS;
 
     bufs.side_table.specs.count = 1u32;
-    bufs.side_table.spec_hashes[0u64] = 12345u64;
-    bufs.side_table.spec_hashes[1u64] = 67890u64;
+    let sh_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.side_table.spec_hashes);
+    match sh_mut.length >= 2u64 {
+        true -> {
+            sh_mut[0u64] = 12345u64;
+            sh_mut[1u64] = 67890u64;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
 
-    // Mark expression columns empty and plant a sentinel in expr_const[0] to confirm
-    // init skips redundant expression clears when expressions_empty == true.
-    bufs.side_table.expr_const[0u64] = |pst|::ConstValue { kind: |pst|::CONST_UINT, u64_val: 55u64, .. };
+    let ec_mut: @mutable [|pst|::ConstValue] = |dyn|::as_mut_slice::<|pst|::ConstValue>(@mutable bufs.side_table.expr_const);
+    match ec_mut.length >= 1u64 {
+        true -> {
+            ec_mut[0u64] = |pst|::ConstValue { kind: |pst|::CONST_UINT, u64_val: 55u64, .. };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     bufs.side_table.expressions_empty = true;
 
     |pst|::init_prepared_side_table_for_symbols(@mutable bufs.side_table, 2u64);
     require_ok(bufs.side_table.sym_dirty == 0u32);
-    require_ok(bufs.side_table.bodies[5u64] in |pst|::BodyDemand::Unselected);
-    require_ok(bufs.side_table.sym_const[5u64].kind == |pst|::CONST_NONE && bufs.side_table.sym_const[5u64].u64_val == 0u64);
-    require_ok(bufs.side_table.sym_field_offset[5u64] == 0u32 && bufs.side_table.sym_field_count[5u64] == 0u32);
-    require_ok(bufs.side_table.const_eval_state[5u64] == |pst|::CONST_STATE_UNVISITED);
-    require_ok(bufs.side_table.sym_param_count[5u64] == 0u32 && bufs.side_table.runtime_formals[5u64] == 0u32);
-    require_ok(bufs.side_table.runtime_value_binder[5u64] == 1u8);
-    require_ok(bufs.side_table.sym_generic_param_count[5u64] == 0u32 && bufs.side_table.forwarded_callback[5u64] == 0u32);
-    require_ok(bufs.side_table.sym_enclosing_generic_param_count[5u64] == 0u32 && bufs.side_table.sym_lifetime_param_count[5u64] == 0u32);
-    require_ok(bufs.side_table.sym_flags[5u64] == |pst|::SYM_FLAG_NONE);
-    require_ok(bufs.side_table.sym_param_count[6u64] == 99u32);
-    require_ok(bufs.side_table.spec_hashes[0u64] == 0u64 && bufs.side_table.spec_hashes[1u64] == 67890u64);
-    require_ok(bufs.side_table.expr_const[0u64].u64_val == 55u64);
+    let b_v: @[|pst|::BodyDemand] = |dyn|::as_slice::<|pst|::BodyDemand>(@bufs.side_table.bodies);
+    let sc_v: @[|pst|::ConstValue] = |dyn|::as_slice::<|pst|::ConstValue>(@bufs.side_table.sym_const);
+    let fo_v: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.sym_field_offset);
+    let fc_v: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.sym_field_count);
+    let ce_v: @[u8] = |dyn|::as_slice::<u8>(@bufs.side_table.const_eval_state);
+    let pc_v: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.sym_param_count);
+    let rf_v: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.runtime_formals);
+    let rvb_v: @[u8] = |dyn|::as_slice::<u8>(@bufs.side_table.runtime_value_binder);
+    let gp_v: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.sym_generic_param_count);
+    let fcb_v: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.forwarded_callback);
+    let egp_v: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.sym_enclosing_generic_param_count);
+    let lp_v: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.sym_lifetime_param_count);
+    let sf_v: @[u8] = |dyn|::as_slice::<u8>(@bufs.side_table.sym_flags);
+    let sh_v: @[u64] = |dyn|::as_slice::<u64>(@bufs.side_table.spec_hashes);
+    let ec_v: @[|pst|::ConstValue] = |dyn|::as_slice::<|pst|::ConstValue>(@bufs.side_table.expr_const);
+    let p1_ok: bool8 = match b_v.length >= 7u64 && sc_v.length >= 7u64 && fo_v.length >= 7u64 && fc_v.length >= 7u64 && ce_v.length >= 7u64
+        && pc_v.length >= 7u64 && rf_v.length >= 7u64 && rvb_v.length >= 7u64 && gp_v.length >= 7u64 && fcb_v.length >= 7u64
+        && egp_v.length >= 7u64 && lp_v.length >= 7u64 && sf_v.length >= 7u64 && sh_v.length >= 2u64 && ec_v.length >= 1u64 {
+        true -> b_v[5u64] in |pst|::BodyDemand::Unselected && sc_v[5u64].kind == |pst|::CONST_NONE && sc_v[5u64].u64_val == 0u64
+            && fo_v[5u64] == 0u32 && fc_v[5u64] == 0u32 && ce_v[5u64] == |pst|::CONST_STATE_UNVISITED
+            && pc_v[5u64] == 0u32 && rf_v[5u64] == 0u32 && rvb_v[5u64] == 1u8
+            && gp_v[5u64] == 0u32 && fcb_v[5u64] == 0u32 && egp_v[5u64] == 0u32 && lp_v[5u64] == 0u32
+            && sf_v[5u64] == |pst|::SYM_FLAG_NONE && pc_v[6u64] == 99u32 && sh_v[0u64] == 0u64 && sh_v[1u64] == 67890u64 && ec_v[0u64].u64_val == 55u64,
+        false -> false
+    };
+    require_ok(p1_ok);
 
-    // 2. When expressions_empty is false (normal post-init state) and symbol extent widens
-    // with dirty columns marked, the next init clears expr_const[0], slot 5's runtime_value_binder,
-    // and the widened symbol slot 6.
     |pst|::expose_prepared_symbol_count(@mutable bufs.side_table, 7u64);
     bufs.side_table.sym_dirty = |pst|::SYM_DIRTY_PARAM_COUNT | |pst|::SYM_DIRTY_RUNTIME_VALUE_BINDER;
     |pst|::init_prepared_side_table_for_symbols(@mutable bufs.side_table, 0u64);
-    require_ok(bufs.side_table.sym_param_count[6u64] == 0u32 && bufs.side_table.runtime_value_binder[5u64] == 0u8);
-    require_ok(bufs.side_table.expr_const[0u64].kind == |pst|::CONST_NONE);
+    let pc_v2: @[u32] = |dyn|::as_slice::<u32>(@bufs.side_table.sym_param_count);
+    let rvb_v2: @[u8] = |dyn|::as_slice::<u8>(@bufs.side_table.runtime_value_binder);
+    let ec_v2: @[|pst|::ConstValue] = |dyn|::as_slice::<|pst|::ConstValue>(@bufs.side_table.expr_const);
+    let p2_ok: bool8 = match pc_v2.length >= 7u64 && rvb_v2.length >= 7u64 && ec_v2.length >= 1u64 {
+        true -> pc_v2[6u64] == 0u32 && rvb_v2[5u64] == 0u8 && ec_v2[0u64].kind == |pst|::CONST_NONE,
+        false -> false
+    };
+    require_ok(p2_ok);
     require_ok(bufs.side_table.exposed_symbols in |pst|::PreparedExtent::Rows);
 
-    // 3. Legacy init_prepared_side_table switches exposed_symbols to Unknown so any
-    // subsequent reuse fails closed to full bulk clearing.
     bufs.side_table.expressions_empty = true;
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(bufs.side_table.exposed_symbols in |pst|::PreparedExtent::Unknown);
 }
 
-// A page's row count bounds only the next reset. The planted row past the
-// count shows which rows that reset visited.
 public machine test_prepared_reset_clears_the_active_page(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedResetTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    let last: u64 = |pst|::MAX_PREPARED_EXPRS - 1;
+    let last: u64 = 127u64;
+    require_ok(|pst|::ensure_expr_len(@mutable bufs.side_table, last + 1u64));
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     |pst|::begin_page(@mutable bufs.side_table, 3);
     plant(@mutable bufs.side_table, 0);
@@ -1112,12 +1357,10 @@ public machine test_prepared_reset_clears_the_active_page(
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(is_empty(@bufs.side_table, 0) && is_empty(@bufs.side_table, 2) && !is_empty(@bufs.side_table, 3));
 
-    // No page was started, so this reset clears every row.
     plant(@mutable bufs.side_table, last);
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(is_empty(@bufs.side_table, 3) && is_empty(@bufs.side_table, last));
 
-    // So does a page that fills the columns or claims too many rows.
     |pst|::begin_page(@mutable bufs.side_table, |pst|::MAX_PREPARED_EXPRS);
     plant(@mutable bufs.side_table, last);
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
@@ -1130,17 +1373,24 @@ public machine test_prepared_reset_clears_the_active_page(
     machine plant(
         prepared: @mutable |pst|::PreparedSyntaxSideTable,
         slot: u64
-    )
-        requires slot < |pst|::MAX_PREPARED_EXPRS {
-        prepared.expr_const[slot] = |pst|::ConstValue { kind: |pst|::CONST_UINT, u64_val: 9, .. };
-        prepared.calls[slot].value_count = 9;
+    ) {
+        let ec: @mutable [|pst|::ConstValue] = |dyn|::as_mut_slice::<|pst|::ConstValue>(@mutable prepared.expr_const);
+        let cl: @mutable [|pst|::PreparedCall] = |dyn|::as_mut_slice::<|pst|::PreparedCall>(@mutable prepared.calls);
+        match slot < ec.length && slot < cl.length {
+            true -> {
+                ec[slot] = |pst|::ConstValue { kind: |pst|::CONST_UINT, u64_val: 9, .. };
+                cl[slot].value_count = 9;
+            },
+            false -> {}
+        };
     }
 
     machine is_empty(
         prepared: @|pst|::PreparedSyntaxSideTable,
         slot: u64
-    ) -> bool8
-        requires slot < |pst|::MAX_PREPARED_EXPRS {
-        prepared.expr_const[slot].kind == |pst|::CONST_NONE && prepared.expr_const[slot].u64_val == 0 && prepared.calls[slot].value_count == 0
+    ) -> bool8 {
+        let ec: @[|pst|::ConstValue] = |dyn|::as_slice::<|pst|::ConstValue>(@prepared.expr_const);
+        let cl: @[|pst|::PreparedCall] = |dyn|::as_slice::<|pst|::PreparedCall>(@prepared.calls);
+        slot < ec.length && slot < cl.length && ec[slot].kind == |pst|::CONST_NONE && ec[slot].u64_val == 0 && cl[slot].value_count == 0
     }
 }

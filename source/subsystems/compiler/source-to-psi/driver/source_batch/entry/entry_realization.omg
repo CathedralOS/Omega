@@ -67,7 +67,7 @@ machine select(
                 _ -> |machines|::ConformanceItem { .. }
             };
             let first: u64 = conform.members.start.arena_index as u64;
-            let item: |machines|::ConformanceMember = roots.conformances.items[member];
+            let item: |machines|::ConformanceMember = |machines|::conf_items_get(@roots.conformances, member);
             transition {
                 first == 0 || first - 1 != member || conform.members.count != 1 || conform.members.start.generation != generation -> missing,
                 conform.alias.source_span.source_id != source_id || conform.alias.source_gen != generation -> missing,

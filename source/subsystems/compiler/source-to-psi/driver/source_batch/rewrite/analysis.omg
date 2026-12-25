@@ -479,7 +479,7 @@ machine collect_headers(
             let next: u64 = match {
                 header.symbol == 0 || header.slot >= nodes.length -> candidate_count,
                 first == 0 || start >= end || end > roots.clauses.used as u64 || end > roots.clauses.items.length -> candidate_count,
-                _ -> collect_clauses(@roots.clauses.items[start..end], header, 0, nodes[header.slot], rule_mask, candidates, candidate_count)
+                _ -> collect_clauses(@|machines|::clause_items_slice(@roots.clauses)[start..end], header, 0, nodes[header.slot], rule_mask, candidates, candidate_count)
             };
             collect_headers(roots, table, nodes, root + 1, rule_mask, candidates, next)
         }

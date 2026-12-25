@@ -1,6 +1,7 @@
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/types/types.omg as tref_mod;
 
 public trait TraitTests {
     machine run()
@@ -10,7 +11,8 @@ public trait TraitTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -22,7 +24,10 @@ machine check(
 public machine test_trait_parents_follow_nested_type_arguments()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "public boundary trait Socket<T>: |io|::Stream<Vec<T>> + |io|::Open<T> { machine close() reaches none; } use io.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.items[0] {
@@ -37,20 +42,26 @@ public machine test_trait_parents_follow_nested_type_arguments()
     };
     // The first three slots belong to Vec, Stream and Open respectively.
     check(file.roots.tables.type_references.argument_count == 5);
-    check(file.roots.tables.type_references.arguments[3].arena_index == 3 && file.roots.tables.type_references.arguments[4].arena_index == 5);
+    check(|tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 3).arena_index == 3 && |tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 4).arena_index == 5);
     check(file.roots.imports[0].qualifiers.count == 2 && file.roots.qualifiers.rows[0].declaration.start == 22);
-    check(!file.roots.qualifiers.rows[1].in_machine_body && file.roots.signatures.items[0].boundary);
+    check(!file.roots.qualifiers.rows[1].in_machine_body && |declarations|::mach_items_get(@file.roots.signatures, 0).boundary);
 
     check(|syntax|::parse_text("trait A: X<T> + |p|::Y + {} use p.omg;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.qualifiers.used == 0 && file.roots.tables.type_references.argument_count == 0);
     check(|syntax|::parse_text("trait A: X + Y : Z {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.argument_count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_trait_parents_survive_nested_lists_and_stack_reuse()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "trait Transport: Readable + Writable<Pair<Header, Payload>, Footer> + Flushable {} trait Reader: Readable<Packet> {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.argument_count == 9);
@@ -63,25 +74,31 @@ public machine test_trait_parents_survive_nested_lists_and_stack_reuse()
         }
     };
     // Pair and Writable publish their own arguments before the parents.
-    check(file.roots.tables.type_references.arguments[0].arena_index == 2 && file.roots.tables.type_references.arguments[1].arena_index == 3);
-    check(file.roots.tables.type_references.arguments[2].arena_index == 4 && file.roots.tables.type_references.arguments[3].arena_index == 5);
-    check(file.roots.tables.type_references.arguments[4].arena_index == 1 && file.roots.tables.type_references.arguments[5].arena_index == 6);
-    check(file.roots.tables.type_references.arguments[6].arena_index == 7);
+    check(|tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 2 && |tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 1).arena_index == 3);
+    check(|tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 2).arena_index == 4 && |tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 3).arena_index == 5);
+    check(|tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 4).arena_index == 1 && |tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 5).arena_index == 6);
+    check(|tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 6).arena_index == 7);
     match file.roots.items[1] {
         |parser|::Root::Trait { declaration } -> {
             check(declaration.parents.start.arena_index == 9 && declaration.parents.count == 1);
-            check(file.roots.tables.type_references.arguments[7].arena_index == 8 && file.roots.tables.type_references.arguments[8].arena_index == 9);
+            check(|tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 7).arena_index == 8 && |tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 8).arena_index == 9);
         },
         _ -> {
             crash Trap;
         }
-    }
+    };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_trait_parent_ranges_are_local_to_each_trait()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("trait A: X + Y {} trait Empty {} trait B: Y + X {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.argument_count == 4);
     match file.roots.items[1] {
@@ -95,13 +112,19 @@ public machine test_trait_parent_ranges_are_local_to_each_trait()
         _ -> {
             crash Trap;
         }
-    }
+    };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_trait_signatures_share_the_file_tables()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "machine before(); public trait Reader { machine read(x: u8) -> u8; machine + add(x: u8) -> u8 { x + 1 } } trait Tests { machine run() crashes? Trap; } machine after();";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 4 && file.roots.signatures.used == 3 && file.roots.used == 5);
@@ -122,65 +145,89 @@ public machine test_trait_signatures_share_the_file_tables()
             crash Trap;
         }
     };
-    check(file.roots.signatures.items[0].path.start.arena_index == 2 && file.roots.signatures.items[0].bodyless);
-    check(file.roots.signatures.items[0].parameters.start.arena_index == 1 && file.roots.signatures.items[0].return_type.arena_index != 0);
-    check(file.roots.signatures.items[1].parameters.start.arena_index == 2 && file.roots.signatures.items[1].spelling.found);
-    check(!file.roots.signatures.items[1].bodyless && file.roots.signatures.items[1].statements.count == 1);
-    check(file.roots.tables.expressions.count == 3 && file.roots.signatures.items[2].clauses.count == 1);
-    check(file.roots.signatures.items[2].path.start.arena_index == 4);
+    check(|declarations|::mach_items_get(@file.roots.signatures, 0).path.start.arena_index == 2 && |declarations|::mach_items_get(@file.roots.signatures, 0).bodyless);
+    check(|declarations|::mach_items_get(@file.roots.signatures, 0).parameters.start.arena_index == 1 && |declarations|::mach_items_get(@file.roots.signatures, 0).return_type.arena_index != 0);
+    check(|declarations|::mach_items_get(@file.roots.signatures, 1).parameters.start.arena_index == 2 && |declarations|::mach_items_get(@file.roots.signatures, 1).spelling.found);
+    check(!|declarations|::mach_items_get(@file.roots.signatures, 1).bodyless && |declarations|::mach_items_get(@file.roots.signatures, 1).statements.count == 1);
+    check(file.roots.tables.expressions.count == 3 && |declarations|::mach_items_get(@file.roots.signatures, 2).clauses.count == 1);
+    check(|declarations|::mach_items_get(@file.roots.signatures, 2).path.start.arena_index == 4);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_effect_rows_preserve_interleaved_signature_order()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "trait Router { machine forward() reaches Read<Header> invokes Decode<Payload> reaches Write<Footer> invokes Check<Packet> invokes Flush<Output>; machine reset() reaches none; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.signatures.used == 2 && file.roots.tables.type_references.argument_count == 10);
-    let forward: |declarations|::Machine = file.roots.signatures.items[0];
+    let forward: |declarations|::Machine = |declarations|::mach_items_get(@file.roots.signatures, 0);
     check(forward.service_reaches.start.arena_index == 6 && forward.service_reaches.count == 2);
     check(forward.invokes.start.arena_index == 8 && forward.invokes.count == 3);
-    check(file.roots.tables.type_references.arguments[5].arena_index == 2 && file.roots.tables.type_references.arguments[6].arena_index == 6);
-    check(file.roots.tables.type_references.arguments[7].arena_index == 4 && file.roots.tables.type_references.arguments[8].arena_index == 8);
-    check(file.roots.tables.type_references.arguments[9].arena_index == 10);
-    let reset: |declarations|::Machine = file.roots.signatures.items[1];
+    check(|tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 5).arena_index == 2 && |tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 6).arena_index == 6);
+    check(|tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 7).arena_index == 4 && |tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 8).arena_index == 8);
+    check(|tref_mod|::tref_arguments_get(@file.roots.tables.type_references, 9).arena_index == 10);
+    let reset: |declarations|::Machine = |declarations|::mach_items_get(@file.roots.signatures, 1);
     check(reset.service_reaches.start.arena_index == 0 && reset.service_reaches.count == 0);
     check(reset.invokes.start.arena_index == 0 && reset.invokes.count == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_trait_boundary_reach_and_rollback()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("public boundary trait Host { machine send(v: u8) reaches none; }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.signatures.used == 1 && file.roots.signatures.items[0].boundary && file.roots.signatures.items[0].clauses.count == 1);
-    check(|syntax|::parse_text("boundary trait Host { machine send() reaches none; machine next(); }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.signatures.used == 0 && file.roots.clauses.used == 0 && file.roots.used == 0);
-    check(|syntax|::parse_text("trait T { machine f(x: u8) -> u8 { x } machine A::bad(); }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.parameters.used == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.type_references.count == 0);
-    check(|syntax|::parse_text("trait T { machine f() { 1 + } }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait T { default machine f() {} }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait T { machine f() }", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait T { machine f();", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("trait Empty {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.signatures.used == 0);
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
+            check(|syntax|::parse_text("public boundary trait Host { machine send(v: u8) reaches none; }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.signatures.used == 1 && |declarations|::mach_items_get(@file.roots.signatures, 0).boundary && |declarations|::mach_items_get(@file.roots.signatures, 0).clauses.count == 1);
+            check(|syntax|::parse_text("boundary trait Host { machine send() reaches none; machine next(); }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.signatures.used == 0 && file.roots.clauses.used == 0 && file.roots.used == 0);
+            check(|syntax|::parse_text("trait T { machine f(x: u8) -> u8 { x } machine A::bad(); }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.parameters.used == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.type_references.count == 0);
+            check(|syntax|::parse_text("trait T { machine f() { 1 + } }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait T { default machine f() {} }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait T { machine f() }", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait T { machine f();", @mutable file) in |syntax|::ParseResult::Parse);
+            check(|syntax|::parse_text("trait Empty {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.signatures.used == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_trait_contracts_and_qualified_types()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("use x.omg; trait T { machine f(a: |x|::T,) -> |x|::U requires ok ensures true; }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.signatures.used == 1 && file.roots.signatures.items[0].clauses.count == 2);
+    check(file.roots.signatures.used == 1 && |declarations|::mach_items_get(@file.roots.signatures, 0).clauses.count == 2);
     check(file.roots.clauses.fact_count == 2 && file.roots.qualifiers.used == 2);
-    check(file.roots.parameters.used == 1 && file.roots.signatures.items[0].parameters.count == 1);
+    check(file.roots.parameters.used == 1 && |declarations|::mach_items_get(@file.roots.signatures, 0).parameters.count == 1);
     check(|syntax|::parse_text("machine f(x: u8,) {}", @mutable file) in |syntax|::ParseResult::Parse);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_named_implementation_retains_order_and_qualified_paths()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "public Provider<T> satisfies |lib|::Trait<T> { |lib|::Trait::first = |impl|::Existing::go; public machine second(x:T) -> T { x } boundary machine third(); } use lib.omg; use impl.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 3 && file.roots.conformances.used == 3 && file.roots.qualifiers.used == 3);
@@ -194,7 +241,7 @@ public machine test_named_implementation_retains_order_and_qualified_paths()
             crash Trap;
         }
     };
-    match file.roots.conformances.items[0] {
+    match |declarations|::conf_items_get(@file.roots.conformances, 0) {
         |declarations|::ConformanceMember::Selection { declaring_trait, requirement, target } -> {
             check(declaring_trait.source_span.span.start == 47 && requirement.source_span.span.start == 61);
             check(target.start.arena_index == 1 && target.count == 2 && target.start.generation == 1);
@@ -203,7 +250,7 @@ public machine test_named_implementation_retains_order_and_qualified_paths()
             crash Trap;
         }
     };
-    match file.roots.conformances.items[1] {
+    match |declarations|::conf_items_get(@file.roots.conformances, 1) {
         |declarations|::ConformanceMember::Machine { declaration, entry } -> {
             check(declaration.is_public && !declaration.boundary && declaration.statements.count == 1);
             check(entry.source_span.span.start == 106 && declaration.parameters.count == 1);
@@ -212,7 +259,7 @@ public machine test_named_implementation_retains_order_and_qualified_paths()
             crash Trap;
         }
     };
-    match file.roots.conformances.items[2] {
+    match |declarations|::conf_items_get(@file.roots.conformances, 2) {
         |declarations|::ConformanceMember::Machine { declaration, entry } -> {
             check(declaration.bodyless && declaration.boundary && entry.source_span.span.start == 146);
         },
@@ -220,12 +267,18 @@ public machine test_named_implementation_retains_order_and_qualified_paths()
             crash Trap;
         }
     };
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_closed_maps_keep_separate_member_ranges_and_rewind()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "A satisfies T { machine a() { machine child() {} } } B satisfies U {} C satisfies V { V::c = selected; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 3 && file.roots.conformances.used == 2 && file.roots.tables.nested_machines.used == 1);
@@ -252,44 +305,62 @@ public machine test_closed_maps_keep_separate_member_ranges_and_rewind()
     check(|syntax|::parse_text("A satisfies T { machine Type::method() {} }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("A satisfies T { machine + op() {} }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("A satisfies T { boundary machine op() reaches <= Log; }", @mutable file) in |syntax|::ParseResult::Parse);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_generic_declaration_heads_precede_implementation_aliases()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     // A valid domain family may be incomplete until its owner is wired.
     // It must never be refused as a malformed implementation.
     check(!(|syntax|::parse_text("domain<Value> Payload::Tagged<Value>;", @mutable file) in |syntax|::ParseResult::Parse));
     check(|syntax|::parse_text("Provider<Value> Payload::Tagged<Value>;", @mutable file) in |syntax|::ParseResult::Parse);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_callback_destinations_have_native_positions_only()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "boundary trait IO { machine install<const Entry: Worker::run>(v: u64, native callback run from Entry, r: u8, native callback wake from Entry,) reaches none; machine again(native callback run from E) reaches none; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.parameters.used == 2 && file.roots.parameters.callback_count == 3);
-    let install: |declarations|::Machine = file.roots.signatures.items[0];
+    let install: |declarations|::Machine = |declarations|::mach_items_get(@file.roots.signatures, 0);
     check(install.parameters.start.arena_index == 1 && install.parameters.count == 2);
     check(install.native_callback_parameters.start.arena_index == 1 && install.native_callback_parameters.count == 2);
     check(install.native_callback_parameters.start.generation == 1);
-    check(file.roots.parameters.callbacks[0].native_ordinal == 1 && file.roots.parameters.callbacks[1].native_ordinal == 3);
-    check(file.roots.parameters.callbacks[0].name.source_span.span.start == 86 && file.roots.parameters.callbacks[0].binder.source_span.span.start == 95);
-    let again: |declarations|::Machine = file.roots.signatures.items[1];
+    check(|declarations|::param_callbacks_get(@file.roots.parameters, 0).native_ordinal == 1 && |declarations|::param_callbacks_get(@file.roots.parameters, 1).native_ordinal == 3);
+    check(|declarations|::param_callbacks_get(@file.roots.parameters, 0).name.source_span.span.start == 86 && |declarations|::param_callbacks_get(@file.roots.parameters, 0).binder.source_span.span.start == 95);
+    let again: |declarations|::Machine = |declarations|::mach_items_get(@file.roots.signatures, 1);
     check(again.parameters.count == 0 && again.native_callback_parameters.start.arena_index == 3);
-    check(again.native_callback_parameters.count == 1 && file.roots.parameters.callbacks[2].native_ordinal == 0);
+    check(again.native_callback_parameters.count == 1 && |declarations|::param_callbacks_get(@file.roots.parameters, 2).native_ordinal == 0);
     check(|syntax|::parse_text("boundary trait IO { machine f(native callback x from F, native callback x from G) reaches none; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.parameters.callback_count == 0 && file.roots.signatures.used == 0);
     check(|syntax|::parse_text("trait IO { machine f(native callback x from F); }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.parameters.callback_count == 0 && file.roots.signatures.used == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_refinements_restrict_existing_signatures()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let source: @[u8] = "trait Base<T> { machine run(x: T); } trait Local<T> = Base<T> { machine * reaches none suspends false blocks false; machine Base::run ensures ok: result in Reply::Ok; machine idle; } trait Next { machine end(); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 3 && file.roots.signatures.used == 5);
@@ -301,25 +372,31 @@ public machine test_refinements_restrict_existing_signatures()
         },
         _ -> check(false)
     };
-    check(file.roots.signatures.items[1].path.count == 0);
-    check(file.roots.signatures.items[1].clauses.count == 3);
-    check(file.roots.clauses.items[0].kind in |declarations|::ClauseKind::ReachesNone);
-    check(file.roots.clauses.items[1].kind in |declarations|::ClauseKind::Suspends);
-    check(file.roots.clauses.items[2].kind in |declarations|::ClauseKind::Blocks);
-    check(file.roots.signatures.items[2].path.count == 1 && file.roots.signatures.items[2].parameters.count == 0);
-    check(file.roots.signatures.items[2].clauses.start.arena_index == 4);
-    check(file.roots.clauses.items[3].kind in |declarations|::ClauseKind::Ensures);
-    check(file.roots.clauses.items[3].facts.count == 1);
-    check(file.roots.signatures.items[3].clauses.count == 0);
+    check(|declarations|::mach_items_get(@file.roots.signatures, 1).path.count == 0);
+    check(|declarations|::mach_items_get(@file.roots.signatures, 1).clauses.count == 3);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 0).kind in |declarations|::ClauseKind::ReachesNone);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 1).kind in |declarations|::ClauseKind::Suspends);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 2).kind in |declarations|::ClauseKind::Blocks);
+    check(|declarations|::mach_items_get(@file.roots.signatures, 2).path.count == 1 && |declarations|::mach_items_get(@file.roots.signatures, 2).parameters.count == 0);
+    check(|declarations|::mach_items_get(@file.roots.signatures, 2).clauses.start.arena_index == 4);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 3).kind in |declarations|::ClauseKind::Ensures);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 3).facts.count == 1);
+    check(|declarations|::mach_items_get(@file.roots.signatures, 3).clauses.count == 0);
     check(file.roots.parameters.used == 1);
     check(|syntax|::parse_text("trait A = B { machine f reaches _; machine g terminates? blocks? suspends; }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(!file.roots.signatures.items[1].terminates_guarantee && file.roots.signatures.items[1].clauses.count == 3);
+    check(!|declarations|::mach_items_get(@file.roots.signatures, 1).terminates_guarantee && |declarations|::mach_items_get(@file.roots.signatures, 1).clauses.count == 3);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_invalid_refinements_rewind_the_file()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     check(|syntax|::parse_text("trait A = B { machine read ensures true; machine * ensures false; }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.signatures.used == 0 && file.roots.used == 0);
     check(file.roots.clauses.used == 0 && file.roots.clauses.fact_count == 0 && file.roots.tables.type_references.count == 0);
@@ -337,29 +414,35 @@ public machine test_invalid_refinements_rewind_the_file()
     check(|syntax|::parse_text("trait A = B { machine * reaches none }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("trait A = B { machine f; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.signatures.used == 1 && file.roots.clauses.used == 0);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 
 public machine test_boundary_callback_delegation_and_guard_disambiguation()
     satisfies TraitTests::run
     crashes? Trap {
-    mutable file: |syntax|::ParsedText;
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
+            mutable file: |syntax|::ParsedText = move file_init;
     let valid_machine: @[u8] = "boundary machine run<const A: W, const B: W>(x: u64) -> u64 suspends? from A blocks? from A + B crashes? Trap crashes? Abort from A(x) terminates? from A + B;";
     check(|syntax|::parse_text(valid_machine, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.used == 7);
-    check(file.roots.clauses.items[0].kind in |declarations|::ClauseKind::CallbackDelegation);
-    check(file.roots.clauses.items[1].kind in |declarations|::ClauseKind::CallbackDelegation);
-    check(file.roots.clauses.items[2].kind in |declarations|::ClauseKind::CallbackDelegation);
-    check(file.roots.clauses.items[3].kind in |declarations|::ClauseKind::Crashes);
-    check(file.roots.clauses.items[4].kind in |declarations|::ClauseKind::CallbackDelegation);
-    check(file.roots.clauses.items[5].kind in |declarations|::ClauseKind::CallbackDelegation);
-    check(file.roots.clauses.items[6].kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 0).kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 1).kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 2).kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 3).kind in |declarations|::ClauseKind::Crashes);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 4).kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 5).kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 6).kind in |declarations|::ClauseKind::CallbackDelegation);
 
     let valid_trait: @[u8] = "boundary trait Runner { machine step<const F: W>(from: u64, x: u64) -> u64 reaches none blocks? from F crashes? Trap from == 0u64 crashes? Abort from F(x); }";
     check(|syntax|::parse_text(valid_trait, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.signatures.used == 1 && file.roots.clauses.used == 4);
-    check(file.roots.clauses.items[1].kind in |declarations|::ClauseKind::CallbackDelegation);
-    check(file.roots.clauses.items[2].kind in |declarations|::ClauseKind::Crashes);
-    check(file.roots.clauses.items[3].kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 1).kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 2).kind in |declarations|::ClauseKind::Crashes);
+    check(|declarations|::clause_items_get(@file.roots.clauses, 3).kind in |declarations|::ClauseKind::CallbackDelegation);
 
     // Negative twins: bare Must clauses, checked bodies, and ordinary traits must be refused.
     check(|syntax|::parse_text("boundary machine f<const A: W>() suspends from A;", @mutable file) in |syntax|::ParseResult::Parse);
@@ -367,5 +450,8 @@ public machine test_boundary_callback_delegation_and_guard_disambiguation()
     check(|syntax|::parse_text("boundary machine f<const A: W>() crashes Abort from A;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f<const A: W>() suspends? from A {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("trait Ordinary { machine f<const A: W>() blocks? from A; }", @mutable file) in |syntax|::ParseResult::Parse);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
 }
 

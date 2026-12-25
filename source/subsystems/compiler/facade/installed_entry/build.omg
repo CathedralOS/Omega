@@ -6,14 +6,13 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "compiler_facade_installed_entry" };
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }), @vm_reach[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../source-to-psi/driver/compile_product/entries/entry_targets_and_contracts" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/package/selection-and-generated" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/build_execution/build-execution-inputs" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/build_execution/build-execution-inputs" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/source/import-resolution" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/identities/applications" }));
@@ -22,4 +21,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/target" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
 }

@@ -61,8 +61,9 @@ public machine starts_named_transition_target(
 ) -> bool8
     requires stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
     let prefix: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64), false);
-    prefix.status == |classifier|::PREFIX_OK && prefix.next_index <= cursor.end && |classifier|::starts_named_transition_target(
-        @stream.kinds[..(cursor.end as u64)],
+    let kinds: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, (cursor.end as u64));
+    prefix.status == |classifier|::PREFIX_OK && prefix.next_index <= kinds.length && |classifier|::starts_named_transition_target(
+        kinds,
         prefix
     )
 }
@@ -192,13 +193,15 @@ machine acknowledge(
     transition index > 0 && index <= table.count && index <= table.nodes.length {
         false -> Applied::Incomplete,
         true ->
-            match table.nodes[index - 1] {
+            match |values|::expr_nodes_get(table, index - 1) {
                 |values|::ExpressionNode::Call { slot } ->
                     match (slot as u64) < table.call_expressions.length {
                         true -> {
-                            table.call_expressions[slot as u64].operational_acknowledgement = |semantics|::ack_default();
-                            table.call_expressions[slot as u64].operational_acknowledgement.suspend_modality = suspend;
-                            table.call_expressions[slot as u64].operational_acknowledgement.block_modality = block;
+                            mutable ce_row: |values|::TableCallExpression = |values|::expr_call_expressions_get(table, slot as u64);
+                            ce_row.operational_acknowledgement = |semantics|::ack_default();
+                            ce_row.operational_acknowledgement.suspend_modality = suspend;
+                            ce_row.operational_acknowledgement.block_modality = block;
+                            |values|::expr_call_expressions_set(table, slot as u64, ce_row);
                             Applied::Value { handle: operand }
                         },
                         false -> Applied::Refused { issue: Issue::ExpectedSuspendCall, site: site }
@@ -223,14 +226,16 @@ machine mark_runtime_invoke(
     transition index > 0 && index <= table.count && index <= table.nodes.length {
         false -> Applied::Incomplete,
         true ->
-            match table.nodes[index - 1] {
+            match |values|::expr_nodes_get(table, index - 1) {
                 |values|::ExpressionNode::Call { slot } ->
                     match (slot as u64) < table.call_expressions.length {
                         true ->
-                            match table.call_expressions[slot as u64].is_runtime_invoke {
+                            match |values|::expr_call_expressions_get(table, slot as u64).is_runtime_invoke {
                                 true -> Applied::Refused { issue: Issue::DuplicateInvoke, site: site },
                                 false -> {
-                                    table.call_expressions[slot as u64].is_runtime_invoke = true;
+                                    mutable ce_inv: |values|::TableCallExpression = |values|::expr_call_expressions_get(table, slot as u64);
+                                    ce_inv.is_runtime_invoke = true;
+                                    |values|::expr_call_expressions_set(table, slot as u64, ce_inv);
                                     Applied::Value { handle: operand }
                                 }
                             },
@@ -276,7 +281,7 @@ machine negate(
     transition index > 0 && index <= table.count && index <= table.nodes.length {
         false -> |spans|::PageHandle { .. },
         true -> {
-            let node: |values|::ExpressionNode = table.nodes[index - 1];
+            let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
             transition node {
                 |values|::ExpressionNode::Integer { slot } -> {
                     let entry: |values|::TableIntegerExpression = |values|::integer_at(table, slot);

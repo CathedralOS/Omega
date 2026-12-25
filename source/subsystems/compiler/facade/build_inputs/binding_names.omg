@@ -1,14 +1,98 @@
 // Published binding tickets use pool-local IDs. Copy their paths before
 // reusing publication storage for the next compilation.
-use {symbol_table}/resolved_syntax_side_table.omg as names;
+// Capacity matches the fixed executed-binding table (at most 512 pairs).
+public const BINDING_NAME_BYTES: u64 = 65536;
+public const BINDING_NAME_SLOTS: u64 = 4096;
 
-public data NamePool = |names|::NamePool;
+public data NamePool {
+    bytes: [u8; BINDING_NAME_BYTES];
+    starts: [u32; BINDING_NAME_SLOTS];
+    lengths: [u16; BINDING_NAME_SLOTS];
+    count: u32;
+    byte_len: u32;
+}
 
 public machine intern_name(
     pool: @mutable NamePool,
     text: @[u8]
 ) -> u32 {
-    |names|::intern_name(pool, text)
+    let existing: u32 = find_name(pool, text, 0u64, pool.count as u64);
+    transition existing != 0u32 {
+        true -> existing,
+        false -> append_name(pool, text)
+    }
+
+    machine find_name(
+        pool: @NamePool,
+        text: @[u8],
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit
+        terminates by limit - slot {
+        transition {
+            slot == limit -> 0u32,
+            slot >= pool.starts.length || slot >= pool.lengths.length -> 0u32,
+            (pool.lengths[slot] as u64) == text.length && bytes_match(@pool.bytes[..], pool.starts[slot] as u64, pool.byte_len as u64, text, 0u64) ->
+                (slot + 1u64) as u32,
+            _ -> find_name(pool, text, slot + 1u64, limit)
+        }
+    }
+
+    machine append_name(
+        pool: @mutable NamePool,
+        text: @[u8]
+    ) -> u32 {
+        let slot: u64 = pool.count as u64;
+        let offset: u64 = pool.byte_len as u64;
+        transition {
+            slot >= pool.starts.length || slot >= pool.lengths.length || text.length > 65535u64 -> 0u32,
+            offset > pool.bytes.length || text.length > pool.bytes.length - offset -> 0u32,
+            offset + text.length > 4294967295u64 || slot + 1u64 > 4294967295u64 -> 0u32,
+            _ -> {
+                copy_bytes(@mutable pool.bytes[..], offset, text, 0u64);
+                pool.starts[slot] = offset as u32;
+                pool.lengths[slot] = text.length as u16;
+                pool.byte_len = (offset + text.length) as u32;
+                pool.count = (slot + 1u64) as u32;
+                (slot + 1u64) as u32
+            }
+        }
+    }
+
+    machine copy_bytes(
+        destination: @mutable [u8],
+        offset: u64,
+        text: @[u8],
+        byte_index: u64
+    )
+        requires byte_index <= text.length && offset <= destination.length && text.length <= destination.length - offset
+        terminates by text.length - byte_index {
+        transition byte_index == text.length {
+            true -> {},
+            false -> {
+                destination[offset + byte_index] = text[byte_index];
+                copy_bytes(destination, offset, text, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine bytes_match(
+    storage: @[u8],
+    start: u64,
+    limit: u64,
+    text: @[u8],
+    byte_index: u64
+) -> bool8
+    requires byte_index <= text.length
+    terminates by text.length - byte_index {
+    transition {
+        byte_index == text.length -> true,
+        start > limit || limit > storage.length || text.length > limit - start -> false,
+        storage[start + byte_index] != text[byte_index] -> false,
+        _ -> bytes_match(storage, start, limit, text, byte_index + 1u64)
+    }
 }
 
 public machine name_equals(
@@ -16,7 +100,12 @@ public machine name_equals(
     id: u32,
     text: @[u8]
 ) -> bool8 {
-    |names|::name_equals(pool, id, text)
+    let slot: u64 = (id as u64) -| 1u64;
+    transition {
+        id == 0u32 || id > pool.count || slot >= pool.starts.length || slot >= pool.lengths.length -> false,
+        (pool.lengths[slot] as u64) != text.length -> false,
+        _ -> bytes_match(@pool.bytes[..], pool.starts[slot] as u64, pool.byte_len as u64, text, 0u64)
+    }
 }
 
 public machine path(

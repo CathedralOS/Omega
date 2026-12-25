@@ -18,9 +18,9 @@ public machine instantiate(
         root == 0 || root >(typed.pool.count as u64) || root > |types|::MAX_TYPES -> |types|::TYPE_NONE,
         _ -> {
             // A leaf has no child IDs to mark or rebuild.
-            let kind: u8 = typed.pool.kind[root - 1];
+            let kind: u8 = |types|::pool_kind_get(@typed.pool, root - 1);
             transition {
-                kind == |types|::TY_KIND_GENERIC_PARAM -> parameter(resolved, @typed.pool, receiver, typed.pool.data_a[root - 1], declared),
+                kind == |types|::TY_KIND_GENERIC_PARAM -> parameter(resolved, @typed.pool, receiver, |types|::pool_data_a_get(@typed.pool, root - 1), declared),
                 kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_ATOMIC || kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_MACHINE ->
                     instantiate_composite(resolved, receiver, declared, typed),
                 _ -> declared
@@ -122,13 +122,13 @@ machine parameter(
     let param: u64 = symbol as u64;
     transition {
         owner == 0 || owner > |symbols|::MAX_SYMBOLS || param == 0 || param > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
-        (resolved.symbol_parent[param - 1] as u64) != owner -> original,
+        (|symbols|::symbol_parent_get(resolved, param - 1) as u64) != owner -> original,
         // Receiver arguments can never bind the hidden storage type.
-        resolved.parameter_role[param - 1] == |symbols|::PARAMETER_WITNESS -> original,
+        |symbols|::parameter_role_get(resolved, param - 1) == |symbols|::PARAMETER_WITNESS -> original,
         _ -> {
-            let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let parameters: |rel|::PageHandleSpan = |symbols|::type_parameters_get(resolved, owner - 1);
             let first: u64 = parameters.start.arena_index as u64;
-            let slot: u64 = resolved.symbol_decl_index[param - 1] as u64;
+            let slot: u64 = |symbols|::symbol_decl_index_get(resolved, param - 1) as u64;
             let base: u64 = |types|::type_data_b(pool, receiver) as u64;
             let count: u64 = |types|::type_data_c(pool, receiver) as u64;
             transition first > 0 && slot >= first - 1 && slot - (first - 1) < (parameters.count as u64) {
@@ -140,7 +140,7 @@ machine parameter(
                     };
                     let index: u64 = base + position;
                     transition position < count && index < (pool.args_count as u64) && index < pool.args.length {
-                        true -> pool.args[index],
+                        true -> |types|::pool_args_get(pool, index),
                         false -> |types|::TYPE_NONE
                     }
                 },
@@ -197,10 +197,10 @@ machine visit(
     mark: bool8
 ) -> bool8
     requires slot < |types|::MAX_TYPES {
-    let kind: u8 = typed.pool.kind[slot];
-    let left: u32 = typed.pool.data_a[slot];
-    let right: u32 = typed.pool.data_b[slot];
-    let count: u32 = typed.pool.data_c[slot];
+    let kind: u8 = |types|::pool_kind_get(@typed.pool, slot);
+    let left: u32 = |types|::pool_data_a_get(@typed.pool, slot);
+    let right: u32 = |types|::pool_data_b_get(@typed.pool, slot);
+    let count: u32 = |types|::pool_data_c_get(@typed.pool, slot);
     let original: u32 = (slot + 1) as u32;
     let result: u32 = match {
         kind == |types|::TY_KIND_GENERIC_PARAM && !mark -> parameter(resolved, @typed.pool, receiver, left, original),
@@ -231,20 +231,20 @@ machine substitute_application(
     mark: bool8
 ) -> u32
     requires slot < |types|::MAX_TYPES {
-    let kind: u8 = typed.pool.kind[slot];
+    let kind: u8 = |types|::pool_kind_get(@typed.pool, slot);
     let original: u32 = (slot + 1) as u32;
     let callable: bool8 = kind == |types|::TY_KIND_MACHINE;
     let base: u32 = match callable {
-        true -> typed.pool.data_a[slot],
-        false -> typed.pool.data_b[slot]
+        true -> |types|::pool_data_a_get(@typed.pool, slot),
+        false -> |types|::pool_data_b_get(@typed.pool, slot)
     };
     let count: u32 = match callable {
-        true -> typed.pool.data_b[slot],
-        false -> typed.pool.data_c[slot]
+        true -> |types|::pool_data_b_get(@typed.pool, slot),
+        false -> |types|::pool_data_c_get(@typed.pool, slot)
     };
     let result_or_owner: u32 = match callable {
-        true -> child(rows, slot, typed.pool.data_c[slot], mark),
-        false -> typed.pool.data_a[slot]
+        true -> child(rows, slot, |types|::pool_data_c_get(@typed.pool, slot), mark),
+        false -> |types|::pool_data_a_get(@typed.pool, slot)
     };
     let checkpoint: u32 = typed.pool.args_count;
     let type_count: u32 = typed.pool.count;
@@ -258,7 +258,7 @@ machine substitute_application(
         mark -> original,
         mapping in ArgumentMapping::Changed && !append_arguments(@mutable typed.pool, rows, slot, base as u64, count as u64) -> |types|::TYPE_NONE,
         !callable && count == 1 && array_alias(resolved, typed, result_or_owner) -> expand_array_argument(typed, result_or_owner, start),
-        mapping in ArgumentMapping::Unchanged && (!callable || result_or_owner == typed.pool.data_c[slot]) -> original,
+        mapping in ArgumentMapping::Unchanged && (!callable || result_or_owner == |types|::pool_data_c_get(@typed.pool, slot)) -> original,
         callable -> |types|::intern_type(@mutable typed.pool, kind, start, count, result_or_owner),
         _ -> |types|::intern_type(@mutable typed.pool, kind, result_or_owner, start, count)
     };
@@ -293,7 +293,7 @@ machine map_arguments(
         remaining == 0 -> ArgumentMapping::Unchanged,
         at >= pool.args.length || at >= (pool.args_count as u64) -> ArgumentMapping::Invalid,
         _ -> {
-            let original: u32 = pool.args[at];
+            let original: u32 = |types|::pool_args_get(pool, at);
             let mapped: u32 = child(rows, parent, original, mark);
             transition {
                 mapped == 0 -> ArgumentMapping::Invalid,
@@ -316,7 +316,7 @@ machine append_arguments(
         remaining == 0 -> true,
         at >= pool.args.length || at >= (pool.args_count as u64) -> false,
         _ -> {
-            let mapped: u32 = child(rows, parent, pool.args[at], false);
+            let mapped: u32 = child(rows, parent, |types|::pool_args_get(pool, at), false);
             transition mapped != 0 && |types|::append_type_arg(pool, mapped) {
                 true -> append_arguments(pool, rows, parent, at + 1, remaining - 1),
                 false -> false
@@ -333,8 +333,8 @@ machine array_alias(
     symbol: u32
 ) -> bool8 {
     let id: u64 = symbol as u64;
-    id > 0 && id <= resolved.symbol_kind.length && resolved.symbol_kind[id - 1] == |symbols|::KIND_TYPE_ALIAS && id <= typed.index_values.length
-        && typed.index_values[id - 1] in |types|::IndexValue::Literal
+    id > 0 && id <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, id - 1) == |symbols|::KIND_TYPE_ALIAS && id <= typed.index_values.length
+        && |types|::index_values_get(typed, id - 1) in |types|::IndexValue::Literal
 }
 
 machine expand_array_argument(
@@ -347,7 +347,7 @@ machine expand_array_argument(
     transition {
         id == 0 || id > typed.index_values.length || slot >= typed.pool.args.length || slot >= (typed.pool.args_count as u64) -> |types|::TYPE_NONE,
         _ -> {
-            let argument: u32 = typed.pool.args[slot];
+            let argument: u32 = |types|::pool_args_get(@typed.pool, slot);
             let extent: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, argument);
             match extent {
                 |types|::FixedArrayLength::Literal { value } -> close_array_alias(typed, alias, value),
@@ -366,10 +366,10 @@ public machine close_array_alias(
 ) -> u32 {
     let id: u64 = alias as u64;
     transition {
-        id == 0 || id > typed.index_values.length || id > typed.sym_types.length || |types|::type_kind(@typed.pool, typed.sym_types[id - 1]) != |types|::TY_KIND_ARRAY ->
+        id == 0 || id > typed.index_values.length || id > typed.sym_types.length || |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, id - 1)) != |types|::TY_KIND_ARRAY ->
             |types|::TYPE_NONE,
         _ -> {
-            let saved: |types|::IndexValue = typed.index_values[id - 1];
+            let saved: |types|::IndexValue = |types|::index_values_get(typed, id - 1);
             transition saved {
                 |types|::IndexValue::Literal { value as offset } -> {
                     transition value > 18446744073709551615u64 - offset {
@@ -378,7 +378,7 @@ public machine close_array_alias(
                             |types|::TYPE_NONE
                         },
                         false -> {
-                            let element: u32 = |types|::type_data_a(@typed.pool, typed.sym_types[id - 1]);
+                            let element: u32 = |types|::type_data_a(@typed.pool, |types|::sym_types_get(typed, id - 1));
                             let result: u32 = |types|::intern_array(@mutable typed.pool, element, |types|::FixedArrayLength::Literal { value: value + offset });
                             match result == 0 {
                                 true -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, alias, 0),

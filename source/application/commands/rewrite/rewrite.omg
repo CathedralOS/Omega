@@ -507,20 +507,14 @@ machine run_rewrite_with_workspaces(
     artifact_bytes: @mutable [u8],
     original_bytes: @mutable [u8],
     updated_bytes: @mutable [u8],
-    workspaces: @mutable [|frontend|::Stage06Workspace]
+    workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition workspaces.length > 0u64 {
-        false -> {
-            |err|::ErrorConsole::write_line("omega: rewrite workspace initialization failed");
-            |cmd_policies|::REWRITE_FAILURE_EXIT
-        },
-        true -> blocks? execute_rewrite_in_workspace(inventory, request, ws, @mutable workspaces[0u64], artifact_bytes, original_bytes, updated_bytes)
-    }
+    blocks? execute_rewrite_in_workspace(inventory, request, ws, workspace, artifact_bytes, original_bytes, updated_bytes)
 }
 
 machine run_rewrite_in_slots(
@@ -542,13 +536,13 @@ machine run_rewrite_in_slots(
             |cmd_policies|::REWRITE_FAILURE_EXIT
         },
         true -> {
-            transition |page_slabs|::allocate_stage06() {
-                |page_slabs|::Stage06Allocation::Failed -> {
+            transition |frontend|::stage06_workspace_create() {
+                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                     |err|::ErrorConsole::write_line("omega: cannot allocate rewrite workspace");
                     |cmd_policies|::REWRITE_FAILURE_EXIT
                 },
-                |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
-                    mutable stage06: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned_stage06;
+                |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
+                    mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
                     let code: i32 = blocks? run_rewrite_with_workspaces(
                         inventory,
                         request,
@@ -556,9 +550,9 @@ machine run_rewrite_in_slots(
                         artifact_bytes,
                         original_bytes,
                         updated_bytes,
-                        |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06)
+                        @mutable stage06
                     );
-                    |page_slabs|::release_stage06(move stage06);
+                    |frontend|::stage06_workspace_release(move stage06);
                     code
                 }
             }
@@ -681,13 +675,17 @@ machine recheck_product_with_slabs(
         |page_slabs|::Allocation::Failed -> |project_plan|::SourceCheck::PageAllocationFailed { pages: |slab_views|::DEFAULT_PAGE_CAPACITY },
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
-            mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
-            |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
-            mutable slabs: |page_slabs|::PageSlabs = match page_loan {
-                |page_slabs|::Loan::Active { pages as table } -> move table,
-                |page_slabs|::Loan::Idle -> {
-                    crash Trap;
-                }
+            mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
+                additional: @mutable owned_pages.additional,
+                additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.additional_bindings),
+                typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.typed_pages),
+                prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.prepared_pages),
+                scratch: @mutable owned_pages.scratch,
+                product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.product_pool),
+                successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.successor_pool),
+                original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.original_pool),
+                bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.bound_pool),
+                dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.dec_scratch)
             };
             let checked: |project_plan|::SourceCheck = blocks? |project|::check_product(
                 |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
@@ -732,13 +730,44 @@ machine build_and_rewrite_with_slabs(
         |page_slabs|::ProjectAllocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
-            mutable page_loan: |page_slabs|::ProjectLoan = |page_slabs|::ProjectLoan::Idle;
-            |page_slabs|::borrow_project(@mutable owned_pages, @mutable page_loan);
-            mutable slabs: |page_slabs|::ProjectSlabs = match page_loan {
-                |page_slabs|::ProjectLoan::Active { pages as table } -> move table,
-                |page_slabs|::ProjectLoan::Idle -> {
-                    crash Trap;
-                }
+            mutable slabs: |page_slabs|::ProjectSlabs = |page_slabs|::ProjectSlabs {
+                root: |page_slabs|::PageSlabs {
+                    additional: @mutable owned_pages.root.additional,
+                    additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.root.additional_bindings),
+                    typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.root.typed_pages),
+                    prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.root.prepared_pages),
+                    scratch: @mutable owned_pages.root.scratch,
+                    product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.product_pool),
+                    successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.successor_pool),
+                    original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.original_pool),
+                    bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.root.bound_pool),
+                    dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.root.dec_scratch)
+                },
+                child: |page_slabs|::PageSlabs {
+                    additional: @mutable owned_pages.child.additional,
+                    additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.child.additional_bindings),
+                    typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.child.typed_pages),
+                    prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.child.prepared_pages),
+                    scratch: @mutable owned_pages.child.scratch,
+                    product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.product_pool),
+                    successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.successor_pool),
+                    original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.original_pool),
+                    bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.child.bound_pool),
+                    dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.child.dec_scratch)
+                },
+                query: |page_slabs|::PageSlabs {
+                    additional: @mutable owned_pages.query.additional,
+                    additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.query.additional_bindings),
+                    typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.query.typed_pages),
+                    prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.query.prepared_pages),
+                    scratch: @mutable owned_pages.query.scratch,
+                    product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.product_pool),
+                    successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.successor_pool),
+                    original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.original_pool),
+                    bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.query.bound_pool),
+                    dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.query.dec_scratch)
+                },
+                bound_checked: @mutable owned_pages.bound_checked
             };
             let exit_code: i32 = blocks? build_and_rewrite_inner(
                 command,
@@ -807,7 +836,8 @@ machine prepare_product(
         @mutable slabs.child,
         @mutable slabs.query,
         @mutable ws.bound,
-        build_buffers
+        build_buffers,
+        slabs.bound_checked
     )
 }
 
@@ -822,6 +852,7 @@ machine stage_product(
     request: |args|::RewriteRequest,
     ws: @mutable RewriteWorkspace,
     bound_pool: @mutable [u8],
+    bound_checked: @mutable |frontend|::Stage06Workspace,
     original_bytes: @mutable [u8],
     updated_bytes: @mutable [u8],
     path: @mutable [u8]
@@ -854,7 +885,7 @@ machine stage_product(
                                 product_path,
                                 @bound_pool[body.start..body.start + body.len],
                                 request,
-                                @ws.bound.checked,
+                                bound_checked,
                                 @mutable ws.analysis,
                                 @mutable ws.edits[..],
                                 updated_bytes
@@ -873,7 +904,7 @@ machine stage_product(
                                             },
                                         _ -> {
                                             // Retain the other captures, but force a fresh parse and check of the edited Product.
-                                            ws.bound.checked.verdict.admitted = false;
+                                            bound_checked.verdict.admitted = false;
                                             StagedProduct::Changed {
                                                 name_start: name_start,
                                                 end: end,
@@ -1087,6 +1118,7 @@ machine rewrite_with_build_buffers(
                 request,
                 ws,
                 @mutable slabs.root.bound_pool[..],
+                slabs.bound_checked,
                 original_bytes,
                 updated_bytes,
                 @mutable path[..]
@@ -1153,13 +1185,17 @@ machine check_and_rewrite_with_slabs(
         |page_slabs|::Allocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
-            mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
-            |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
-            mutable slabs: |page_slabs|::PageSlabs = match page_loan {
-                |page_slabs|::Loan::Active { pages as table } -> move table,
-                |page_slabs|::Loan::Idle -> {
-                    crash Trap;
-                }
+            mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
+                additional: @mutable owned_pages.additional,
+                additional_bindings: |page_slabs|::borrow_resolved(@mutable owned_pages.additional_bindings),
+                typed_pages: |page_slabs|::borrow_typed(@mutable owned_pages.typed_pages),
+                prepared_pages: |page_slabs|::borrow_prepared(@mutable owned_pages.prepared_pages),
+                scratch: @mutable owned_pages.scratch,
+                product_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.product_pool),
+                successor_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.successor_pool),
+                original_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.original_pool),
+                bound_pool: |page_slabs|::borrow_bytes(@mutable owned_pages.bound_pool),
+                dec_scratch: |page_slabs|::borrow_bytes(@mutable owned_pages.dec_scratch)
             };
             let check: |project_plan|::SourceCheck = blocks? |project|::check_product(
                 |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },

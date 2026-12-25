@@ -10,7 +10,7 @@ use {build_evaluation_host_results}/group_engines.omg;
 use {build_evaluation_host_results}/group_streams.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as facts;
 
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 
@@ -34,7 +34,7 @@ public data CheckedPackage [copy] {
 public data Executed {
     package: CheckedPackage;
     owner: |tickets|::Owner;
-    names: |symbols|::NamePool;
+    names: |facts|::NamePool;
     rows: [Registration; 512];
     tags: |tickets|::GroupTags;
     count: u64;

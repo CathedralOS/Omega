@@ -2,7 +2,6 @@ use {compiler_facade}/source/source_imports.omg as import_paths;
 // Retain target-matching child package provider selections and native bindings
 // across child VM reuse, then bind loaded Product symbols into LoweredProgram.
 use project_build/inputs/build_sources.omg as sources;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
@@ -22,6 +21,7 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as facts;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
@@ -150,19 +150,19 @@ machine span_bytes(
 machine resolve_operand_path_with_additional(
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     source_id: u64,
     operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8 {
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
         source_id == 0u64 -> resolve_operand_in_roots(inputs, inputs_pool, root_parsed, source_id, operand, names, retained, output),
-        !|packed|::read(additional, source_id - 1u64, restored) -> false,
+        !|packed|::read(|packed|::view(additional), source_id - 1u64, restored) -> false,
         _ -> resolve_operand_in_roots(inputs, inputs_pool, @restored.roots, source_id, operand, names, retained, output)
     }
 }
@@ -173,7 +173,7 @@ machine resolve_operand_in_roots(
     roots: @|parser|::ParsedRootItems,
     source_id: u64,
     operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8 {
@@ -744,7 +744,7 @@ public machine capture(
     target_profile: u8,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed_providers: @|providers|::Executed,
@@ -790,7 +790,7 @@ machine capture_providers(
     catalog_target: u8,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|providers|::Executed,
@@ -881,7 +881,7 @@ public machine capture_root_natives(
     target_profile: u8,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
@@ -900,7 +900,7 @@ machine capture_natives(
     catalog_target: u8,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
-    additional: @[|batch|::ParsedSource],
+    additional: @|packed|::Block,
     restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
@@ -1201,7 +1201,7 @@ machine lookup_in_page(
     let slot: u64 = (symbol as u64) -| 1u64;
     transition {
         page.headers_only || name_id == 0u32 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0u32,
-        resolved.symbol_parent[slot] != page.module_scope || resolved.symbol_kind[slot] != kind -> 0u32,
+        |symbols|::symbol_parent_get(resolved, slot) != page.module_scope || |symbols|::symbol_kind_get(resolved, slot) != kind -> 0u32,
         _ -> symbol
     }
 }
@@ -1218,8 +1218,8 @@ machine uses_requirement(
     let slot: u64 = (member as u64) -| 1;
     transition {
         member == 0 || member > resolved.symbol_count || remaining == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
-        resolved.symbol_parent[slot] != subject -> false,
-        resolved.symbol_kind[slot] == |symbols|::KIND_STATE && resolved.invoked_requirements[slot] -> true,
+        |symbols|::symbol_parent_get(resolved, slot) != subject -> false,
+        |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_STATE && |symbols|::invoked_requirements_get(resolved, slot) -> true,
         _ -> uses_requirement(resolved, subject, |symbols|::next_sibling_symbol(resolved, member), remaining - 1)
     }
 }
@@ -1419,12 +1419,12 @@ public machine request_providers(
         transition {
             member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.machine_bodies.length -> {},
             _ -> {
-                match resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE {
+                match |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_MACHINE {
                     true -> {
-                        resolved.call_demanded[slot] = false;
-                        match resolved.machine_bodies[slot] in |symbols|::MachineBody::Deferred {
+                        |symbols|::call_demanded_set(resolved, slot, false);
+                        match |symbols|::machine_bodies_get(resolved, slot) in |symbols|::MachineBody::Deferred {
                             true -> {
-                                resolved.machine_bodies[slot] = |symbols|::MachineBody::Requested;
+                                |symbols|::machine_bodies_set(resolved, slot, |symbols|::MachineBody::Requested);
                                 resolved.outstanding_bodies = resolved.outstanding_bodies +| 1u64;
                             },
                             false -> {}
@@ -1532,7 +1532,7 @@ machine bind_providers(
                             transition row.subject.arg_count == 0u32 || provider_slot >= typed.sym_types.length {
                                 true -> BIND_ERR_PROVIDER_APPLICATION,
                                 false -> {
-                                    let receiver: u32 = typed.sym_types[provider_slot];
+                                    let receiver: u32 = |types|::sym_types_get(typed, provider_slot);
                                     let matches: bool8 = |types|::type_kind(@typed.pool, receiver) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(
                                         @typed.pool,
                                         receiver
@@ -1705,7 +1705,7 @@ machine push_captured_pairs(
         actual_pos >= (pool.args_count as u64) || actual_pos >= pool.args.length -> cap_stack.length +| 1u64,
         _ -> {
             cap_stack[top] = captured_pos;
-            act_stack[top] = pool.args[actual_pos];
+            act_stack[top] = |types|::pool_args_get(pool, actual_pos);
             push_captured_pairs(pool, cap_stack, act_stack, top + 1u64, captured_pos +| 1u64, actual_pos +| 1u64, remaining - 1u64)
         }
     }
@@ -1811,9 +1811,9 @@ machine matches_captured_args(
                                                 let kind: u8 = |types|::type_kind(@typed.pool, actual_ty);
                                                 transition arg.arg_count == 0u32 {
                                                     true -> {
-                                                        let leaf_ok: bool8 = match resolved.symbol_kind[sym_slot] == |symbols|::KIND_DATA {
+                                                        let leaf_ok: bool8 = match |symbols|::symbol_kind_get(resolved, sym_slot) == |symbols|::KIND_DATA {
                                                             true -> kind == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, actual_ty) == sym,
-                                                            false -> sym_slot < typed.sym_types.length && typed.sym_types[sym_slot] == actual_ty
+                                                            false -> sym_slot < typed.sym_types.length && |types|::sym_types_get(typed, sym_slot) == actual_ty
                                                         };
                                                         transition leaf_ok {
                                                             true ->

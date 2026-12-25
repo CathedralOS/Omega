@@ -15,6 +15,7 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_to_checked_program}/check_lowered.omg as checker;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
 public trait ParameterBoundsTests {
     machine run()
@@ -44,7 +45,10 @@ machine expect(
 public machine test_policy_entry_requires_a_fixed_carrier_and_the_installed_domain()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "domain u64::Wrapping requires self < 9u64; machine take(n: u64) { let x: u64 in Wrapping = n as +Wrapping; }",
         |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
@@ -52,12 +56,14 @@ public machine test_policy_entry_requires_a_fixed_carrier_and_the_installed_doma
     );
     let domain: u32 = workspace.verdict.refusal.related_id;
     let id: u64 = domain as u64;
-    check(id > 0 && id <= workspace.resolved.symbol_parent.length);
-    let owner: u64 = workspace.resolved.symbol_parent[id - 1] as u64;
-    check(owner > 0 && owner <= workspace.typed.numeric_policy_modules.length);
+    check(id > 0);
+    check(id <= workspace.resolved.symbol_parent.length);
+    let owner: u64 = |rside|::symbol_parent_get(@workspace.resolved, id - 1) as u64;
+    check(owner > 0);
+    check(owner <= workspace.typed.numeric_policy_modules.length);
     check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_U64));
     // Model the installed module identity supplied by the batch driver.
-    workspace.typed.numeric_policy_modules[owner - 1] = true;
+    |types|::numeric_policy_modules_set(@mutable workspace.typed, owner - 1, true);
     check(|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_U64));
     check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_BOOL));
     check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_UNTYPED_INT));
@@ -65,14 +71,20 @@ public machine test_policy_entry_requires_a_fixed_carrier_and_the_installed_doma
     check(|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, tagged));
     check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain +| 1, tagged));
     check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, 0, |types|::TYPE_U64));
-    workspace.resolved.symbol_parent[id - 1] = 4294967295u32;
+    |rside|::symbol_parent_set(@mutable workspace.resolved, id - 1, 4294967295u32);
     check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_U64));
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_integer_predicates_require_the_installed_target_and_the_written_carrier()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     verify(
         "machine is_fixed_width_integer<T>() -> bool8 { false } machine take() requires is_fixed_width_integer::<i8>() {} machine caller() { take(); }",
         true,
@@ -94,6 +106,9 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
         @mutable workspace
     );
 
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
     machine verify(
         source: @[u8],
         fixed: bool8,
@@ -102,16 +117,20 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
         crashes? Trap {
         // The same spelling in a user file cannot authorize a contract.
         expect(source, |verdict|::CHECK_REFUSAL_PRECONDITION, workspace);
-        let call: u64 = workspace.typed.fact_values[0].arena_index as u64;
-        check(call > 0 && call <= workspace.typed.call_targets.length);
-        let symbol: u64 = workspace.typed.call_targets[call - 1] as u64;
-        check(symbol > 0 && symbol <= workspace.resolved.core_vocabulary.length);
-        check(call <= workspace.prepared.calls.length && |prepared|::machine_spec(workspace.prepared.calls[call - 1]) != |prepared|::SPEC_NONE);
+        let call: u64 = |types|::fact_values_get(@workspace.typed, 0).arena_index as u64;
+        check(call > 0);
+        check(call <= workspace.typed.call_targets.length);
+        let symbol: u64 = |types|::call_targets_get(@workspace.typed, call - 1) as u64;
+        check(symbol > 0);
+        check(symbol <= workspace.resolved.core_vocabulary.length);
+        check(call <= workspace.prepared.calls.length);
+        check(|prepared|::machine_spec(|prepared|::calls_get(@workspace.prepared, call - 1)) != |prepared|::SPEC_NONE);
         // Re-prepare with the installed declaration. Only the proof remains.
-        workspace.resolved.core_vocabulary[symbol - 1] = |vocabulary|::core_vocabulary_classify_bundled(|files|::BF_CORE_INTEGER, "is_fixed_width_integer");
+        |rside|::core_vocabulary_set(@mutable workspace.resolved, symbol - 1, |vocabulary|::core_vocabulary_classify_bundled(|files|::BF_CORE_INTEGER, "is_fixed_width_integer"));
         |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared);
         check(|prepared|::is_ok(@workspace.prepared));
-        check(call <= workspace.prepared.calls.length && workspace.prepared.calls[call - 1].target in |prepared|::CallTarget::Missing);
+        check(call <= workspace.prepared.calls.length);
+        check(|prepared|::calls_get(@workspace.prepared, call - 1).target in |prepared|::CallTarget::Missing);
         |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
         check(|ir|::is_ok(@workspace.lowered));
         |checker|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
@@ -125,7 +144,10 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
 public machine test_failed_call_keeps_the_limiting_comparison()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine accept(x: u64, node: u64) -> u64 requires node < 8 && node <= 12 { node } machine caller() -> u64 { accept(1, 8) }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
@@ -139,6 +161,9 @@ public machine test_failed_call_keeps_the_limiting_comparison()
     );
     check_limit(@workspace, |ir|::OP_LE);
 
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
     machine check_limit(
         workspace: @|pipeline|::Stage06Workspace,
         operation: u8
@@ -149,11 +174,13 @@ public machine test_failed_call_keeps_the_limiting_comparison()
             |verdict|::RefusalEvidence::Requires { range_parameter,.. } -> {
                 let slot: u64 = range_parameter;
                 let value: u64 = refusal.related_id as u64;
-                check(slot > 0 && slot <= workspace.lowered.locals.length && workspace.lowered.locals[slot - 1].maximum_op == operation);
-                check(value > 0 && value <= |verdict|::MAX_CHECKED_VALUES && |verdict|::range_known_at(@workspace.verdict, value - 1) && |verdict|::value_range_at(
-                    @workspace.verdict,
-                    value - 1
-                ).minimum == 8);
+                check(slot > 0);
+                check(slot <= workspace.lowered.locals.length);
+                check(workspace.lowered.locals[slot - 1].maximum_op == operation);
+                check(value > 0);
+                check(value <= |verdict|::MAX_CHECKED_VALUES);
+                check(|verdict|::range_known_at(@workspace.verdict, value - 1));
+                check(|verdict|::value_range_at(@workspace.verdict, value - 1).minimum == 8);
             },
             _ -> {
                 crash Trap;
@@ -165,7 +192,10 @@ public machine test_failed_call_keeps_the_limiting_comparison()
 public machine test_signed_parameter_and_result_intervals()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine bounded(x: i32) -> i32 requires 0 <= x && x < 17 ensures result >= 0 && result <= 16 { x } machine use_bound() -> i32 ensures result <= 16 { bounded(16) }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -187,12 +217,18 @@ public machine test_signed_parameter_and_result_intervals()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_copied_parameter_in_exact_arithmetic()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine gap(x: u64) -> u64 requires 9u64 < x && x <= 100u64 { let copy: u64 = x; let left: u64 = 100u64 - copy; let right: u64 = copy - 10u64; left + right }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -208,12 +244,18 @@ public machine test_copied_parameter_in_exact_arithmetic()
         |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_boolean_parameter_guarantees_need_every_normal_return()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine demand(ok: bool8) crashes? Trap ensures ok { match ok { true -> {}, _ -> { crash Trap; } } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -246,22 +288,34 @@ public machine test_boolean_parameter_guarantees_need_every_normal_return()
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_sized_boolean_requirements()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine need(flag: bool8) requires flag {} machine main() { need(true); }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine need(flag: bool8) requires flag {} machine main() { need(false); }", |verdict|::CHECK_REFUSAL_PRECONDITION, @mutable workspace);
     expect("machine need(flag: bool8) requires !flag {} machine main() { need(true); }", |verdict|::CHECK_REFUSAL_PRECONDITION, @mutable workspace);
     expect("machine need(flag: bool8) requires !flag {} machine main() { need(false); }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_boolean_predicate_calls()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires ready(flag) {} machine main() { need(true); }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -292,12 +346,18 @@ public machine test_boolean_predicate_calls()
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_boolean_predicate_selection()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine need(flag: bool8) requires ready(flag) {} machine ready(x: bool8) -> bool8 { x } machine main() { need(true); }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -318,12 +378,18 @@ public machine test_boolean_predicate_selection()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_boolean_predicate_negation()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires !ready(flag) {} machine main() { need(true); }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
@@ -364,12 +430,18 @@ public machine test_boolean_predicate_negation()
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_boolean_predicate_arguments()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine ready(x: bool8) -> bool8 { x } machine off(x: bool8) -> bool8 { !x } machine need(flag: bool8) requires ready(off(flag)) {} machine main() { need(true); }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
@@ -390,12 +462,18 @@ public machine test_boolean_predicate_arguments()
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_record_predicate_calls()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine ready(x: bool8) -> bool8 { x } data Guard requires ready(self.flag) { flag: bool8; } machine main() { let g: Guard = Guard { flag: true }; }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -426,12 +504,18 @@ public machine test_record_predicate_calls()
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_boolean_parameter_fields()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Pair [copy] { other: bool8; flag: bool8; } machine choose(item: Pair) requires !item.flag {} machine main() { choose(Pair { other: false, flag: true }); }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
@@ -452,12 +536,18 @@ public machine test_boolean_parameter_fields()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_boolean_record_requirements()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Pair requires self.flag { other: bool8; flag: bool8; } machine main() { let value: Pair = Pair { other: false, flag: true }; }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -498,12 +588,18 @@ public machine test_boolean_record_requirements()
         |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_boolean_field_restoration()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Guard { flag: bool8; } data Outer requires self.inner.flag { inner: Guard; } machine main() { let value: Outer = Outer { inner: Guard { flag: true } }; }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -524,12 +620,18 @@ public machine test_boolean_field_restoration()
         |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_discharge_parameter_intervals_at_calls()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine f(a: u64, b: u64) -> u64 requires 10u64 >= b { 10u64 - b } machine g(x: u64) -> u64 requires x < 11u64 { f(25u64, x) }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -546,6 +648,9 @@ public machine test_discharge_parameter_intervals_at_calls()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 // Exercise the prepared-file boundary directly. A parsed comparison gives
@@ -558,8 +663,8 @@ machine identity(
 )
     crashes? Trap {
     let term: |rel|::PageHandle = match fact == 0 {
-        true -> workspace.typed.fact_values[0],
-        false -> workspace.typed.fact_values[1]
+        true -> |types|::fact_values_get(@workspace.typed, 0),
+        false -> |types|::fact_values_get(@workspace.typed, 1)
     };
     let index: u64 = term.arena_index as u64;
     let first: u32 = workspace.parsed.roots.tables.expressions.handle_count;
@@ -589,13 +694,13 @@ machine identity(
         },
         _ -> {
             let slot: u64 = index - 1;
-            let node: |exprs|::ExpressionNode = workspace.parsed.roots.tables.expressions.nodes[slot];
+            let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@workspace.parsed.roots.tables.expressions, slot);
             transition node {
                 |exprs|::ExpressionNode::Binary { expression } -> {
-                    workspace.parsed.roots.tables.expressions.expression_handles[offset] = expression.left;
-                    workspace.parsed.roots.tables.expressions.expression_handles[offset + 1] = expression.right;
+                    |exprs|::expr_expression_handles_set(@mutable workspace.parsed.roots.tables.expressions, offset, expression.left);
+                    |exprs|::expr_expression_handles_set(@mutable workspace.parsed.roots.tables.expressions, offset + 1, expression.right);
                     workspace.parsed.roots.tables.expressions.handle_count = first + 2;
-                    workspace.typed.static_types[argument - 1] = |types|::TYPE_U64;
+                    |types|::static_types_set(@mutable workspace.typed, argument - 1, |types|::TYPE_U64);
                     let arguments: |rel|::PageHandleSpan = |rel|::page_handle_span(first, first + 2, term.generation);
                     let call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
                         callee: name,
@@ -605,24 +710,24 @@ machine identity(
                         machine_arguments: |rel|::PageHandleSpan { start: carrier, count: 1 },
                         ..
                     };
-                    workspace.parsed.roots.tables.expressions.nodes[slot] = |exprs|::ExpressionNode::Call {
+                    |exprs|::expr_nodes_set(@mutable workspace.parsed.roots.tables.expressions, slot, |exprs|::ExpressionNode::Call {
                         slot: |exprs|::store_call(@mutable workspace.parsed.roots.tables.expressions, call)
-                    };
+                    });
                     let core: u32 = workspace.resolved.first_fixed_core;
                     let symbol: u32 = core +| (|builtin|::CORE_IDENTITY as u32);
-                    workspace.resolved.expr_syms[slot] = symbol;
-                    workspace.typed.call_targets[slot] = symbol;
-                    workspace.resolved.expr_syms[head - 1] = match authenticated {
+                    |rside|::expr_syms_set(@mutable workspace.resolved, slot, symbol);
+                    |types|::call_targets_set(@mutable workspace.typed, slot, symbol);
+                    |rside|::expr_syms_set(@mutable workspace.resolved, head - 1, match authenticated {
                         true -> symbol,
                         false -> core
-                    };
-                    workspace.typed.expr_types[slot] = |types|::intern_type(
+                    });
+                    |types|::expr_types_set(@mutable workspace.typed, slot, |types|::intern_type(
                         @mutable workspace.typed.pool,
                         |types|::TY_KIND_MATHEMATICAL_SORT,
                         core +| (|builtin|::CORE_TYPE as u32),
                         0,
                         0
-                    );
+                    ));
                 },
                 _ -> {
                     crash Trap;
@@ -635,7 +740,10 @@ machine identity(
 public machine test_returned_window_order()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let bounds: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
     let post: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
@@ -684,12 +792,18 @@ public machine test_returned_window_order()
         post,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_projected_result_intervals()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { x: u64; n: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine take(n: u64) requires n <= 4 {} machine run() { mutable bytes: [u8; 4]; let v: R = read(@bytes[..]); take(v.n); }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -740,12 +854,18 @@ public machine test_projected_result_intervals()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_record_field_as_scalar_argument()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     expect(
@@ -788,12 +908,18 @@ public machine test_record_field_as_scalar_argument()
         call,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_returned_record_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     let result_error: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
@@ -837,12 +963,18 @@ public machine test_returned_record_bounds()
         call,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_forwarded_record_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     expect(
@@ -880,12 +1012,18 @@ public machine test_forwarded_record_bounds()
         call,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_record_span_keeps_each_guarded_field()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     expect(
@@ -948,12 +1086,18 @@ public machine test_record_span_keeps_each_guarded_field()
         ok,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_record_span_requires_a_strict_cursor_and_the_same_endpoint()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Path [copy] { start: u64; len: u64; } machine read(s: @[u8], p: Path, q: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start requires q.start <= s.length && q.len <= s.length - q.start requires depth <= p.len requires depth <= q.len terminates by p.len - depth { transition { depth == p.len && depth == q.len -> 1, depth == p.len -> 2, depth == q.len -> 3, _ -> { let a: u8 = s[p.start + depth]; let b: u8 = s[q.start + depth]; transition a == b { true -> read(s, p, q, depth + 1), false -> a } } } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -1024,12 +1168,18 @@ public machine test_record_span_requires_a_strict_cursor_and_the_same_endpoint()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_ordered_limits_require_a_strict_edge_for_the_same_cursor()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine get(s: @[u8], i: u64, n: u64, k: u64) -> u8 requires i <= n && n <= s.length { transition i != n { true -> s[i], false -> 0 } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -1100,12 +1250,18 @@ public machine test_ordered_limits_require_a_strict_edge_for_the_same_cursor()
         |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_adjacent_read_requires_the_successor_inside_the_bound()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine peek(a: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= a.length { transition i == n { true -> 0, false -> { let j: u64 = i + 1; transition j == n { true -> 0, false -> a[j+1] } } } }",
         |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
@@ -1151,12 +1307,18 @@ public machine test_adjacent_read_requires_the_successor_inside_the_bound()
         |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_split_prefix_keeps_the_matching_collection_and_offset()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let precondition: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     expect(
@@ -1204,12 +1366,18 @@ public machine test_split_prefix_keeps_the_matching_collection_and_offset()
         precondition,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_remaining_length_follows_the_same_exact_step()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
     let precondition: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
@@ -1244,12 +1412,18 @@ public machine test_remaining_length_follows_the_same_exact_step()
         precondition,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_literal_distance_needs_an_entry_bound_and_a_strict_step()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let cycle: u8 = |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE;
     let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
@@ -1334,12 +1508,18 @@ public machine test_literal_distance_needs_an_entry_bound_and_a_strict_step()
         ok,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_dynamic_clamped_distance_requires_a_strict_guard_on_the_same_operands()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let cycle: u8 = |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE;
     expect(
@@ -1373,12 +1553,18 @@ public machine test_dynamic_clamped_distance_requires_a_strict_guard_on_the_same
         cycle,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_positive_rank_division_requires_a_strictly_smaller_quotient()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let cycle: u8 = |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE;
     expect("machine step(n: u64) -> u64 terminates by n { transition n == 0 { true -> 0, false -> step(n / 2) } }", ok, @mutable workspace);
@@ -1396,23 +1582,35 @@ public machine test_positive_rank_division_requires_a_strictly_smaller_quotient(
         cycle,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_return_order_follows_only_the_declared_relations()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine confirm(a: u64, b: u64, c: u64) requires a <= b && b <= c ensures a <= c {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine confirm(a: u64, b: u64, c: u64) requires a <= b && b <= c ensures a < c {}", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
     expect("machine confirm(a: u64, b: u64, c: u64) requires b <= c && a < b ensures a < c {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine confirm(a: u64, b: u64, c: u64) requires b == a && b == c ensures a == c {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine confirm(a: u64, b: u64, c: u64) requires a == b && b <= c ensures a == c {}", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_count_limited_calls_use_the_same_bound_as_reads()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
@@ -1466,12 +1664,18 @@ public machine test_count_limited_calls_use_the_same_bound_as_reads()
         ok,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_record_inputs_keep_their_integer_fields_across_effects()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
     expect(
         "data Row [copy] { pos: u64; } machine reset(r: @mutable Row) { r.pos = 42; } machine read(a: Row, b: @mutable Row, flag: bool8, xs: @[u8; 8]) -> u8 { transition a.pos < 8 { true -> { match flag { true -> reset(b), false -> {} }; xs[a.pos] }, false -> 0 } }",
@@ -1488,12 +1692,18 @@ public machine test_record_inputs_keep_their_integer_fields_across_effects()
         index,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_payload_guard_belongs_to_one_record_result()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Pick { case None; case Some(pos: u64); } machine pick(n: u64) -> Pick { Pick::Some { pos: n } } machine read(n: u64, xs: @[u8; 8]) -> u8 { match pick(n) { Pick::Some { pos } -> match pos < 8 { true -> xs[pos], false -> 0 }, _ -> 0 } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -1504,12 +1714,18 @@ public machine test_payload_guard_belongs_to_one_record_result()
         |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_guarded_widened_projections()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
     expect(
@@ -1532,12 +1748,18 @@ public machine test_guarded_widened_projections()
         index,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_guarded_field_endpoints()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
     let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
@@ -1586,12 +1808,18 @@ public machine test_guarded_field_endpoints()
         index,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_guarded_field_length_subtraction()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
     let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
@@ -1660,12 +1888,18 @@ public machine test_guarded_field_length_subtraction()
         ok,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_shared_slice_length_belongs_to_the_checked_parameter()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
@@ -1715,32 +1949,55 @@ public machine test_shared_slice_length_belongs_to_the_checked_parameter()
         call,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_field_bounds_retain_their_owners()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let source: @[u8] = "data Outer [copy] requires self.middle.cell.value <= 20 { middle: Middle; } data Middle [copy] requires 60 >= cell.value { cell: Cell; } data Cell [copy] { other: i32; value: i32; } machine main() {}";
     expect(source, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     check(workspace.lowered.field_bound_count == 2);
     let outer: |ir|::FieldBound = workspace.lowered.field_bounds[0];
     let middle: |ir|::FieldBound = workspace.lowered.field_bounds[1];
-    check(outer.owner != 0 && middle.owner != 0 && outer.owner != middle.owner);
-    check(outer.depth == 3 && middle.depth == 2);
-    check(outer.upper && !outer.lower && !outer.strict && outer.endpoint == 20);
-    check(middle.upper && !middle.lower && !middle.strict && middle.endpoint == 60);
-    check(outer.offsets[0] == middle.offsets[0] && outer.offsets[1] == middle.offsets[1]);
+    check(outer.owner != 0);
+    check(middle.owner != 0);
+    check(outer.owner != middle.owner);
+    check(outer.depth == 3);
+    check(middle.depth == 2);
+    check(outer.upper);
+    check(!outer.lower);
+    check(!outer.strict);
+    check(outer.endpoint == 20);
+    check(middle.upper);
+    check(!middle.lower);
+    check(!middle.strict);
+    check(middle.endpoint == 60);
+    check(outer.offsets[0] == middle.offsets[0]);
+    check(outer.offsets[1] == middle.offsets[1]);
     expect("data Never requires false {} machine main() {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
-    check(workspace.lowered.field_bound_count == 1 && workspace.lowered.field_bounds[0].depth == 0);
+    check(workspace.lowered.field_bound_count == 1);
+    check(workspace.lowered.field_bounds[0].depth == 0);
     expect("machine main() {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     check(workspace.lowered.field_bound_count == 0);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_uninhabited_results_follow_domains_and_required_fields()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let empty: @[u8] = "data Empty requires false {} machine f() -> Empty crashes? Trap { crash Trap; } machine g() crashes? Trap ensures false { _ = f(); }";
     expect(empty, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     check(workspace.lowered.impossible_return[0]);
@@ -1756,12 +2013,18 @@ public machine test_uninhabited_results_follow_domains_and_required_fields()
     expect("data Never {} machine f() -> Never { Never {} }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     check(!workspace.lowered.impossible_return[0]);
     expect("machine f() -> u64 ensures false { 1 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_enclosing_record_predicates_at_handback()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Cell [copy] { value: i32; } data Envelope [copy] requires self.cell.value <= 60 { cell: Cell; } machine corrupt(e: @write Envelope) { e.cell.value = 61; }",
         |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
@@ -1787,6 +2050,9 @@ public machine test_enclosing_record_predicates_at_handback()
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 machine check(
@@ -1823,7 +2089,9 @@ machine identity_case(
         false -> {}
     };
     |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
-    check(|ir|::is_ok(@workspace.lowered) && workspace.lowered.comparison_count == count && workspace.lowered.residual_requires[0] == residual);
+    check(|ir|::is_ok(@workspace.lowered));
+    check(workspace.lowered.comparison_count == count);
+    check(workspace.lowered.residual_requires[0] == residual);
     |checker|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     transition admit {
         true -> check(|checker|::is_admitted(@workspace.verdict)),
@@ -1834,7 +2102,10 @@ machine identity_case(
 public machine test_discharge_direct_parameter_identities()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     identity_case("machine f(z: u64, x: u64, y: u64) requires x == y { } machine g() { f(9u64, 3u64, 3u64); }", 1, false, true, @mutable workspace);
     identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 4u64); }", 1, false, false, @mutable workspace);
     // Loading one argument twice does not require a singleton interval.
@@ -1869,12 +2140,18 @@ public machine test_discharge_direct_parameter_identities()
         false,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_ordered_parameters_require_all_actual_values_to_fit()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let fail: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     expect("machine f(x: u64, y: u64) requires x < y { } machine g() { f(2, 9); }", ok, @mutable workspace);
@@ -1887,12 +2164,18 @@ public machine test_ordered_parameters_require_all_actual_values_to_fit()
     expect("machine f(x: u8, y: u8) requires x <= y { } machine g(a: u8, b: u8) requires a <= 5, b >= 4 { f(a, b); }", fail, @mutable workspace);
     expect("machine f(x: u8, y: u8) requires x < y && y < 10 { } machine g() { f(2, 10); }", fail, @mutable workspace);
     expect("machine f(x: u64, y: u64) requires x < y { } machine g(a: u64, b: u64) { f(a, b); }", fail, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_accumulator_steps_respect_the_guard_and_every_incoming_value()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Row [copy] { has_declaration: bool8; has_value: bool8; } machine count_bad_reads(rs: @[Row], idx: u64, acc: u64) -> u64 requires idx <= rs.length && acc <= idx terminates by rs.length - idx { transition idx < rs.length { true -> { let r: Row = rs[idx]; let next: u64 = match !r.has_declaration || !r.has_value { true -> acc + 1u64, _ -> acc }; count_bad_reads(rs, idx + 1u64, next) }, _ -> acc } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -1928,12 +2211,18 @@ public machine test_accumulator_steps_respect_the_guard_and_every_incoming_value
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_parameter_order_on_the_call_edge()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let fail: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     expect(
@@ -1971,6 +2260,9 @@ public machine test_parameter_order_on_the_call_edge()
         fail,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_subtraction_uses_its_own_parameter_order()
@@ -1983,67 +2275,110 @@ public machine test_subtraction_uses_its_own_parameter_order()
         output: @mutable |pipeline|::ApplicationPublicationWorkspace
     )
         crashes? Trap {
-        mutable workspace: |pipeline|::Stage06Workspace;
+        match |pipeline|::stage06_workspace_create() {
+            |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+            |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+                mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
         mutable bytes: [u8; 16384];
         let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
         let source: @[u8] = "machine middle(lower: u64, upper: u64) -> u64 requires lower < upper { upper - lower } machine main() crashes? Trap { transition middle(2, 9) == 7 { true -> {}, false -> { crash Trap; } } }";
         expect(source, ok, @mutable workspace);
         let published: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(published.ok && published.entry_machine_id == 2 && published.written > 0 && published.written <= bytes.length);
-        check(output.publication.input.evidence_seal_count == 1 && output.publication.input.evidence_seals[0].machine_id == 1);
+        check(published.ok);
+        check(published.entry_machine_id == 2);
+        check(published.written > 0);
+        check(published.written <= bytes.length);
+        check(output.publication.input.evidence_seal_count == 1);
+        check(output.publication.input.evidence_seals[0].machine_id == 1);
+                |pipeline|::stage06_workspace_release(move workspace);
+            }
+        };
     }
 }
 
 public machine test_subtraction_through_an_immutable_parameter_alias()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     expect("machine f(x: u64, y: u64) -> u64 requires y >= x { let lo: u64 = x; y - lo }", ok, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_equal_parameters_permit_a_zero_difference()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     expect("machine f(x: u64, y: u64) -> u64 requires y == x { y - x }", ok, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_parameter_order_does_not_cover_another_difference()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
     expect("machine f(x: u64, y: u64) -> u64 requires x <= y { x - y }", overflow, @mutable workspace);
     expect("machine f(x: u64, y: u64, z: u64) -> u64 requires x <= y { y - z }", overflow, @mutable workspace);
     expect("machine f(x: u64, y: u64) -> u64 requires x < y { y - x } machine g(x: u64, y: u64) -> u64 { y - x }", overflow, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_ordered_subtraction_still_needs_a_valid_call()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine f(x: u64, y: u64) -> u64 requires x < y { y - x } machine g() { let a: u64 = f(3, 2); }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_parameter_equality_in_conjunctions()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine f(x: u64, y: u64) requires y == x && x < 4 { } machine g() { f(3, 3); }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine f(x: u64, y: u64) requires y == x && x < 4 { } machine g() { f(3, 2); }", |verdict|::CHECK_REFUSAL_PRECONDITION, @mutable workspace);
     expect("machine f(x: u64, y: u64) requires y == x && x < 4 { } machine g() { f(4, 4); }", |verdict|::CHECK_REFUSAL_PRECONDITION, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_exact_arithmetic_on_copied_fields()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total - used }",
         |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
@@ -2079,6 +2414,9 @@ public machine test_exact_arithmetic_on_copied_fields()
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_checked_literal_result_publication()
@@ -2091,16 +2429,24 @@ public machine test_checked_literal_result_publication()
         output: @mutable |pipeline|::ApplicationPublicationWorkspace
     )
         crashes? Trap {
-        mutable workspace: |pipeline|::Stage06Workspace;
+        match |pipeline|::stage06_workspace_create() {
+            |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+            |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+                mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
         mutable bytes: [u8; 16384];
         let exclusive: @[u8] = "machine pick() -> u64 ensures result < 69u64 { 68u64 } machine main() { let n: u64 = pick(); }";
         let inclusive: @[u8] = "machine pick() -> u64 ensures result <= 68u64 { 68u64 } machine main() { let n: u64 = pick(); }";
         let plain: @[u8] = "machine pick() -> u64 { 68u64 } machine main() { let n: u64 = pick(); }";
         expect(exclusive, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
-        check(workspace.verdict.checked_machine_count == 2 && workspace.verdict.unproved_obligations == 0);
-        check(workspace.lowered.insts[0].op == |ir|::OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 68);
+        check(workspace.verdict.checked_machine_count == 2);
+        check(workspace.verdict.unproved_obligations == 0);
+        check(workspace.lowered.insts[0].op == |ir|::OP_CONST_UINT);
+        check(workspace.lowered.insts[0].imm_u64 == 68);
         let first: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(first.ok && first.entry_machine_id == 2 && first.written > 0 && first.written <= bytes.length);
+        check(first.ok);
+        check(first.entry_machine_id == 2);
+        check(first.written > 0);
+        check(first.written <= bytes.length);
         check(
             match workspace.lowered.guarantees[0] {
                 |ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> !equal && strict && upper && literal == 69,
@@ -2112,20 +2458,24 @@ public machine test_checked_literal_result_publication()
         // Reuse the admission but replace the witness with the first excluded value.
         workspace.lowered.insts[0].imm_u64 = 69;
         let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(!stale.ok && stale.written == 0);
+        check(!stale.ok);
+        check(stale.written == 0);
 
         // The retained comparison must describe the checked result interval.
         workspace.lowered.insts[0].imm_u64 = 68;
         workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 70 };
         let changed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(!changed.ok && changed.written == 0);
+        check(!changed.ok);
+        check(changed.written == 0);
 
         // These bounds give Stage 06 the same interval but make distinct promises.
         expect(inclusive, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
         let second: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
         let first_hash: |blake3|::Hash = |blake3|::Hash { bytes: first.fingerprint };
         let second_hash: |blake3|::Hash = |blake3|::Hash { bytes: second.fingerprint };
-        check(second.ok && second.written > 0 && !|blake3|::hash_eq(@first_hash, @second_hash));
+        check(second.ok);
+        check(second.written > 0);
+        check(!|blake3|::hash_eq(@first_hash, @second_hash));
 
         // Do not discard the premise that made a bound provable.
         expect(
@@ -2134,21 +2484,29 @@ public machine test_checked_literal_result_publication()
             @mutable workspace
         );
         let conditional: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(conditional.ok && conditional.written > 0);
+        check(conditional.ok);
+        check(conditional.written > 0);
         |verify|::verify_parameter_result_bound(@output.publication, 68);
 
         // Remove just the premise. The same verdict no longer justifies
         // returning an unrestricted parameter under this result bound.
         |ir|::set_local_entry_range(@mutable workspace.lowered, 0u64, |ir|::EntryRange::Unrestricted);
         let unproved: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(!unproved.ok && unproved.written == 0);
+        check(!unproved.ok);
+        check(unproved.written == 0);
 
         // Both the lowering and publication workspaces must forget the previous clause.
         expect(plain, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
         check(workspace.lowered.guarantees[0] in |ir|::ScalarGuarantee::Absent);
         let last: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(last.ok && last.written > 0 && last.written < second.written);
-        check(output.publication.input.contract_require_count == 0 && output.publication.input.contract_ensure_count == 0);
+        check(last.ok);
+        check(last.written > 0);
+        check(last.written < second.written);
+        check(output.publication.input.contract_require_count == 0);
+        check(output.publication.input.contract_ensure_count == 0);
+                |pipeline|::stage06_workspace_release(move workspace);
+            }
+        };
     }
 }
 
@@ -2162,7 +2520,10 @@ public machine test_joined_literal_result_publication()
         output: @mutable |pipeline|::ApplicationPublicationWorkspace
     )
         crashes? Trap {
-        mutable workspace: |pipeline|::Stage06Workspace;
+        match |pipeline|::stage06_workspace_create() {
+            |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+            |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+                mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
         mutable bytes: [u8; 65536];
         expect(
             "machine pick(flag: bool8) -> u64 ensures result < 69u64 { match flag { true -> 7u64, false -> 68u64 } } machine main() { let n: u64 = pick(true); }",
@@ -2170,7 +2531,9 @@ public machine test_joined_literal_result_publication()
             @mutable workspace
         );
         let published: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(published.ok && published.written > 0 && published.written <= bytes.length);
+        check(published.ok);
+        check(published.written > 0);
+        check(published.written <= bytes.length);
 
         check(output.publication.scratch.obligation_owners[0] == 1);
 
@@ -2186,7 +2549,8 @@ public machine test_joined_literal_result_publication()
             }
         };
         let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(!stale.ok && stale.written == 0);
+        check(!stale.ok);
+        check(stale.written == 0);
 
         // Unlike a caller choosing true, a constant condition in the callee
         // makes the false arm unreachable for every call.
@@ -2196,8 +2560,12 @@ public machine test_joined_literal_result_publication()
             @mutable workspace
         );
         let fixed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(fixed.ok && fixed.written > 0);
+        check(fixed.ok);
+        check(fixed.written > 0);
 
+                |pipeline|::stage06_workspace_release(move workspace);
+            }
+        };
         machine find_literal(
             program: @|ir|::LoweredProgram,
             index: u64
@@ -2216,40 +2584,70 @@ public machine test_joined_literal_result_publication()
 public machine test_result_below_limit()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine pick() -> u64 ensures result < 69u64 { 68u64 }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_at_exclusive_limit()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine pick() -> u64 ensures result < 69u64 { 69u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_reversed_comparison()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine pick() -> u64 ensures 69u64 > result { 69u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_conditional_exit()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine pick(flag: bool8) -> u64 ensures result < 69u64 { transition flag { true -> 1u64, false -> 69u64 } }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_bounded_input()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine pick(number: u64) -> u64 requires number < 69u64 ensures result < 69u64 { number }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_literal_result_equality()
@@ -2262,7 +2660,10 @@ public machine test_literal_result_equality()
         output: @mutable |pipeline|::ApplicationPublicationWorkspace
     )
         crashes? Trap {
-        mutable workspace: |pipeline|::Stage06Workspace;
+        match |pipeline|::stage06_workspace_create() {
+            |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+            |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+                mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
         mutable bytes: [u8; 16384];
         expect(
             "machine pick(x: u8) -> u8 ensures result == 4u8 { 4u8 } machine main() { let n: u8 = pick(7u8); }",
@@ -2276,17 +2677,20 @@ public machine test_literal_result_equality()
             }
         );
         let direct: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(direct.ok && direct.written > 0);
+        check(direct.ok);
+        check(direct.written > 0);
 
         // Four would still prove <= 5. A consistent clause and interval
         // cannot establish equality to five without a matching witness.
         workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 5 };
         workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 5, maximum: 5 };
         let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(!stale.ok && stale.written == 0);
+        check(!stale.ok);
+        check(stale.written == 0);
         expect("machine pick() -> u8 ensures 4u8 == result { 4u8 } machine main() { let n: u8 = pick(); }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
         let reversed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(reversed.ok && reversed.written > 0);
+        check(reversed.ok);
+        check(reversed.written > 0);
         // The caller relies on the callee's exact bound. Omitting either
         // guarantee would leave the corresponding declaration without proof.
         expect(
@@ -2295,9 +2699,14 @@ public machine test_literal_result_equality()
             @mutable workspace
         );
         let relayed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 3, @workspace, output, @mutable bytes[..]);
-        check(relayed.ok && relayed.written > 0);
-        check(output.publication.scratch.obligation_owners[0] == 1 && output.publication.scratch.obligation_owners[1] == 1);
+        check(relayed.ok);
+        check(relayed.written > 0);
+        check(output.publication.scratch.obligation_owners[0] == 1);
+        check(output.publication.scratch.obligation_owners[1] == 1);
         expect("machine pick() -> u8 ensures result == 4u8 { 3u8 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+                |pipeline|::stage06_workspace_release(move workspace);
+            }
+        };
     }
 }
 
@@ -2311,7 +2720,10 @@ public machine test_returned_parameter_carrier_bounds()
         output: @mutable |pipeline|::ApplicationPublicationWorkspace
     )
         crashes? Trap {
-        mutable workspace: |pipeline|::Stage06Workspace;
+        match |pipeline|::stage06_workspace_create() {
+            |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+            |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+                mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
         mutable bytes: [u8; 16384];
         expect(
             "machine pick(a: u32, x: u8) -> u8 ensures result <= 255u8 { x } machine main() { let n: u8 = pick(1u32, 255u8); }",
@@ -2319,86 +2731,134 @@ public machine test_returned_parameter_carrier_bounds()
             @mutable workspace
         );
         let high: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(high.ok && high.entry_machine_id == 2 && high.written > 0);
+        check(high.ok);
+        check(high.entry_machine_id == 2);
+        check(high.written > 0);
 
         // Returning any u8 cannot establish equality to the maximum.
         workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 255 };
         workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 255, maximum: 255 };
         let exact: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(!exact.ok && exact.written == 0);
+        check(!exact.ok);
+        check(exact.written == 0);
 
         // Keep the clause and its interval consistent while excluding the
         // maximum. Publication must independently reject this stronger promise.
         workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 255 };
         workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 0, maximum: 254 };
         let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(!stale.ok && stale.written == 0);
+        check(!stale.ok);
+        check(stale.written == 0);
         expect(
             "machine pick(x: u64) -> u64 ensures result >= 0u64 { x } machine main() { let n: u64 = pick(0u64); }",
             |verdict|::CHECK_REFUSAL_NONE,
             @mutable workspace
         );
         let low: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
-        check(low.ok && low.entry_machine_id == 2 && low.written > 0);
+        check(low.ok);
+        check(low.entry_machine_id == 2);
+        check(low.written > 0);
         expect("machine pick(x: u8) -> u8 ensures result < 255u8 { x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
         expect("machine pick(x: u8) -> u8 ensures result > 0u8 { x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+                |pipeline|::stage06_workspace_release(move workspace);
+            }
+        };
     }
 }
 
 public machine test_result_unbounded_input()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine pick(number: u64) -> u64 ensures result < 69u64 { number }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_shadowed_name()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine pick(result: u64) -> u64 ensures result < 69u64 { 1u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_multiple_clauses()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine pick() -> u64 ensures result < 69u64 ensures result > 1u64 { 1u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_caller_uses_limit()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine pick() -> u64 ensures result < 69u64 { 1u64 } machine gap() -> u64 { 68u64 - pick() }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_caller_exceeds_limit()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine pick() -> u64 ensures result < 70u64 { 1u64 } machine gap() -> u64 { 68u64 - pick() }",
         |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_unproved_call()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine promised() -> bool8 { false } machine pick() -> u64 ensures promised() { 1u64 }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_embedded_exact_integer_result()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine narrow(x: u16) -> u8 requires x <= 255 ensures embed(result) <= embed(x) && embed(x) <= embed(result) { x as u8 }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -2422,12 +2882,18 @@ public machine test_embedded_exact_integer_result()
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_binary_result_preserves_policy_and_operand_order()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine f(x: u8, y: u8) -> u8 ensures result == (x -% y) { x -% y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine f(x: i32, y: i32) -> i32 ensures (x +| y) == result { x +| y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine f(x: u8, y: u8) -> bool8 ensures result == (x < y) { x < y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
@@ -2444,100 +2910,154 @@ public machine test_binary_result_preserves_policy_and_operand_order()
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_field_direct()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.offset = n; x }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_field_alias()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; let a: @mutable R = @mutable x; a.offset = n; x }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_field_copy()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; y.offset = n; x = y; x }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_field_replace()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x = R { ok: true, offset: n }; x }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_field_wrong_field()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.ok = true; x }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_field_overwritten()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.offset = n; x.offset = i; x }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_field_copied_before()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; x.offset = n; x = y; x }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_field_unrelated_alias()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; let a: @mutable R = @mutable y; a.offset = n; x }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_result_equations_bind_call_arguments_in_order()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine within(value: u64, limit: u64) -> bool8 ensures result == (value <= limit) { value <= limit } machine small(value: u64) -> u64 requires value <= 99 { value } machine use_bound(value: u64) -> u64 { transition within(value, 99) { true -> small(value), false -> 0 } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -2558,12 +3078,18 @@ public machine test_result_equations_bind_call_arguments_in_order()
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_preserved_input_fields()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let refused: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
     expect(
@@ -2606,12 +3132,18 @@ public machine test_preserved_input_fields()
         refused,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_returned_field_differences()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
     expect(
@@ -2649,12 +3181,18 @@ public machine test_returned_field_differences()
         overflow,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_returned_field_writes()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let refused: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
     expect(
@@ -2707,12 +3245,18 @@ public machine test_returned_field_writes()
         refused,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_argument_field_writes()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let refused: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     expect(
@@ -2760,12 +3304,18 @@ public machine test_argument_field_writes()
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_unsigned_parameter_successors()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let refused: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
     expect("machine next(i: u8, n: u8) -> u8 requires i <= n { transition i == n { true -> i, false -> i + 1u8 } }", ok, @mutable workspace);
@@ -2778,12 +3328,18 @@ public machine test_unsigned_parameter_successors()
     expect("machine next(i: u32, n: u32) -> u32 requires i <= n { transition i != n { true -> i + 2u32, false -> n } }", refused, @mutable workspace);
     expect("machine next(i: u8, n: u64) -> u8 { transition (i as u64) < n { true -> i + 1u8, false -> i } }", refused, @mutable workspace);
     expect("machine next(i: u8, s: @[u8]) -> u8 { transition (i as u64) < s.length { true -> i + 1u8, false -> i } }", refused, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_unsigned_order_after_widening()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let bounds: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
     let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
@@ -2810,12 +3366,18 @@ public machine test_unsigned_order_after_widening()
         @mutable workspace
     );
     expect("machine run(xs: @[u8], i: u32) -> u8 { transition (i as u64) <= xs.length { true -> xs[i as u64], false -> 0 } }", bounds, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_reverse_collection_indices()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let bounds: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
     let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
@@ -2834,16 +3396,23 @@ public machine test_reverse_collection_indices()
     );
     expect("machine back(s: @[u8]) -> u8 { s[s.length - 0u64 - 0u64] }", bounds, @mutable workspace);
     expect("machine back(s: @[u8], i: u64) -> u8 { transition i < s.length { true -> s[s.length -% i -% 1u64], false -> 0 } }", bounds, @mutable workspace);
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_constant_result_field_paths()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let bad: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
     expect("data R [copy] { x: u64; y: u64; } machine make() -> R ensures result.x == 0u64 && result.y == 0u64 { R { x: 0, y: 0 } }", ok, @mutable workspace);
-    check(!workspace.lowered.residual_ensures[0] && workspace.lowered.ensures_field_bound_count == 2);
+    check(!workspace.lowered.residual_ensures[0]);
+    check(workspace.lowered.ensures_field_bound_count == 2);
     expect("data R [copy] { x: u64; y: u64; } machine make() -> R ensures result.x == 0u64 && result.y == 0u64 { R { x: 0, y: 1 } }", bad, @mutable workspace);
     expect(
         "data R [copy] { x: u64; } data S [copy] { row: R; } machine make() -> S ensures result.row.x == 7 { S { row: R { x: 7 } } }",
@@ -2865,12 +3434,18 @@ public machine test_constant_result_field_paths()
         bad,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_joined_record_arguments()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let bad: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     expect(
@@ -2898,12 +3473,18 @@ public machine test_joined_record_arguments()
         bad,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_ordered_field_arguments()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let bad: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
     expect(
@@ -2981,12 +3562,18 @@ public machine test_ordered_field_arguments()
         bad,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_repacked_result_fields()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let bad: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
     let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
@@ -3050,12 +3637,18 @@ public machine test_repacked_result_fields()
         bad,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_unproved_linear_arguments()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(r: R) { take(r.n, 0, 0); }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
@@ -3086,12 +3679,18 @@ public machine test_unproved_linear_arguments()
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_guarded_projected_differences()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data R [copy] { a: u64; b: u64; c: u64; } machine run(input: R, r: R) -> u64 { let s: R = input; match s.a <= s.b { true -> s.b - s.a, false -> 0 } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3137,12 +3736,18 @@ public machine test_guarded_projected_differences()
         |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_immutable_field_window_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@xs[start..start + size]); }, false -> {} } } } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3173,12 +3778,18 @@ public machine test_immutable_field_window_bounds()
         |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_slice_balance_arguments()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8]) { take(s, 0, s.length); }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3229,12 +3840,18 @@ public machine test_slice_balance_arguments()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_unsigned_transfer_preserves_proved_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "machine take(s: @mutable [u8], i: u64, n: u64) requires i <= s.length && n == s.length - i && s.length == 8 {} machine write(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> { take(s, i + k, n - k); }, false -> {} } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3275,12 +3892,18 @@ public machine test_unsigned_transfer_preserves_proved_bounds()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_repeated_projected_indices()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { xs[r.block / 2] }, false -> 0 } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3361,12 +3984,18 @@ public machine test_repeated_projected_indices()
         |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_nested_cursor_field_paths()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < r.left.count && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3447,12 +4076,18 @@ public machine test_nested_cursor_field_paths()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_cursor_record_arguments()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Row [copy] { count: u64; } data Item { case Single(row: Row); case Empty; } machine visit(r: Row, i: u64) requires i <= r.count {} machine run(x: Item) { match x { Item::Single { row } -> visit(row, 0), Item::Empty -> {} } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3508,12 +4143,18 @@ public machine test_cursor_record_arguments()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_immutable_record_paths()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Range [copy] { start: u64; size: u64; } data File [copy] { path: Range; root: Range; } machine run(s: @[u8], file: File, other: File) { transition file.path.start <= s.length && file.path.size <= s.length - file.path.start { true -> { let span: @[u8] = @s[file.path.start..file.path.start + file.path.size]; }, false -> {} } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3544,12 +4185,18 @@ public machine test_immutable_record_paths()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_repeated_record_span_endpoints()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Range [copy] { start: u64; size: u64; } data File [copy] { path: Range; root: Range; } machine slice(s: @[u8], f: File) { transition { f.path.start > 100 || f.path.size > 100 || f.root.size > 100 -> {}, f.path.start + f.path.size > s.length -> {}, _ -> { let span: @[u8] = @s[f.path.start..f.path.start + f.path.size]; } } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3560,12 +4207,18 @@ public machine test_repeated_record_span_endpoints()
         |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_fixed_window_displacements()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect("machine get(s: @[u8], i: u64) -> u8 requires s.length >= 2 && i <= s.length - 2 { s[i] }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine get(s: @[u8], i: u64) -> u8 requires s.length >= 2 && i <= s.length - 2 { s[i + 1] }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect(
@@ -3614,12 +4267,18 @@ public machine test_fixed_window_displacements()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_peer_window_endpoints()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Row [copy] { count: u64; } machine use_pair(a: @[u64], b: @[u64]) requires a.length == b.length {} machine run(a: @mutable [u64], b: @mutable [u64], r: Row) requires a.length == b.length { transition r.count <= a.length { true -> use_pair(@a[0u64..r.count], @b[0u64..r.count]), false -> {} } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3645,12 +4304,18 @@ public machine test_peer_window_endpoints()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_fixed_parameter_endpoints()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, s: @[u8], i: u64) requires i <= s.length && s.length <= t.slots.length { transition i == s.length { true -> {}, false -> { t.slots[i] = 1; } } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3696,12 +4361,18 @@ public machine test_fixed_parameter_endpoints()
         |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_constant_successor_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, i: u64, j: u64) requires i <= 100 && j <= 100 { transition i + 1 < t.slots.length { true -> { t.slots[i + 1] = 1; }, false -> {} } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3727,12 +4398,18 @@ public machine test_constant_successor_bounds()
         |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }
 
 public machine test_cursor_in_remaining_space()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
+    match |pipeline|::stage06_workspace_create() {
+        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
+            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
     expect(
         "data Span [copy] { count: u64; } machine run(s: @Span, t: @Span, pos: u64, start: u64, limit: u64) -> u64 requires pos <= s.count { transition start > limit || s.count > limit - start { true -> 0, false -> start + pos } }",
         |verdict|::CHECK_REFUSAL_NONE,
@@ -3778,4 +4455,7 @@ public machine test_cursor_in_remaining_space()
         |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
         @mutable workspace
     );
+            |pipeline|::stage06_workspace_release(move workspace);
+        }
+    };
 }

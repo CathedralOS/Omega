@@ -6,6 +6,8 @@ use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Phase [copy] {
     case Subject;
@@ -31,11 +33,41 @@ public data Frame [copy] {
     guard: |rel|::PageHandle;
 }
 
-public data Pending {
-    // Only simultaneously live bindings occupy this stack. Completing an
-    // arm restores binding_base so the next arm can reuse its slots.
-    bindings: [|bindings|::BoundFieldDescriptor; 384];
+public data Pending [linear] {
+    // Only simultaneously live bindings occupy this stack (innermost at `bound - 1`).
+    // Completing an arm restores `bound = binding_base` so the next arm reuses slots.
+    bindings: |dyn|::DynamicBuffer<|bindings|::BoundFieldDescriptor>;
     bound: u64;
+}
+
+public data PendingCreateOutcome {
+    case Ok(pending: Pending);
+    case Failed;
+}
+
+public machine pending_create(
+) -> PendingCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|bindings|::BoundFieldDescriptor>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as bindings } ->
+            PendingCreateOutcome::Ok { pending: Pending { bindings: move bindings, bound: 0u64 } }
+    }
+}
+
+public machine pending_release(
+    pending: Pending
+)
+    reaches |vm|::OsPageMemory {
+    let { bindings, bound as _ } = move pending;
+    |dyn|::release::<|bindings|::BoundFieldDescriptor>(move bindings);
+}
+
+public machine pending_clear(
+    pending: @mutable Pending
+)
+    reaches none {
+    pending.bound = 0u64;
 }
 
 public machine bind_subject(
@@ -44,7 +76,8 @@ public machine bind_subject(
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
     capture: |rel|::PageHandle
-) -> |rel|::PageHandle {
+) -> |rel|::PageHandle
+    reaches |vm|::OsPageMemory {
     let pair: |bindings|::SubjectBinding = |bindings|::capture_subject(stream, cursor, table, capture);
     transition pair.name.arena_index != 0 && pair.saved.arena_index != 0 && introduce(
             pending,
@@ -63,26 +96,33 @@ machine token_span(
     |tokens|::TokenSpan { start: span.start, end: span.end }
 }
 
-// The resolver examines the innermost binding first. Store active names
-// from the end so a nested arm can shadow one without copying the rest.
+// Store active bindings forward from slot 0 (`0..bound`); `resolve_name_rewrite`
+// scans from `bound - 1` down so the innermost binding wins with zero shifting.
 public machine introduce(
     pending: @mutable Pending,
     name: |tokens|::TokenSpan,
     subject: |rel|::PageHandle,
     member_id: u32
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let count: u64 = pending.bound;
-    transition count < pending.bindings.length {
-        false -> false,
-        true -> {
-            pending.bindings[pending.bindings.length - count - 1] = |bindings|::BoundFieldDescriptor {
-                binding: name,
-                subject_expression: subject,
-                member_id: member_id,
-                ..
-            };
-            pending.bound = count + 1;
-            true
+    transition count == 18446744073709551615u64 || !|dyn|::ensure_len_zeroed_in_place::<|bindings|::BoundFieldDescriptor>(@mutable pending.bindings, count + 1u64) {
+        true -> false,
+        false -> {
+            let entries: @mutable [|bindings|::BoundFieldDescriptor] = |dyn|::as_mut_slice::<|bindings|::BoundFieldDescriptor>(@mutable pending.bindings);
+            transition count < entries.length {
+                false -> false,
+                true -> {
+                    entries[count] = |bindings|::BoundFieldDescriptor {
+                        binding: name,
+                        subject_expression: subject,
+                        member_id: member_id,
+                        ..
+                    };
+                    pending.bound = count + 1;
+                    true
+                }
+            }
         }
     }
 }
@@ -92,10 +132,35 @@ public machine introduce(
 public machine shadow_local(
     pending: @mutable Pending,
     span: |rel|::SyntaxSpan
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         pending.bound == 0 || span.start >= span.end -> true,
         _ -> introduce(pending, token_span(span), |rel|::PageHandle { .. }, 0)
+    }
+}
+
+// Scan active bindings from the innermost slot downward so shadowing stops
+// at the first matching name (including `shadow_local` sentinels).
+machine resolve_innermost_name_rewrite(
+    source: @[u8],
+    has_application: bool8,
+    path_length: u64,
+    member_name: |tokens|::TokenSpan,
+    entries: @[|bindings|::BoundFieldDescriptor],
+    remaining: u64
+) -> |bindings|::FieldRewriteResult
+    requires remaining <= entries.length
+    terminates by remaining {
+    transition has_application || path_length != 1u64 || remaining == 0u64 {
+        true -> |bindings|::FieldRewriteResult { .. },
+        false -> {
+            let index: u64 = remaining - 1u64;
+            transition |tokens|::same_spelling(source, entries[index].binding, member_name) {
+                true -> |bindings|::resolve_name_rewrite(source, false, 1u64, member_name, @entries[index..remaining]),
+                false -> resolve_innermost_name_rewrite(source, false, 1u64, member_name, entries, index)
+            }
+        }
     }
 }
 
@@ -109,33 +174,34 @@ public machine rewrite_name(
 ) {
     let count: u64 = pending.bound;
     let index: u64 = handle.arena_index as u64;
-    transition index > 0 && index <= table.nodes.length && count > 0 && count <= pending.bindings.length {
+    let entries: @[|bindings|::BoundFieldDescriptor] = |dyn|::as_slice::<|bindings|::BoundFieldDescriptor>(@pending.bindings);
+    transition index > 0 && index <= table.nodes.length && count > 0 && count <= entries.length {
         false -> {},
         true -> {
-            transition table.nodes[index - 1] {
+            transition |values|::expr_nodes_get(table, index - 1) {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     let word: |tokens|::TokenSpan = token_span(|values|::name_identifier(table, members, extra).source_span.span);
-                    let base: u64 = pending.bindings.length - count;
-                    let read: |bindings|::FieldRewriteResult = |bindings|::resolve_name_rewrite(
+                    let read: |bindings|::FieldRewriteResult = resolve_innermost_name_rewrite(
                         source,
                         |values|::has_application(application),
                         members.count as u64,
                         word,
-                        @pending.bindings[base..]
+                        @entries[0..count],
+                        count
                     );
                     let saved: u64 = read.subject_expression.arena_index as u64;
                     let field: u64 = read.member_id as u64;
                     transition (read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length) {
                         true -> {
-                            let value: |values|::ExpressionNode = table.nodes[saved - 1];
+                            let value: |values|::ExpressionNode = |values|::expr_nodes_get(table, saved - 1);
                             |values|::note_mark_call_node(table, index - 1, value);
-                            table.nodes[index - 1] = value;
+                            |values|::expr_nodes_set(table, index - 1, value);
                         },
                         false -> {
                             transition (read.kind == |bindings|::REWRITE_MEMBER_PROJECTION && field > 0 && field <= table.match_fields.length) {
                                 true -> {
-                                    let member: |values|::TableMatchField = table.match_fields[field - 1];
+                                    let member: |values|::TableMatchField = |values|::expr_match_fields_get(table, field - 1);
                                     let projection: |values|::TableMemberExpression = |values|::TableMemberExpression {
                                         receiver: read.subject_expression,
                                         member: member.member,
@@ -145,7 +211,7 @@ public machine rewrite_name(
                                     let member_slot: u32 = |values|::store_member(table, projection);
                                     match member_slot != 4294967295u32 {
                                         true -> {
-                                            table.nodes[index - 1] = |values|::ExpressionNode::Member { slot: member_slot };
+                                            |values|::expr_nodes_set(table, index - 1, |values|::ExpressionNode::Member { slot: member_slot });
                                         },
                                         false -> {}
                                     };
@@ -197,9 +263,10 @@ public machine capture_subjects(
     transition used <= table.subjects.length && subjects.length <= table.subjects.length - used && subjects.length <= 4294967295u64 - used {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
+            let subject_count: u32 = table.subject_count;
             let captures: |rel|::PageHandleSpan = |values|::insert_subjects(
-                @mutable table.subjects[..],
-                table.subject_count,
+                |values|::expr_subjects_mut_slice(table),
+                subject_count,
                 generation,
                 subjects,
                 |values|::SubjectCapturePurpose::Match
@@ -239,7 +306,7 @@ public machine push(
             };
             match has_pattern && (slot as u64) < table.patterns.length && slot < 4294967295u32 {
                 true -> {
-                    table.patterns[slot as u64] = match destructure {
+                    |values|::expr_patterns_set(table, slot as u64, match destructure {
                         true ->
                             |values|::MatchPattern::Destructure {
                                 pattern: |values|::TableDestructurePattern {
@@ -254,27 +321,33 @@ public machine push(
                                 }
                             },
                         false -> |values|::MatchPattern::Value { value: frame.pattern }
-                    };
+                    });
                     table.pattern_count = slot + 1u32;
                     patterns = |values|::appended_span(slot, value.generation, 1);
                 },
                 false -> {}
             };
             let arm_end_offset: u64 = arm_end(stream, (rest.pos as u64));
-            table.arms[table.arms.length - next - 1] = |values|::TableMatchArm {
-                patterns: patterns,
-                guard: frame.guard,
-                value: value,
-                source_span: |rel|::SyntaxSourceSpan {
-                    source_id: rest.source_id as u32,
-                    span: |rel|::SyntaxSpan {
-                        start: |tokens|::stream_span(stream, frame.arm_start_token).start as u32,
-                        end: match arm_end_offset <= 4294967295u64 {
-                            true -> arm_end_offset as u32,
-                            false -> 0u32
+            let arm_len: u64 = table.arms.length;
+            match next < arm_len {
+                true -> {
+                    |values|::expr_arms_set(table, arm_len - next - 1, |values|::TableMatchArm {
+                        patterns: patterns,
+                        guard: frame.guard,
+                        value: value,
+                        source_span: |rel|::SyntaxSourceSpan {
+                            source_id: rest.source_id as u32,
+                            span: |rel|::SyntaxSpan {
+                                start: |tokens|::stream_span(stream, frame.arm_start_token).start as u32,
+                                end: match arm_end_offset <= 4294967295u64 {
+                                    true -> arm_end_offset as u32,
+                                    false -> 0u32
+                                }
+                            }
                         }
-                    }
-                }
+                    });
+                },
+                false -> {}
             };
             pending.bound = frame.binding_base;
             table.pending_arms = next + 1;
@@ -289,8 +362,8 @@ machine arm_end(
 ) -> u64
     terminates by end {
     transition {
-        end == 0 || end > stream.kinds.length -> 0,
-        |tokens|::compact_is_trivia(stream.kinds[end - 1]) -> arm_end(stream, end - 1),
+        end == 0 || end > |tokens|::stream_kinds_len(stream) -> 0,
+        |tokens|::compact_is_trivia(|tokens|::stream_kind(stream, end - 1)) -> arm_end(stream, end - 1),
         _ -> |tokens|::stream_span(stream, end - 1).end as u64
     }
 }
@@ -302,7 +375,7 @@ public machine publish(
 ) -> |rel|::PageHandleSpan {
     let end: u64 = table.pending_arms;
     let used: u64 = table.arm_count as u64;
-    transition base < end && end - base <= 4294967295u64 - used && publish_rows(@mutable table.arms[..], used, end, base, 0) {
+    transition base < end && end - base <= 4294967295u64 - used && publish_rows(|values|::expr_arms_mut_slice(table), used, end, base, 0) {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
             let rows: |rel|::PageHandleSpan = |values|::appended_span(table.arm_count, generation, end - base);

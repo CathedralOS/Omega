@@ -18,6 +18,8 @@ use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use parse/state.omg as st;
 use parse/match_expr.omg as mexpr;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine begin_primary(
     source: @[u8],
@@ -28,8 +30,8 @@ public machine begin_primary(
     stack: @mutable |st|::ExpressionStack,
     depth: u64
 ) -> |st|::Step {
-    let head: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-        true -> |lookahead|::classify_primary_head(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)], true, |st|::allows_logical_subject(stack.goal)),
+    let head: u32 = match cursor.pos < cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) {
+        true -> |lookahead|::classify_primary_head(|tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), true, |st|::allows_logical_subject(stack.goal)),
         false -> |lookahead|::PRIMARY_DISPATCH_ERR
     };
     transition head {
@@ -196,8 +198,8 @@ machine utf16_literal(
             let end: u64 = byte_end as u64;
             let base: u32 = table.handle_count;
             transition {
-                first > end || end > stream.decoded_bytes.length -> |st|::ExpressionResult::Incomplete,
-                !append_utf16(table, generation, @stream.decoded_bytes[first..end], 0, 0u32, 0u8) -> |st|::ExpressionResult::Incomplete,
+                first > end || end > |tokens|::stream_decoded_bytes_len(stream) -> |st|::ExpressionResult::Incomplete,
+                !append_utf16(table, generation, |tokens|::stream_decoded_range(stream, first, end), 0, 0u32, 0u8) -> |st|::ExpressionResult::Incomplete,
                 table.handle_count < base || (table.handle_count - base) as u64 > 4294967295u64 - (base as u64) -> |st|::ExpressionResult::Incomplete,
                 _ -> {
                     let elements: |rel|::PageHandleSpan = |values|::appended_span(base, generation, (table.handle_count - base) as u64);
@@ -317,7 +319,7 @@ machine single_name(
     transition slot < 4294967295u32 && (slot as u64) < table.path_members.length {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
-            table.path_members[slot as u64] = member;
+            |values|::expr_path_members_set(table, slot as u64, member);
             table.path_count = slot + 1u32;
             let members: |rel|::PageHandleSpan = |values|::appended_span(slot, generation, 1);
             primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, member, members)
@@ -358,11 +360,12 @@ public machine equality_operand(
 ) -> bool8
     terminates by depth {
     let code: u8 = |input|::cursor_code(stream, rest);
+    let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
     transition {
         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION_EQUAL -> true,
-        depth <= stack.base || depth > stack.frames.length -> false,
+        depth <= stack.base || depth > frames.length -> false,
         _ -> {
-            let frame: |st|::Frame = stack.frames[depth - 1];
+            let frame: |st|::Frame = frames[depth - 1];
             transition frame {
                 |st|::Frame::Binary { infix,.. } ->
                     (infix.operator in |values|::BinaryOperator::Equal) || (infix.operator in |values|::BinaryOperator::NotEqual),
@@ -593,19 +596,25 @@ public machine at_pattern_head(
     depth: u64
 ) -> bool8 {
     transition {
-        depth == stack.base && depth < stack.starts.length && stack.goal in |st|::Goal::PatternComponent ->
-            |records|::is_head(table, handle, stack.starts[depth] as u64),
-        depth <= stack.base || depth > stack.frames.length -> false,
+        depth == stack.base && depth < |dyn|::len::<u32>(@stack.starts) && stack.goal in |st|::Goal::PatternComponent ->
+            |records|::is_head(table, handle, |dyn|::as_slice::<u32>(@stack.starts)[depth] as u64),
+        depth <= stack.base || depth > |dyn|::len::<|st|::Frame>(@stack.frames) -> false,
         _ -> {
-            transition stack.frames[depth - 1] {
+            let frame_copy: |st|::Frame = |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1];
+            transition frame_copy {
                 |st|::Frame::Match -> {
-                    let state: |arms|::Frame = stack.match_frames[depth - 1];
-                    transition state.phase {
-                        |arms|::Phase::Condition ->
-                            state.subjects.count == 1 && |records|::is_head(table, handle, |tokens|::stream_span(stream, state.arm_start_token).start as u64),
-                        |arms|::Phase::TuplePattern { start_token,.. } ->
-                            |records|::is_head(table, handle, |tokens|::stream_span(stream, start_token as u64).start as u64),
-                        _ -> false
+                    transition depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) {
+                        false -> false,
+                        true -> {
+                            let state: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
+                            transition state.phase {
+                                |arms|::Phase::Condition ->
+                                    state.subjects.count == 1 && |records|::is_head(table, handle, |tokens|::stream_span(stream, state.arm_start_token).start as u64),
+                                |arms|::Phase::TuplePattern { start_token,.. } ->
+                                    |records|::is_head(table, handle, |tokens|::stream_span(stream, start_token as u64).start as u64),
+                                _ -> false
+                            }
+                        }
                     }
                 },
                 _ -> false
@@ -623,22 +632,22 @@ public machine begin_named_pattern(
     stack: @mutable |st|::ExpressionStack,
     depth: u64,
     handle: |rel|::PageHandle
-) -> |st|::Step {
-    transition depth > stack.base && depth <= stack.frames.length {
+) -> |st|::Step
+    reaches |vm|::OsPageMemory {
+    let is_match: bool8 = match depth > stack.base && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
+        false -> false,
+        true -> |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1] in |st|::Frame::Match
+    };
+    transition is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dyn|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
-            transition stack.frames[depth - 1] {
-                |st|::Frame::Match -> {
-                    let next: |arms|::Frame = stack.match_frames[depth - 1];
-                    let pattern: |values|::TableDestructurePattern = |records|::retain_pattern(source, table, types, handle);
-                    stack.match_decompositions[depth - 1] = pattern;
-                    let first: u64 = stack.match_fields.used;
-                    transition pattern.head.arena_index != 0 {
-                        false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                        true -> |mexpr|::named_pattern(source, stream, |input|::cursor_advance(stream, opening), table, stack, depth - 1, next, first, false)
-                    }
-                },
-                _ -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
+            let next: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
+            let pattern: |values|::TableDestructurePattern = |records|::retain_pattern(source, table, types, handle);
+            _ = |st|::set_decomp(@mutable stack.match_decompositions, depth - 1, pattern);
+            let first: u64 = stack.match_fields.used;
+            transition pattern.head.arena_index != 0 {
+                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                true -> |mexpr|::named_pattern(source, stream, |input|::cursor_advance(stream, opening), table, stack, depth - 1, next, first, false)
             }
         }
     }
@@ -719,12 +728,12 @@ public machine constructor_fields(
     depth: u64,
     frame: |constructors|::StructLiteralFrame
 ) -> |st|::Step {
-    transition cursor.pos <= cursor.end && cursor.end <= stream.kinds.length && frame.field_base <= table.pending_fields && table.pending_fields <= table.fields.length {
+    transition cursor.pos <= cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) && frame.field_base <= table.pending_fields && table.pending_fields <= table.fields.length {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
             let step: |constructors|::StructLiteralStep = |constructors|::fields(
                 frame,
-                @stream.kinds[(cursor.pos as u64)..(cursor.end as u64)],
+                |tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)),
                 table,
                 generation
             );
@@ -795,15 +804,16 @@ public machine allows_constructor(
     depth: u64
 ) -> bool8
     terminates by depth {
-    transition depth > stack.base && depth <= stack.frames.length {
+    transition depth > stack.base && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
         false -> !before_body(stack.goal),
         true -> {
-            transition stack.frames[depth - 1] {
+            let frame_copy: |st|::Frame = |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1];
+            transition frame_copy {
                 |st|::Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
                 |st|::Frame::Prefix -> allows_constructor(stack, depth - 1),
                 |st|::Frame::SimplePrefix { .. } -> allows_constructor(stack, depth - 1),
                 |st|::Frame::FieldValue -> false,
-                |st|::Frame::Match -> stack.match_frames[depth - 1].phase in |arms|::Phase::Value,
+                |st|::Frame::Match -> depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1].phase in |arms|::Phase::Value,
                 |st|::Frame::Arguments -> true,
                 |st|::Frame::SimpleCall -> true,
                 |st|::Frame::StructLiteral -> true,

@@ -73,7 +73,10 @@ machine sample_machine(
 public machine test_positive_imported_interface_roundtrip_and_binary_lookup()
     satisfies ImportedInterfaceLoaderTests::run
     crashes? Trap {
-    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
     |resolver|::init_side_table(@mutable resolved);
     require_ok(|resolver|::is_ok(@resolved));
 
@@ -152,12 +155,18 @@ public machine test_positive_imported_interface_roundtrip_and_binary_lookup()
     // Missing symbol lookup must return found == false.
     let miss: |imp|::ImportedLookupResult = |imp|::lookup_imported_symbol(@out_bindings[0u64..2u64], |rside|::ROOT_SYMBOL);
     require_ok(!miss.found);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public machine test_negative_zero_commitments_refused()
     satisfies ImportedInterfaceLoaderTests::run
     crashes? Trap {
-    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
     |resolver|::init_side_table(@mutable resolved);
     let names: [u8; 3] = "foo";
     let decls: [|imp|::ImportedPublicDeclaration; 1] = [|imp|::ImportedPublicDeclaration { decl_id: 1u64, kind: |imp|::IMPORTED_DECL_KIND_MACHINE, name_start: 0u64, name_len: 3u64, flags: 1u32, abi_hash: 1u64 }];
@@ -182,6 +191,9 @@ public machine test_negative_zero_commitments_refused()
     require_ok(!|resolver|::is_ok(@resolved));
     require_ok(outcome.refusal_kind == |rside|::REFUSAL_INVALID_IMPORTED_INTERFACE);
     require_ok(resolved.refusal.kind == |rside|::REFUSAL_INVALID_IMPORTED_INTERFACE);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }
 
 public machine test_negative_non_canonical_decl_ids_and_empty_name_refused()
@@ -210,7 +222,10 @@ public machine test_negative_non_canonical_decl_ids_and_empty_name_refused()
             abi_hash: 2u64
         }
     ];
-    mutable resolved_a: |rside|::ResolvedSyntaxSideTable;
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_a_init } -> {
+            mutable resolved_a: |rside|::ResolvedSyntaxSideTable = move resolved_a_init;
     |resolver|::init_side_table(@mutable resolved_a);
     mutable bound_flags: [bool8; 2] = [false, false];
     mutable out_bindings: [|imp|::ImportedSymbolBinding; 4];
@@ -246,7 +261,10 @@ public machine test_negative_non_canonical_decl_ids_and_empty_name_refused()
             abi_hash: 2u64
         }
     ];
-    mutable resolved_b: |rside|::ResolvedSyntaxSideTable;
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_b_init } -> {
+            mutable resolved_b: |rside|::ResolvedSyntaxSideTable = move resolved_b_init;
     |resolver|::init_side_table(@mutable resolved_b);
     let res_b: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
         @mutable resolved_b,
@@ -259,12 +277,21 @@ public machine test_negative_non_canonical_decl_ids_and_empty_name_refused()
         @mutable out_machines[..]
     );
     require_ok(!res_b.ok && res_b.refusal_kind == |rside|::REFUSAL_INVALID_IMPORTED_INTERFACE);
+            |rside|::resolved_syntax_side_table_release(move resolved_b);
+        }
+    };
+            |rside|::resolved_syntax_side_table_release(move resolved_a);
+        }
+    };
 }
 
 public machine test_negative_zero_machine_digest_refused()
     satisfies ImportedInterfaceLoaderTests::run
     crashes? Trap {
-    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    match |rside|::resolved_syntax_side_table_create() {
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
     |resolver|::init_side_table(@mutable resolved);
     let names: [u8; 4] = "work";
     let decls: [|imp|::ImportedPublicDeclaration; 1] = [|imp|::ImportedPublicDeclaration { decl_id: 5u64, kind: |imp|::IMPORTED_DECL_KIND_MACHINE, name_start: 0u64, name_len: 4u64, flags: 1u32, abi_hash: 99u64 }];
@@ -285,4 +312,7 @@ public machine test_negative_zero_machine_digest_refused()
         @mutable out_machines[..]
     );
     require_ok(!outcome.ok && outcome.refusal_kind == |rside|::REFUSAL_INVALID_IMPORTED_INTERFACE);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }

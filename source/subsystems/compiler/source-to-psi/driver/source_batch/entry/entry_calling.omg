@@ -45,7 +45,7 @@ machine leaf(
 ) -> |ids|::Identifier {
     let id: u64 = name.path.start.arena_index as u64;
     transition name.path.count == 1 && id > 0 && id <= types.used && id <= types.names.length {
-        true -> types.names[id - 1],
+        true -> |types|::tref_names_get(types, id - 1),
         false -> |ids|::Identifier { .. }
     }
 }
@@ -58,7 +58,7 @@ machine named(
     let missing: |types|::StaticName = |types|::StaticName { .. };
     transition id > 0 && id <= types.count && id <= types.nodes.length {
         true ->
-            match types.nodes[id - 1] {
+            match |types|::tref_nodes_get(types, id - 1) {
                 |types|::TypeReferenceNode::Named { name } -> name,
                 _ -> missing
             },
@@ -136,7 +136,7 @@ machine plan(
     transition index < roots.conformances.used as u64 && index < roots.conformances.items.length {
         false -> false,
         true ->
-            match roots.conformances.items[index] {
+            match |declarations|::conf_items_get(@roots.conformances, index) {
                 |declarations|::ConformanceMember::Machine { declaration, entry } -> {
                     let slot: u64 = declaration.parameters.start.arena_index as u64;
                     transition |keywords|::lexeme_equals(text(source, entry), "plan") && !declaration.bodyless && !declaration.boundary && declaration.path.count == 1
@@ -144,7 +144,7 @@ machine plan(
                             && declaration.parameters.count == 1 && slot > 0 && slot <= roots.parameters.used as u64 && slot <= roots.parameters.items.length {
                         false -> false,
                         true -> {
-                            let arg: |declarations|::StateParameterNode = roots.parameters.items[slot - 1];
+                            let arg: |declarations|::StateParameterNode = |declarations|::param_items_get(@roots.parameters, slot - 1);
                             !arg.is_const && !arg.is_erased && qualified(source, roots, arg.type_reference, qualifier, "BoundarySignature") && qualified(
                                 source,
                                 roots,
@@ -176,7 +176,7 @@ machine select_applied(
         !(previous in Policy::Absent) || qualifier.length == 0 || lifetimes.count != 0 || arguments.count != 1 -> Policy::Invalid,
         first == 0 || first > roots.tables.type_references.argument_count || first > roots.tables.type_references.arguments.length -> Policy::Invalid,
         _ -> {
-            let argument: |rel|::PageHandle = roots.tables.type_references.arguments[first - 1];
+            let argument: |rel|::PageHandle = |types|::tref_arguments_get(@roots.tables.type_references, first - 1);
             let parameter: |types|::StaticName = named(@roots.tables.type_references, argument);
             let alias: @[u8] = text(source, leaf(@roots.tables.type_references, parameter));
             let file: u64 = calling_import(source, roots, qualifier, 0, roots.import_count);
@@ -227,7 +227,7 @@ public machine select(
             && index > 0 && index <= roots.tables.type_references.count && index <= roots.tables.type_references.nodes.length {
         false -> Policy::Invalid,
         true ->
-            match roots.tables.type_references.nodes[index - 1] {
+            match |types|::tref_nodes_get(@roots.tables.type_references, index - 1) {
                 |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } ->
                     select_applied(source, roots, base_name, lifetime_arguments, arguments, ordinal, previous),
                 _ -> previous

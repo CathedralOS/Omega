@@ -236,6 +236,7 @@ public machine copy_bytes_range(
 public machine allocate<T [copy]>(
     initial_capacity: u64
 ) -> CreateOutcome<T>
+    ensures result in CreateOutcome::Failed || result.buffer.length == 0u64
     reaches |vm|::OsPageMemory {
     let stride: u64 = size_of::<T>();
     let target_capacity: u64 = compute_initial_capacity(initial_capacity, stride);
@@ -258,6 +259,7 @@ public machine allocate<T [copy]>(
 public machine allocate_zeroed<T [copy]>(
     initial_length: u64
 ) -> CreateOutcome<T>
+    ensures result in CreateOutcome::Failed || result.buffer.length == initial_length
     reaches |vm|::OsPageMemory {
     let stride: u64 = size_of::<T>();
     let target_capacity: u64 = compute_initial_capacity(initial_length, stride);

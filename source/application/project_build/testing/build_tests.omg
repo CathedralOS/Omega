@@ -5,7 +5,6 @@ use {application_test_groups}/admission/product_pages.omg;
 // each scheduled engine. Explicit comparison requires both observations.
 // The interpreter-only run command enters through psi_tests.omg.
 use project_build/planning/activation.omg;
-use project_build/planning/bound_product.omg as bound;
 use project_build/inputs/build_directory.omg as output;
 use project_build/inputs/build_sources.omg;
 use project_build/inputs/host_target.omg as hosted;
@@ -41,8 +40,8 @@ public machine execute<'a>(
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
     pages_pool: @[u8],
-    product: @|bound|::Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    product_checked: @|frontend|::Stage06Workspace,
+    parsed_scratch: @mutable |syntax|::ParsedText,
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
@@ -67,7 +66,7 @@ public machine execute<'a>(
                 roster,
                 input,
                 @pages_pool[start..start + byte_length],
-                @product.checked,
+                product_checked,
                 parsed_scratch,
                 @pages.entry_binding,
                 directory,
@@ -95,7 +94,7 @@ machine allocate_and_run<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     binding: @|resolution|::ResolvedPage,
     directory: @|output|::Directory,
     target: u8,
@@ -164,7 +163,7 @@ machine run_roster<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     binding: @|resolution|::ResolvedPage,
     directory: @|output|::Directory,
     target: u8,
@@ -308,7 +307,7 @@ machine run_single_entry<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
-    parsed_scratch: @mutable [|syntax|::ParsedText],
+    parsed_scratch: @mutable |syntax|::ParsedText,
     binding: @|resolution|::ResolvedPage,
     requirement: u32,
     symbol: u32,

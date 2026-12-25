@@ -1,10 +1,13 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use display_and_root_bindings_test.omg as drbtest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "syntax_trees_display_and_root_bindings" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../.." }));
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../.." }), @vm_reach[..]);
     _ = builder.tests.group::<|drbtest|::DisplayAndRootBindingsTests::run>();
 }
