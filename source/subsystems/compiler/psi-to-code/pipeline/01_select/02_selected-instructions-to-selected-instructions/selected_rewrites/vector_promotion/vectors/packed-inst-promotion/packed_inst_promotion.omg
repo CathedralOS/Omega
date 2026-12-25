@@ -130,53 +130,21 @@ public machine can_promote_packed_keys(
     keys: PackedKeyAvailability,
     kind: u8
 ) -> bool8 {
-    match kind > PACKED_OP_LOAD_I16X4_ZERO_EXTEND {
-        true -> false,
-        false ->
-            match kind == PACKED_OP_CONCAT_U8X8 {
-                true -> keys.has_concat_u8x8_reg,
-                false ->
-                    match kind == PACKED_OP_WIDEN_ADD_U8X8_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_LOW_U8X16_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_HIGH_U8X16_TO_I16X8 {
-                        true -> keys.has_abs_diff_i16x8_reg,
-                        false ->
-                            match kind == PACKED_OP_SHUFFLE_GENERAL_I16X8 {
-                                true -> keys.has_shuffle_general_i16x8_reg,
-                                false ->
-                                    match kind == PACKED_OP_DEINTERLEAVE3_U8X16 {
-                                        true -> keys.has_deinterleave3_u8x16_mem_to_regs,
-                                        false ->
-                                            match kind == PACKED_OP_DEINTERLEAVE4_U8X16 {
-                                                true -> keys.has_deinterleave4_u8x16_mem_to_regs,
-                                                false ->
-                                                    match kind == PACKED_OP_INTERLEAVE3_U8X16 {
-                                                        true -> keys.has_interleave3_u8x16_regs_to_mem,
-                                                        false ->
-                                                            match kind == PACKED_OP_INTERLEAVE4_U8X16 {
-                                                                true -> keys.has_interleave4_u8x16_regs_to_mem,
-                                                                false ->
-                                                                    match kind == PACKED_OP_INTERLEAVE4_U8X8 {
-                                                                        true -> keys.has_interleave4_u8x8_regs_to_mem,
-                                                                        false ->
-                                                                            match kind == PACKED_OP_MOVEMASK_U8X16 {
-                                                                                true -> keys.has_movemask_u8x16_reg,
-                                                                                false ->
-                                                                                    match kind == PACKED_OP_MOVEMASK_U32X4 {
-                                                                                        true -> keys.has_movemask_u32x4_reg,
-                                                                                        false ->
-                                                                                            match kind == PACKED_OP_MOVEMASK_U64X2 {
-                                                                                                true -> keys.has_movemask_u64x2_reg,
-                                                                                                false -> true
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        kind > PACKED_OP_LOAD_I16X4_ZERO_EXTEND -> false,
+        kind == PACKED_OP_CONCAT_U8X8 -> keys.has_concat_u8x8_reg,
+        kind == PACKED_OP_WIDEN_ADD_U8X8_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_LOW_U8X16_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_HIGH_U8X16_TO_I16X8 ->
+            keys.has_abs_diff_i16x8_reg,
+        kind == PACKED_OP_SHUFFLE_GENERAL_I16X8 -> keys.has_shuffle_general_i16x8_reg,
+        kind == PACKED_OP_DEINTERLEAVE3_U8X16 -> keys.has_deinterleave3_u8x16_mem_to_regs,
+        kind == PACKED_OP_DEINTERLEAVE4_U8X16 -> keys.has_deinterleave4_u8x16_mem_to_regs,
+        kind == PACKED_OP_INTERLEAVE3_U8X16 -> keys.has_interleave3_u8x16_regs_to_mem,
+        kind == PACKED_OP_INTERLEAVE4_U8X16 -> keys.has_interleave4_u8x16_regs_to_mem,
+        kind == PACKED_OP_INTERLEAVE4_U8X8 -> keys.has_interleave4_u8x8_regs_to_mem,
+        kind == PACKED_OP_MOVEMASK_U8X16 -> keys.has_movemask_u8x16_reg,
+        kind == PACKED_OP_MOVEMASK_U32X4 -> keys.has_movemask_u32x4_reg,
+        kind == PACKED_OP_MOVEMASK_U64X2 -> keys.has_movemask_u64x2_reg,
+        _ -> true
     }
 }
 
@@ -420,8 +388,8 @@ public machine plan_packed_op_promotion(
 ) -> PackedPromotionDecision {
     let need_zext: bool8 = packed_op_needs_zero_extended_inputs(kind);
 
-    match kind == PACKED_OP_LOAD_I16X4_ZERO_EXTEND {
-        true ->
+    match {
+        kind == PACKED_OP_LOAD_I16X4_ZERO_EXTEND ->
             match remapped_read_count == 0u64 && !is_pure_provenance && ptr_origin_is_local(first_operand_origin) {
                 true ->
                     PackedPromotionDecision {
@@ -448,66 +416,34 @@ public machine plan_packed_op_promotion(
                         fused_op_2: 0u32
                     }
             },
-        false ->
-            match kind == PACKED_OP_WIDEN_U8X4_TO_I16X8 {
-                true -> standard_decision(need_zext, true, false, false, false),
-                false ->
-                    match kind == PACKED_OP_ADD_I16X8 {
-                        true -> plan_bsl_or_standard(keys.has_bit_select_i16x8_reg, bit_and_origin, bit_andnot_origin, input_0_vreg, input_1_vreg, need_zext),
-                        false ->
-                            match kind == PACKED_OP_BIT_OR_U32X4 || kind == PACKED_OP_BIT_OR_U8X16 {
-                                true ->
-                                    plan_bit_or(
-                                        keys.has_bit_select_i16x8_reg,
-                                        bit_and_origin,
-                                        bit_andnot_origin,
-                                        input_0_vreg,
-                                        input_1_vreg,
-                                        is_pure_provenance,
-                                        need_zext
-                                    ),
-                                false ->
-                                    match kind == PACKED_OP_BIT_XOR_U64X2 {
-                                        true -> {
-                                            let clmul: ClmulXorFusionMatch = match_clmul_xor_fusion(
-                                                keys.has_clmul_xor_u64x2_reg,
-                                                clmul_origin,
-                                                input_0_vreg,
-                                                input_1_vreg
-                                            );
-                                            match clmul.matched {
-                                                true ->
-                                                    PackedPromotionDecision {
-                                                        action: EMIT_ACTION_FUSED_CLMUL_XOR_U64X2,
-                                                        need_zero_extend_inputs: need_zext,
-                                                        result_high8_zero: false,
-                                                        record_bit_and_origin: false,
-                                                        record_bit_andnot_origin: false,
-                                                        record_clmul_origin: false,
-                                                        fused_op_0: clmul.clmul_lhs_vreg,
-                                                        fused_op_1: clmul.clmul_rhs_vreg,
-                                                        fused_op_2: clmul.xor_other_vreg
-                                                    },
-                                                false -> standard_decision(need_zext, false, false, false, false)
-                                            }
-                                        },
-                                        false ->
-                                            match kind == PACKED_OP_CLMUL_STEP_U64X2 {
-                                                true -> standard_decision(need_zext, false, false, false, true),
-                                                false ->
-                                                    match kind == PACKED_OP_BIT_AND_I16X8 || kind == PACKED_OP_BIT_AND_U32X4 || kind == PACKED_OP_BIT_AND_U8X16 {
-                                                        true -> standard_decision(need_zext, false, true, false, false),
-                                                        false ->
-                                                            match kind == PACKED_OP_BIT_ANDNOT_I16X8 || kind == PACKED_OP_BIT_ANDNOT_U32X4 {
-                                                                true -> standard_decision(need_zext, false, false, true, false),
-                                                                false -> standard_decision(need_zext, false, false, false, false)
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+        kind == PACKED_OP_WIDEN_U8X4_TO_I16X8 -> standard_decision(need_zext, true, false, false, false),
+        kind == PACKED_OP_ADD_I16X8 ->
+            plan_bsl_or_standard(keys.has_bit_select_i16x8_reg, bit_and_origin, bit_andnot_origin, input_0_vreg, input_1_vreg, need_zext),
+        kind == PACKED_OP_BIT_OR_U32X4 || kind == PACKED_OP_BIT_OR_U8X16 ->
+            plan_bit_or(keys.has_bit_select_i16x8_reg, bit_and_origin, bit_andnot_origin, input_0_vreg, input_1_vreg, is_pure_provenance, need_zext),
+        kind == PACKED_OP_BIT_XOR_U64X2 -> {
+            let clmul: ClmulXorFusionMatch = match_clmul_xor_fusion(keys.has_clmul_xor_u64x2_reg, clmul_origin, input_0_vreg, input_1_vreg);
+            match clmul.matched {
+                true ->
+                    PackedPromotionDecision {
+                        action: EMIT_ACTION_FUSED_CLMUL_XOR_U64X2,
+                        need_zero_extend_inputs: need_zext,
+                        result_high8_zero: false,
+                        record_bit_and_origin: false,
+                        record_bit_andnot_origin: false,
+                        record_clmul_origin: false,
+                        fused_op_0: clmul.clmul_lhs_vreg,
+                        fused_op_1: clmul.clmul_rhs_vreg,
+                        fused_op_2: clmul.xor_other_vreg
+                    },
+                false -> standard_decision(need_zext, false, false, false, false)
             }
+        },
+        kind == PACKED_OP_CLMUL_STEP_U64X2 -> standard_decision(need_zext, false, false, false, true),
+        kind == PACKED_OP_BIT_AND_I16X8 || kind == PACKED_OP_BIT_AND_U32X4 || kind == PACKED_OP_BIT_AND_U8X16 ->
+            standard_decision(need_zext, false, true, false, false),
+        kind == PACKED_OP_BIT_ANDNOT_I16X8 || kind == PACKED_OP_BIT_ANDNOT_U32X4 -> standard_decision(need_zext, false, false, true, false),
+        _ -> standard_decision(need_zext, false, false, false, false)
     }
 }
 

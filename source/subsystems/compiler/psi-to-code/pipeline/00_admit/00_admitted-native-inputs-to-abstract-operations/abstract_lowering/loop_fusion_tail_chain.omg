@@ -1132,60 +1132,63 @@ machine tc_scan_f2_body_dep_and_forward(
                                 true -> table[slot].flags,
                                 false -> 0u8
                             };
-                            match ma.status == |lf|::MEM_ACCESS_OK && |lf|::loop2_flags_have_dependence_conflict(flg, has_e, ma.index_kind, ma.access_kind) {
-                                true -> TcB2ForwardScan { ok: false, forwarded_count: 0u64, initial_skip_count: 0u64 },
-                                false -> {
-                                    let can_fwd: bool8 = ma.status == |lf|::MEM_ACCESS_OK && ma.access_kind == |lf|::ACCESS_KIND_READ && ma.index_kind == |lf|::INDEX_KIND_IV
-                                        && slot != |lf|::NO_VAL_ID && table[slot].has_iv_write && table[slot].written_type != |lf|::NO_SCALAR_TYPE
-                                        && operation.result_val != |lf|::NO_VAL_ID && table[slot].written_type == operation.result_scalar_type;
-                                    match can_fwd {
+                            let dep_conflict: bool8 = ma.status == |lf|::MEM_ACCESS_OK && |lf|::loop2_flags_have_dependence_conflict(
+                                flg,
+                                has_e,
+                                ma.index_kind,
+                                ma.access_kind
+                            );
+                            let can_fwd: bool8 = ma.status == |lf|::MEM_ACCESS_OK && ma.access_kind == |lf|::ACCESS_KIND_READ && ma.index_kind == |lf|::INDEX_KIND_IV
+                                && slot != |lf|::NO_VAL_ID && table[slot].has_iv_write && table[slot].written_type != |lf|::NO_SCALAR_TYPE && operation.result_val != |lf|::NO_VAL_ID
+                                && table[slot].written_type == operation.result_scalar_type;
+                            let is_home_write: bool8 = ma.status == |lf|::MEM_ACCESS_OK && ma.access_kind == |lf|::ACCESS_KIND_WRITE && slot != |lf|::NO_VAL_ID;
+                            match {
+                                dep_conflict -> TcB2ForwardScan { ok: false, forwarded_count: 0u64, initial_skip_count: 0u64 },
+                                can_fwd -> {
+                                    skip_flags[index] = true;
+                                    tc_scan_f2_body_dep_and_forward(
+                                        ops,
+                                        index + 1u64,
+                                        l2,
+                                        l2_home_to_sidx,
+                                        f2_sidx_to_f1_sidx,
+                                        f2_struct_count,
+                                        f1_struct_params,
+                                        table,
+                                        table_len,
+                                        skip_flags,
+                                        fwd_count +% 1u64,
+                                        skip_count +% 1u64
+                                    )
+                                },
+                                _ -> {
+                                    match is_home_write {
                                         true -> {
-                                            skip_flags[index] = true;
-                                            tc_scan_f2_body_dep_and_forward(
-                                                ops,
-                                                index + 1u64,
-                                                l2,
-                                                l2_home_to_sidx,
-                                                f2_sidx_to_f1_sidx,
-                                                f2_struct_count,
-                                                f1_struct_params,
-                                                table,
-                                                table_len,
-                                                skip_flags,
-                                                fwd_count +% 1u64,
-                                                skip_count +% 1u64
-                                            )
-                                        },
-                                        false -> {
-                                            match ma.status == |lf|::MEM_ACCESS_OK && ma.access_kind == |lf|::ACCESS_KIND_WRITE && slot != |lf|::NO_VAL_ID {
-                                                true -> {
-                                                    let prev: TcHomeRow = table[slot];
-                                                    table[slot] = TcHomeRow {
-                                                        root_home: prev.root_home,
-                                                        flags: prev.flags,
-                                                        has_iv_write: false,
-                                                        written_val: prev.written_val,
-                                                        written_type: prev.written_type
-                                                    };
-                                                },
-                                                false -> {}
+                                            let prev: TcHomeRow = table[slot];
+                                            table[slot] = TcHomeRow {
+                                                root_home: prev.root_home,
+                                                flags: prev.flags,
+                                                has_iv_write: false,
+                                                written_val: prev.written_val,
+                                                written_type: prev.written_type
                                             };
-                                            tc_scan_f2_body_dep_and_forward(
-                                                ops,
-                                                index + 1u64,
-                                                l2,
-                                                l2_home_to_sidx,
-                                                f2_sidx_to_f1_sidx,
-                                                f2_struct_count,
-                                                f1_struct_params,
-                                                table,
-                                                table_len,
-                                                skip_flags,
-                                                fwd_count,
-                                                skip_count
-                                            )
-                                        }
-                                    }
+                                        },
+                                        false -> {}
+                                    };
+                                    tc_scan_f2_body_dep_and_forward(
+                                        ops,
+                                        index + 1u64,
+                                        l2,
+                                        l2_home_to_sidx,
+                                        f2_sidx_to_f1_sidx,
+                                        f2_struct_count,
+                                        f1_struct_params,
+                                        table,
+                                        table_len,
+                                        skip_flags,
+                                        fwd_count,
+                                        skip_count
+                                    )
                                 }
                             }
                         }
@@ -1337,6 +1340,78 @@ machine tc_err(
     }
 }
 
+machine tc_run_tail_chain_body_analysis(
+    l1: SingleLoopMachineSummary,
+    l2: SingleLoopMachineSummary,
+    tail_call_scalar_args: @[u64],
+    tail_call_struct_args: @[TailStructArgRow],
+    f2_struct_param_count: u64,
+    f1_struct_params: @[u64],
+    l1_header_val_to_pidx: @[|lf|::BindingPair],
+    l1_param_idx_to_bval: @[|lf|::BindingPair],
+    l2_param_idx_to_bval: @[|lf|::BindingPair],
+    l1_home_to_sidx: @[|lf|::BindingPair],
+    l2_home_to_sidx: @[|lf|::BindingPair],
+    f1_body_ops: @[|lf|::LoopOpRow],
+    f2_body_ops: @[|lf|::LoopOpRow],
+    f1_max_val_id: u64,
+    f1_max_op_id: u64,
+    f2_to_f1_sidx_scratch: @mutable [u64],
+    used_f1_scratch: @mutable [bool8],
+    home_table_scratch: @mutable [TcHomeRow],
+    skip_flags_scratch: @mutable [bool8],
+    live_vals_scratch: @mutable [u64]
+) -> TailChainFusionOutcome
+    requires tail_call_struct_args.length == f2_struct_param_count
+    requires f2_struct_param_count <= f2_to_f1_sidx_scratch.length
+    requires f2_body_ops.length <= skip_flags_scratch.length {
+    fill_bool_slice(used_f1_scratch, 0u64, used_f1_scratch.length, false);
+    match {
+        !map_f2_struct_args(tail_call_struct_args, 0u64, l1_home_to_sidx, f2_to_f1_sidx_scratch, used_f1_scratch) -> tc_err(TC_ERR_STRUCT_ALIASING),
+        !verify_f2_scalar_args_map(tail_call_scalar_args, 0u64, l2.iv_param_idx, l2_param_idx_to_bval, l1_header_val_to_pidx, l1_param_idx_to_bval) ->
+            tc_err(TC_ERR_SCALAR_MAP),
+        _ -> {
+            let b1: TcB1Scan = tc_scan_f1_body(f1_body_ops, 0u64, l1, l1_home_to_sidx, f1_struct_params, home_table_scratch, 0u64);
+            match b1.ok {
+                false -> tc_err(TC_ERR_MEMORY_DEPENDENCE),
+                true -> {
+                    fill_bool_slice(skip_flags_scratch, 0u64, f2_body_ops.length, false);
+                    let b2: TcB2ForwardScan = tc_scan_f2_body_dep_and_forward(
+                        f2_body_ops,
+                        0u64,
+                        l2,
+                        l2_home_to_sidx,
+                        @f2_to_f1_sidx_scratch[..],
+                        f2_struct_param_count,
+                        f1_struct_params,
+                        home_table_scratch,
+                        b1.table_len,
+                        skip_flags_scratch,
+                        0u64,
+                        0u64
+                    );
+                    match b2.ok {
+                        false -> tc_err(TC_ERR_MEMORY_DEPENDENCE),
+                        true -> {
+                            let dead_pure: u64 = tc_backward_dce_f2(f2_body_ops, f2_body_ops.length, skip_flags_scratch, live_vals_scratch, 0u64, 0u64);
+                            let clone_counts: CloneCounts = tc_count_cloned_and_fresh_vals(f2_body_ops, @skip_flags_scratch[..], 0u64, 0u64, 0u64);
+                            TailChainFusionOutcome {
+                                status: TC_OK,
+                                forwarded_read_count: b2.forwarded_count,
+                                dead_pure_eliminated_count: dead_pure,
+                                skipped_b2_count: b2.initial_skip_count +% dead_pure,
+                                cloned_b2_count: clone_counts.cloned_ops,
+                                next_val_id: f1_max_val_id +% 1u64 +% clone_counts.fresh_vals,
+                                next_op_id: f1_max_op_id +% 1u64 +% clone_counts.cloned_ops
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine check_tail_chain_fusion_legality(
     entry_machine_id: u64,
     m1_id: u64,
@@ -1370,118 +1445,48 @@ public machine check_tail_chain_fusion_legality(
     skip_flags_scratch: @mutable [bool8],
     live_vals_scratch: @mutable [u64]
 ) -> TailChainFusionOutcome {
-    match m1_id == entry_machine_id || m1_address_taken || !m1_reachable || !m2_reachable {
-        true -> tc_err(TC_ERR_ENTRY_OR_ADDR_TAKEN),
-        false ->
-            match !l1.recognized || !l2.recognized || l1.exit_kind != TC_EXIT_TAIL_CALL || l1.tail_callee_id != m2_id || m2_id == m1_id {
-                true -> tc_err(TC_ERR_NOT_TAIL_PAIR),
-                false -> {
-                    let l2_exits_cleanly: bool8 = l2.exit_kind == TC_EXIT_RETURN_UNIT || (l2.exit_kind == TC_EXIT_TAIL_CALL && l2_tail_arg_count == 0u64
-                        && l2_tail_struct_arg_count == 0u64 && l2_tail_callee_is_noop);
-                    match !l2_exits_cleanly || l1.iv_type != l2.iv_type {
-                        true -> tc_err(TC_ERR_L2_EXIT_OR_TYPE),
+    let l2_exits_cleanly: bool8 = l2.exit_kind == TC_EXIT_RETURN_UNIT || (l2.exit_kind == TC_EXIT_TAIL_CALL && l2_tail_arg_count == 0u64 && l2_tail_struct_arg_count == 0u64
+        && l2_tail_callee_is_noop);
+    match {
+        m1_id == entry_machine_id || m1_address_taken || !m1_reachable || !m2_reachable -> tc_err(TC_ERR_ENTRY_OR_ADDR_TAKEN),
+        !l1.recognized || !l2.recognized || l1.exit_kind != TC_EXIT_TAIL_CALL || l1.tail_callee_id != m2_id || m2_id == m1_id -> tc_err(TC_ERR_NOT_TAIL_PAIR),
+        !l2_exits_cleanly || l1.iv_type != l2.iv_type -> tc_err(TC_ERR_L2_EXIT_OR_TYPE),
+        !all_callers_start_iv_zero(call_sites_to_m1, 0u64, m1_id, false) -> tc_err(TC_ERR_CALLER_IV_NOT_ZERO),
+        _ ->
+            match l2.iv_param_idx < tail_call_scalar_args.length && l2.bound_param_idx < tail_call_scalar_args.length {
+                false -> tc_err(TC_ERR_TAIL_ARGS_MISMATCH),
+                true -> {
+                    let f2_init: u64 = tail_call_scalar_args[l2.iv_param_idx];
+                    let f2_bound: u64 = tail_call_scalar_args[l2.bound_param_idx];
+                    match !tc_is_zero_const(l1_consts, 0u64, f2_init) || f2_bound != l1.bound_header {
+                        true -> tc_err(TC_ERR_TAIL_ARGS_MISMATCH),
                         false ->
-                            match !all_callers_start_iv_zero(call_sites_to_m1, 0u64, m1_id, false) {
-                                true -> tc_err(TC_ERR_CALLER_IV_NOT_ZERO),
-                                false ->
-                                    match l2.iv_param_idx >= tail_call_scalar_args.length || l2.bound_param_idx >= tail_call_scalar_args.length {
-                                        true -> tc_err(TC_ERR_TAIL_ARGS_MISMATCH),
-                                        false -> {
-                                            let f2_init: u64 = tail_call_scalar_args[l2.iv_param_idx];
-                                            let f2_bound: u64 = tail_call_scalar_args[l2.bound_param_idx];
-                                            match !tc_is_zero_const(l1_consts, 0u64, f2_init) || f2_bound != l1.bound_header {
-                                                true -> tc_err(TC_ERR_TAIL_ARGS_MISMATCH),
-                                                false ->
-                                                    match tail_call_struct_args.length != f2_struct_param_count || f2_struct_param_count > f2_to_f1_sidx_scratch.length
-                                                            || f2_body_ops.length > skip_flags_scratch.length {
-                                                        true -> tc_err(TC_ERR_STRUCT_ALIASING),
-                                                        false -> {
-                                                            fill_bool_slice(used_f1_scratch, 0u64, used_f1_scratch.length, false);
-                                                            match !map_f2_struct_args(
-                                                                    tail_call_struct_args,
-                                                                    0u64,
-                                                                    l1_home_to_sidx,
-                                                                    f2_to_f1_sidx_scratch,
-                                                                    used_f1_scratch
-                                                                ) {
-                                                                true -> tc_err(TC_ERR_STRUCT_ALIASING),
-                                                                false ->
-                                                                    match !verify_f2_scalar_args_map(
-                                                                            tail_call_scalar_args,
-                                                                            0u64,
-                                                                            l2.iv_param_idx,
-                                                                            l2_param_idx_to_bval,
-                                                                            l1_header_val_to_pidx,
-                                                                            l1_param_idx_to_bval
-                                                                        ) {
-                                                                        true -> tc_err(TC_ERR_SCALAR_MAP),
-                                                                        false -> {
-                                                                            let b1: TcB1Scan = tc_scan_f1_body(
-                                                                                f1_body_ops,
-                                                                                0u64,
-                                                                                l1,
-                                                                                l1_home_to_sidx,
-                                                                                f1_struct_params,
-                                                                                home_table_scratch,
-                                                                                0u64
-                                                                            );
-                                                                            match !b1.ok {
-                                                                                true -> tc_err(TC_ERR_MEMORY_DEPENDENCE),
-                                                                                false -> {
-                                                                                    fill_bool_slice(skip_flags_scratch, 0u64, f2_body_ops.length, false);
-                                                                                    let b2: TcB2ForwardScan = tc_scan_f2_body_dep_and_forward(
-                                                                                        f2_body_ops,
-                                                                                        0u64,
-                                                                                        l2,
-                                                                                        l2_home_to_sidx,
-                                                                                        @f2_to_f1_sidx_scratch[..],
-                                                                                        f2_struct_param_count,
-                                                                                        f1_struct_params,
-                                                                                        home_table_scratch,
-                                                                                        b1.table_len,
-                                                                                        skip_flags_scratch,
-                                                                                        0u64,
-                                                                                        0u64
-                                                                                    );
-                                                                                    match !b2.ok {
-                                                                                        true -> tc_err(TC_ERR_MEMORY_DEPENDENCE),
-                                                                                        false -> {
-                                                                                            let dead_pure: u64 = tc_backward_dce_f2(
-                                                                                                f2_body_ops,
-                                                                                                f2_body_ops.length,
-                                                                                                skip_flags_scratch,
-                                                                                                live_vals_scratch,
-                                                                                                0u64,
-                                                                                                0u64
-                                                                                            );
-                                                                                            let cc: CloneCounts = tc_count_cloned_and_fresh_vals(
-                                                                                                f2_body_ops,
-                                                                                                @skip_flags_scratch[..],
-                                                                                                0u64,
-                                                                                                0u64,
-                                                                                                0u64
-                                                                                            );
-                                                                                            TailChainFusionOutcome {
-                                                                                                status: TC_OK,
-                                                                                                forwarded_read_count: b2.forwarded_count,
-                                                                                                dead_pure_eliminated_count: dead_pure,
-                                                                                                skipped_b2_count: b2.initial_skip_count +% dead_pure,
-                                                                                                cloned_b2_count: cc.cloned_ops,
-                                                                                                next_val_id: f1_max_val_id +% 1u64 +% cc.fresh_vals,
-                                                                                                next_op_id: f1_max_op_id +% 1u64 +% cc.cloned_ops
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
+                            match tail_call_struct_args.length == f2_struct_param_count && f2_struct_param_count <= f2_to_f1_sidx_scratch.length
+                                    && f2_body_ops.length <= skip_flags_scratch.length {
+                                false -> tc_err(TC_ERR_STRUCT_ALIASING),
+                                true ->
+                                    tc_run_tail_chain_body_analysis(
+                                        l1,
+                                        l2,
+                                        tail_call_scalar_args,
+                                        tail_call_struct_args,
+                                        f2_struct_param_count,
+                                        f1_struct_params,
+                                        l1_header_val_to_pidx,
+                                        l1_param_idx_to_bval,
+                                        l2_param_idx_to_bval,
+                                        l1_home_to_sidx,
+                                        l2_home_to_sidx,
+                                        f1_body_ops,
+                                        f2_body_ops,
+                                        f1_max_val_id,
+                                        f1_max_op_id,
+                                        f2_to_f1_sidx_scratch,
+                                        used_f1_scratch,
+                                        home_table_scratch,
+                                        skip_flags_scratch,
+                                        live_vals_scratch
+                                    )
                             }
                     }
                 }
