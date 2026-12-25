@@ -120,577 +120,134 @@ fn project<'a, 'f>(
                     block.id,
                     u32::try_from(index).map_err(|_| "callable Abstract position overflow")?,
                 );
-                match &node.operation {
-                    O::EstablishRecord {
-                        result,
-                        instantiated,
-                        fields,
-                        ..
-                    } => {
-                        for (field, actual) in instantiated.fields() {
-                            if let Some(reference) = actual.as_structural()
-                                && type_index.find(reference).is_some_and(|ty| {
-                                    matches!(
-                                        ty.shape,
-                                        terminal_psi::StructuralTypeShape::Reference {
-                                            access: terminal_psi::StructuralAccess::MutableBorrow
-                                                | terminal_psi::StructuralAccess::SharedBorrow,
-                                            ..
-                                        }
-                                    )
-                                })
-                                && let Some(input) = fields
-                                    .iter()
-                                    .find(|init| init.field == *field)
-                                    .and_then(|init| init.value.as_structural())
-                            {
-                                reference_fields.push(PackageReferenceInitializer {
-                                    at: position,
-                                    record: result.structural_type,
-                                    field: *field,
-                                    reference,
-                                    input,
-                                });
-                            }
-                            body.package_sites.record_field(
-                                structural_types,
-                                position,
-                                result,
-                                *field,
-                                actual,
-                            )?;
+                if let O::EstablishRecord {
+                    result,
+                    instantiated,
+                    fields,
+                    ..
+                } = &node.operation
+                {
+                    for (field, actual) in instantiated.fields() {
+                        if let Some(reference) = actual.as_structural()
+                            && type_index.find(reference).is_some_and(|ty| {
+                                matches!(
+                                    ty.shape,
+                                    terminal_psi::StructuralTypeShape::Reference {
+                                        access: terminal_psi::StructuralAccess::MutableBorrow
+                                            | terminal_psi::StructuralAccess::SharedBorrow,
+                                        ..
+                                    }
+                                )
+                            })
+                            && let Some(input) = fields
+                                .iter()
+                                .find(|init| init.field == *field)
+                                .and_then(|init| init.value.as_structural())
+                        {
+                            reference_fields.push(PackageReferenceInitializer {
+                                at: position,
+                                record: result.structural_type,
+                                field: *field,
+                                reference,
+                                input,
+                            });
                         }
-                    }
-                    O::StructuralScalarFieldStore {
-                        destination,
-                        path,
-                        field,
-                        opened_callable: Some(opened),
-                        value,
-                        ..
-                    } => {
-                        let actual = semantic_vocabulary::ScalarType::Callable(*opened);
-                        if value.scalar_type != actual {
-                            return Err(
-                                "package callable store changed its checked value contract",
-                            );
-                        }
-                        body.package_sites.stored_field(
+                        body.package_sites.record_field(
                             structural_types,
                             position,
-                            (destination.place(), destination.structural_type()),
-                            (path, *field),
-                            &terminal_psi::StructuralFieldType::Scalar(actual),
+                            result,
+                            *field,
+                            actual,
                         )?;
                     }
-                    O::CallStructural {
-                        psi_operation,
-                        callee: AbstractCallTarget::Callable { contract, .. },
-                        opening: Some(opening),
-                        ..
-                    } => {
-                        body.package_sites.opened_call(
-                            catalog,
-                            *psi_operation,
-                            *contract,
-                            opening.admitted_contracts.clone(),
-                            opening.stored_arguments.iter().copied(),
-                        )?;
+                } else if let O::StructuralScalarFieldStore {
+                    destination,
+                    path,
+                    field,
+                    opened_callable: Some(opened),
+                    value,
+                    ..
+                } = &node.operation
+                {
+                    let actual = semantic_vocabulary::ScalarType::Callable(*opened);
+                    if value.scalar_type != actual {
+                        return Err("package callable store changed its checked value contract");
                     }
-                    O::EstablishActivationClaim { .. }
-                    | O::ReleaseActivationClaim { .. }
-                    | O::SplitActivationClaim { .. }
-                    | O::MergeActivationClaim { .. }
-                    | O::EstablishNativeCodeLayout { .. }
-                    | O::MachineAddress { .. }
-                    | O::ActivateTaskRegister { .. }
-                    | O::ReloadSegmentDescriptors { .. }
-                    | O::ReadSegmentSelector { .. }
-                    | O::ReadTaskRegister { .. }
-                    | O::GlobalDescriptorTable { .. }
-                    | O::FxState { .. }
-                    | O::ObserveStorageLocation { .. }
-                    | O::EstablishScalarArray { .. }
-                    | O::EstablishStructuralArray { .. }
-                    | O::EstablishPrimitiveLocal { .. }
-                    | O::PrimitiveLocalStore { .. }
-                    | O::PrimitiveScalarRead { .. }
-                    | O::StructuralCaseMembership { .. }
-                    | O::ByteSequenceSubslice { .. }
-                    | O::ByteSequenceRead { .. }
-                    | O::ByteSequencePredicate { .. }
-                    | O::ByteSequenceEqual { .. }
-                    | O::ByteSequenceWrite { .. }
-                    | O::StructuralByteSequenceFieldByteStore { .. }
-                    | O::ByteSequenceStore { .. }
-                    | O::StructuralByteSequenceFieldStore { .. }
-                    | O::StructuralByteViewFieldStore { .. }
-                    | O::StructuralByteSequenceFieldRead { .. }
-                    | O::StructuralByteSequenceFieldLength { .. }
-                    | O::ByteSequenceLength { .. }
-                    | O::EstablishElementView { .. }
-                    | O::ElementViewLength { .. }
-                    | O::ElementViewRead { .. }
-                    | O::ElementViewWrite { .. }
-                    | O::ElementViewSubslice { .. }
-                    | O::ElementViewFixedArray { .. }
-                    | O::WriteOnlyPrimitiveStore { .. }
-                    | O::StructuralScalarFieldStore { .. }
-                    | O::MoveStructuralField { .. }
-                    | O::MoveStructuralValue { .. }
-                    | O::DecomposeStructuralValue { .. }
-                    | O::TransformContent { .. }
-                    | O::PackedIntegerUnary { .. }
-                    | O::PackedIntegerBinary { .. }
-                    | O::PackedFloatUnary { .. }
-                    | O::PackedFloatBinary { .. }
-                    | O::PackedIntegerTernary { .. }
-                    | O::PackedFloatTernary { .. }
-                    | O::StructuralLeafCopy { .. }
-                    | O::StoreStructuralField { .. }
-                    | O::AtomicEvent { .. }
-                    | O::EstablishCase { .. }
-                    | O::EstablishByteSequenceConcatenation { .. }
-                    | O::EstablishByteSequenceLiteral { .. }
-                    | O::EstablishTrivialAffineLocal { .. }
-                    | O::EstablishZeroedStructural { .. }
-                    | O::EstablishStructuralLocal { .. }
-                    | O::CallStructural { .. }
-                    | O::SelectMachine { .. }
-                    | O::BoundaryCall { .. }
-                    | O::PortWrite { .. }
-                    | O::RegisterAccess { .. }
-                    | O::Call { .. }
-                    | O::IntegerConstant { .. }
-                    | O::IeeeFloatConstant { .. }
-                    | O::FloatResultPolicy { .. }
-                    | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | O::IeeeFloatCompare { .. }
-                    | O::BooleanConstant { .. }
-                    | O::StructuralScalarFieldRead { .. }
-                    | O::BooleanNot { .. }
-                    | O::BooleanEqual { .. }
-                    | O::IntegerEqual { .. }
-                    | O::IntegerLessThan { .. }
-                    | O::IntegerLessOrEqual { .. }
-                    | O::IntegerBitwiseNot { .. }
-                    | O::IntegerBitOp { .. }
-                    | O::IntegerWiden { .. }
-                    | O::IntegerExactCast { .. }
-                    | O::ScalarRepresentationView { .. }
-                    | O::IntegerBitwiseAnd { .. }
-                    | O::IntegerBitwiseOr { .. }
-                    | O::IntegerBitwiseXor { .. }
-                    | O::IntegerShift { .. }
-                    | O::IntegerArithmetic { .. }
-                    | O::TrappingInteger { .. }
-                    | O::Jump { .. }
-                    | O::Conditional { .. }
-                    | O::StructuralCase { .. }
-                    | O::Return { .. }
-                    | O::ReturnUnit { .. }
-                    | O::ReturnStructural { .. }
-                    | O::EstablishAccessReference { .. }
-                    | O::BorrowAt { .. }
-                    | O::UpgradeMutability { .. }
-                    | O::EstablishReference { .. }
-                    | O::ReleaseReference { .. }
-                    | O::EliminateEmpty { .. }
-                    | O::InvokeNoNormal { .. }
-                    | O::ExternalCompletion { .. }
-                    | O::Crash { .. }
-                    | O::PrivilegeExit { .. } => {}
+                    body.package_sites.stored_field(
+                        structural_types,
+                        position,
+                        (destination.place(), destination.structural_type()),
+                        (path, *field),
+                        &terminal_psi::StructuralFieldType::Scalar(actual),
+                    )?;
+                } else if let O::CallStructural {
+                    psi_operation,
+                    callee: AbstractCallTarget::Callable { contract, .. },
+                    opening: Some(opening),
+                    ..
+                } = &node.operation
+                {
+                    body.package_sites.opened_call(
+                        catalog,
+                        *psi_operation,
+                        *contract,
+                        opening.admitted_contracts.clone(),
+                        opening.stored_arguments.iter().copied(),
+                    )?;
                 }
                 if let Some((_, result)) = node.operation.structural_result() {
                     body.retain_structural_result(position, result.place);
                 }
                 let mut is_primary_invocation = false;
-                if let Some((target, scalar, structural)) = invocation(&node.operation) {
-                    let site = match node.operation {
-                        O::InvokeNoNormal { psi_edge, .. } => {
-                            semantic_vocabulary::InvocationSite::InvokeNoNormal(psi_edge)
-                        }
-                        O::ExternalCompletion { psi_edge, .. } => {
-                            semantic_vocabulary::InvocationSite::ExternalCompletion(psi_edge)
-                        }
-                        O::EstablishActivationClaim { .. }
-                        | O::ReleaseActivationClaim { .. }
-                        | O::SplitActivationClaim { .. }
-                        | O::MergeActivationClaim { .. }
-                        | O::EstablishNativeCodeLayout { .. }
-                        | O::MachineAddress { .. }
-                        | O::ActivateTaskRegister { .. }
-                        | O::ReloadSegmentDescriptors { .. }
-                        | O::ReadSegmentSelector { .. }
-                        | O::ReadTaskRegister { .. }
-                        | O::GlobalDescriptorTable { .. }
-                        | O::FxState { .. }
-                        | O::ObserveStorageLocation { .. }
-                        | O::EstablishScalarArray { .. }
-                        | O::EstablishStructuralArray { .. }
-                        | O::EstablishPrimitiveLocal { .. }
-                        | O::PrimitiveLocalStore { .. }
-                        | O::PrimitiveScalarRead { .. }
-                        | O::StructuralCaseMembership { .. }
-                        | O::ByteSequenceSubslice { .. }
-                        | O::ByteSequenceRead { .. }
-                        | O::ByteSequencePredicate { .. }
-                        | O::ByteSequenceEqual { .. }
-                        | O::ByteSequenceWrite { .. }
-                        | O::StructuralByteSequenceFieldByteStore { .. }
-                        | O::ByteSequenceStore { .. }
-                        | O::StructuralByteSequenceFieldStore { .. }
-                        | O::StructuralByteViewFieldStore { .. }
-                        | O::StructuralByteSequenceFieldRead { .. }
-                        | O::StructuralByteSequenceFieldLength { .. }
-                        | O::ByteSequenceLength { .. }
-                        | O::EstablishElementView { .. }
-                        | O::ElementViewLength { .. }
-                        | O::ElementViewRead { .. }
-                        | O::ElementViewWrite { .. }
-                        | O::ElementViewSubslice { .. }
-                        | O::ElementViewFixedArray { .. }
-                        | O::WriteOnlyPrimitiveStore { .. }
-                        | O::StructuralScalarFieldStore { .. }
-                        | O::MoveStructuralField { .. }
-                        | O::MoveStructuralValue { .. }
-                        | O::DecomposeStructuralValue { .. }
-                        | O::TransformContent { .. }
-                        | O::PackedIntegerUnary { .. }
-                        | O::PackedIntegerBinary { .. }
-                        | O::PackedFloatUnary { .. }
-                        | O::PackedFloatBinary { .. }
-                        | O::PackedIntegerTernary { .. }
-                        | O::PackedFloatTernary { .. }
-                        | O::StructuralLeafCopy { .. }
-                        | O::StoreStructuralField { .. }
-                        | O::AtomicEvent { .. }
-                        | O::EstablishCase { .. }
-                        | O::EstablishByteSequenceConcatenation { .. }
-                        | O::EstablishByteSequenceLiteral { .. }
-                        | O::EstablishTrivialAffineLocal { .. }
-                        | O::EstablishZeroedStructural { .. }
-                        | O::EstablishStructuralLocal { .. }
-                        | O::EstablishRecord { .. }
-                        | O::CallStructural { .. }
-                        | O::SelectMachine { .. }
-                        | O::BoundaryCall { .. }
-                        | O::PortWrite { .. }
-                        | O::RegisterAccess { .. }
-                        | O::Call { .. }
-                        | O::IntegerConstant { .. }
-                        | O::IeeeFloatConstant { .. }
-                        | O::FloatResultPolicy { .. }
-                        | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | O::IeeeFloatCompare { .. }
-                        | O::BooleanConstant { .. }
-                        | O::StructuralScalarFieldRead { .. }
-                        | O::BooleanNot { .. }
-                        | O::BooleanEqual { .. }
-                        | O::IntegerEqual { .. }
-                        | O::IntegerLessThan { .. }
-                        | O::IntegerLessOrEqual { .. }
-                        | O::IntegerBitwiseNot { .. }
-                        | O::IntegerBitOp { .. }
-                        | O::IntegerWiden { .. }
-                        | O::IntegerExactCast { .. }
-                        | O::ScalarRepresentationView { .. }
-                        | O::IntegerBitwiseAnd { .. }
-                        | O::IntegerBitwiseOr { .. }
-                        | O::IntegerBitwiseXor { .. }
-                        | O::IntegerShift { .. }
-                        | O::IntegerArithmetic { .. }
-                        | O::TrappingInteger { .. }
-                        | O::Jump { .. }
-                        | O::Conditional { .. }
-                        | O::StructuralCase { .. }
-                        | O::Return { .. }
-                        | O::ReturnUnit { .. }
-                        | O::ReturnStructural { .. }
-                        | O::EstablishAccessReference { .. }
-                        | O::BorrowAt { .. }
-                        | O::UpgradeMutability { .. }
-                        | O::EstablishReference { .. }
-                        | O::ReleaseReference { .. }
-                        | O::EliminateEmpty { .. }
-                        | O::Crash { .. }
-                        | O::PrivilegeExit { .. } => {
-                            semantic_vocabulary::InvocationSite::Operation(
-                                node.operation.psi_operation().ok_or(
-                                    "callable Abstract invocation lost its operation identity",
-                                )?,
-                            )
-                        }
-                    };
-                    let site = CallableInvocationSite::Invocation(site);
-                    match project_callable_invocation_indexed(
+                if let Some(call_info) = invocation(&node.operation)? {
+                    let site = CallableInvocationSite::Invocation(call_info.site);
+                    let projected = project_callable_invocation_indexed(
                         structural_types,
                         &type_index,
                         flow,
                         site,
-                        match node.operation {
-                            O::BoundaryCall { boundary, .. }
-                            | O::ExternalCompletion { boundary, .. } => Some(boundary),
-                            O::EstablishActivationClaim { .. }
-                            | O::ReleaseActivationClaim { .. }
-                            | O::SplitActivationClaim { .. }
-                            | O::MergeActivationClaim { .. }
-                            | O::EstablishNativeCodeLayout { .. }
-                            | O::MachineAddress { .. }
-                            | O::ActivateTaskRegister { .. }
-                            | O::ReloadSegmentDescriptors { .. }
-                            | O::ReadSegmentSelector { .. }
-                            | O::ReadTaskRegister { .. }
-                            | O::GlobalDescriptorTable { .. }
-                            | O::FxState { .. }
-                            | O::ObserveStorageLocation { .. }
-                            | O::EstablishScalarArray { .. }
-                            | O::EstablishStructuralArray { .. }
-                            | O::EstablishPrimitiveLocal { .. }
-                            | O::PrimitiveLocalStore { .. }
-                            | O::PrimitiveScalarRead { .. }
-                            | O::StructuralCaseMembership { .. }
-                            | O::ByteSequenceSubslice { .. }
-                            | O::ByteSequenceRead { .. }
-                            | O::ByteSequencePredicate { .. }
-                            | O::ByteSequenceEqual { .. }
-                            | O::ByteSequenceWrite { .. }
-                            | O::StructuralByteSequenceFieldByteStore { .. }
-                            | O::ByteSequenceStore { .. }
-                            | O::StructuralByteSequenceFieldStore { .. }
-                            | O::StructuralByteViewFieldStore { .. }
-                            | O::StructuralByteSequenceFieldRead { .. }
-                            | O::StructuralByteSequenceFieldLength { .. }
-                            | O::ByteSequenceLength { .. }
-                            | O::EstablishElementView { .. }
-                            | O::ElementViewLength { .. }
-                            | O::ElementViewRead { .. }
-                            | O::ElementViewWrite { .. }
-                            | O::ElementViewSubslice { .. }
-                            | O::ElementViewFixedArray { .. }
-                            | O::WriteOnlyPrimitiveStore { .. }
-                            | O::StructuralScalarFieldStore { .. }
-                            | O::MoveStructuralField { .. }
-                            | O::MoveStructuralValue { .. }
-                            | O::DecomposeStructuralValue { .. }
-                            | O::TransformContent { .. }
-                            | O::PackedIntegerUnary { .. }
-                            | O::PackedIntegerBinary { .. }
-                            | O::PackedFloatUnary { .. }
-                            | O::PackedFloatBinary { .. }
-                            | O::PackedIntegerTernary { .. }
-                            | O::PackedFloatTernary { .. }
-                            | O::StructuralLeafCopy { .. }
-                            | O::StoreStructuralField { .. }
-                            | O::AtomicEvent { .. }
-                            | O::EstablishCase { .. }
-                            | O::EstablishByteSequenceConcatenation { .. }
-                            | O::EstablishByteSequenceLiteral { .. }
-                            | O::EstablishTrivialAffineLocal { .. }
-                            | O::EstablishZeroedStructural { .. }
-                            | O::EstablishStructuralLocal { .. }
-                            | O::EstablishRecord { .. }
-                            | O::CallStructural { .. }
-                            | O::SelectMachine { .. }
-                            | O::PortWrite { .. }
-                            | O::RegisterAccess { .. }
-                            | O::Call { .. }
-                            | O::IntegerConstant { .. }
-                            | O::IeeeFloatConstant { .. }
-                            | O::FloatResultPolicy { .. }
-                            | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-                            | O::IeeeFloatCompare { .. }
-                            | O::BooleanConstant { .. }
-                            | O::StructuralScalarFieldRead { .. }
-                            | O::BooleanNot { .. }
-                            | O::BooleanEqual { .. }
-                            | O::IntegerEqual { .. }
-                            | O::IntegerLessThan { .. }
-                            | O::IntegerLessOrEqual { .. }
-                            | O::IntegerBitwiseNot { .. }
-                            | O::IntegerBitOp { .. }
-                            | O::IntegerWiden { .. }
-                            | O::IntegerExactCast { .. }
-                            | O::ScalarRepresentationView { .. }
-                            | O::IntegerBitwiseAnd { .. }
-                            | O::IntegerBitwiseOr { .. }
-                            | O::IntegerBitwiseXor { .. }
-                            | O::IntegerShift { .. }
-                            | O::IntegerArithmetic { .. }
-                            | O::TrappingInteger { .. }
-                            | O::Jump { .. }
-                            | O::Conditional { .. }
-                            | O::StructuralCase { .. }
-                            | O::Return { .. }
-                            | O::ReturnUnit { .. }
-                            | O::ReturnStructural { .. }
-                            | O::EstablishAccessReference { .. }
-                            | O::BorrowAt { .. }
-                            | O::UpgradeMutability { .. }
-                            | O::EstablishReference { .. }
-                            | O::ReleaseReference { .. }
-                            | O::EliminateEmpty { .. }
-                            | O::InvokeNoNormal { .. }
-                            | O::Crash { .. }
-                            | O::PrivilegeExit { .. } => None,
-                        },
+                        call_info.boundary,
                         position,
-                        target,
-                        scalar,
-                        structural,
-                    ) {
-                        Ok(call) => {
-                            is_primary_invocation =
-                                matches!(site, CallableInvocationSite::Invocation(_));
-                            body.retain_invocation(site, position, Ok(call))?;
-                        }
-                        Err(reason) => {
-                            is_primary_invocation =
-                                matches!(site, CallableInvocationSite::Invocation(_));
-                            body.retain_invocation(site, position, Err(reason))?;
-                        }
-                    }
+                        call_info.target,
+                        call_info.scalar,
+                        call_info.structural,
+                    );
+                    is_primary_invocation = true;
+                    body.retain_invocation(site, position, projected)?;
                 }
                 for result in &node.definitions {
-                    let definition = match &node.operation {
-                        O::SelectMachine { descriptor, .. } => {
-                            CallableDefinition::Constructed(*descriptor)
-                        }
+                    let definition = if let O::SelectMachine { descriptor, .. } = &node.operation {
+                        CallableDefinition::Constructed(*descriptor)
+                    } else if let O::PrimitiveScalarRead { storage_scalar, .. } = &node.operation
+                        && *storage_scalar != result.scalar_type
+                    {
                         // An opened read narrows a public stored callable contract to a concrete
                         // result contract; verify the storage flow still reports that exact public
                         // contract so rewrites cannot silently widen or drop it.
-                        O::PrimitiveScalarRead { storage_scalar, .. }
-                            if *storage_scalar != result.scalar_type =>
+                        let definition = opened_stored_callable_definition(
+                            structural_types,
+                            flow,
+                            position,
+                            result.value,
+                        )?;
+                        if !matches!(&definition, CallableDefinition::Stored { storage_contract: Some(public), .. }
+                            if semantic_vocabulary::ScalarType::Callable(*public) == *storage_scalar)
                         {
-                            let definition = opened_stored_callable_definition(
-                                structural_types,
-                                flow,
-                                position,
-                                result.value,
-                            )?;
-                            if !matches!(&definition, CallableDefinition::Stored { storage_contract: Some(public), .. }
-                                if semantic_vocabulary::ScalarType::Callable(*public) == *storage_scalar)
-                            {
-                                return Err("opened callable read changed its stored contract");
-                            }
-                            definition
+                            return Err("opened callable read changed its stored contract");
                         }
-                        _ if is_primary_invocation => CallableDefinition::Invocation(position),
-                        O::EstablishActivationClaim { .. }
-                        | O::ReleaseActivationClaim { .. }
-                        | O::SplitActivationClaim { .. }
-                        | O::MergeActivationClaim { .. }
-                        | O::EstablishNativeCodeLayout { .. }
-                        | O::MachineAddress { .. }
-                        | O::ActivateTaskRegister { .. }
-                        | O::ReloadSegmentDescriptors { .. }
-                        | O::ReadSegmentSelector { .. }
-                        | O::ReadTaskRegister { .. }
-                        | O::GlobalDescriptorTable { .. }
-                        | O::FxState { .. }
-                        | O::ObserveStorageLocation { .. }
-                        | O::EstablishScalarArray { .. }
-                        | O::EstablishStructuralArray { .. }
-                        | O::EstablishPrimitiveLocal { .. }
-                        | O::PrimitiveLocalStore { .. }
-                        | O::PrimitiveScalarRead { .. }
-                        | O::StructuralCaseMembership { .. }
-                        | O::ByteSequenceSubslice { .. }
-                        | O::ByteSequenceRead { .. }
-                        | O::ByteSequencePredicate { .. }
-                        | O::ByteSequenceEqual { .. }
-                        | O::ByteSequenceWrite { .. }
-                        | O::StructuralByteSequenceFieldByteStore { .. }
-                        | O::ByteSequenceStore { .. }
-                        | O::StructuralByteSequenceFieldStore { .. }
-                        | O::StructuralByteViewFieldStore { .. }
-                        | O::StructuralByteSequenceFieldRead { .. }
-                        | O::StructuralByteSequenceFieldLength { .. }
-                        | O::ByteSequenceLength { .. }
-                        | O::EstablishElementView { .. }
-                        | O::ElementViewLength { .. }
-                        | O::ElementViewRead { .. }
-                        | O::ElementViewWrite { .. }
-                        | O::ElementViewSubslice { .. }
-                        | O::ElementViewFixedArray { .. }
-                        | O::WriteOnlyPrimitiveStore { .. }
-                        | O::StructuralScalarFieldStore { .. }
-                        | O::MoveStructuralField { .. }
-                        | O::MoveStructuralValue { .. }
-                        | O::DecomposeStructuralValue { .. }
-                        | O::TransformContent { .. }
-                        | O::PackedIntegerUnary { .. }
-                        | O::PackedIntegerBinary { .. }
-                        | O::PackedFloatUnary { .. }
-                        | O::PackedFloatBinary { .. }
-                        | O::PackedIntegerTernary { .. }
-                        | O::PackedFloatTernary { .. }
-                        | O::StructuralLeafCopy { .. }
-                        | O::StoreStructuralField { .. }
-                        | O::AtomicEvent { .. }
-                        | O::EstablishCase { .. }
-                        | O::EstablishByteSequenceConcatenation { .. }
-                        | O::EstablishByteSequenceLiteral { .. }
-                        | O::EstablishTrivialAffineLocal { .. }
-                        | O::EstablishZeroedStructural { .. }
-                        | O::EstablishStructuralLocal { .. }
-                        | O::EstablishRecord { .. }
-                        | O::CallStructural { .. }
-                        | O::BoundaryCall { .. }
-                        | O::PortWrite { .. }
-                        | O::RegisterAccess { .. }
-                        | O::Call { .. }
-                        | O::IntegerConstant { .. }
-                        | O::IeeeFloatConstant { .. }
-                        | O::FloatResultPolicy { .. }
-                        | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | O::IeeeFloatCompare { .. }
-                        | O::BooleanConstant { .. }
-                        | O::StructuralScalarFieldRead { .. }
-                        | O::BooleanNot { .. }
-                        | O::BooleanEqual { .. }
-                        | O::IntegerEqual { .. }
-                        | O::IntegerLessThan { .. }
-                        | O::IntegerLessOrEqual { .. }
-                        | O::IntegerBitwiseNot { .. }
-                        | O::IntegerBitOp { .. }
-                        | O::IntegerWiden { .. }
-                        | O::IntegerExactCast { .. }
-                        | O::ScalarRepresentationView { .. }
-                        | O::IntegerBitwiseAnd { .. }
-                        | O::IntegerBitwiseOr { .. }
-                        | O::IntegerBitwiseXor { .. }
-                        | O::IntegerShift { .. }
-                        | O::IntegerArithmetic { .. }
-                        | O::TrappingInteger { .. }
-                        | O::Jump { .. }
-                        | O::Conditional { .. }
-                        | O::StructuralCase { .. }
-                        | O::Return { .. }
-                        | O::ReturnUnit { .. }
-                        | O::ReturnStructural { .. }
-                        | O::EstablishAccessReference { .. }
-                        | O::BorrowAt { .. }
-                        | O::UpgradeMutability { .. }
-                        | O::EstablishReference { .. }
-                        | O::ReleaseReference { .. }
-                        | O::EliminateEmpty { .. }
-                        | O::InvokeNoNormal { .. }
-                        | O::ExternalCompletion { .. }
-                        | O::Crash { .. }
-                        | O::PrivilegeExit { .. } => {
-                            if is_minimal
-                                || !matches!(
-                                    result.scalar_type,
-                                    semantic_vocabulary::ScalarType::Callable(_)
-                                )
-                            {
-                                CallableDefinition::Unsupported
-                            } else {
-                                stored_callable_definition(flow, position, result.value)
-                                    .unwrap_or(CallableDefinition::Unsupported)
-                            }
-                        }
+                        definition
+                    } else if is_primary_invocation {
+                        CallableDefinition::Invocation(position)
+                    } else if is_minimal
+                        || !matches!(
+                            result.scalar_type,
+                            semantic_vocabulary::ScalarType::Callable(_)
+                        )
+                    {
+                        CallableDefinition::Unsupported
+                    } else {
+                        stored_callable_definition(flow, position, result.value)
+                            .unwrap_or(CallableDefinition::Unsupported)
                     };
                     body.insert_value(result.value, result.scalar_type, definition, false)?;
                 }
@@ -721,113 +278,10 @@ fn project<'a, 'f>(
                         }
                     }
                 }
-                match &node.operation {
-                    O::Return { value, .. } => body.scalar_returns.push(*value),
-                    O::ReturnStructural { source, .. } => {
-                        body.structural_returns.push((position, *source))
-                    }
-                    O::EstablishActivationClaim { .. }
-                    | O::ReleaseActivationClaim { .. }
-                    | O::SplitActivationClaim { .. }
-                    | O::MergeActivationClaim { .. }
-                    | O::EstablishNativeCodeLayout { .. }
-                    | O::MachineAddress { .. }
-                    | O::ActivateTaskRegister { .. }
-                    | O::ReloadSegmentDescriptors { .. }
-                    | O::ReadSegmentSelector { .. }
-                    | O::ReadTaskRegister { .. }
-                    | O::GlobalDescriptorTable { .. }
-                    | O::FxState { .. }
-                    | O::ObserveStorageLocation { .. }
-                    | O::EstablishScalarArray { .. }
-                    | O::EstablishStructuralArray { .. }
-                    | O::EstablishPrimitiveLocal { .. }
-                    | O::PrimitiveLocalStore { .. }
-                    | O::PrimitiveScalarRead { .. }
-                    | O::StructuralCaseMembership { .. }
-                    | O::ByteSequenceSubslice { .. }
-                    | O::ByteSequenceRead { .. }
-                    | O::ByteSequencePredicate { .. }
-                    | O::ByteSequenceEqual { .. }
-                    | O::ByteSequenceWrite { .. }
-                    | O::StructuralByteSequenceFieldByteStore { .. }
-                    | O::ByteSequenceStore { .. }
-                    | O::StructuralByteSequenceFieldStore { .. }
-                    | O::StructuralByteViewFieldStore { .. }
-                    | O::StructuralByteSequenceFieldRead { .. }
-                    | O::StructuralByteSequenceFieldLength { .. }
-                    | O::ByteSequenceLength { .. }
-                    | O::EstablishElementView { .. }
-                    | O::ElementViewLength { .. }
-                    | O::ElementViewRead { .. }
-                    | O::ElementViewWrite { .. }
-                    | O::ElementViewSubslice { .. }
-                    | O::ElementViewFixedArray { .. }
-                    | O::WriteOnlyPrimitiveStore { .. }
-                    | O::StructuralScalarFieldStore { .. }
-                    | O::MoveStructuralField { .. }
-                    | O::MoveStructuralValue { .. }
-                    | O::DecomposeStructuralValue { .. }
-                    | O::TransformContent { .. }
-                    | O::PackedIntegerUnary { .. }
-                    | O::PackedIntegerBinary { .. }
-                    | O::PackedFloatUnary { .. }
-                    | O::PackedFloatBinary { .. }
-                    | O::PackedIntegerTernary { .. }
-                    | O::PackedFloatTernary { .. }
-                    | O::StructuralLeafCopy { .. }
-                    | O::StoreStructuralField { .. }
-                    | O::AtomicEvent { .. }
-                    | O::EstablishCase { .. }
-                    | O::EstablishByteSequenceConcatenation { .. }
-                    | O::EstablishByteSequenceLiteral { .. }
-                    | O::EstablishTrivialAffineLocal { .. }
-                    | O::EstablishZeroedStructural { .. }
-                    | O::EstablishStructuralLocal { .. }
-                    | O::EstablishRecord { .. }
-                    | O::CallStructural { .. }
-                    | O::SelectMachine { .. }
-                    | O::BoundaryCall { .. }
-                    | O::PortWrite { .. }
-                    | O::RegisterAccess { .. }
-                    | O::Call { .. }
-                    | O::IntegerConstant { .. }
-                    | O::IeeeFloatConstant { .. }
-                    | O::FloatResultPolicy { .. }
-                    | O::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | O::IeeeFloatCompare { .. }
-                    | O::BooleanConstant { .. }
-                    | O::StructuralScalarFieldRead { .. }
-                    | O::BooleanNot { .. }
-                    | O::BooleanEqual { .. }
-                    | O::IntegerEqual { .. }
-                    | O::IntegerLessThan { .. }
-                    | O::IntegerLessOrEqual { .. }
-                    | O::IntegerBitwiseNot { .. }
-                    | O::IntegerBitOp { .. }
-                    | O::IntegerWiden { .. }
-                    | O::IntegerExactCast { .. }
-                    | O::ScalarRepresentationView { .. }
-                    | O::IntegerBitwiseAnd { .. }
-                    | O::IntegerBitwiseOr { .. }
-                    | O::IntegerBitwiseXor { .. }
-                    | O::IntegerShift { .. }
-                    | O::IntegerArithmetic { .. }
-                    | O::TrappingInteger { .. }
-                    | O::Jump { .. }
-                    | O::Conditional { .. }
-                    | O::StructuralCase { .. }
-                    | O::ReturnUnit { .. }
-                    | O::EstablishAccessReference { .. }
-                    | O::BorrowAt { .. }
-                    | O::UpgradeMutability { .. }
-                    | O::EstablishReference { .. }
-                    | O::ReleaseReference { .. }
-                    | O::EliminateEmpty { .. }
-                    | O::InvokeNoNormal { .. }
-                    | O::ExternalCompletion { .. }
-                    | O::Crash { .. }
-                    | O::PrivilegeExit { .. } => {}
+                if let O::Return { value, .. } = &node.operation {
+                    body.scalar_returns.push(*value);
+                } else if let O::ReturnStructural { source, .. } = &node.operation {
+                    body.structural_returns.push((position, *source));
                 }
             }
         }
@@ -865,14 +319,7 @@ fn project<'a, 'f>(
                 ordinal,
                 cleanup,
             );
-            match call {
-                Ok(call) => {
-                    body.retain_invocation(site, position, Ok(call))?;
-                }
-                Err(reason) => {
-                    body.retain_invocation(site, position, Err(reason))?;
-                }
-            }
+            body.retain_invocation(site, position, call)?;
         }
         let initializers =
             (!reference_fields.is_empty()).then_some((function.machine, reference_fields));
@@ -909,17 +356,33 @@ fn project<'a, 'f>(
     Ok(program)
 }
 
-fn invocation(
-    kind: &O,
-) -> Option<(
-    CallableInvocationTarget,
-    &[semantic_vocabulary::ValueId],
-    &[terminal_psi::StructuralArgument],
-)> {
+struct CallableInvocation<'operation> {
+    site: semantic_vocabulary::InvocationSite,
+    boundary: Option<semantic_vocabulary::BoundaryMachineId>,
+    target: CallableInvocationTarget,
+    scalar: &'operation [semantic_vocabulary::ValueId],
+    structural: &'operation [terminal_psi::StructuralArgument],
+}
+
+fn invocation(kind: &O) -> CallableValueResult<Option<CallableInvocation<'_>>> {
+    let operation_site =
+        |operation: &O| -> CallableValueResult<semantic_vocabulary::InvocationSite> {
+            Ok(semantic_vocabulary::InvocationSite::Operation(
+                operation
+                    .psi_operation()
+                    .ok_or("callable Abstract invocation lost its operation identity")?,
+            ))
+        };
     match kind {
         O::Call {
             callee, arguments, ..
-        } => Some((CallableInvocationTarget::Machine(*callee), arguments, &[])),
+        } => Ok(Some(CallableInvocation {
+            site: operation_site(kind)?,
+            boundary: None,
+            target: CallableInvocationTarget::Machine(*callee),
+            scalar: arguments,
+            structural: &[],
+        })),
         O::CallStructural {
             callee,
             arguments,
@@ -932,32 +395,52 @@ fn invocation(
                     CallableInvocationTarget::Value(callee, contract)
                 }
             };
-            Some((target, arguments, structural_arguments))
+            Ok(Some(CallableInvocation {
+                site: operation_site(kind)?,
+                boundary: None,
+                target,
+                scalar: arguments,
+                structural: structural_arguments,
+            }))
         }
         O::InvokeNoNormal {
+            psi_edge,
             callee,
             arguments,
             structural_arguments,
             ..
-        } => Some((
-            CallableInvocationTarget::Machine(*callee),
-            arguments,
-            structural_arguments,
-        )),
+        } => Ok(Some(CallableInvocation {
+            site: semantic_vocabulary::InvocationSite::InvokeNoNormal(*psi_edge),
+            boundary: None,
+            target: CallableInvocationTarget::Machine(*callee),
+            scalar: arguments,
+            structural: structural_arguments,
+        })),
         O::BoundaryCall {
+            boundary,
             arguments,
             structural_arguments,
             ..
-        }
-        | O::ExternalCompletion {
+        } => Ok(Some(CallableInvocation {
+            site: operation_site(kind)?,
+            boundary: Some(*boundary),
+            target: CallableInvocationTarget::Opaque,
+            scalar: arguments,
+            structural: structural_arguments,
+        })),
+        O::ExternalCompletion {
+            psi_edge,
+            boundary,
             arguments,
             structural_arguments,
             ..
-        } => Some((
-            CallableInvocationTarget::Opaque,
-            arguments,
-            structural_arguments,
-        )),
+        } => Ok(Some(CallableInvocation {
+            site: semantic_vocabulary::InvocationSite::ExternalCompletion(*psi_edge),
+            boundary: Some(*boundary),
+            target: CallableInvocationTarget::Opaque,
+            scalar: arguments,
+            structural: structural_arguments,
+        })),
         O::EstablishActivationClaim { .. }
         | O::ReleaseActivationClaim { .. }
         | O::SplitActivationClaim { .. }
@@ -1056,7 +539,7 @@ fn invocation(
         | O::ReleaseReference { .. }
         | O::EliminateEmpty { .. }
         | O::Crash { .. }
-        | O::PrivilegeExit { .. } => None,
+        | O::PrivilegeExit { .. } => Ok(None),
     }
 }
 
