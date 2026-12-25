@@ -99,6 +99,203 @@ machine dec_or_zero(
     }
 }
 
+data SnapshotStepState [copy] {
+    ok: bool8;
+    next_sp: u64;
+    next_anc_len: u64;
+    next_out_len: u64;
+}
+
+machine snapshot_step_fail(
+    out_len: u64
+) -> SnapshotStepState
+    ensures !result.ok && result.next_out_len == out_len {
+    SnapshotStepState {
+        ok: false,
+        next_sp: 0u64,
+        next_anc_len: 0u64,
+        next_out_len: out_len
+    }
+}
+
+machine snapshot_step_ok(
+    next_sp: u64,
+    next_anc_len: u64,
+    next_out_len: u64
+) -> SnapshotStepState
+    ensures result.ok && result.next_sp == next_sp && result.next_anc_len == next_anc_len && result.next_out_len == next_out_len {
+    SnapshotStepState {
+        ok: true,
+        next_sp: next_sp,
+        next_anc_len: next_anc_len,
+        next_out_len: next_out_len
+    }
+}
+
+machine step_visit_snapshot_frame(
+    types: @[SnapshotTypeRow],
+    fields: @[SnapshotFieldRow],
+    root: u64,
+    frame: SnapshotFrame,
+    stack: @mutable [SnapshotFrame],
+    top_idx: u64,
+    sp: u64,
+    ancestors: @mutable [u64],
+    anc_len: u64,
+    out: @mutable [SnapshotEntry],
+    out_len: u64,
+    next_rem: u64
+) -> SnapshotStepState
+    requires top_idx < sp && sp <= stack.length && anc_len <= ancestors.length && out_len <= out.length
+    ensures !result.ok || (result.next_sp <= stack.length && result.next_anc_len <= ancestors.length && result.next_out_len <= out.length) {
+    match {
+        anc_len > 64u64 || ancestors_contains_loop(@ancestors[..], anc_len, 0u64, frame.type_idx) || frame.type_idx >= types.length ->
+            snapshot_step_fail(out_len),
+        _ -> {
+            let decl: SnapshotTypeRow = types[frame.type_idx];
+            match {
+                // Leaf PrimitiveScalar short-circuits before ancestors.push.
+                decl.shape == SHAPE_PRIMITIVE_SCALAR ->
+                    match out_len < out.length {
+                        false -> snapshot_step_fail(out_len),
+                        true -> {
+                            out[out_len] = SnapshotEntry {
+                                root: root,
+                                path_depth: frame.depth,
+                                scalar_type: decl.scalar_type
+                            };
+                            snapshot_step_ok(top_idx, anc_len, out_len + 1u64)
+                        }
+                    },
+                decl.shape == SHAPE_RECORD ->
+                    match anc_len < ancestors.length && decl.fields_start <= fields.length && decl.fields_len <= fields.length - decl.fields_start {
+                        false -> snapshot_step_fail(out_len),
+                        true -> {
+                            ancestors[anc_len] = frame.type_idx;
+                            stack[top_idx] = SnapshotFrame {
+                                kind: FRAME_FIELDS,
+                                type_idx: frame.type_idx,
+                                next_cursor: decl.fields_start,
+                                end_cursor: decl.fields_start + decl.fields_len,
+                                depth: frame.depth
+                            };
+                            snapshot_step_ok(sp, anc_len + 1u64, out_len)
+                        }
+                    },
+                decl.shape == SHAPE_FIXED_ARRAY ->
+                    match decl.array_is_literal && decl.array_len <= next_rem && anc_len < ancestors.length {
+                        false -> snapshot_step_fail(out_len),
+                        true -> {
+                            ancestors[anc_len] = frame.type_idx;
+                            stack[top_idx] = SnapshotFrame {
+                                kind: FRAME_ARRAY,
+                                type_idx: decl.elem_type,
+                                next_cursor: 0u64,
+                                end_cursor: decl.array_len,
+                                depth: frame.depth
+                            };
+                            snapshot_step_ok(sp, anc_len + 1u64, out_len)
+                        }
+                    },
+                decl.shape == SHAPE_OTHER -> snapshot_step_ok(top_idx, anc_len, out_len),
+                _ -> snapshot_step_fail(out_len)
+            }
+        }
+    }
+}
+
+machine step_fields_snapshot_frame(
+    fields: @[SnapshotFieldRow],
+    root: u64,
+    frame: SnapshotFrame,
+    stack: @mutable [SnapshotFrame],
+    top_idx: u64,
+    sp: u64,
+    anc_len: u64,
+    out: @mutable [SnapshotEntry],
+    out_len: u64
+) -> SnapshotStepState
+    requires top_idx < sp && sp <= stack.length && out_len <= out.length
+    ensures !result.ok || (result.next_sp <= stack.length && result.next_anc_len <= anc_len && result.next_out_len <= out.length) {
+    match {
+        frame.next_cursor >= frame.end_cursor -> snapshot_step_ok(top_idx, dec_or_zero(anc_len), out_len),
+        frame.next_cursor >= fields.length -> snapshot_step_fail(out_len),
+        _ -> {
+            let field: SnapshotFieldRow = fields[frame.next_cursor];
+            stack[top_idx] = SnapshotFrame {
+                kind: FRAME_FIELDS,
+                type_idx: frame.type_idx,
+                next_cursor: frame.next_cursor + 1u64,
+                end_cursor: frame.end_cursor,
+                depth: frame.depth
+            };
+            match {
+                field.is_erased -> snapshot_step_ok(sp, anc_len, out_len),
+                frame.depth >= 1000u64 -> snapshot_step_fail(out_len),
+                field.is_structural ->
+                    match sp < stack.length {
+                        false -> snapshot_step_fail(out_len),
+                        true -> {
+                            stack[sp] = SnapshotFrame {
+                                kind: FRAME_VISIT,
+                                type_idx: field.child_type,
+                                next_cursor: 0u64,
+                                end_cursor: 0u64,
+                                depth: frame.depth + 1u64
+                            };
+                            snapshot_step_ok(sp + 1u64, anc_len, out_len)
+                        }
+                    },
+                _ ->
+                    match out_len < out.length {
+                        false -> snapshot_step_fail(out_len),
+                        true -> {
+                            out[out_len] = SnapshotEntry {
+                                root: root,
+                                path_depth: frame.depth + 1u64,
+                                scalar_type: field.scalar_type
+                            };
+                            snapshot_step_ok(sp, anc_len, out_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine step_array_snapshot_frame(
+    frame: SnapshotFrame,
+    stack: @mutable [SnapshotFrame],
+    top_idx: u64,
+    sp: u64,
+    anc_len: u64,
+    out_len: u64
+) -> SnapshotStepState
+    requires top_idx < sp && sp <= stack.length
+    ensures !result.ok || (result.next_sp <= stack.length && result.next_anc_len <= anc_len && result.next_out_len == out_len) {
+    match {
+        frame.next_cursor >= frame.end_cursor -> snapshot_step_ok(top_idx, dec_or_zero(anc_len), out_len),
+        frame.depth < 1000u64 && sp < stack.length -> {
+            stack[top_idx] = SnapshotFrame {
+                kind: FRAME_ARRAY,
+                type_idx: frame.type_idx,
+                next_cursor: frame.next_cursor + 1u64,
+                end_cursor: frame.end_cursor,
+                depth: frame.depth
+            };
+            stack[sp] = SnapshotFrame {
+                kind: FRAME_VISIT,
+                type_idx: frame.type_idx,
+                next_cursor: 0u64,
+                end_cursor: 0u64,
+                depth: frame.depth + 1u64
+            };
+            snapshot_step_ok(sp + 1u64, anc_len, out_len)
+        },
+        _ -> snapshot_step_fail(out_len)
+    }
+}
+
 machine walk_snapshots_loop(
     types: @[SnapshotTypeRow],
     fields: @[SnapshotFieldRow],
@@ -115,293 +312,22 @@ machine walk_snapshots_loop(
     requires anc_len <= ancestors.length
     requires out_len <= out.length
     terminates by remaining {
-    transition sp == 0u64 {
-        true -> SnapshotWalkResult { ok: true, count: out_len },
-        false -> {
-            transition remaining == 0u64 {
-                true -> SnapshotWalkResult { ok: false, count: out_len },
-                false -> {
-                    let top_idx: u64 = sp - 1u64;
-                    let frame: SnapshotFrame = stack[top_idx];
-                    transition frame.kind {
-                        0u8 -> {
-                            // FRAME_VISIT
-                            transition anc_len > 64u64 {
-                                true -> SnapshotWalkResult { ok: false, count: out_len },
-                                false -> {
-                                    transition ancestors_contains_loop(@ancestors[..], anc_len, 0u64, frame.type_idx) {
-                                        true -> SnapshotWalkResult { ok: false, count: out_len },
-                                        false -> {
-                                            transition frame.type_idx < types.length {
-                                                false -> SnapshotWalkResult { ok: false, count: out_len },
-                                                true -> {
-                                                    let decl: SnapshotTypeRow = types[frame.type_idx];
-                                                    // Leaf PrimitiveScalar short-circuits before ancestors.push.
-                                                    transition decl.shape == SHAPE_PRIMITIVE_SCALAR {
-                                                        true -> {
-                                                            transition out_len < out.length {
-                                                                true -> {
-                                                                    out[out_len] = SnapshotEntry {
-                                                                        root: root,
-                                                                        path_depth: frame.depth,
-                                                                        scalar_type: decl.scalar_type
-                                                                    };
-                                                                    walk_snapshots_loop(
-                                                                        types,
-                                                                        fields,
-                                                                        root,
-                                                                        stack,
-                                                                        top_idx,
-                                                                        ancestors,
-                                                                        anc_len,
-                                                                        out,
-                                                                        out_len + 1u64,
-                                                                        remaining - 1u64
-                                                                    )
-                                                                },
-                                                                false -> SnapshotWalkResult { ok: false, count: out_len }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            transition decl.shape == SHAPE_RECORD {
-                                                                true -> {
-                                                                    transition anc_len < ancestors.length {
-                                                                        false -> SnapshotWalkResult { ok: false, count: out_len },
-                                                                        true -> {
-                                                                            transition decl.fields_start <= fields.length {
-                                                                                false -> SnapshotWalkResult { ok: false, count: out_len },
-                                                                                true -> {
-                                                                                    transition decl.fields_len <= fields.length - decl.fields_start {
-                                                                                        false -> SnapshotWalkResult { ok: false, count: out_len },
-                                                                                        true -> {
-                                                                                            ancestors[anc_len] = frame.type_idx;
-                                                                                            stack[top_idx] = SnapshotFrame {
-                                                                                                kind: FRAME_FIELDS,
-                                                                                                type_idx: frame.type_idx,
-                                                                                                next_cursor: decl.fields_start,
-                                                                                                end_cursor: decl.fields_start + decl.fields_len,
-                                                                                                depth: frame.depth
-                                                                                            };
-                                                                                            walk_snapshots_loop(
-                                                                                                types,
-                                                                                                fields,
-                                                                                                root,
-                                                                                                stack,
-                                                                                                sp,
-                                                                                                ancestors,
-                                                                                                anc_len + 1u64,
-                                                                                                out,
-                                                                                                out_len,
-                                                                                                remaining - 1u64
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition decl.shape == SHAPE_FIXED_ARRAY {
-                                                                        true -> {
-                                                                            let next_rem: u64 = remaining - 1u64;
-                                                                            transition !decl.array_is_literal || decl.array_len > next_rem {
-                                                                                true -> SnapshotWalkResult { ok: false, count: out_len },
-                                                                                false -> {
-                                                                                    transition anc_len < ancestors.length {
-                                                                                        false -> SnapshotWalkResult { ok: false, count: out_len },
-                                                                                        true -> {
-                                                                                            ancestors[anc_len] = frame.type_idx;
-                                                                                            stack[top_idx] = SnapshotFrame {
-                                                                                                kind: FRAME_ARRAY,
-                                                                                                type_idx: decl.elem_type,
-                                                                                                next_cursor: 0u64,
-                                                                                                end_cursor: decl.array_len,
-                                                                                                depth: frame.depth
-                                                                                            };
-                                                                                            walk_snapshots_loop(
-                                                                                                types,
-                                                                                                fields,
-                                                                                                root,
-                                                                                                stack,
-                                                                                                sp,
-                                                                                                ancestors,
-                                                                                                anc_len + 1u64,
-                                                                                                out,
-                                                                                                out_len,
-                                                                                                next_rem
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            transition decl.shape == SHAPE_OTHER {
-                                                                                true ->
-                                                                                    walk_snapshots_loop(
-                                                                                        types,
-                                                                                        fields,
-                                                                                        root,
-                                                                                        stack,
-                                                                                        top_idx,
-                                                                                        ancestors,
-                                                                                        anc_len,
-                                                                                        out,
-                                                                                        out_len,
-                                                                                        remaining - 1u64
-                                                                                    ),
-                                                                                false -> SnapshotWalkResult { ok: false, count: out_len }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        1u8 -> {
-                            // FRAME_FIELDS
-                            transition frame.next_cursor < frame.end_cursor {
-                                false -> {
-                                    let popped_anc: u64 = dec_or_zero(anc_len);
-                                    walk_snapshots_loop(types, fields, root, stack, top_idx, ancestors, popped_anc, out, out_len, remaining - 1u64)
-                                },
-                                true -> {
-                                    transition frame.next_cursor < fields.length {
-                                        false -> SnapshotWalkResult { ok: false, count: out_len },
-                                        true -> {
-                                            let field: SnapshotFieldRow = fields[frame.next_cursor];
-                                            stack[top_idx] = SnapshotFrame {
-                                                kind: FRAME_FIELDS,
-                                                type_idx: frame.type_idx,
-                                                next_cursor: frame.next_cursor + 1u64,
-                                                end_cursor: frame.end_cursor,
-                                                depth: frame.depth
-                                            };
-                                            transition field.is_erased {
-                                                true -> walk_snapshots_loop(types, fields, root, stack, sp, ancestors, anc_len, out, out_len, remaining - 1u64),
-                                                false -> {
-                                                    transition frame.depth < 1000u64 {
-                                                        false -> SnapshotWalkResult { ok: false, count: out_len },
-                                                        true -> {
-                                                            transition field.is_structural {
-                                                                true -> {
-                                                                    transition sp < stack.length {
-                                                                        true -> {
-                                                                            stack[sp] = SnapshotFrame {
-                                                                                kind: FRAME_VISIT,
-                                                                                type_idx: field.child_type,
-                                                                                next_cursor: 0u64,
-                                                                                end_cursor: 0u64,
-                                                                                depth: frame.depth + 1u64
-                                                                            };
-                                                                            walk_snapshots_loop(
-                                                                                types,
-                                                                                fields,
-                                                                                root,
-                                                                                stack,
-                                                                                sp + 1u64,
-                                                                                ancestors,
-                                                                                anc_len,
-                                                                                out,
-                                                                                out_len,
-                                                                                remaining - 1u64
-                                                                            )
-                                                                        },
-                                                                        false -> SnapshotWalkResult { ok: false, count: out_len }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition out_len < out.length {
-                                                                        true -> {
-                                                                            out[out_len] = SnapshotEntry {
-                                                                                root: root,
-                                                                                path_depth: frame.depth + 1u64,
-                                                                                scalar_type: field.scalar_type
-                                                                            };
-                                                                            walk_snapshots_loop(
-                                                                                types,
-                                                                                fields,
-                                                                                root,
-                                                                                stack,
-                                                                                sp,
-                                                                                ancestors,
-                                                                                anc_len,
-                                                                                out,
-                                                                                out_len + 1u64,
-                                                                                remaining - 1u64
-                                                                            )
-                                                                        },
-                                                                        false -> SnapshotWalkResult { ok: false, count: out_len }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        2u8 -> {
-                            // FRAME_ARRAY
-                            transition frame.next_cursor < frame.end_cursor {
-                                false -> {
-                                    let popped_anc: u64 = dec_or_zero(anc_len);
-                                    walk_snapshots_loop(types, fields, root, stack, top_idx, ancestors, popped_anc, out, out_len, remaining - 1u64)
-                                },
-                                true -> {
-                                    transition frame.depth < 1000u64 {
-                                        false -> SnapshotWalkResult { ok: false, count: out_len },
-                                        true -> {
-                                            transition sp < stack.length {
-                                                false -> SnapshotWalkResult { ok: false, count: out_len },
-                                                true -> {
-                                                    stack[top_idx] = SnapshotFrame {
-                                                        kind: FRAME_ARRAY,
-                                                        type_idx: frame.type_idx,
-                                                        next_cursor: frame.next_cursor + 1u64,
-                                                        end_cursor: frame.end_cursor,
-                                                        depth: frame.depth
-                                                    };
-                                                    stack[sp] = SnapshotFrame {
-                                                        kind: FRAME_VISIT,
-                                                        type_idx: frame.type_idx,
-                                                        next_cursor: 0u64,
-                                                        end_cursor: 0u64,
-                                                        depth: frame.depth + 1u64
-                                                    };
-                                                    walk_snapshots_loop(
-                                                        types,
-                                                        fields,
-                                                        root,
-                                                        stack,
-                                                        sp + 1u64,
-                                                        ancestors,
-                                                        anc_len,
-                                                        out,
-                                                        out_len,
-                                                        remaining - 1u64
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        _ -> SnapshotWalkResult { ok: false, count: out_len }
-                    }
-                }
+    match {
+        sp == 0u64 -> SnapshotWalkResult { ok: true, count: out_len },
+        remaining == 0u64 -> SnapshotWalkResult { ok: false, count: out_len },
+        _ -> {
+            let top_idx: u64 = sp - 1u64;
+            let frame: SnapshotFrame = stack[top_idx];
+            let next_rem: u64 = remaining - 1u64;
+            let step: SnapshotStepState = match frame.kind {
+                0u8 -> step_visit_snapshot_frame(types, fields, root, frame, stack, top_idx, sp, ancestors, anc_len, out, out_len, next_rem),
+                1u8 -> step_fields_snapshot_frame(fields, root, frame, stack, top_idx, sp, anc_len, out, out_len),
+                2u8 -> step_array_snapshot_frame(frame, stack, top_idx, sp, anc_len, out_len),
+                _ -> snapshot_step_fail(out_len)
+            };
+            match step.ok {
+                false -> SnapshotWalkResult { ok: false, count: out_len },
+                true -> walk_snapshots_loop(types, fields, root, stack, step.next_sp, ancestors, step.next_anc_len, out, step.next_out_len, next_rem)
             }
         }
     }

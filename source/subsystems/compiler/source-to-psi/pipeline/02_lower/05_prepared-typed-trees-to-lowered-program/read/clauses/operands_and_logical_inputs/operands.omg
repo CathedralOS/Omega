@@ -545,77 +545,44 @@ public machine validate_mathematical_prefix(
 ) -> MathPrefixResult {
     let eligible: bool8 = input.expected_is_callable && input.in_mathematical_context && input.has_definition && input.has_definition_body && input.binders_empty
         && !input.has_application;
-    match !eligible {
-        true -> math_prefix_none(),
-        false ->
-            match !input.is_served {
-                true -> math_prefix_err(op_unserved(), 30u64),
-                false ->
-                    match !input.is_visible {
-                        true -> math_prefix_err(op_reject(), 31u64),
-                        false ->
-                            match !input.applies_nothing {
-                                true -> math_prefix_err(op_reject(), 32u64),
-                                false -> {
-                                    let non_direct: bool8 = input.has_receiver || input.has_evidence_arguments || input.has_waiting_acknowledgement
-                                        || input.has_runtime_call;
-                                    match non_direct {
-                                        true -> math_prefix_err(op_reject(), 33u64),
+    let non_direct: bool8 = input.has_receiver || input.has_evidence_arguments || input.has_waiting_acknowledgement || input.has_runtime_call;
+    match {
+        !eligible -> math_prefix_none(),
+        !input.is_served -> math_prefix_err(op_unserved(), 30u64),
+        !input.is_visible -> math_prefix_err(op_reject(), 31u64),
+        !input.applies_nothing -> math_prefix_err(op_reject(), 32u64),
+        non_direct -> math_prefix_err(op_reject(), 33u64),
+        _ ->
+            match input.formal_count <= formals.length && input.actual_count <= input.formal_count && input.actual_count <= out_supplied_domains.length {
+                false -> math_prefix_err(op_reject(), 34u64),
+                true ->
+                    match {
+                        !input.result_is_ordinary -> math_prefix_err(op_unserved(), 35u64),
+                        !input.has_callable_contract -> math_prefix_err(op_foreign_identity(), 36u64),
+                        _ -> {
+                            let remaining: u64 = input.formal_count - input.actual_count;
+                            let rem_rc: u64 = check_remaining_domains_loop(formals, input.formal_count, input.actual_count, required_params, 0u64);
+                            let sig_bad: bool8 = remaining == 0u64 || input.required_param_count != remaining || !input.required_has_result || input.required_result_type != input.result_type
+                                || rem_rc != 0u64;
+                            match {
+                                rem_rc == 35u64 -> math_prefix_err(op_unserved(), 35u64),
+                                sig_bad -> math_prefix_err(op_reject(), 37u64),
+                                _ -> {
+                                    let sup_rc: u64 = collect_supplied_domains_loop(formals, input.actual_count, 0u64, out_supplied_domains);
+                                    match sup_rc != 0u64 {
+                                        true -> math_prefix_err(op_unserved(), 35u64),
                                         false ->
-                                            match input.formal_count > formals.length || input.actual_count > input.formal_count || input.actual_count > out_supplied_domains.length {
-                                                true -> math_prefix_err(op_reject(), 34u64),
-                                                false ->
-                                                    match !input.result_is_ordinary {
-                                                        true -> math_prefix_err(op_unserved(), 35u64),
-                                                        false ->
-                                                            match !input.has_callable_contract {
-                                                                true -> math_prefix_err(op_foreign_identity(), 36u64),
-                                                                false -> {
-                                                                    let remaining: u64 = input.formal_count - input.actual_count;
-                                                                    let rem_rc: u64 = check_remaining_domains_loop(
-                                                                        formals,
-                                                                        input.formal_count,
-                                                                        input.actual_count,
-                                                                        required_params,
-                                                                        0u64
-                                                                    );
-                                                                    match rem_rc == 35u64 {
-                                                                        true -> math_prefix_err(op_unserved(), 35u64),
-                                                                        false -> {
-                                                                            let sig_bad: bool8 = remaining == 0u64 || input.required_param_count != remaining
-                                                                                || !input.required_has_result || input.required_result_type != input.result_type
-                                                                                || rem_rc != 0u64;
-                                                                            match sig_bad {
-                                                                                true -> math_prefix_err(op_reject(), 37u64),
-                                                                                false -> {
-                                                                                    let sup_rc: u64 = collect_supplied_domains_loop(
-                                                                                        formals,
-                                                                                        input.actual_count,
-                                                                                        0u64,
-                                                                                        out_supplied_domains
-                                                                                    );
-                                                                                    match sup_rc != 0u64 {
-                                                                                        true -> math_prefix_err(op_unserved(), 35u64),
-                                                                                        false ->
-                                                                                            MathPrefixResult {
-                                                                                                matched: true,
-                                                                                                status: op_ok(),
-                                                                                                error_code: 0u64,
-                                                                                                supplied_count: input.actual_count,
-                                                                                                remaining_count: remaining
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
+                                            MathPrefixResult {
+                                                matched: true,
+                                                status: op_ok(),
+                                                error_code: 0u64,
+                                                supplied_count: input.actual_count,
+                                                remaining_count: remaining
                                             }
                                     }
                                 }
                             }
+                        }
                     }
             }
     }
