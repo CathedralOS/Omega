@@ -3704,6 +3704,426 @@ machine select_single_operation_no_inline(
     }
 }
 
+data InlineExecFrame [copy] {
+    callee_machine_id: u64;
+    ops_cursor: u64;
+    ops_end: u64;
+    vreg_base: u64;
+    dest_vreg: u64;
+    has_return_value: bool8;
+    is_element_view_return: bool8;
+    return_value_id: u64;
+    return_field_0_id: u64;
+    return_field_1_id: u64;
+    return_scalar_type: u8;
+    return_register_class: u8;
+    return_field_0_reg_class: u8;
+    return_field_1_reg_class: u8;
+}
+
+machine exec_frame_from_plan(
+    plan: @|acyclic_inline|::DirectInlinePlan,
+    vreg_base: u64,
+    dest_vreg: u64
+) -> InlineExecFrame {
+    InlineExecFrame {
+        callee_machine_id: plan.callee_machine_id,
+        ops_cursor: plan.ops_start,
+        ops_end: plan.ops_start +| plan.ops_len,
+        vreg_base: vreg_base,
+        dest_vreg: dest_vreg,
+        has_return_value: plan.has_return_value,
+        is_element_view_return: plan.is_element_view_return,
+        return_value_id: plan.return_value_id,
+        return_field_0_id: plan.return_field_0_id,
+        return_field_1_id: plan.return_field_1_id,
+        return_scalar_type: plan.return_scalar_type,
+        return_register_class: plan.return_register_class,
+        return_field_0_reg_class: plan.return_field_0_reg_class,
+        return_field_1_reg_class: plan.return_field_1_reg_class
+    }
+}
+
+machine emit_copy_vreg(
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    psi_machine: u64,
+    src_vreg: u64,
+    dst_vreg: u64,
+    scalar_type: u8,
+    reg_class: u8,
+    state: @mutable BlockSelectionState,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64]
+) -> u32
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= MAX_TRACKED_VREGS
+        && b_defined.length >= MAX_TRACKED_VREGS
+        && b_count_block.length >= MAX_TRACKED_VREGS
+        && b_use_counts.length >= MAX_TRACKED_VREGS {
+    let copy_op: |abstract_ir|::AbstractOperationEntry = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
+        psi_machine: psi_machine,
+        result_value_id: dst_vreg,
+        left_value_id: src_vreg,
+        result_scalar_type: scalar_type,
+        register_class: reg_class,
+        ..
+    };
+    let one_copy: [|abstract_ir|::AbstractOperationEntry; 1] = [copy_op];
+    select_single_operation_no_inline(
+        target_arch,
+        entry,
+        literals,
+        functions,
+        function_count,
+        scalar_types,
+        scalar_type_bytes,
+        callee_functions,
+        callee_types,
+        callee_type_bytes,
+        @one_copy[..],
+        arg_values,
+        arg_count_pool,
+        fact_rows,
+        fact_count,
+        0u64,
+        state,
+        out_selected,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        b_use_owner,
+        b_defined,
+        b_count_block,
+        b_use_counts
+    )
+}
+
+machine emit_copy_args_to_frame(
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    psi_machine: u64,
+    src_base: u64,
+    dst_base: u64,
+    arg_start: u64,
+    arg_count: u64,
+    arg_index: u64,
+    state: @mutable BlockSelectionState,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64]
+) -> u32
+    requires arg_index <= arg_count
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= MAX_TRACKED_VREGS
+        && b_defined.length >= MAX_TRACKED_VREGS
+        && b_count_block.length >= MAX_TRACKED_VREGS
+        && b_use_counts.length >= MAX_TRACKED_VREGS
+    terminates by arg_count - arg_index {
+    transition arg_index < arg_count {
+        false -> |selected_ir|::SELECT_OK,
+        true ->
+            match arg_start <= arg_values.length && arg_index < arg_values.length - arg_start {
+                false -> |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
+                true -> {
+                    let src_vreg: u64 = src_base +| (arg_values[arg_start + arg_index] as u64);
+                    let dst_vreg: u64 = dst_base +| arg_index;
+                    let status: u32 = emit_copy_vreg(
+                        target_arch,
+                        entry,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        arg_values,
+                        arg_count_pool,
+                        fact_rows,
+                        fact_count,
+                        psi_machine,
+                        src_vreg,
+                        dst_vreg,
+                        |abstract_ir|::SCALAR_TYPE_U64,
+                        |abstract_ir|::REG_CLASS_GPR64,
+                        state,
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        b_use_owner,
+                        b_defined,
+                        b_count_block,
+                        b_use_counts
+                    );
+                    match status != |selected_ir|::SELECT_OK {
+                        true -> status,
+                        false ->
+                            emit_copy_args_to_frame(
+                                target_arch,
+                                entry,
+                                literals,
+                                functions,
+                                function_count,
+                                scalar_types,
+                                scalar_type_bytes,
+                                callee_functions,
+                                callee_types,
+                                callee_type_bytes,
+                                arg_values,
+                                arg_count_pool,
+                                fact_rows,
+                                fact_count,
+                                psi_machine,
+                                src_base,
+                                dst_base,
+                                arg_start,
+                                arg_count,
+                                arg_index + 1u64,
+                                state,
+                                out_selected,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                si_arg_vregs,
+                                si_arg_param_bits,
+                                b_use_owner,
+                                b_defined,
+                                b_count_block,
+                                b_use_counts
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine emit_frame_return_copies(
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    frame: @InlineExecFrame,
+    state: @mutable BlockSelectionState,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64]
+) -> u32
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= MAX_TRACKED_VREGS
+        && b_defined.length >= MAX_TRACKED_VREGS
+        && b_count_block.length >= MAX_TRACKED_VREGS
+        && b_use_counts.length >= MAX_TRACKED_VREGS {
+    transition frame.is_element_view_return {
+        true -> {
+            let st0: u32 = emit_copy_vreg(
+                target_arch,
+                entry,
+                literals,
+                functions,
+                function_count,
+                scalar_types,
+                scalar_type_bytes,
+                callee_functions,
+                callee_types,
+                callee_type_bytes,
+                arg_values,
+                arg_count_pool,
+                fact_rows,
+                fact_count,
+                frame.callee_machine_id,
+                frame.vreg_base +| frame.return_field_0_id,
+                frame.dest_vreg,
+                |abstract_ir|::SCALAR_TYPE_U64,
+                frame.return_field_0_reg_class,
+                state,
+                out_selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                b_use_owner,
+                b_defined,
+                b_count_block,
+                b_use_counts
+            );
+            match st0 != |selected_ir|::SELECT_OK {
+                true -> st0,
+                false ->
+                    emit_copy_vreg(
+                        target_arch,
+                        entry,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        arg_values,
+                        arg_count_pool,
+                        fact_rows,
+                        fact_count,
+                        frame.callee_machine_id,
+                        frame.vreg_base +| frame.return_field_1_id,
+                        frame.dest_vreg +| 1u64,
+                        |abstract_ir|::SCALAR_TYPE_U64,
+                        frame.return_field_1_reg_class,
+                        state,
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        b_use_owner,
+                        b_defined,
+                        b_count_block,
+                        b_use_counts
+                    )
+            }
+        },
+        false ->
+            match frame.has_return_value {
+                false -> |selected_ir|::SELECT_OK,
+                true ->
+                    emit_copy_vreg(
+                        target_arch,
+                        entry,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        arg_values,
+                        arg_count_pool,
+                        fact_rows,
+                        fact_count,
+                        frame.callee_machine_id,
+                        frame.vreg_base +| frame.return_value_id,
+                        frame.dest_vreg,
+                        frame.return_scalar_type,
+                        frame.return_register_class,
+                        state,
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        b_use_owner,
+                        b_defined,
+                        b_count_block,
+                        b_use_counts
+                    )
+            }
+    }
+}
+
 machine emit_inlined_direct_call(
     target_arch: u8,
     entry: |publication|::AdmittedEntry,
@@ -3715,11 +4135,14 @@ machine emit_inlined_direct_call(
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
     callee_type_bytes: @[u8],
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
     arg_values: @[u32],
     arg_count_pool: u64,
     fact_rows: @[|proof|::AcceptedObligationFactRecord],
     fact_count: u64,
+    caller_ops_len: u64,
     caller_op: @|abstract_ir|::AbstractOperationEntry,
     plan: @|acyclic_inline|::DirectInlinePlan,
     operation_index: u64,
@@ -3749,9 +4172,9 @@ machine emit_inlined_direct_call(
         && b_defined.length >= MAX_TRACKED_VREGS
         && b_count_block.length >= MAX_TRACKED_VREGS
         && b_use_counts.length >= MAX_TRACKED_VREGS {
+    let root_base: u64 = state.highest_vreg;
     advance_scratch_vreg(state, plan.next_highest_vreg);
-    let arg_start: u64 = caller_op.arguments.start as u64;
-    let body_status: u32 = emit_ops_loop(
+    let arg_copy_status: u32 = emit_copy_args_to_frame(
         target_arch,
         entry,
         literals,
@@ -3762,15 +4185,16 @@ machine emit_inlined_direct_call(
         callee_functions,
         callee_types,
         callee_type_bytes,
-        operations,
         arg_values,
         arg_count_pool,
         fact_rows,
         fact_count,
-        plan,
-        arg_start,
-        plan.ops_start,
-        plan.ops_start + plan.ops_len,
+        plan.callee_machine_id,
+        0u64,
+        root_base,
+        caller_op.arguments.start as u64,
+        plan.arg_count,
+        0u64,
         state,
         out_selected,
         si_functions,
@@ -3785,28 +4209,12 @@ machine emit_inlined_direct_call(
         b_count_block,
         b_use_counts
     );
-    transition body_status != |selected_ir|::SELECT_OK || !plan.has_return_value {
-        true -> body_status,
+    transition arg_copy_status != |selected_ir|::SELECT_OK {
+        true -> arg_copy_status,
         false -> {
-            let mapped_ret: u64 = |acyclic_inline|::remap_callee_vreg(
-                plan.return_value_id,
-                plan.arg_count,
-                arg_values,
-                arg_start,
-                plan.fresh_base,
-                MAX_TRACKED_VREGS
-            );
-            let copy_op: |abstract_ir|::AbstractOperationEntry = |abstract_ir|::AbstractOperationEntry {
-                operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
-                psi_machine: plan.callee_machine_id,
-                result_value_id: caller_op.result_value_id,
-                left_value_id: mapped_ret,
-                result_scalar_type: plan.return_scalar_type,
-                register_class: plan.return_register_class,
-                ..
-            };
-            let one_copy: [|abstract_ir|::AbstractOperationEntry; 1] = [copy_op];
-            select_single_operation_no_inline(
+            let f0: InlineExecFrame = exec_frame_from_plan(plan, root_base, caller_op.result_value_id);
+            let empty_frame: InlineExecFrame = InlineExecFrame { .. };
+            emit_frames_loop(
                 target_arch,
                 entry,
                 literals,
@@ -3817,7 +4225,600 @@ machine emit_inlined_direct_call(
                 callee_functions,
                 callee_types,
                 callee_type_bytes,
-                @one_copy[..],
+                blocks,
+                terminators,
+                operations,
+                arg_values,
+                arg_count_pool,
+                fact_rows,
+                fact_count,
+                caller_ops_len,
+                1u64,
+                f0,
+                empty_frame,
+                empty_frame,
+                4096u64,
+                state,
+                out_selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                b_use_owner,
+                b_defined,
+                b_count_block,
+                b_use_counts
+            )
+        }
+    }
+}
+
+machine remap_frame_op(
+    raw_op: @|abstract_ir|::AbstractOperationEntry,
+    callee_machine_id: u64,
+    vreg_base: u64
+) -> |abstract_ir|::AbstractOperationEntry {
+    let op_kind: u8 = raw_op.operation_kind;
+    let ignores_left: bool8 = |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
+    let ignores_right: bool8 = ignores_left || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT
+        || op_kind == |abstract_ir|::ADMIT_OP_NOT || op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || op_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS
+        || op_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES || op_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES
+        || |abstract_ir|::integer_conversion(op_kind) || (raw_op.has_immediate && op_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD);
+    let mapped_res: u64 = match op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD {
+        true -> 0u64,
+        false -> vreg_base +| raw_op.result_value_id
+    };
+    let mapped_left: u64 = match ignores_left {
+        true -> 0u64,
+        false -> vreg_base +| raw_op.left_value_id
+    };
+    let mapped_right: u64 = match ignores_right {
+        true -> 0u64,
+        false -> vreg_base +| raw_op.right_value_id
+    };
+    let mapped_psi_machine: u64 = match raw_op.psi_machine == 0u64 {
+        true -> callee_machine_id,
+        false -> raw_op.psi_machine
+    };
+    |abstract_ir|::AbstractOperationEntry {
+        literal: raw_op.literal,
+        psi_machine: mapped_psi_machine,
+        psi_operation: raw_op.psi_operation,
+        result_value_id: mapped_res,
+        left_value_id: mapped_left,
+        right_value_id: mapped_right,
+        immediate_magnitude: raw_op.immediate_magnitude,
+        arithmetic: raw_op.arithmetic,
+        conversion: raw_op.conversion,
+        shift: raw_op.shift,
+        call_target_id: raw_op.call_target_id,
+        arguments: raw_op.arguments,
+        storage_byte_offset: raw_op.storage_byte_offset,
+        result_field_count: raw_op.result_field_count,
+        local_storage_bytes: raw_op.local_storage_bytes,
+        shift_site: raw_op.shift_site,
+        trapping: raw_op.trapping,
+        operation_kind: raw_op.operation_kind,
+        result_scalar_type: raw_op.result_scalar_type,
+        register_class: raw_op.register_class,
+        has_immediate: raw_op.has_immediate,
+        immediate_negative: raw_op.immediate_negative,
+        storage_access_bytes: raw_op.storage_access_bytes,
+        storage_direct_offset_required: raw_op.storage_direct_offset_required,
+        storage_window_root_kind: raw_op.storage_window_root_kind,
+        comparison: raw_op.comparison
+    }
+}
+
+machine advance_exec_frame(
+    frame: InlineExecFrame
+) -> InlineExecFrame {
+    InlineExecFrame {
+        callee_machine_id: frame.callee_machine_id,
+        ops_cursor: frame.ops_cursor +| 1u64,
+        ops_end: frame.ops_end,
+        vreg_base: frame.vreg_base,
+        dest_vreg: frame.dest_vreg,
+        has_return_value: frame.has_return_value,
+        is_element_view_return: frame.is_element_view_return,
+        return_value_id: frame.return_value_id,
+        return_field_0_id: frame.return_field_0_id,
+        return_field_1_id: frame.return_field_1_id,
+        return_scalar_type: frame.return_scalar_type,
+        return_register_class: frame.return_register_class,
+        return_field_0_reg_class: frame.return_field_0_reg_class,
+        return_field_1_reg_class: frame.return_field_1_reg_class
+    }
+}
+
+machine select_top_exec_frame(
+    active_count: u64,
+    f0: InlineExecFrame,
+    f1: InlineExecFrame,
+    f2: InlineExecFrame
+) -> InlineExecFrame {
+    match active_count >= 3u64 {
+        true -> f2,
+        false ->
+            match active_count == 2u64 {
+                true -> f1,
+                false -> f0
+            }
+    }
+}
+
+machine emit_frames_loop(
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    caller_ops_len: u64,
+    active_count: u64,
+    f0: InlineExecFrame,
+    f1: InlineExecFrame,
+    f2: InlineExecFrame,
+    steps: u64,
+    state: @mutable BlockSelectionState,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64]
+) -> u32
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= MAX_TRACKED_VREGS
+        && b_defined.length >= MAX_TRACKED_VREGS
+        && b_count_block.length >= MAX_TRACKED_VREGS
+        && b_use_counts.length >= MAX_TRACKED_VREGS
+    terminates by (steps, 2u64) {
+    transition steps == 0u64 {
+        true -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+        false ->
+            match active_count == 0u64 {
+                true -> |selected_ir|::SELECT_OK,
+                false ->
+                    emit_frames_active_step(
+                        target_arch,
+                        entry,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        arg_count_pool,
+                        fact_rows,
+                        fact_count,
+                        caller_ops_len,
+                        active_count,
+                        f0,
+                        f1,
+                        f2,
+                        steps,
+                        state,
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        b_use_owner,
+                        b_defined,
+                        b_count_block,
+                        b_use_counts
+                    )
+            }
+    }
+}
+
+machine emit_frames_active_step(
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    caller_ops_len: u64,
+    active_count: u64,
+    f0: InlineExecFrame,
+    f1: InlineExecFrame,
+    f2: InlineExecFrame,
+    steps: u64,
+    state: @mutable BlockSelectionState,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64]
+) -> u32
+    requires steps > 0u64
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= MAX_TRACKED_VREGS
+        && b_defined.length >= MAX_TRACKED_VREGS
+        && b_count_block.length >= MAX_TRACKED_VREGS
+        && b_use_counts.length >= MAX_TRACKED_VREGS
+    terminates by (steps, 1u64) {
+    let top: InlineExecFrame = select_top_exec_frame(active_count, f0, f1, f2);
+    transition top.ops_cursor >= top.ops_end {
+        true -> {
+            let ret_status: u32 = emit_frame_return_copies(
+                target_arch,
+                entry,
+                literals,
+                functions,
+                function_count,
+                scalar_types,
+                scalar_type_bytes,
+                callee_functions,
+                callee_types,
+                callee_type_bytes,
+                arg_values,
+                arg_count_pool,
+                fact_rows,
+                fact_count,
+                @top,
+                state,
+                out_selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                b_use_owner,
+                b_defined,
+                b_count_block,
+                b_use_counts
+            );
+            match ret_status != |selected_ir|::SELECT_OK {
+                true -> ret_status,
+                false ->
+                    emit_frames_loop(
+                        target_arch,
+                        entry,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        arg_count_pool,
+                        fact_rows,
+                        fact_count,
+                        caller_ops_len,
+                        active_count -| 1u64,
+                        f0,
+                        f1,
+                        f2,
+                        steps - 1u64,
+                        state,
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        b_use_owner,
+                        b_defined,
+                        b_count_block,
+                        b_use_counts
+                    )
+            }
+        },
+        false ->
+            match top.ops_cursor < operations.length {
+                false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                true ->
+                    emit_frames_op_step(
+                        target_arch,
+                        entry,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        arg_count_pool,
+                        fact_rows,
+                        fact_count,
+                        caller_ops_len,
+                        active_count,
+                        f0,
+                        f1,
+                        f2,
+                        top,
+                        steps,
+                        state,
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        b_use_owner,
+                        b_defined,
+                        b_count_block,
+                        b_use_counts
+                    )
+            }
+    }
+}
+
+machine emit_frames_op_step(
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    caller_ops_len: u64,
+    active_count: u64,
+    f0: InlineExecFrame,
+    f1: InlineExecFrame,
+    f2: InlineExecFrame,
+    top: InlineExecFrame,
+    steps: u64,
+    state: @mutable BlockSelectionState,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64]
+) -> u32
+    requires steps > 0u64 && top.ops_cursor < operations.length
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= MAX_TRACKED_VREGS
+        && b_defined.length >= MAX_TRACKED_VREGS
+        && b_count_block.length >= MAX_TRACKED_VREGS
+        && b_use_counts.length >= MAX_TRACKED_VREGS
+    terminates by (steps, 0u64) {
+    let next_top: InlineExecFrame = advance_exec_frame(top);
+    let nf0: InlineExecFrame = match active_count == 1u64 {
+        true -> next_top,
+        false -> f0
+    };
+    let nf1: InlineExecFrame = match active_count == 2u64 {
+        true -> next_top,
+        false -> f1
+    };
+    let nf2: InlineExecFrame = match active_count >= 3u64 {
+        true -> next_top,
+        false -> f2
+    };
+    let raw_op: @|abstract_ir|::AbstractOperationEntry = @operations[top.ops_cursor];
+    transition raw_op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+        true -> {
+            let nested_mode: u8 = match |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING) {
+                true -> 2u8,
+                false -> 1u8
+            };
+            let empty_origins: [|inline_prov|::InlinedOperationOrigin; 0] = [];
+            let child_plan: |acyclic_inline|::DirectInlinePlan = |acyclic_inline|::plan_single_frame_inline(
+                nested_mode,
+                caller_ops_len,
+                state.highest_vreg,
+                MAX_TRACKED_VREGS,
+                active_count +| 1u64 < |acyclic_inline|::MAX_INLINE_NEST_DEPTH,
+                functions,
+                function_count,
+                blocks,
+                terminators,
+                operations,
+                arg_values,
+                @empty_origins[..],
+                raw_op
+            );
+            transition !child_plan.eligible || active_count >= |acyclic_inline|::MAX_INLINE_NEST_DEPTH {
+                true -> |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
+                false -> {
+                    let child_base: u64 = state.highest_vreg;
+                    advance_scratch_vreg(state, child_plan.next_highest_vreg);
+                    let c_status: u32 = emit_copy_args_to_frame(
+                        target_arch,
+                        entry,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        arg_values,
+                        arg_count_pool,
+                        fact_rows,
+                        fact_count,
+                        child_plan.callee_machine_id,
+                        top.vreg_base,
+                        child_base,
+                        raw_op.arguments.start as u64,
+                        child_plan.arg_count,
+                        0u64,
+                        state,
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        b_use_owner,
+                        b_defined,
+                        b_count_block,
+                        b_use_counts
+                    );
+                    match c_status != |selected_ir|::SELECT_OK {
+                        true -> c_status,
+                        false -> {
+                            let child_frame: InlineExecFrame = exec_frame_from_plan(@child_plan, child_base, top.vreg_base +| raw_op.result_value_id);
+                            let pf1: InlineExecFrame = match active_count == 1u64 {
+                                true -> child_frame,
+                                false -> nf1
+                            };
+                            let pf2: InlineExecFrame = match active_count == 2u64 {
+                                true -> child_frame,
+                                false -> nf2
+                            };
+                            emit_frames_loop(
+                                target_arch,
+                                entry,
+                                literals,
+                                functions,
+                                function_count,
+                                scalar_types,
+                                scalar_type_bytes,
+                                callee_functions,
+                                callee_types,
+                                callee_type_bytes,
+                                blocks,
+                                terminators,
+                                operations,
+                                arg_values,
+                                arg_count_pool,
+                                fact_rows,
+                                fact_count,
+                                caller_ops_len,
+                                active_count +| 1u64,
+                                nf0,
+                                pf1,
+                                pf2,
+                                steps - 1u64,
+                                state,
+                                out_selected,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                si_arg_vregs,
+                                si_arg_param_bits,
+                                b_use_owner,
+                                b_defined,
+                                b_count_block,
+                                b_use_counts
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let one_op: [|abstract_ir|::AbstractOperationEntry; 1] = [remap_frame_op(raw_op, top.callee_machine_id, top.vreg_base)];
+            let status: u32 = select_single_operation_no_inline(
+                target_arch,
+                entry,
+                literals,
+                functions,
+                function_count,
+                scalar_types,
+                scalar_type_bytes,
+                callee_functions,
+                callee_types,
+                callee_type_bytes,
+                @one_op[..],
                 arg_values,
                 arg_count_pool,
                 fact_rows,
@@ -3836,184 +4837,48 @@ machine emit_inlined_direct_call(
                 b_defined,
                 b_count_block,
                 b_use_counts
-            )
-        }
-    }
-
-    machine emit_ops_loop(
-        target_arch: u8,
-        entry: |publication|::AdmittedEntry,
-        literals: @|literals|::Pool,
-        functions: @[|abstract_ir|::AbstractFunctionEntry],
-        function_count: u64,
-        scalar_types: @|abstract_ir|::ScalarTypePool,
-        scalar_type_bytes: @[u8],
-        callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
-        callee_types: @|abstract_ir|::ScalarTypePool,
-        callee_type_bytes: @[u8],
-        operations: @[|abstract_ir|::AbstractOperationEntry],
-        arg_values: @[u32],
-        arg_count_pool: u64,
-        fact_rows: @[|proof|::AcceptedObligationFactRecord],
-        fact_count: u64,
-        plan: @|acyclic_inline|::DirectInlinePlan,
-        arg_start: u64,
-        cursor: u64,
-        end: u64,
-        state: @mutable BlockSelectionState,
-        out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
-        si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-        si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-        si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
-        si_trapping: @mutable [|selected_ir|::TrappingInteger],
-        si_arg_vregs: @mutable [u64],
-        si_arg_param_bits: @mutable [u16],
-        b_use_owner: @mutable [u32],
-        b_defined: @mutable [bool8],
-        b_count_block: @mutable [u32],
-        b_use_counts: @mutable [u64]
-    ) -> u32
-        requires cursor <= end && end <= operations.length
-        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires b_use_owner.length >= MAX_TRACKED_VREGS
-            && b_defined.length >= MAX_TRACKED_VREGS
-            && b_count_block.length >= MAX_TRACKED_VREGS
-            && b_use_counts.length >= MAX_TRACKED_VREGS
-        terminates by end - cursor {
-        transition cursor < end {
-            false -> |selected_ir|::SELECT_OK,
-            true -> {
-                let raw_op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
-                let op_kind: u8 = raw_op.operation_kind;
-                let ignores_left: bool8 = |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
-                let ignores_right: bool8 = ignores_left || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || op_kind == |abstract_ir|::ADMIT_OP_ZEXT
-                    || op_kind == |abstract_ir|::ADMIT_OP_SEXT || op_kind == |abstract_ir|::ADMIT_OP_NOT || op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD
-                    || op_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
-                    || op_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES || |abstract_ir|::integer_conversion(op_kind) || (raw_op.has_immediate && op_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD);
-                let mapped_res: u64 = match op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD {
-                    true -> 0u64,
-                    false ->
-                        |acyclic_inline|::remap_callee_vreg(raw_op.result_value_id, plan.arg_count, arg_values, arg_start, plan.fresh_base, MAX_TRACKED_VREGS)
-                };
-                let mapped_left: u64 = match ignores_left {
-                    true -> 0u64,
-                    false ->
-                        |acyclic_inline|::remap_callee_vreg(raw_op.left_value_id, plan.arg_count, arg_values, arg_start, plan.fresh_base, MAX_TRACKED_VREGS)
-                };
-                let mapped_right: u64 = match ignores_right {
-                    true -> 0u64,
-                    false ->
-                        |acyclic_inline|::remap_callee_vreg(raw_op.right_value_id, plan.arg_count, arg_values, arg_start, plan.fresh_base, MAX_TRACKED_VREGS)
-                };
-                let mapped_psi_machine: u64 = match raw_op.psi_machine == 0u64 {
-                    true -> plan.callee_machine_id,
-                    false -> raw_op.psi_machine
-                };
-                let remapped_op: |abstract_ir|::AbstractOperationEntry = |abstract_ir|::AbstractOperationEntry {
-                    literal: raw_op.literal,
-                    psi_machine: mapped_psi_machine,
-                    psi_operation: raw_op.psi_operation,
-                    result_value_id: mapped_res,
-                    left_value_id: mapped_left,
-                    right_value_id: mapped_right,
-                    immediate_magnitude: raw_op.immediate_magnitude,
-                    arithmetic: raw_op.arithmetic,
-                    conversion: raw_op.conversion,
-                    shift: raw_op.shift,
-                    call_target_id: raw_op.call_target_id,
-                    arguments: raw_op.arguments,
-                    storage_byte_offset: raw_op.storage_byte_offset,
-                    result_field_count: raw_op.result_field_count,
-                    local_storage_bytes: raw_op.local_storage_bytes,
-                    shift_site: raw_op.shift_site,
-                    trapping: raw_op.trapping,
-                    operation_kind: raw_op.operation_kind,
-                    result_scalar_type: raw_op.result_scalar_type,
-                    register_class: raw_op.register_class,
-                    has_immediate: raw_op.has_immediate,
-                    immediate_negative: raw_op.immediate_negative,
-                    storage_access_bytes: raw_op.storage_access_bytes,
-                    storage_direct_offset_required: raw_op.storage_direct_offset_required,
-                    storage_window_root_kind: raw_op.storage_window_root_kind,
-                    comparison: raw_op.comparison
-                };
-                let one_op: [|abstract_ir|::AbstractOperationEntry; 1] = [remapped_op];
-                let status: u32 = select_single_operation_no_inline(
-                    target_arch,
-                    entry,
-                    literals,
-                    functions,
-                    function_count,
-                    scalar_types,
-                    scalar_type_bytes,
-                    callee_functions,
-                    callee_types,
-                    callee_type_bytes,
-                    @one_op[..],
-                    arg_values,
-                    arg_count_pool,
-                    fact_rows,
-                    fact_count,
-                    0u64,
-                    state,
-                    out_selected,
-                    si_functions,
-                    si_blocks,
-                    si_instructions,
-                    si_terminators,
-                    si_trapping,
-                    si_arg_vregs,
-                    si_arg_param_bits,
-                    b_use_owner,
-                    b_defined,
-                    b_count_block,
-                    b_use_counts
-                );
-                match status != |selected_ir|::SELECT_OK {
-                    true -> status,
-                    false ->
-                        emit_ops_loop(
-                            target_arch,
-                            entry,
-                            literals,
-                            functions,
-                            function_count,
-                            scalar_types,
-                            scalar_type_bytes,
-                            callee_functions,
-                            callee_types,
-                            callee_type_bytes,
-                            operations,
-                            arg_values,
-                            arg_count_pool,
-                            fact_rows,
-                            fact_count,
-                            plan,
-                            arg_start,
-                            cursor + 1u64,
-                            end,
-                            state,
-                            out_selected,
-                            si_functions,
-                            si_blocks,
-                            si_instructions,
-                            si_terminators,
-                            si_trapping,
-                            si_arg_vregs,
-                            si_arg_param_bits,
-                            b_use_owner,
-                            b_defined,
-                            b_count_block,
-                            b_use_counts
-                        )
-                }
+            );
+            match status != |selected_ir|::SELECT_OK {
+                true -> status,
+                false ->
+                    emit_frames_loop(
+                        target_arch,
+                        entry,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        scalar_type_bytes,
+                        callee_functions,
+                        callee_types,
+                        callee_type_bytes,
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        arg_count_pool,
+                        fact_rows,
+                        fact_count,
+                        caller_ops_len,
+                        active_count,
+                        nf0,
+                        nf1,
+                        nf2,
+                        steps - 1u64,
+                        state,
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        b_use_owner,
+                        b_defined,
+                        b_count_block,
+                        b_use_counts
+                    )
             }
         }
     }
@@ -4129,11 +4994,14 @@ machine select_single_operation(
                         callee_functions,
                         callee_types,
                         callee_type_bytes,
+                        blocks,
+                        terminators,
                         operations,
                         arg_values,
                         arg_count_pool,
                         fact_rows,
                         fact_count,
+                        caller_ops_len,
                         caller_op,
                         @plan,
                         operation_index,
