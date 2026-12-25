@@ -1527,7 +1527,7 @@ machine compare(
             },
         receiver != 0 && operator in |exprs|::BinaryOperator::Equal && bound.kind != |pside|::CONST_UINT && |pb_bool|::retain_result_length_identity(tables, resolved, typed, prepared, target, receiver, constant, program) ->
             true,
-        receiver == 0 && operator in |exprs|::BinaryOperator::Equal && |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member && bound.kind != |pside|::CONST_UINT ->
+        receiver == 0 && operator in |exprs|::BinaryOperator::Equal && |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member && bound.kind != |pside|::CONST_UINT && bound.kind != |pside|::CONST_INT ->
             result_field_identity(tables, resolved, typed, prepared, target, variable, constant, program) || |pb_lin|::retain_ensures_field_bound_param(
                 tables,
                 resolved,
@@ -1890,48 +1890,76 @@ machine compare_machine_ensures_field(
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
     requires variable < tables.expressions.nodes.length {
-    transition !scalar_ne && postcondition && receiver == 0 && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
-            && bound.kind == |pside|::CONST_UINT && (|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member
-            || |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Indexed) {
+    let nonneg_const: bool8 = bound.kind == |pside|::CONST_UINT || (bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64);
+    let const_u64: u64 = match bound.kind == |pside|::CONST_UINT {
+        true -> bound.u64_val,
+        false ->
+            match bound.i64_val >= 0i64 {
+                true -> bound.i64_val as u64,
+                false -> 0u64
+            }
+    };
+    let field_node: bool8 = |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member || |exprs|::expr_nodes_get(
+        @tables.expressions,
+        variable
+    ) in |exprs|::ExpressionNode::Indexed;
+    transition !scalar_ne && postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const
+            && (receiver != 0u64 || field_node) {
         false -> false,
         true -> {
             let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
-            let record_entailed: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member && |tside|::type_kind(
-                    @typed.pool,
-                    machine_row.return_type
-                ) == |tside|::TY_KIND_DATA {
-                false -> false,
-                true -> {
-                    let owner_sym: u32 = |tside|::type_data_a(@typed.pool, machine_row.return_type);
-                    mutable probe: |ir|::FieldBound = |ir|::FieldBound {
-                        owner: owner_sym,
-                        sufficient_case: 0u32,
-                        lower: lower,
-                        upper: upper,
-                        strict: strict,
-                        endpoint: bound.u64_val,
-                        ..
+            let retained: bool8 = match receiver != 0u64 {
+                true ->
+                    |pb_lin|::retain_ensures_length_bound_const(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        machine_row,
+                        machine_index,
+                        receiver - 1u64,
+                        lower,
+                        upper,
+                        strict,
+                        const_u64,
+                        program
+                    ),
+                false -> {
+                    let ret_kind: u8 = |tside|::type_kind(@typed.pool, machine_row.return_type);
+                    let record_entailed: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Member
+                            && (ret_kind == |tside|::TY_KIND_DATA || ret_kind == |tside|::TY_KIND_GENERIC_INSTANCE) {
+                        false -> false,
+                        true -> {
+                            let owner_sym: u32 = |tside|::type_data_a(@typed.pool, machine_row.return_type);
+                            mutable probe: |ir|::FieldBound = |ir|::FieldBound {
+                                owner: owner_sym,
+                                sufficient_case: 0u32,
+                                lower: lower,
+                                upper: upper,
+                                strict: strict,
+                                endpoint: const_u64,
+                                ..
+                            };
+                            |data_bounds|::result_projection(tables, resolved, typed, prepared, variable, machine_row.sym_id, @mutable probe)
+                                && |pb_bool|::record_entails_field_bound(program, probe)
+                        }
                     };
-                    |data_bounds|::result_projection(tables, resolved, typed, prepared, variable, machine_row.sym_id, @mutable probe) && |pb_bool|::record_entails_field_bound(
-                        program,
-                        probe
+                    record_entailed || |pb_lin|::retain_ensures_field_bound_const(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        machine_row,
+                        machine_index,
+                        variable,
+                        lower,
+                        upper,
+                        strict,
+                        const_u64,
+                        program
                     )
                 }
             };
-            let retained: bool8 = record_entailed || |pb_lin|::retain_ensures_field_bound_const(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                machine_row,
-                machine_index,
-                variable,
-                lower,
-                upper,
-                strict,
-                bound.u64_val,
-                program
-            );
             match retained && machine_index < program.machine_meta.length {
                 true -> {
                     _ = |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other);

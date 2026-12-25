@@ -803,7 +803,7 @@ machine scalar_range_pass2_holds(
             true -> accumulator,
             false -> {
                 let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                let ok: bool8 = row.owner == callee_idx && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_off
+                let ok: bool8 = !row.is_length && row.owner == callee_idx && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_off
                     && !row.has_index && row.suffix_depth == 0u64 && row.value_param == 0u32 && row.result_peer == 0u32 && row.guard_field == 0u32
                     && row.guard_variant == 0u32;
                 let ep: i128 = row.endpoint as i128;

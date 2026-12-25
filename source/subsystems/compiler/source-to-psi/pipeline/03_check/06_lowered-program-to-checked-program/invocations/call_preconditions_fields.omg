@@ -882,7 +882,7 @@ machine pfb_prev_call_ensures_holds(
                 let pslot: u64 = (e.param_local as u64) -| 1u64;
                 let pstart: u64 = callee.param_start as u64;
                 let aidx: u64 = abase +| (pslot -| pstart);
-                let basic: bool8 = e.owner == owner && e.param_local != 0u32 && e.result_peer == 0u32 && !e.has_index && e.value_param == 0u32
+                let basic: bool8 = !e.is_length && e.owner == owner && e.param_local != 0u32 && e.result_peer == 0u32 && !e.has_index && e.value_param == 0u32
                     && e.guard_field == 0u32 && e.guard_variant == 0u32 && e.prefix_depth == bound.depth && bound.depth == 1u64 && e.prefix_offsets[0] == bound.offsets[0]
                     && pslot >= pstart && pslot -| pstart < (callee.param_count as u64) && aidx < program.args.length && aidx < program.arg_count
                     && |cp_shared|::cp_root_loc(program, |lpir|::args_at(program, aidx), 8u8) == root_loc;
@@ -995,7 +995,7 @@ machine pfb_call_result_ensures_holds(
             true -> false,
             false -> {
                 let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                let base_shape_ok: bool8 = row.owner == owner && row.param_local == 0u32 && row.guard_variant == 0u32 && row.guard_field == 0u32
+                let base_shape_ok: bool8 = !row.is_length && row.owner == owner && row.param_local == 0u32 && row.guard_variant == 0u32 && row.guard_field == 0u32
                     && !row.has_index && row.suffix_depth == 0u32 && (row.prefix_depth as u64) == bound.depth && row.result_peer == 0u32 && offsets_match_rev(
                     row,
                     bound,

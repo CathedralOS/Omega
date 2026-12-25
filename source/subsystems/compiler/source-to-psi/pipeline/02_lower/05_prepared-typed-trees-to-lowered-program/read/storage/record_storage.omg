@@ -356,10 +356,9 @@ public machine uninhabited(
     ty: u32
 ) -> bool8 {
     let owner: u64 = |types|::type_data_a(pool, ty) as u64;
-    ty == |types|::TYPE_NEVER || (|types|::type_kind(pool, ty) == |types|::TY_KIND_DATA && owner > 0 && owner <= |ir|::MAX_RECORD_SYMBOLS && |ir|::is_empty_record(
-        program,
-        owner - 1u64
-    ))
+    let kind: u8 = |types|::type_kind(pool, ty);
+    ty == |types|::TYPE_NEVER || ((kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && owner > 0 && owner <= |ir|::MAX_RECORD_SYMBOLS
+        && |ir|::is_empty_record(program, owner - 1u64))
 }
 
 // Any required empty field rules out its product. A sum needs that proof

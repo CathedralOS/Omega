@@ -637,8 +637,8 @@ machine direct_upper_any(
     field: u32,
     bound: |ir|::EnsuresFieldBound
 ) -> bool8 {
-    bound.owner == owner && bound.param_local == 0 && bound.result_peer == 0 && bound.prefix_depth == 1 && bound.prefix_offsets[0] == field && !bound.has_index
-        && bound.suffix_depth == 0 && bound.upper
+    !bound.is_length && bound.owner == owner && bound.param_local == 0 && bound.result_peer == 0 && bound.prefix_depth == 1 && bound.prefix_offsets[0] == field
+        && !bound.has_index && bound.suffix_depth == 0 && bound.upper
 }
 
 public machine constant_field_upper_any(

@@ -2062,6 +2062,48 @@ public machine retain_ensures_field_bound_const(
     }
 }
 
+public machine retain_ensures_length_bound_const(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_row: |ir|::LoweredMachine,
+    machine_index: u64,
+    subject: u64,
+    lower: bool8,
+    upper: bool8,
+    strict: bool8,
+    endpoint: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition subject >= tables.expressions.nodes.length || subject >= tables.expressions.count || subject >= resolved.result_owner.length {
+        true -> false,
+        false -> {
+            mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+                owner: machine_index,
+                is_length: true,
+                lower: lower,
+                upper: upper,
+                strict: strict,
+                endpoint: endpoint,
+                ..
+            };
+            let ok: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, subject) {
+                |exprs|::ExpressionNode::Name { .. } -> machine_row.sym_id != 0u32 && |rside|::result_owner_get(resolved, subject) == machine_row.sym_id,
+                |exprs|::ExpressionNode::Member { .. } ->
+                    extract_ensures_field_path(tables, resolved, typed, prepared, subject, machine_row, program, false, @mutable bound) && bound.param_local == 0u32
+                        && !bound.has_index && bound.suffix_depth == 0u64 && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 8u64,
+                _ -> false
+            };
+            transition ok {
+                true -> |ir|::append_ensures_field_bound(program, bound, machine_row.sym_id),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine retain_ensures_field_bound_param(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,

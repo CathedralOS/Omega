@@ -4841,9 +4841,9 @@ machine proves_ensures_field_bounds(
             true -> false,
             false -> {
                 let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                let ok: bool8 = row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32 && row.result_peer == 0u32 && row.prefix_depth == 1u64
-                    && row.prefix_offsets[0] == guard_field -| 1u32 && !row.has_index && row.suffix_depth == 0u64 && row.value_param == 0u32 && !row.value_param_is_length
-                    && row.upper && !row.strict && row.endpoint == 0u64;
+                let ok: bool8 = !row.is_length && row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32 && row.result_peer == 0u32
+                    && row.prefix_depth == 1u64 && row.prefix_offsets[0] == guard_field -| 1u32 && !row.has_index && row.suffix_depth == 0u64
+                    && row.value_param == 0u32 && !row.value_param_is_length && row.upper && !row.strict && row.endpoint == 0u64;
                 transition ok {
                     true -> true,
                     false -> callee_proves_guard_false(program, callee_slot, guard_field, index + 1u64, limit)
@@ -5089,11 +5089,11 @@ machine proves_ensures_field_bounds(
                 true -> false,
                 false -> {
                     let crow: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                    let header_ok: bool8 = crow.owner == callee_slot && crow.param_local == 0u32 && crow.guard_variant == 0u32 && crow.guard_field == bound.guard_field
-                        && crow.has_index == bound.has_index && (!bound.has_index || crow.index_const == bound.index_const) && crow.prefix_depth == bound.prefix_depth
-                        && crow.prefix_depth <= 8u64 && crow.suffix_depth == 0u64 && bound.suffix_depth == 0u64 && crow.result_peer == bound.result_peer
-                        && crow.lower == bound.lower && crow.upper == bound.upper && (!bound.strict || crow.strict) && crow.value_param_is_length == bound.value_param_is_length
-                        && !crow.value_param_same_path;
+                    let header_ok: bool8 = !crow.is_length && crow.owner == callee_slot && crow.param_local == 0u32 && crow.guard_variant == 0u32
+                        && crow.guard_field == bound.guard_field && crow.has_index == bound.has_index && (!bound.has_index || crow.index_const == bound.index_const)
+                        && crow.prefix_depth == bound.prefix_depth && crow.prefix_depth <= 8u64 && crow.suffix_depth == 0u64 && bound.suffix_depth == 0u64
+                        && crow.result_peer == bound.result_peer && crow.lower == bound.lower && crow.upper == bound.upper && (!bound.strict || crow.strict)
+                        && crow.value_param_is_length == bound.value_param_is_length && !crow.value_param_same_path;
                     let limit_ok: bool8 = header_ok && same_prefix_offsets(@crow.prefix_offsets, @bound.prefix_offsets, 0u64, bound.prefix_depth)
                         && match bound.value_param == 0u32 {
                         true ->
@@ -5413,16 +5413,11 @@ machine proves_ensures_field_bounds(
                 true -> false,
                 false -> {
                     let crow: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                    let ok: bool8 = crow.owner == callee_slot && crow.guard_field == |lpir|::GUARD_RESULT_BOOL && crow.guard_variant == 0u32 && crow.result_peer == 0u32
-                        && !crow.has_index && crow.suffix_depth == 0u64 && !crow.value_param_is_length && !crow.value_param_same_path && crow.prefix_depth == bound.prefix_depth
-                        && offsets_match(@crow.prefix_offsets, @bound.prefix_offsets, bound.prefix_depth) && bool_bound_implies(crow, bound) && arg_is_param_ref(
-                        program,
-                        callee,
-                        call_inst,
-                        crow.param_local,
-                        bound.param_local,
-                        true
-                    ) && arg_is_param_ref(program, callee, call_inst, crow.value_param, bound.value_param, false);
+                    let ok: bool8 = !crow.is_length && crow.owner == callee_slot && crow.guard_field == |lpir|::GUARD_RESULT_BOOL && crow.guard_variant == 0u32
+                        && crow.result_peer == 0u32 && !crow.has_index && crow.suffix_depth == 0u64 && !crow.value_param_is_length && !crow.value_param_same_path
+                        && crow.prefix_depth == bound.prefix_depth && offsets_match(@crow.prefix_offsets, @bound.prefix_offsets, bound.prefix_depth)
+                        && bool_bound_implies(crow, bound) && arg_is_param_ref(program, callee, call_inst, crow.param_local, bound.param_local, true)
+                        && arg_is_param_ref(program, callee, call_inst, crow.value_param, bound.value_param, false);
                     transition ok {
                         true -> true,
                         false -> scan_efb(program, callee_slot, callee, call_inst, bound, index + 1u64, limit)
@@ -6146,6 +6141,7 @@ machine proves_ensures_field_bounds(
                 let bound: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
                 let proved: bool8 = match {
                     bound.owner != owner -> true,
+                    bound.is_length -> proves_result_length_const_bound(program, owner, block_idx, blk.term_val_a, bound, workspace),
                     bound.value_param_same_path -> proves_same_path_param_store(program, blk, bound),
                     bound.guard_variant != 0u32 ->
                         proves_variant_guarded(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),
@@ -6157,8 +6153,14 @@ machine proves_ensures_field_bounds(
                     bound.value_param != 0 && bound.lower && !bound.upper ->
                         !bound.value_param_is_length && |result_field_limit|::proves_lower(program, facts, workspace, verdict, bound, block_idx, blk.term_val_a),
                     _ ->
-                        !bound.value_param_is_length && !bound.value_param_same_path && (proves_one(program, owner, block_idx, blk, bound, verdict)
-                            || |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a))
+                        !bound.is_length && !bound.value_param_is_length && !bound.value_param_same_path && (proves_one(
+                            program,
+                            owner,
+                            block_idx,
+                            blk,
+                            bound,
+                            verdict
+                        ) || |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a))
                 };
                 transition proved {
                     false -> false,
@@ -6344,6 +6346,253 @@ machine proves_ensures_field_bounds(
                     inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ATOMIC_OP ->
                         false,
                     _ -> proves_param_field_write(program, owner, block_idx, start, cursor - 1u64, bound, verdict, fuel - 1u64)
+                }
+            }
+        }
+    }
+
+    machine proves_result_length_const_bound(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        block_idx: u32,
+        ret_val: u32,
+        bound: |lpir|::EnsuresFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace
+    ) -> bool8
+        requires owner < program.machines.length {
+        let shape_ok: bool8 = bound.is_length && bound.param_local == 0u32 && bound.result_peer == 0u32 && bound.guard_field == 0u32 && bound.guard_variant == 0u32
+            && !bound.has_index && bound.suffix_depth == 0u64 && bound.value_param == 0u32 && !bound.value_param_is_length && !bound.value_param_same_path
+            && bound.prefix_depth <= 8u64 && ret_val != 0u32;
+        transition shape_ok {
+            false -> false,
+            true -> {
+                let fb: |lpir|::FieldBound = |lpir|::FieldBound {
+                    lower: bound.lower,
+                    upper: bound.upper,
+                    strict: bound.strict,
+                    endpoint: bound.endpoint,
+                    ..
+                };
+                match check_direct_length_value(program, workspace, block_idx, ret_val, bound, fb) {
+                    true -> true,
+                    false -> {
+                        let unw: u32 = |branch_bounds|::unique_immutable_init(program, ret_val);
+                        let eff: u32 = match unw != 0u32 {
+                            true -> unw,
+                            false -> ret_val
+                        };
+                        let eid: u64 = eff as u64;
+                        let is_phi: bool8 = eid > 0u64 && eid <= program.insts.length && eid <= (program.inst_count as u64) && |lpir|::insts_at(
+                            program,
+                            eid - 1u64
+                        ).op == |lpir|::OP_BLOCK_PARAM && |check_workspace|::inst_slot_in_window(workspace, eid - 1u64);
+                        transition is_phi {
+                            false -> false,
+                            true -> {
+                                let owner_row: |lpir|::LoweredMachine = |lpir|::machines_at(program, owner);
+                                let def_block: u64 = |check_workspace|::val_def_block_at(workspace, eid - 1u64) as u64;
+                                transition def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                    false -> false,
+                                    true -> check_length_join_edges(program, workspace, owner_row, def_block, eid, bound, fb, 0u64, false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine same_len_offsets(
+            left: @[u32; 8],
+            right: @[u32; 8],
+            index: u64,
+            depth: u64
+        ) -> bool8
+            requires index <= depth && depth <= 8u64
+            terminates by depth - index {
+            transition index == depth {
+                true -> true,
+                false ->
+                    match left[index] == right[index] {
+                        true -> same_len_offsets(left, right, index + 1u64, depth),
+                        false -> false
+                    }
+            }
+        }
+
+        machine callee_proves_field_length(
+            program: @|lpir|::LoweredProgram,
+            callee_slot: u64,
+            bound: |lpir|::EnsuresFieldBound,
+            fb: |lpir|::FieldBound,
+            index: u64,
+            limit: u64
+        ) -> bool8
+            requires index <= limit && limit <= program.ensures_field_bounds.length && bound.prefix_depth <= 8u64
+            terminates by limit - index {
+            transition index >= limit {
+                true -> false,
+                false -> {
+                    let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
+                    let match_shape: bool8 = row.owner == callee_slot && row.is_length && row.param_local == 0u32 && row.result_peer == 0u32 && row.guard_field == 0u32
+                        && row.guard_variant == 0u32 && !row.has_index && row.suffix_depth == 0u64 && row.value_param == 0u32 && !row.value_param_is_length
+                        && !row.value_param_same_path && row.prefix_depth == bound.prefix_depth && same_len_offsets(
+                        @row.prefix_offsets,
+                        @bound.prefix_offsets,
+                        0u64,
+                        bound.prefix_depth
+                    );
+                    let iv: |cverdict|::Interval = match match_shape {
+                        true -> length_bound_to_interval(row),
+                        false -> |cverdict|::Interval { .. }
+                    };
+                    transition iv.known && |lpir|::field_range_holds(fb, iv.minimum, iv.maximum) {
+                        true -> true,
+                        false -> callee_proves_field_length(program, callee_slot, bound, fb, index + 1u64, limit)
+                    }
+                }
+            }
+        }
+
+        machine check_leaf_len(
+            program: @|lpir|::LoweredProgram,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            block_idx: u32,
+            raw_val: u32,
+            fb: |lpir|::FieldBound,
+            fuel: u64
+        ) -> bool8
+            terminates by fuel {
+            transition raw_val == 0u32 || fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let raw_slot: u64 = (raw_val as u64) - 1u64;
+                    let raw_iv: |cverdict|::Interval = match raw_slot < program.insts.length {
+                        true -> |check_workspace|::collection_length_at(workspace, raw_slot),
+                        false -> |cverdict|::Interval { .. }
+                    };
+                    transition raw_iv.known && |lpir|::field_range_holds(fb, raw_iv.minimum, raw_iv.maximum) {
+                        true -> true,
+                        false -> {
+                            let resolved_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, raw_val);
+                            let eff: u32 = match resolved_val != 0u32 {
+                                true -> resolved_val,
+                                false -> raw_val
+                            };
+                            let eff_slot: u64 = (eff as u64) -| 1u64;
+                            transition eff == 0u32 || eff_slot >= program.insts.length {
+                                true -> false,
+                                false -> {
+                                    let eff_iv: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, eff_slot);
+                                    transition eff_iv.known && |lpir|::field_range_holds(fb, eff_iv.minimum, eff_iv.maximum) {
+                                        true -> true,
+                                        false -> {
+                                            let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, eff_slot);
+                                            transition inst.op == |lpir|::OP_CAST && inst.imm_u64 == 0u64 && inst.arg_a != 0u32 && inst.arg_a != raw_val {
+                                                true -> check_leaf_len(program, workspace, block_idx, inst.arg_a, fb, fuel - 1u64),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_direct_length_value(
+            program: @|lpir|::LoweredProgram,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            block_idx: u32,
+            val: u32,
+            bound: |lpir|::EnsuresFieldBound,
+            fb: |lpir|::FieldBound
+        ) -> bool8
+            requires bound.prefix_depth <= 8u64 {
+            transition bound.prefix_depth == 0u64 {
+                true -> check_leaf_len(program, workspace, block_idx, val, fb, 8u64),
+                false -> {
+                    let resolved_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, val);
+                    let eff: u32 = match resolved_val != 0u32 {
+                        true -> resolved_val,
+                        false -> val
+                    };
+                    let eff_slot: u64 = (eff as u64) -| 1u64;
+                    transition eff == 0u32 || eff_slot >= program.insts.length {
+                        true -> false,
+                        false -> {
+                            let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, eff_slot);
+                            match {
+                                inst.op == |lpir|::OP_STRUCT_INIT -> {
+                                    let leaf: u32 = walk_struct_fields(program, block_idx, eff, @bound.prefix_offsets, 0u64, bound.prefix_depth);
+                                    leaf != 0u32 && check_leaf_len(program, workspace, block_idx, leaf, fb, 8u64)
+                                },
+                                inst.op == |lpir|::OP_CALL -> {
+                                    let cid: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                                    let lim: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                                        true -> program.ensures_field_bound_count,
+                                        false -> program.ensures_field_bounds.length
+                                    };
+                                    cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.machine_meta.length
+                                        && !|lpir|::residual_ensures_at(program, cid - 1u64) && callee_proves_field_length(
+                                        program,
+                                        cid - 1u64,
+                                        bound,
+                                        fb,
+                                        0u64,
+                                        lim
+                                    )
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_length_join_edges(
+            program: @|lpir|::LoweredProgram,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            owner_row: |lpir|::LoweredMachine,
+            block: u64,
+            id: u64,
+            bound: |lpir|::EnsuresFieldBound,
+            fb: |lpir|::FieldBound,
+            incoming: u64,
+            saw_live: bool8
+        ) -> bool8
+            requires block > 0u64 && block <= |check_workspace|::MAX_MACHINE_BLOCKS
+            requires incoming <= |check_workspace|::MAX_MACHINE_EDGES && bound.prefix_depth <= 8u64
+            terminates by |check_workspace|::MAX_MACHINE_EDGES - incoming {
+            let edge: u64 = |check_workspace|::pred_offsets_at(workspace, block - 1u64) +| incoming;
+            let end: u64 = |check_workspace|::pred_offsets_at(workspace, block);
+            transition {
+                edge == end -> saw_live,
+                incoming == |check_workspace|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length ->
+                    false,
+                _ -> {
+                    let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                    let slot: u64 = (owner_row.block_start as u64) +| source;
+                    transition source < (owner_row.block_count as u64) && source < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(
+                            workspace,
+                            source
+                        ) && slot < program.blocks.length {
+                        false -> false,
+                        true -> {
+                            let jump: |lpir|::LoweredBlock = |lpir|::blocks_at(program, slot);
+                            transition {
+                                jump.terminator_kind != |lpir|::TERM_JUMP || (jump.term_target_true as u64) != (owner_row.block_start as u64) +| block -> false,
+                                !|check_workspace|::normal_exit_at(workspace, source) ->
+                                    check_length_join_edges(program, workspace, owner_row, block, id, bound, fb, incoming + 1u64, saw_live),
+                                jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= id || slot >= 4294967294u64 -> false,
+                                !check_direct_length_value(program, workspace, (slot + 1u64) as u32, jump.term_val_a, bound, fb) -> false,
+                                _ -> check_length_join_edges(program, workspace, owner_row, block, id, bound, fb, incoming + 1u64, true)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -6988,9 +7237,9 @@ machine proves_variant_guarded(
             true -> false,
             false -> {
                 let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                let same_shape: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.guard_variant == goal.guard_variant && row.guard_field == 0u32
-                    && row.result_peer == goal.result_peer && row.prefix_depth == goal.prefix_depth && row.prefix_depth <= 8u64 && !row.has_index
-                    && !goal.has_index && row.suffix_depth == 0u64 && goal.suffix_depth == 0u64 && row.lower == goal.lower && row.upper == goal.upper
+                let same_shape: bool8 = !row.is_length && row.owner == callee_slot && row.param_local == 0u32 && row.guard_variant == goal.guard_variant
+                    && row.guard_field == 0u32 && row.result_peer == goal.result_peer && row.prefix_depth == goal.prefix_depth && row.prefix_depth <= 8u64
+                    && !row.has_index && !goal.has_index && row.suffix_depth == 0u64 && goal.suffix_depth == 0u64 && row.lower == goal.lower && row.upper == goal.upper
                     && row.value_param_is_length == goal.value_param_is_length && !row.value_param_same_path && (!goal.strict || row.strict) && same_prefix_offsets(
                     @row.prefix_offsets,
                     @goal.prefix_offsets,
@@ -8059,6 +8308,142 @@ public machine call_result_const_set_range(
                     }
                 };
                 scan(program, callee_slot, idx + 1u64, limit, next)
+            }
+        }
+    }
+}
+
+machine length_bound_to_interval(
+    row: |lpir|::EnsuresFieldBound
+) -> |cverdict|::Interval {
+    let lo_valid: bool8 = !row.lower || !row.strict || row.endpoint < 18446744073709551615u64;
+    let hi_valid: bool8 = !row.upper || !row.strict || row.endpoint > 0u64;
+    transition !lo_valid || !hi_valid || (!row.lower && !row.upper) {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let lo: i128 = match row.lower {
+                false -> 0i128,
+                true ->
+                    match row.strict {
+                        true -> (row.endpoint as i128) +% 1i128,
+                        false -> row.endpoint as i128
+                    }
+            };
+            let hi: i128 = match row.upper {
+                false -> 18446744073709551615i128,
+                true ->
+                    match row.strict {
+                        true -> (row.endpoint as i128) -% 1i128,
+                        false -> row.endpoint as i128
+                    }
+            };
+            match lo <= hi {
+                true -> |cverdict|::Interval { known: true, minimum: lo, maximum: hi },
+                false -> |cverdict|::Interval { .. }
+            }
+        }
+    }
+}
+
+public machine call_result_length_bound(
+    program: @|lpir|::LoweredProgram,
+    callee_slot: u64
+) -> |cverdict|::Interval {
+    let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+        true -> program.ensures_field_bound_count,
+        false -> program.ensures_field_bounds.length
+    };
+    transition callee_slot >= program.machines.length || callee_slot >= program.machine_meta.length || |lpir|::residual_ensures_at(program, callee_slot) {
+        true -> |cverdict|::Interval { .. },
+        false -> scan(program, callee_slot, 0u64, limit, |cverdict|::Interval { .. })
+    }
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        callee_slot: u64,
+        index: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> acc,
+            false -> {
+                let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
+                let ok: bool8 = row.owner == callee_slot && row.is_length && row.prefix_depth == 0u64 && row.param_local == 0u32 && row.result_peer == 0u32
+                    && row.guard_field == 0u32 && row.guard_variant == 0u32 && !row.has_index && row.suffix_depth == 0u64 && row.value_param == 0u32
+                    && !row.value_param_is_length && !row.value_param_same_path;
+                let iv: |cverdict|::Interval = match ok {
+                    true -> length_bound_to_interval(row),
+                    false -> |cverdict|::Interval { .. }
+                };
+                let next: |cverdict|::Interval = match {
+                    !iv.known -> acc,
+                    acc.known -> |scalar_facts|::intersect_intervals(acc, iv),
+                    _ -> iv
+                };
+                scan(program, callee_slot, index + 1u64, limit, next)
+            }
+        }
+    }
+}
+
+public machine call_result_field_length_bound(
+    program: @|lpir|::LoweredProgram,
+    receiver_val: u32,
+    field_offset: u32
+) -> |cverdict|::Interval {
+    let unw: u32 = |branch_bounds|::unique_immutable_init(program, receiver_val);
+    let eff: u32 = match unw != 0u32 {
+        true -> unw,
+        false -> receiver_val
+    };
+    let eslot: u64 = (eff as u64) -| 1u64;
+    transition eff == 0u32 || eslot >= program.insts.length || |lpir|::insts_at(program, eslot).op != |lpir|::OP_CALL {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let call_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, eslot);
+            let cid: u64 = |lpir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+            let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                true -> program.ensures_field_bound_count,
+                false -> program.ensures_field_bounds.length
+            };
+            transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.machine_meta.length
+                    || |lpir|::residual_ensures_at(program, cid - 1u64) {
+                true -> |cverdict|::Interval { .. },
+                false -> scan(program, cid - 1u64, field_offset, 0u64, limit, |cverdict|::Interval { .. })
+            }
+        }
+    }
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        callee_slot: u64,
+        field_offset: u32,
+        index: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> acc,
+            false -> {
+                let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
+                let ok: bool8 = row.owner == callee_slot && row.is_length && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_offset
+                    && row.param_local == 0u32 && row.result_peer == 0u32 && row.guard_field == 0u32 && row.guard_variant == 0u32 && !row.has_index
+                    && row.suffix_depth == 0u64 && row.value_param == 0u32 && !row.value_param_is_length && !row.value_param_same_path;
+                let iv: |cverdict|::Interval = match ok {
+                    true -> length_bound_to_interval(row),
+                    false -> |cverdict|::Interval { .. }
+                };
+                let next: |cverdict|::Interval = match {
+                    !iv.known -> acc,
+                    acc.known -> |scalar_facts|::intersect_intervals(acc, iv),
+                    _ -> iv
+                };
+                scan(program, callee_slot, field_offset, index + 1u64, limit, next)
             }
         }
     }
