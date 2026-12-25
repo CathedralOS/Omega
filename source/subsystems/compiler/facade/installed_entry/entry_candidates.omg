@@ -691,7 +691,7 @@ machine complete_parents(
     let first: u64 = sources.files[0].source_id;
     transition {
         slot.slot_kind == |targets|::ENTRY_SLOT_KIND_ALTERNATE || slot.owner == |targets|::PROFILE_UEFI_X64 -> surface.import_count == 0,
-        surface.import_count != 1 || !shapes.is_selected || index >= count || count > sources.files.length || first > 4294967295 || count > 4294967295 - first ->
+        surface.import_count != 1 || surface.imports.length == 0 || !shapes.is_selected || index >= count || count > sources.files.length || first > 4294967295 || count > 4294967295 - first ->
             false,
         shapes.source_id > 4294967295 || !consecutive(@sources.files[..count], first, 0) -> false,
         _ -> {
@@ -702,7 +702,7 @@ machine complete_parents(
             let shapes_size: u64 = shapes.source.length;
             let shapes_route: u64 = shapes.relative_source.offset;
             let shapes_route_len: u64 = shapes.relative_source.length;
-            let parent: |projection|::ImportedParent = surface.imports[0];
+            let parent: |projection|::ImportedParent = |dynamic_buffer|::as_slice::<|projection|::ImportedParent>(@surface.imports)[0];
             transition {
                 start > input.length || size > input.length - start -> false,
                 shapes_start > input.length || shapes_size > input.length - shapes_start -> false,
