@@ -1068,3 +1068,380 @@ public machine emit_wide_bit_op(
         }
     }
 }
+
+// Signed saturating 128-bit addition: clamps overflow to `i128::MIN` / `i128::MAX`.
+// Clobbers `R3..R5`, `R10..R15`, `R128..R130`.
+public machine emit_wide_saturating_add_i128(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    left_lo: u8,
+    left_hi: u8,
+    right_lo: u8,
+    right_hi: u8,
+    dst_lo: u8,
+    dst_hi: u8
+) -> bool8 {
+    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
+            || dst_lo == dst_hi {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
+            |tape|::pair(t, out, |tape|::ADD, 14u8, 12u8);
+            |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
+            |tape|::pair(t, out, |tape|::ADD, 15u8, 13u8);
+            let has_carry: u64 = emit_jump_u64_less(t, out, 14u8, 10u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            let no_carry: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, has_carry);
+            |tape|::immediate(t, out, 3u8, 1u64);
+            |tape|::pair(t, out, |tape|::ADD, 15u8, 3u8);
+            |tape|::resolve(t, out, no_carry);
+            // Signed add overflows iff sign(a) == sign(b) && sign(res) != sign(a).
+            emit_high_bit(t, out, 128u8, 11u8);
+            emit_high_bit(t, out, 129u8, 13u8);
+            emit_high_bit(t, out, 130u8, 15u8);
+            |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
+            let same_sign: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_diff: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, same_sign);
+            |tape|::pair(t, out, |tape|::JEQ, 128u8, 130u8);
+            let done_no_ovf: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 128u8);
+            let clamp_max: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 14u8, 0u64);
+            |tape|::immediate(t, out, 15u8, ALPHA_SIGN_BIT);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_min: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, clamp_max);
+            |tape|::immediate(t, out, 14u8, ALPHA_ALL_ONES);
+            |tape|::immediate(t, out, 15u8, ALPHA_SIGN_BIT - 1u64);
+            |tape|::resolve(t, out, done_diff);
+            |tape|::resolve(t, out, done_no_ovf);
+            |tape|::resolve(t, out, done_min);
+            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
+            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+            true
+        }
+    }
+}
+
+// Signed saturating 128-bit subtraction: clamps overflow to `i128::MIN` / `i128::MAX`.
+// Clobbers `R3..R5`, `R10..R15`, `R128..R130`.
+public machine emit_wide_saturating_sub_i128(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    left_lo: u8,
+    left_hi: u8,
+    right_lo: u8,
+    right_hi: u8,
+    dst_lo: u8,
+    dst_hi: u8
+) -> bool8 {
+    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
+            || dst_lo == dst_hi {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
+            |tape|::pair(t, out, |tape|::SUB, 14u8, 12u8);
+            |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
+            |tape|::pair(t, out, |tape|::SUB, 15u8, 13u8);
+            let has_borrow: u64 = emit_jump_u64_less(t, out, 10u8, 12u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            let no_borrow: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, has_borrow);
+            |tape|::immediate(t, out, 3u8, 1u64);
+            |tape|::pair(t, out, |tape|::SUB, 15u8, 3u8);
+            |tape|::resolve(t, out, no_borrow);
+            // Signed sub overflows iff sign(a) != sign(b) && sign(res) != sign(a).
+            emit_high_bit(t, out, 128u8, 11u8);
+            emit_high_bit(t, out, 129u8, 13u8);
+            emit_high_bit(t, out, 130u8, 15u8);
+            |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
+            let done_same: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::JEQ, 128u8, 130u8);
+            let done_no_ovf: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 128u8);
+            let clamp_max: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 14u8, 0u64);
+            |tape|::immediate(t, out, 15u8, ALPHA_SIGN_BIT);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_min: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, clamp_max);
+            |tape|::immediate(t, out, 14u8, ALPHA_ALL_ONES);
+            |tape|::immediate(t, out, 15u8, ALPHA_SIGN_BIT - 1u64);
+            |tape|::resolve(t, out, done_same);
+            |tape|::resolve(t, out, done_no_ovf);
+            |tape|::resolve(t, out, done_min);
+            |tape|::pair(t, out, |tape|::MOV, dst_lo, 14u8);
+            |tape|::pair(t, out, |tape|::MOV, dst_hi, 15u8);
+            true
+        }
+    }
+}
+
+// Multiplies unsigned `(R10, R11) * (R12, R13)` into `(R130=lo, R131=hi)` with
+// overflow flag `R132` (`1` iff exact product `>= 2^128`). Preserves `R128`.
+// Clobbers `R3..R15`, `R130..R132`.
+machine emit_mul_u128_checked_to_r130_r131(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8]
+) {
+    |tape|::immediate(t, out, 132u8, 0u64);
+    emit_mul_hi_u64_r10_r12_to_r14(t, out);
+    |tape|::pair(t, out, |tape|::MOV, 131u8, 14u8);
+    |tape|::pair(t, out, |tape|::MOV, 130u8, 10u8);
+    |tape|::pair(t, out, |tape|::MUL, 130u8, 12u8);
+
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 11u8);
+    let check_r13: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 13u8);
+    let r11_only: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let ovf_both_hi: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, r11_only);
+    |tape|::pair(t, out, |tape|::MOV, 10u8, 11u8);
+    emit_mul_hi_u64_r10_r12_to_r14(t, out);
+    |tape|::byte(t, out, |tape|::JNZ);
+    |tape|::byte(t, out, 14u8);
+    let ovf_r11_hi: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::MOV, 15u8, 11u8);
+    |tape|::pair(t, out, |tape|::MUL, 15u8, 12u8);
+    |tape|::pair(t, out, |tape|::ADD, 131u8, 15u8);
+    let ovf_r11_carry: u64 = emit_jump_u64_less(t, out, 131u8, 15u8);
+    |tape|::byte(t, out, |tape|::JMP);
+    let done_r11: u64 = |tape|::forward(t, out);
+
+    |tape|::resolve(t, out, check_r13);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 13u8);
+    let done_lo_only: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::MOV, 12u8, 13u8);
+    emit_mul_hi_u64_r10_r12_to_r14(t, out);
+    |tape|::byte(t, out, |tape|::JNZ);
+    |tape|::byte(t, out, 14u8);
+    let ovf_r13_hi: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::MOV, 15u8, 10u8);
+    |tape|::pair(t, out, |tape|::MUL, 15u8, 13u8);
+    |tape|::pair(t, out, |tape|::ADD, 131u8, 15u8);
+    let ovf_r13_carry: u64 = emit_jump_u64_less(t, out, 131u8, 15u8);
+    |tape|::byte(t, out, |tape|::JMP);
+    let done_r13: u64 = |tape|::forward(t, out);
+
+    |tape|::resolve(t, out, ovf_both_hi);
+    |tape|::resolve(t, out, ovf_r11_hi);
+    |tape|::resolve(t, out, ovf_r11_carry);
+    |tape|::resolve(t, out, ovf_r13_hi);
+    |tape|::resolve(t, out, ovf_r13_carry);
+    |tape|::immediate(t, out, 132u8, 1u64);
+    |tape|::resolve(t, out, done_r11);
+    |tape|::resolve(t, out, done_lo_only);
+    |tape|::resolve(t, out, done_r13);
+}
+
+// Saturating 128-bit multiplication (`signed == false` -> `u128`, `signed == true` -> `i128`).
+// Clobbers `R3..R15`, `R128..R132`.
+public machine emit_wide_saturating_mul(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    signed: bool8,
+    left_lo: u8,
+    left_hi: u8,
+    right_lo: u8,
+    right_hi: u8,
+    dst_lo: u8,
+    dst_hi: u8
+) -> bool8 {
+    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
+            || dst_lo == dst_hi {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
+            match signed {
+                false -> {
+                    emit_mul_u128_checked_to_r130_r131(t, out);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 132u8);
+                    let done: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 130u8, ALPHA_ALL_ONES);
+                    |tape|::immediate(t, out, 131u8, ALPHA_ALL_ONES);
+                    |tape|::resolve(t, out, done);
+                },
+                true -> {
+                    emit_high_bit(t, out, 128u8, 11u8);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 128u8);
+                    let a_pos: u64 = |tape|::forward(t, out);
+                    emit_negate_pair_in_place(t, out, 10u8, 11u8);
+                    |tape|::resolve(t, out, a_pos);
+
+                    emit_high_bit(t, out, 129u8, 13u8);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 129u8);
+                    let b_pos: u64 = |tape|::forward(t, out);
+                    emit_negate_pair_in_place(t, out, 12u8, 13u8);
+                    |tape|::resolve(t, out, b_pos);
+
+                    |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
+                    let same_sign: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 128u8, 1u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let sign_ready: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, same_sign);
+                    |tape|::immediate(t, out, 128u8, 0u64);
+                    |tape|::resolve(t, out, sign_ready);
+
+                    emit_mul_u128_checked_to_r130_r131(t, out);
+                    |tape|::byte(t, out, |tape|::JNZ);
+                    |tape|::byte(t, out, 132u8);
+                    let ovf_mag: u64 = |tape|::forward(t, out);
+
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 128u8);
+                    let res_pos: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 3u8, 0u64);
+                    |tape|::pair(t, out, |tape|::JLT, 131u8, 3u8);
+                    let check_neg_msb: u64 = |tape|::forward(t, out);
+                    emit_negate_pair_in_place(t, out, 130u8, 131u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_neg: u64 = |tape|::forward(t, out);
+
+                    |tape|::resolve(t, out, check_neg_msb);
+                    |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
+                    |tape|::pair(t, out, |tape|::JEQ, 131u8, 3u8);
+                    let check_neg_lo: u64 = |tape|::forward(t, out);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let ovf_neg_hi: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, check_neg_lo);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 130u8);
+                    let done_exact_min: u64 = |tape|::forward(t, out);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let ovf_neg_lo: u64 = |tape|::forward(t, out);
+
+                    |tape|::resolve(t, out, res_pos);
+                    |tape|::immediate(t, out, 3u8, 0u64);
+                    |tape|::pair(t, out, |tape|::JLT, 131u8, 3u8);
+                    let ovf_pos_msb: u64 = |tape|::forward(t, out);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_pos: u64 = |tape|::forward(t, out);
+
+                    |tape|::resolve(t, out, ovf_mag);
+                    |tape|::resolve(t, out, ovf_neg_hi);
+                    |tape|::resolve(t, out, ovf_neg_lo);
+                    |tape|::resolve(t, out, ovf_pos_msb);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 128u8);
+                    let clamp_pos_max: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 130u8, 0u64);
+                    |tape|::immediate(t, out, 131u8, ALPHA_SIGN_BIT);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_clamp_min: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, clamp_pos_max);
+                    |tape|::immediate(t, out, 130u8, ALPHA_ALL_ONES);
+                    |tape|::immediate(t, out, 131u8, ALPHA_SIGN_BIT - 1u64);
+                    |tape|::resolve(t, out, done_neg);
+                    |tape|::resolve(t, out, done_exact_min);
+                    |tape|::resolve(t, out, done_pos);
+                    |tape|::resolve(t, out, done_clamp_min);
+                }
+            };
+            |tape|::pair(t, out, |tape|::MOV, dst_lo, 130u8);
+            |tape|::pair(t, out, |tape|::MOV, dst_hi, 131u8);
+            true
+        }
+    }
+}
+
+// Saturating 128-bit division (`signed == false` -> `u128`, `signed == true` -> `i128`).
+// Traps on division by zero; saturates `i128::MIN / -1` to `i128::MAX`.
+// Clobbers `R3..R15`, `R128`, `R129`.
+public machine emit_wide_saturating_div(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    signed: bool8,
+    left_lo: u8,
+    left_hi: u8,
+    right_lo: u8,
+    right_hi: u8,
+    dst_lo: u8,
+    dst_hi: u8
+) -> bool8 {
+    match !signed {
+        true -> emit_wide_div_rem(t, out, false, false, left_lo, left_hi, right_lo, right_hi, dst_lo, dst_hi),
+        false ->
+            match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+                    || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
+                true -> false,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 10u8, left_lo);
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, left_hi);
+                    |tape|::pair(t, out, |tape|::MOV, 12u8, right_lo);
+                    |tape|::pair(t, out, |tape|::MOV, 13u8, right_hi);
+                    |tape|::byte(t, out, |tape|::JNZ);
+                    |tape|::byte(t, out, 10u8);
+                    let norm_lo: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
+                    |tape|::pair(t, out, |tape|::JEQ, 11u8, 3u8);
+                    let check_d_lo: u64 = |tape|::forward(t, out);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let norm_hi: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, check_d_lo);
+                    |tape|::immediate(t, out, 3u8, ALPHA_ALL_ONES);
+                    |tape|::pair(t, out, |tape|::JEQ, 12u8, 3u8);
+                    let check_d_hi: u64 = |tape|::forward(t, out);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let norm_d_lo: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, check_d_hi);
+                    |tape|::pair(t, out, |tape|::JEQ, 13u8, 3u8);
+                    let is_min_div_neg1: u64 = |tape|::forward(t, out);
+
+                    |tape|::resolve(t, out, norm_lo);
+                    |tape|::resolve(t, out, norm_hi);
+                    |tape|::resolve(t, out, norm_d_lo);
+                    emit_high_bit(t, out, 128u8, 11u8);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 128u8);
+                    let n_nonneg: u64 = |tape|::forward(t, out);
+                    emit_negate_pair_in_place(t, out, 10u8, 11u8);
+                    |tape|::resolve(t, out, n_nonneg);
+                    emit_high_bit(t, out, 129u8, 13u8);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 129u8);
+                    let d_nonneg: u64 = |tape|::forward(t, out);
+                    emit_negate_pair_in_place(t, out, 12u8, 13u8);
+                    |tape|::resolve(t, out, d_nonneg);
+                    emit_div_rem_u128_core(t, out);
+                    |tape|::pair(t, out, |tape|::JEQ, 128u8, 129u8);
+                    let quot_done: u64 = |tape|::forward(t, out);
+                    emit_negate_pair_in_place(t, out, 10u8, 11u8);
+                    |tape|::resolve(t, out, quot_done);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done: u64 = |tape|::forward(t, out);
+
+                    |tape|::resolve(t, out, is_min_div_neg1);
+                    |tape|::immediate(t, out, 10u8, ALPHA_ALL_ONES);
+                    |tape|::immediate(t, out, 11u8, ALPHA_SIGN_BIT - 1u64);
+                    |tape|::resolve(t, out, done);
+                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
+                    |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);
+                    true
+                }
+            }
+    }
+}

@@ -11604,6 +11604,59 @@ public machine test_wide_128_bit_integers_on_alpha_vm()
         },
         false -> require_true(false)
     };
+
+    // 12. 128-bit saturating signed add/sub, signed/unsigned mul, and signed div (i128::MIN / -1 -> i128::MAX).
+    mutable st: |tape|::Tape;
+    mutable scode: [u8; 16384];
+    st.writing = true;
+    // i128::MAX + 1 -> i128::MAX, i128::MIN - 1 -> i128::MIN, i128::MAX - (-1) -> i128::MAX.
+    |tape|::immediate(@mutable st, @mutable scode[..], 16u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 17u8, 9223372036854775807u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 18u8, 1u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 19u8, 0u64);
+    require_true(|wide|::emit_wide_saturating_add_i128(@mutable st, @mutable scode[..], 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 20u8, 18446744073709551615u64);
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 21u8, 9223372036854775807u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 16u8, 0u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 17u8, 9223372036854775808u64);
+    require_true(|wide|::emit_wide_saturating_sub_i128(@mutable st, @mutable scode[..], 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 20u8, 0u64);
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 21u8, 9223372036854775808u64);
+    // u128 saturating mul: (1 << 64) * (1 << 64) -> u128::MAX; (u64::MAX) * (u64::MAX) exact.
+    |tape|::immediate(@mutable st, @mutable scode[..], 16u8, 0u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 17u8, 1u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 18u8, 0u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 19u8, 1u64);
+    require_true(|wide|::emit_wide_saturating_mul(@mutable st, @mutable scode[..], false, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 20u8, 18446744073709551615u64);
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 21u8, 18446744073709551615u64);
+    // i128 saturating mul: i128::MIN * 1 == i128::MIN; i128::MIN * -1 -> i128::MAX; (-3) * 7 == -21.
+    |tape|::immediate(@mutable st, @mutable scode[..], 16u8, 0u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 17u8, 9223372036854775808u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 18u8, 1u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 19u8, 0u64);
+    require_true(|wide|::emit_wide_saturating_mul(@mutable st, @mutable scode[..], true, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 20u8, 0u64);
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 21u8, 9223372036854775808u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 18u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 19u8, 18446744073709551615u64);
+    require_true(|wide|::emit_wide_saturating_mul(@mutable st, @mutable scode[..], true, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 20u8, 18446744073709551615u64);
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 21u8, 9223372036854775807u64);
+    // i128 saturating div: i128::MIN / -1 -> i128::MAX.
+    require_true(|wide|::emit_wide_saturating_div(@mutable st, @mutable scode[..], true, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 20u8, 18446744073709551615u64);
+    emit_assert_reg_eq(@mutable st, @mutable scode[..], 21u8, 9223372036854775807u64);
+    |tape|::immediate(@mutable st, @mutable scode[..], 0u8, 0u64);
+    |tape|::byte(@mutable st, @mutable scode[..], |tape|::HALT);
+    |tape|::byte(@mutable st, @mutable scode[..], 0u8);
+    match st.length <= scode.length {
+        true -> {
+            let sran: AlphaFullRunOutcome = eval_alpha_full_tape(@scode[..], st.length, @stdin[..0]);
+            require_true(sran.halted && sran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
 }
 
 public machine test_packed_128_bit_ops_on_alpha_vm()
