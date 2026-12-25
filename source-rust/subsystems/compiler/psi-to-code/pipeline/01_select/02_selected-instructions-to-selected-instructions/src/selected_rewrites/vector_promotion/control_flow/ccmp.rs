@@ -15,7 +15,11 @@ use selected_instructions::{
 };
 use semantic_vocabulary::IntegerValue;
 
-use super::cleanup::{make_operands, merge_provenance_into as merge_provenance_data};
+use super::cleanup::{
+    collect_protected_foreign_ops, collect_protected_foreign_return_transport_inst_ids,
+    is_protected_foreign_instruction, make_operands,
+    merge_provenance_into as merge_provenance_data,
+};
 use super::strength_reduce::{
     compute_flags_live_on_entry, flags_dead_into_successors, spill_register_of_memory_access,
 };
@@ -465,6 +469,17 @@ pub(super) fn fold_select_chains_to_ccmp(
 
     let origin_index = OriginInstructionIndex::from_function(function);
 
+    let protected_foreign_ops = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        collect_protected_foreign_ops(function)
+    };
+    let protected_foreign_return_insts = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        collect_protected_foreign_return_transport_inst_ids(function)
+    };
+
     let (has_settlements, settled_blocks) = super::cleanup::collect_settled_blocks(function);
     let (mut use_counts, is_multi_def) = count_vreg_uses_and_multi_def(function);
     let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, nzcv_units);
@@ -511,6 +526,8 @@ pub(super) fn fold_select_chains_to_ccmp(
                 &origin_index,
                 &is_multi_def,
                 &use_counts,
+                &protected_foreign_ops,
+                &protected_foreign_return_insts,
                 &mut scratch.delete,
             );
         }
@@ -913,6 +930,8 @@ fn cleanup_dead_materialize_i64(
     origin_index: &OriginInstructionIndex,
     is_multi_def: &[bool],
     use_counts: &[usize],
+    protected_foreign_ops: &[semantic_vocabulary::OperationId],
+    protected_foreign_return_insts: &[SelectedInstructionId],
     delete: &mut Vec<bool>,
 ) {
     let len = block.instructions.len();
@@ -924,6 +943,11 @@ fn cleanup_dead_materialize_i64(
         let inst = &block.instructions[inst_index];
         if !matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
             || !is_simple_inst(inst, has_mem_accesses, mem_access_insts)
+            || is_protected_foreign_instruction(
+                inst,
+                protected_foreign_ops,
+                protected_foreign_return_insts,
+            )
             || !inst.implicit_uses.is_empty()
             || !inst.implicit_defs.is_empty()
             || !inst.clobbers.is_empty()
@@ -940,7 +964,14 @@ fn cleanup_dead_materialize_i64(
         {
             continue;
         }
-        let later_host = ((inst_index + 1)..len).find(|&later_index| !delete[later_index]);
+        let later_host = ((inst_index + 1)..len).find(|&later_index| {
+            !delete[later_index]
+                && !is_protected_foreign_instruction(
+                    &block.instructions[later_index],
+                    protected_foreign_ops,
+                    protected_foreign_return_insts,
+                )
+        });
         let has_work = !inst.provenance.work.is_empty();
         if let Some(host_idx) = later_host {
             if has_work

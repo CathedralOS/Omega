@@ -370,6 +370,17 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
         return false;
     }
 
+    let protected_foreign_ops = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        super::cleanup::collect_protected_foreign_ops(function)
+    };
+    let protected_foreign_return_insts = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        super::cleanup::collect_protected_foreign_return_transport_inst_ids(function)
+    };
+
     let mat_bool_row = environment
         .constraint(keys.materialize_boolean)
         .filter(|row| {
@@ -1341,6 +1352,11 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     );
                 if !dce_eligible
                     || (has_mem_accesses && mem_access_insts.contains(inst.id.0))
+                    || super::cleanup::is_protected_foreign_instruction(
+                        inst,
+                        &protected_foreign_ops,
+                        &protected_foreign_return_insts,
+                    )
                     || !inst.implicit_defs.is_empty()
                     || !inst.clobbers.is_empty()
                     || inst.provenance.has_any_obligations()
@@ -1366,7 +1382,14 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     continue;
                 }
                 let has_work = !inst.provenance.work.is_empty();
-                let later_host = (i + 1..len).find(|&k| !delete[k]);
+                let later_host = (i + 1..len).find(|&k| {
+                    !delete[k]
+                        && !super::cleanup::is_protected_foreign_instruction(
+                            &block.instructions[k],
+                            &protected_foreign_ops,
+                            &protected_foreign_return_insts,
+                        )
+                });
                 let body_host = if let Some(host_idx) = later_host {
                     if has_work
                         && (is_work_motion_barrier(&block.instructions[host_idx])
@@ -1378,7 +1401,14 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                         continue;
                     }
                     Some(host_idx)
-                } else if let Some(prev_idx) = (0..i).rev().find(|&k| !delete[k]) {
+                } else if let Some(prev_idx) = (0..i).rev().find(|&k| {
+                    !delete[k]
+                        && !super::cleanup::is_protected_foreign_instruction(
+                            &block.instructions[k],
+                            &protected_foreign_ops,
+                            &protected_foreign_return_insts,
+                        )
+                }) {
                     let prev_inst = &block.instructions[prev_idx];
                     if !is_work_motion_barrier(prev_inst)
                         && (!has_work
@@ -1430,13 +1460,25 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                 if extract_live_compare(inst).is_some()
                     && !flags_live
                     && (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
+                    && !super::cleanup::is_protected_foreign_instruction(
+                        inst,
+                        &protected_foreign_ops,
+                        &protected_foreign_return_insts,
+                    )
                     && !origin_index.has_any(inst.id)
                     && inst.implicit_defs.iter().all(|u| nzcv_units.contains(u))
                     && inst.clobbers.iter().all(|u| nzcv_units.contains(u))
                     && inst.provenance.edges.is_empty()
                 {
                     let has_work = !inst.provenance.work.is_empty();
-                    let later_host = (i + 1..len).find(|&k| !delete[k]);
+                    let later_host = (i + 1..len).find(|&k| {
+                        !delete[k]
+                            && !super::cleanup::is_protected_foreign_instruction(
+                                &block.instructions[k],
+                                &protected_foreign_ops,
+                                &protected_foreign_return_insts,
+                            )
+                    });
                     let can_transfer = if let Some(host_idx) = later_host {
                         !has_work
                             || (!is_work_motion_barrier(&block.instructions[host_idx])
