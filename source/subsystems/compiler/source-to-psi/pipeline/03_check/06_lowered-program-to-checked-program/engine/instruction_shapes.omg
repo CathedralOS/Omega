@@ -538,7 +538,8 @@ machine valid_boundary_call(
     let end: u64 = first + count;
     let limit: u64 = program.arg_count as u64;
     transition {
-        signature == |lowered_types|::TYPE_NONE || inst.type_id != |lowered_types|::type_data_c(@facts.pool, signature) || count != inst.imm_u64 -> false,
+        signature == |lowered_types|::TYPE_NONE || !|lowered_types|::runtime_types_equal(facts, |lowered_types|::type_data_c(@facts.pool, signature), inst.type_id as u32) || count != inst.imm_u64 ->
+            false,
         limit > program.args.length || base > limit || count > limit - base -> false,
         first > end || end > facts.pool.args.length || end >(facts.pool.args_count as u64) -> false,
         _ -> arguments_match(program, facts, base, ArgumentTypes::Call { first: first }, count, 0)
@@ -866,7 +867,7 @@ machine byte_field_qualification(
     transition {
         source == 0u64 || source > slot || slot >= program.insts.length || inst.arg_b != 0u32 || block_local_slot >= workspace.dominators.length -> false,
         domain == 0u64 || domain > |lowered_types|::MAX_SYMBOLS || domain > facts.sym_types.length -> false,
-        |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) != |lowered_types|::REF_ACCESS_SHARED ->
+        !(|lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_ARRAY || (|lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) == |lowered_types|::REF_ACCESS_SHARED)) ->
             false,
         (carrier_kind != |lowered_types|::TY_KIND_SLICE && carrier_kind != |lowered_types|::TY_KIND_ARRAY) || |lowered_types|::type_data_a(@facts.pool, carrier) != |lowered_types|::TYPE_U8 ->
             false,
@@ -885,6 +886,7 @@ machine byte_field_qualification(
 machine field_implies(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     field_inst: |lpir|::LoweredInst,
     max_inst: u64,
     windowed: bool8,
@@ -896,8 +898,14 @@ machine field_implies(
         false -> {
             let recv: |lpir|::LoweredInst = program.insts[recv_id - 1u64];
             let recv_ty: u32 = recv.type_id as u32;
+            let recv_access: u32 = |lowered_types|::type_data_b(@facts.pool, recv_ty);
             let recv_is_shared: bool8 = (recv.op == |lpir|::OP_PARAM || recv.op == |lpir|::OP_LOAD_LOCAL) && |lowered_types|::type_kind(@facts.pool, recv_ty) == |lowered_types|::TY_KIND_REFERENCE
-                && |lowered_types|::type_data_b(@facts.pool, recv_ty) == |lowered_types|::REF_ACCESS_SHARED;
+                && (recv_access == |lowered_types|::REF_ACCESS_SHARED || (recv_access == |lowered_types|::REF_ACCESS_MUTABLE && |field_restoration|::receiver_is_clean(
+                program,
+                @facts.pool,
+                @workspace.pending_fields,
+                field_inst.arg_a
+            )));
             let record_ty: u32 = |lowered_types|::type_data_a(@facts.pool, recv_ty);
             let record_kind: u8 = |lowered_types|::type_kind(@facts.pool, record_ty);
             let owner: u64 = |lowered_types|::type_data_a(@facts.pool, record_ty) as u64;
@@ -968,7 +976,7 @@ machine trace_byte_predicates(
             let row: |lpir|::LoweredInst = program.insts[current - 1u64];
             transition {
                 byte_mask_implies(dom_mask, windowed, required) -> true,
-                row.op == |lpir|::OP_FIELD_READ -> field_implies(program, facts, row, current, windowed, required),
+                row.op == |lpir|::OP_FIELD_READ -> field_implies(program, facts, workspace, row, current, windowed, required),
                 row.op == |lpir|::OP_CONST_BYTES -> const_bytes_implies(program, row, windowed, required),
                 row.op == |lpir|::OP_PARAM -> byte_mask_implies(local_established_byte_mask(program, facts, row.arg_a), windowed, required),
                 row.op == |lpir|::OP_CALL -> call_return_byte_implies(program, facts, row.arg_a, windowed, required),

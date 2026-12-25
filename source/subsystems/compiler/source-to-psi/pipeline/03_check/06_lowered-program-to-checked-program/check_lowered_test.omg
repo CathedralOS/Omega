@@ -10220,11 +10220,16 @@ public machine test_byte_field_subslice_qualification_twins()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 6) == 0u32);
 
-    // Negative twin 3: @mutable record borrow fails closed.
+    // Positive twin 2: clean @mutable record borrow preserves its field's Ascii domain on sub-slicing.
     _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 4u8);
     _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 3u64, 4u8);
     program.locals[0].type_id = test_type_u16(mut_rec);
     program.insts[0].type_id = test_type_u16(mut_rec);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 6) == dst_dom);
+
+    // Negative twin 3: unqualified @mutable record field fails closed.
+    _ = |lowered_types|::set_byte_field_domain(@mutable program.types, 1u64, 0u32);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 6) == 0u32);
 }

@@ -2088,7 +2088,15 @@ machine check_index_bounds(
                         verdict
                     );
                     let in_bounds: bool8 = direct_in_bounds;
-                    let guarded: bool8 = direct_guarded || minuend_fit;
+                    let field_col_guard: bool8 = !direct_in_bounds && !direct_guarded && !minuend_fit && param_field_collection_length_guard(
+                        program,
+                        facts,
+                        machine_idx,
+                        collection_val,
+                        index_val,
+                        width
+                    );
+                    let guarded: bool8 = direct_guarded || minuend_fit || field_col_guard;
                     match {
                         !in_bounds && !guarded -> {
                             let first: bool8 = |cverdict|::is_ok(verdict);
@@ -2426,6 +2434,70 @@ machine upper_field_le_receiver_len(
 // Discharge `receiver[rec.field]` from `LengthBound(rec.field, receiver, strict: true)`
 // or `receiver[rec.field - k]` (`k >= 1`, exact subtraction) from `LengthBound(rec.field, receiver, strict: _)`,
 // provided `rec.field` has not been mutated since machine entry.
+// Discharge `rec.col[idx]` when an entry guard establishes `idx < rec.col.length`
+// (`ScalarGuard::LengthBound { strict: true }`) and `rec` is an immutable or shared param.
+machine param_field_collection_length_guard(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    collection_val: u32,
+    index_val: u32,
+    width: u64
+) -> bool8 {
+    let col_id: u32 = |branch_bounds|::unique_immutable_init(program, collection_val);
+    let col_slot: u64 = (col_id as u64) -| 1u64;
+    let idx_local: u32 = |branch_bounds|::stable_local(program, index_val);
+    let glim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    transition width != 1u64 || machine_idx == 0u32 || idx_local == 0u32 || col_id == 0u32 || col_slot >= program.insts.length || glim == 0u64 {
+        true -> false,
+        false -> {
+            let col_inst: |lpir|::LoweredInst = program.insts[col_slot];
+            let base_local: u32 = |branch_bounds|::stable_local(program, col_inst.arg_a);
+            let base_slot: u64 = (base_local as u64) -| 1u64;
+            let immutable_owner: bool8 = base_local != 0u32 && base_slot < program.locals.length && !program.locals[base_slot].is_mutable && (|lowered_types|::type_kind(
+                @facts.pool,
+                program.locals[base_slot].type_id as u32
+            ) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@facts.pool, program.locals[base_slot].type_id as u32) == |lowered_types|::REF_ACCESS_SHARED);
+            transition col_inst.op != |lpir|::OP_FIELD_READ || col_inst.imm_u64 != 0u64 || !immutable_owner {
+                true -> false,
+                false -> scan(program, machine_idx, idx_local, base_local, col_inst.arg_b +| 1u32, 0u64, glim)
+            }
+        }
+    }
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        idx_local: u32,
+        col_local: u32,
+        col_field_one: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.guards.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let group: |lpir|::EntryGuard = program.guards[slot];
+                let hit: bool8 = group.machine_id == machine_idx && group.carrier == |lowered_types|::TYPE_U64 && match group.predicate {
+                    |lpir|::ScalarGuard::LengthBound { value, collection, strict } ->
+                        strict && !value.is_length && value.local == idx_local && value.field == 0u32 && !collection.is_length && collection.local == col_local
+                            && collection.field == col_field_one,
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan(program, machine_idx, idx_local, col_local, col_field_one, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
 machine field_length_guard_bounds_index(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,

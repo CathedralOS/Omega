@@ -186,17 +186,42 @@ machine field_bound_implies(
 // Return true only when `cand` writes a field (or fixed-array element inside a
 // field) directly on `param_local` whose top-level field offset differs from
 // `protected_field`. Fails closed on sum/case records, slices, and indirections.
-machine is_disjoint_param_field_write(
+// Walk nested projections (`OP_FIELD_READ`, `OP_INDEX_READ`, `OP_BORROW`, `OP_CAST`)
+// back to an outermost `OP_FIELD_READ` directly on `param_local` whose field offset
+// differs from `protected_field`. Fails closed on sum/case records or unknown roots.
+machine is_disjoint_param_field_target(
+    program: @|lpir|::LoweredProgram,
+    receiver_id: u32,
+    param_local: u32,
+    protected_field: u64,
+    fuel: u32
+) -> bool8
+    terminates by fuel {
+    let slot: u64 = (receiver_id as u64) -| 1u64;
+    transition fuel == 0u32 || receiver_id == 0u32 || slot >= program.insts.length {
+        true -> false,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[slot];
+            transition {
+                row.op == |lpir|::OP_FIELD_READ && row.imm_u64 == 0u64 && |branch_bounds|::loaded_local(program, row.arg_a) == param_local ->
+                    (row.arg_b as u64) != protected_field,
+                (row.op == |lpir|::OP_FIELD_READ && row.imm_u64 == 0u64) || row.op == |lpir|::OP_INDEX_READ || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_CAST ->
+                    is_disjoint_param_field_target(program, row.arg_a, param_local, protected_field, fuel - 1u32),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine param_owner_is_product_record(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
-    cand: |lpir|::LoweredInst,
-    param_local: u32,
-    protected_field: u64
+    param_local: u32
 ) -> bool8 {
     let param_slot: u64 = (param_local as u64) -| 1u64;
-    let valid_owner: bool8 = match param_local != 0u32 && param_slot < program.locals.length {
-        false -> false,
-        true -> {
+    transition param_local == 0u32 || param_slot >= program.locals.length {
+        true -> false,
+        false -> {
             let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, program.locals[param_slot].type_id as u32);
             let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
             let record_sym: u32 = |lowered_types|::type_data_a(@facts.pool, carrier);
@@ -204,23 +229,29 @@ machine is_disjoint_param_field_write(
             (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && record_sym != 0u32 && record_slot < |lpir|::MAX_RECORD_SYMBOLS
                 && (|lpir|::record_at(program, record_slot) in |lpir|::SourceRecord::Fields)
         }
-    };
-    transition !valid_owner {
+    }
+}
+
+machine is_disjoint_param_field_write(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    cand: |lpir|::LoweredInst,
+    param_local: u32,
+    protected_field: u64
+) -> bool8 {
+    transition !param_owner_is_product_record(program, facts, param_local) {
         true -> false,
         false ->
             match {
-                cand.op == |lpir|::OP_FIELD_WRITE -> cand.imm_u64 != protected_field && |branch_bounds|::loaded_local(program, cand.arg_a) == param_local,
-                cand.op == |lpir|::OP_INDEX_WRITE -> {
-                    let col_slot: u64 = (cand.arg_a as u64) -| 1u64;
-                    match cand.arg_a != 0u32 && col_slot < program.insts.length {
-                        false -> false,
-                        true -> {
-                            let col_inst: |lpir|::LoweredInst = program.insts[col_slot];
-                            col_inst.op == |lpir|::OP_FIELD_READ && col_inst.imm_u64 == 0u64 && |lowered_types|::type_kind(@facts.pool, col_inst.type_id as u32) == |lowered_types|::TY_KIND_ARRAY
-                                && (col_inst.arg_b as u64) != protected_field && |branch_bounds|::loaded_local(program, col_inst.arg_a) == param_local
-                        }
-                    }
-                },
+                cand.op == |lpir|::OP_FIELD_WRITE ->
+                    (cand.imm_u64 != protected_field && |branch_bounds|::loaded_local(program, cand.arg_a) == param_local) || is_disjoint_param_field_target(
+                        program,
+                        cand.arg_a,
+                        param_local,
+                        protected_field,
+                        8u32
+                    ),
+                cand.op == |lpir|::OP_INDEX_WRITE -> is_disjoint_param_field_target(program, cand.arg_a, param_local, protected_field, 8u32),
                 _ -> false
             }
     }
@@ -475,6 +506,22 @@ machine ref_param_unmodified_in_entry_block(
         }
     }
 
+    machine is_disjoint_param_field_borrow(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        cand: |lpir|::LoweredInst,
+        param_local: u32,
+        protected_field: u64
+    ) -> bool8 {
+        cand.op == |lpir|::OP_BORROW && param_owner_is_product_record(program, facts, param_local) && is_disjoint_param_field_target(
+            program,
+            cand.arg_a,
+            param_local,
+            protected_field,
+            8u32
+        )
+    }
+
     machine scan_clean(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -506,16 +553,117 @@ machine ref_param_unmodified_in_entry_block(
             cand,
             param_local
         );
+        let safe_borrow: bool8 = cand.op == |lpir|::OP_BORROW && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED && (|projection_bounds|::is_disjoint_write_root(
+            program,
+            facts,
+            target_local,
+            param_local
+        ) || (field_offset_plus_one > 0u64 && is_disjoint_param_field_borrow(program, facts, cand, param_local, field_offset_plus_one - 1u64)));
         let mutating: bool8 = ((cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && !safe_local_write && !safe_field_write)
             || ((cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL) && !safe_call) || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_AUTHORED_ASSEMBLY
             || cand.op == |lpir|::OP_ATOMIC_OP || cand.op == |lpir|::OP_BYTE_WORD_WRITE || (cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == param_local)
-            || (cand.op == |lpir|::OP_BORROW && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED);
+            || (cand.op == |lpir|::OP_BORROW && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED && !safe_borrow);
         transition (mutating) {
             true -> false,
             false -> {
                 transition (cursor > start) {
                     true -> scan_clean(program, facts, start, cursor - 1u64, param_local, field_offset_plus_one),
                     false -> true
+                }
+            }
+        }
+    }
+}
+
+// When a mutable value local (`mutable next: T = param`) is initialized from an
+// immutable value parameter `param: T` earlier in the same block with no intervening
+// modification to `next.<protected_field>`, return `param` so `ParameterFieldBound`
+// facts on `param.<protected_field>` transfer to `next.<protected_field>`.
+machine mutable_copy_of_param_unmodified(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block_idx: u32,
+    before_inst: u32,
+    local_id: u32,
+    local_ty: u32,
+    field_offset_plus_one: u64
+) -> u32 {
+    let blk_slot: u64 = (block_idx as u64) -| 1u64;
+    let before_slot: u64 = (before_inst as u64) -| 1u64;
+    transition block_idx == 0u32 || blk_slot >= program.blocks.length || before_inst == 0u32 || before_slot > |lpir|::MAX_LOWERED_INSTS || field_offset_plus_one == 0u64
+            || !param_owner_is_product_record(program, facts, local_id) {
+        true -> 0u32,
+        false -> {
+            let start: u64 = program.blocks[blk_slot].inst_start as u64;
+            let cursor: u64 = before_slot -| 1u64;
+            let protected: u64 = field_offset_plus_one -| 1u64;
+            transition before_slot == 0u64 || before_slot <= start || cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
+                true -> 0u32,
+                false -> scan_back(program, facts, start, cursor, local_id, local_ty, protected)
+            }
+        }
+    }
+
+    machine scan_back(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        start: u64,
+        cursor: u64,
+        local_id: u32,
+        local_ty: u32,
+        protected_field: u64
+    ) -> u32
+        requires cursor < |lpir|::MAX_LOWERED_INSTS && start <= cursor
+        terminates by cursor - start {
+        let cand: |lpir|::LoweredInst = program.insts[cursor];
+        transition cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id {
+            true -> {
+                let src_slot: u64 = (cand.arg_b as u64) -| 1u64;
+                transition cand.arg_b == 0u32 || src_slot >= program.insts.length {
+                    true -> 0u32,
+                    false -> {
+                        let rhs: |lpir|::LoweredInst = program.insts[src_slot];
+                        let src_local: u32 = match rhs.op == |lpir|::OP_PARAM || rhs.op == |lpir|::OP_LOAD_LOCAL {
+                            true -> rhs.arg_a,
+                            false -> 0u32
+                        };
+                        let s_slot: u64 = (src_local as u64) -| 1u64;
+                        match src_local != 0u32 && s_slot < program.locals.length && program.locals[s_slot].is_param && !program.locals[s_slot].is_mutable
+                                && (program.locals[s_slot].type_id as u32) == local_ty {
+                            true -> src_local,
+                            false -> 0u32
+                        }
+                    }
+                }
+            },
+            false -> {
+                let target_local: u32 = |projection_bounds|::write_target_local(program, cand.arg_a);
+                let safe_local_write: bool8 = (cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && |projection_bounds|::is_disjoint_write_root(
+                    program,
+                    facts,
+                    target_local,
+                    local_id
+                );
+                let safe_field_write: bool8 = is_disjoint_param_field_write(program, facts, cand, local_id, protected_field);
+                let safe_call: bool8 = (cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL) && |projection_bounds|::call_preserves_parameter(
+                    program,
+                    facts,
+                    cand,
+                    local_id
+                );
+                let safe_borrow: bool8 = cand.op == |lpir|::OP_BORROW && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED && (|projection_bounds|::is_disjoint_write_root(
+                    program,
+                    facts,
+                    target_local,
+                    local_id
+                ) || is_disjoint_param_field_target(program, cand.arg_a, local_id, protected_field, 8u32));
+                let mutating: bool8 = ((cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && !safe_local_write && !safe_field_write)
+                    || ((cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL) && !safe_call) || cand.op == |lpir|::OP_INDIRECT_CALL
+                    || cand.op == |lpir|::OP_AUTHORED_ASSEMBLY || cand.op == |lpir|::OP_ATOMIC_OP || cand.op == |lpir|::OP_BYTE_WORD_WRITE || (cand.op == |lpir|::OP_BORROW
+                    && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED && !safe_borrow);
+                transition mutating || cursor <= start {
+                    true -> 0u32,
+                    false -> scan_back(program, facts, start, cursor - 1u64, local_id, local_ty, protected_field)
                 }
             }
         }
@@ -571,6 +719,8 @@ machine root_param_local_of_val_or_clean_ref(
                         !row.is_mutable -> |branch_bounds|::canonical_local(program, local_id),
                         row.is_param && |lowered_types|::type_kind(@facts.pool, row.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && ref_param_unmodified_in_entry_block(program, facts, machine_idx, block_idx, before_inst, local_id, field_offset_plus_one) ->
                             local_id,
+                        !row.is_param && field_offset_plus_one > 0u64 ->
+                            mutable_copy_of_param_unmodified(program, facts, block_idx, before_inst, local_id, row.type_id as u32, field_offset_plus_one),
                         _ -> 0u32
                     }
                 }
